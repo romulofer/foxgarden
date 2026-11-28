@@ -341,3 +341,27 @@ fn git_show_head_on_a_file_thats_never_been_committed_is_empty_not_an_error() {
         ""
     );
 }
+
+#[test]
+fn git_show_head_reads_a_file_in_a_nested_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("src/main")).unwrap();
+    std::fs::write(root.join("src/main/f.txt"), "nested\n").unwrap();
+
+    let run = |args: &[&str]| Command::new("git").current_dir(root).args(args).output().unwrap();
+    run(&["init", "-q"]);
+    run(&["config", "user.email", "a@b.com"]);
+    run(&["config", "user.name", "test"]);
+    run(&["add", "."]);
+    run(&["commit", "-q", "-m", "init"]);
+
+    let nested: std::path::PathBuf = ["src", "main", "f.txt"].iter().collect();
+    assert_eq!(git_show_head(&nested, root).expect("git ran"), "nested\n");
+}
+
+#[test]
+fn a_revision_path_joins_components_with_forward_slashes() {
+    let nested: std::path::PathBuf = ["src", "main", "f.txt"].iter().collect();
+    assert_eq!(revision_path(&nested), "src/main/f.txt");
+}

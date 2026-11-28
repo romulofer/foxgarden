@@ -217,11 +217,21 @@ pub fn parse_file_diff(diff: &str) -> FileDiff {
 pub fn git_show_head(path: &Path, root: &Path) -> Result<String, GitDiffError> {
     let output = Command::new("git")
         .arg("show")
-        .arg(format!("HEAD:./{}", path.display()))
+        .arg(format!("HEAD:./{}", revision_path(path)))
         .current_dir(root)
         .output()
         .map_err(GitDiffError::Spawn)?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// `path` in the form git's `<rev>:<path>` syntax needs: components joined
+/// by `/` on every platform (`Path::display` gives `\` on Windows, which git
+/// reads as part of a file name there).
+fn revision_path(path: &Path) -> String {
+    path.components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// Rebuilds hunk `index` of `file_diff` into a standalone, single-hunk
