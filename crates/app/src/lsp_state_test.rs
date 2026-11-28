@@ -1317,3 +1317,18 @@ fn published_diagnostics_drop_the_ones_an_extension_knows_are_spurious() {
     let messages: Vec<&str> = documents[0].lsp_diagnostics.iter().map(|d| d.message.as_str()).collect();
     assert_eq!(messages, ["Type mismatch"]);
 }
+
+#[test]
+fn a_server_whose_program_is_missing_says_how_to_get_it_instead_of_the_os_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = test_config(dir.path());
+    config.binary = PathBuf::from("foxgarden-no-such-language-server");
+
+    let Err(message) = start_session("test", "Jedi Language Server", config, &noop_waker()) else {
+        panic!("a missing program cannot start");
+    };
+
+    assert!(message.contains("Jedi Language Server"), "{message}");
+    assert!(message.contains("`foxgarden-no-such-language-server`"), "{message}");
+    assert!(!message.contains("os error"), "{message}");
+}

@@ -490,6 +490,15 @@ msg! {
 }
 
 msg! {
+    /// A server that could not start because its program does not exist:
+    /// `server` is its display name, `binary` the program looked for.
+    language_server_not_found(server: &str, binary: &str) {
+        pt: "{server} não encontrado: instale `{binary}` (no PATH ou no ambiente do projeto) ou informe o caminho em Configurações > Servidores de Linguagem…",
+        en: "{server} not found: install `{binary}` (on PATH or in the project's environment), or set its path in Settings > Language Servers…",
+    }
+}
+
+msg! {
     installed_version(version: &str) {
         pt: "Instalado: {version}",
         en: "Installed: {version}",

@@ -1196,9 +1196,8 @@ fn start_session(
     wake: &Waker,
 ) -> Result<RunningSession, String> {
     let _ = server_id;
-    let mut session = LspSession::spawn(&config.binary, &config.args, Some(&config.root), Arc::clone(wake)).map_err(|error| {
-        format!("failed to start {} at {}: {error}", display_name, config.binary.display())
-    })?;
+    let mut session = LspSession::spawn(&config.binary, &config.args, Some(&config.root), Arc::clone(wake))
+        .map_err(|error| spawn_error_message(display_name, &config.binary, &error))?;
     let params = initialize_params(display_name, &config)?;
     let initialize_rx = session
         .initialize(params)
@@ -1208,6 +1207,18 @@ fn start_session(
         session,
         initialize_rx,
     })
+}
+
+/// What the user is told when a server's process could not be spawned. A
+/// missing program is the expected case for a server the user installs
+/// themselves (`install: None`), so it says what to do instead of showing
+/// the OS error.
+fn spawn_error_message(display_name: &str, binary: &Path, error: &std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        fg_i18n::msg::language_server_not_found(display_name, &binary.display().to_string())
+    } else {
+        format!("failed to start {} at {}: {error}", display_name, binary.display())
+    }
 }
 
 fn initialize_params(display_name: &str, config: &SessionConfig) -> Result<InitializeParams, String> {
