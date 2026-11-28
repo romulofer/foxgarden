@@ -30,6 +30,11 @@ ureq = "3.3.0"
 vt100 = "0.15.2"
 zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 
+# Termination signals become a clean quit (`quit_signal.rs`). Its only
+# dependencies, `libc` and `signal-hook-registry`, are already in the tree.
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "0.4.4", default-features = false, features = ["iterator"] }
+
 [dev-dependencies]
 accesskit = "0.24.1"
 egui_kittest = { version = "0.35.0", default-features = false, features = ["eframe"] }

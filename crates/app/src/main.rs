@@ -14,6 +14,7 @@ mod panels;
 mod profiler_manager;
 mod profiler_state;
 mod pty_session;
+mod quit_signal;
 mod rename;
 mod runtime_inventory;
 mod style;
@@ -44,7 +45,9 @@ fn main() -> eframe::Result {
         native_options,
         Box::new(|cc| {
             style::fonts::install(&cc.egui_ctx);
-            Ok(Box::new(FoxGardenApp::new(cc)))
+            let mut app = FoxGardenApp::new(cc);
+            app.quit_signal = quit_signal::QuitSignal::install(cc.egui_ctx.clone());
+            Ok(Box::new(app))
         }),
     )
 }

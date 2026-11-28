@@ -134,6 +134,8 @@ const DRAFT_INTERVAL_SECONDS: f64 = 5.0;
 
 pub struct FoxGardenApp {
     state: EditorState,
+    /// Set by `main` only; the default never fires (`quit_signal`).
+    pub(crate) quit_signal: crate::quit_signal::QuitSignal,
     /// Built once, on the first frame that has an `egui::Context` to clone,
     /// and handed to every language server spawned after it — a per-frame
     /// `Arc::new` for something only a session spawn ever consumes would be
@@ -1373,6 +1375,7 @@ impl FoxGardenApp {
         let file_watcher = notify::recommended_watcher(file_event_tx).ok();
 
         let mut app = Self {
+            quit_signal: crate::quit_signal::QuitSignal::default(),
             state,
             lsp_wake: None,
             parsers,
@@ -1870,6 +1873,9 @@ fn drain_errors_into_toasts(last_error: &mut Option<String>, toasts: &mut crate:
 
 impl eframe::App for FoxGardenApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if self.quit_signal.requested() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         // Settings > Accessibility…'s interface zoom is *read back* from
         // egui here rather than pushed into it: egui owns the conventional
         // Ctrl+=/Ctrl+-/Ctrl+0 shortcuts itself (`Options::

@@ -75,7 +75,9 @@ fn candidates(dir: &Path) -> Vec<Command> {
 
 /// Opens a terminal window with its working directory set to `dir`.
 /// Fire-and-forget: doesn't wait for the spawned process (a terminal
-/// window is meant to outlive this call) and can't confirm a window
+/// window is meant to outlive this call; a detached thread reaps it when it
+/// exits, which launchers like `gnome-terminal` do at once, so it never
+/// lingers as a zombie) and can't confirm a window
 /// actually appeared — there's no cross-platform way to check that, only
 /// that *something* was successfully spawned. Returns an error only once
 /// every candidate has failed to even spawn (wrong binary name, not on
@@ -85,7 +87,12 @@ pub fn open(dir: &Path) -> std::io::Result<()> {
     let mut last_err = None;
     for mut command in candidates(dir) {
         match command.spawn() {
-            Ok(_child) => return Ok(()),
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+                return Ok(());
+            }
             Err(err) => last_err = Some(err),
         }
     }

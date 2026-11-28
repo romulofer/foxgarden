@@ -109,12 +109,24 @@ impl PtySession {
         if let Some(cwd) = cwd {
             cmd.cwd(cwd);
         }
-        let child = pair.slave.spawn_command(cmd).map_err(std::io::Error::other)?;
+        let mut child = pair.slave.spawn_command(cmd).map_err(std::io::Error::other)?;
         // The slave end is only needed to spawn the child.
         drop(pair.slave);
 
-        let mut reader = pair.master.try_clone_reader().map_err(std::io::Error::other)?;
-        let writer = pair.master.take_writer().map_err(std::io::Error::other)?;
+        // The shell is already running: failing to get its pipes must not
+        // leave it orphaned.
+        let pipes = pair
+            .master
+            .try_clone_reader()
+            .and_then(|reader| pair.master.take_writer().map(|writer| (reader, writer)));
+        let (mut reader, writer) = match pipes {
+            Ok(pipes) => pipes,
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(std::io::Error::other(err));
+            }
+        };
 
         let (tx, output_rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -192,9 +204,11 @@ impl PtySession {
 impl Drop for PtySession {
     /// Closing a session kills its real child process — no "still running,
     /// are you sure" confirmation (a terminal has no
-    /// "unsaved" concept the way a dirty file tab does).
+    /// "unsaved" concept the way a dirty file tab does). `wait()` reaps it,
+    /// or it stays a zombie until the app exits.
     fn drop(&mut self) {
         let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
