@@ -27,6 +27,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use lsp_types::notification::Notification as _;
 use lsp_types::request::Request as _;
@@ -183,7 +184,26 @@ pub(crate) fn write_message<W: Write>(writer: &mut W, value: &Value) -> std::io:
 /// `try_recv` into `Disconnected` instead of an `Empty` that lasts forever
 /// (a server that crashed during startup otherwise left "Starting…" up for
 /// the rest of the session).
-type PendingResponses = Arc<Mutex<Option<HashMap<i64, Sender<Result<Value, ResponseError>>>>>>;
+type PendingResponses = Arc<Mutex<Option<HashMap<i64, PendingRequest>>>>;
+
+/// One request awaiting its response.
+struct PendingRequest {
+    tx: Sender<Result<Value, ResponseError>>,
+    /// When the client gives up waiting (`REQUEST_TIMEOUT`); `None` for the
+    /// requests whose owner already bounds the wait (`initialize`, whose
+    /// "Starting…" ends when the server dies, and `shutdown`).
+    deadline: Option<Instant>,
+}
+
+/// How long an editor request (hover, completion, references, rename, …)
+/// may wait for its reply. A hung but alive server otherwise keeps every
+/// request forever: the caller's spinner never ends and the map only grows
+/// (`TECHNICAL_DEBT.md` #31). Generous, since jdtls answers its first
+/// requests only after importing the project.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// JSON-RPC's `RequestCancelled`, for a request the client stopped waiting on.
+const REQUEST_CANCELLED: i64 = -32800;
 
 /// Called from the reader thread whenever a message lands, to wake whatever
 /// event loop polls this session. Deliberately a plain callback rather than
@@ -208,6 +228,8 @@ pub struct LspSession {
     next_id: i64,
     pending: PendingResponses,
     server_messages_rx: Receiver<(String, Value)>,
+    /// `REQUEST_TIMEOUT`; a field so tests can shorten it.
+    request_timeout: Duration,
 }
 
 impl LspSession {
@@ -252,8 +274,8 @@ impl LspSession {
                 match read_message(&mut reader) {
                     Ok(Some(value)) => match classify(value) {
                         IncomingMessage::Response { id, result } => {
-                            let tx = pending_for_thread.lock().unwrap().as_mut().and_then(|p| p.remove(&id));
-                            if let Some(tx) = tx {
+                            let request = pending_for_thread.lock().unwrap().as_mut().and_then(|p| p.remove(&id));
+                            if let Some(PendingRequest { tx, .. }) = request {
                                 let _ = tx.send(result);
                                 wake();
                             }
@@ -310,6 +332,7 @@ impl LspSession {
             next_id: 0,
             pending,
             server_messages_rx,
+            request_timeout: REQUEST_TIMEOUT,
         })
     }
 
@@ -326,10 +349,12 @@ impl LspSession {
         let id = self.next_id;
         self.next_id += 1;
         let (tx, rx) = mpsc::channel();
+        let bounded_elsewhere = method == lsp_types::request::Initialize::METHOD || method == "shutdown";
+        let deadline = (!bounded_elsewhere).then(|| Instant::now() + self.request_timeout);
         // After the reader has exited `tx` is simply dropped, so the caller's
         // receiver reports `Disconnected` straight away.
         if let Some(pending) = self.pending.lock().unwrap().as_mut() {
-            pending.insert(id, tx);
+            pending.insert(id, PendingRequest { tx, deadline });
         }
         let message = serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         if self.writer_tx.send(message).is_err() {
@@ -411,7 +436,29 @@ impl LspSession {
     /// for any of these yet (that's Phase 2 onward's job); this just keeps
     /// them from piling up unread in the channel.
     pub fn poll_server_messages(&self) -> Vec<(String, Value)> {
+        self.expire_overdue_requests(Instant::now());
         self.server_messages_rx.try_iter().collect()
+    }
+
+    /// Answers every request past its deadline with a `RequestCancelled`
+    /// error and tells the server to stop working on it (`$/cancelRequest`).
+    /// Runs from the per-frame poll: with nothing pending it is one lock and
+    /// an empty map.
+    fn expire_overdue_requests(&self, now: Instant) {
+        let overdue: Vec<(i64, PendingRequest)> = match self.pending.lock().unwrap().as_mut() {
+            Some(pending) => pending
+                .extract_if(|_, request| request.deadline.is_some_and(|deadline| deadline <= now))
+                .collect(),
+            None => Vec::new(),
+        };
+        for (id, PendingRequest { tx, .. }) in overdue {
+            let _ = tx.send(Err(ResponseError {
+                code: REQUEST_CANCELLED,
+                message: format!("no reply from the language server within {} s", self.request_timeout.as_secs()),
+            }));
+            let cancel = serde_json::json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": id } });
+            let _ = self.writer_tx.send(cancel);
+        }
     }
 }
 

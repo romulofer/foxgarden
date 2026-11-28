@@ -1,6 +1,7 @@
 
 use super::*;
 use std::io::Cursor;
+use std::sync::mpsc::TryRecvError;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn framed(body: &str) -> Vec<u8> {
@@ -387,4 +388,63 @@ fn a_request_to_a_server_whose_output_closed_is_disconnected_not_pending_forever
         rx.recv_timeout(std::time::Duration::from_secs(5)),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
     );
+}
+
+/// A fake server that never answers and writes every message it reads to
+/// `log`, so a test can see what the client sent it.
+fn silent_server_logging_to(log: &Path) -> LspSession {
+    let script = format!("cat > '{}'", log.display());
+    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, Arc::new(|| {}))
+        .expect("sh is always available")
+}
+
+#[test]
+fn an_unanswered_request_times_out_and_is_cancelled_on_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("received");
+    let mut session = silent_server_logging_to(&log);
+    session.request_timeout = std::time::Duration::ZERO;
+
+    let rx = session.send_request("textDocument/hover", serde_json::json!({})).unwrap();
+    session.poll_server_messages();
+
+    let reply = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the timeout answers the request");
+    let err = reply.expect_err("a timed-out request is an error");
+    assert_eq!(err.code, -32800);
+    assert!(session.pending.lock().unwrap().as_ref().unwrap().is_empty());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let received = std::fs::read_to_string(&log).unwrap_or_default();
+        if received.contains(r#""method":"$/cancelRequest""#) && received.contains(r#""params":{"id":0}"#) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "the server never got a $/cancelRequest: {received}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn initialize_and_shutdown_never_time_out_here() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = silent_server_logging_to(&dir.path().join("received"));
+    session.request_timeout = std::time::Duration::ZERO;
+
+    let initialize = session.send_request("initialize", serde_json::json!({})).unwrap();
+    let shutdown = session.shutdown().unwrap();
+    session.poll_server_messages();
+
+    assert_eq!(initialize.try_recv(), Err(TryRecvError::Empty));
+    assert_eq!(shutdown.try_recv(), Err(TryRecvError::Empty));
+}
+
+#[test]
+fn a_request_within_its_deadline_is_left_waiting() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = silent_server_logging_to(&dir.path().join("received"));
+
+    let rx = session.send_request("textDocument/hover", serde_json::json!({})).unwrap();
+    session.poll_server_messages();
+
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
 }
