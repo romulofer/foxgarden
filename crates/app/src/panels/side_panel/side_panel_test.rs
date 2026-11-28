@@ -180,6 +180,46 @@ fn is_invalid_paste_target_allows_an_unrelated_directory() {
     assert!(!is_invalid_paste_target(&source, &other));
 }
 
+#[cfg(unix)]
+#[test]
+fn is_invalid_paste_target_rejects_a_descendant_reached_through_a_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("pkg");
+    std::fs::create_dir_all(source.join("nested")).unwrap();
+    let link = dir.path().join("shortcut");
+    std::os::unix::fs::symlink(source.join("nested"), &link).unwrap();
+
+    assert!(is_invalid_paste_target(&source, &link));
+}
+
+#[cfg(unix)]
+#[test]
+fn is_invalid_paste_target_allows_pasting_a_symlink_into_the_directory_it_points_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("pkg");
+    std::fs::create_dir_all(&target).unwrap();
+    let link = dir.path().join("to_pkg");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    assert!(!is_invalid_paste_target(&link, &target));
+}
+
+#[cfg(unix)]
+#[test]
+fn copy_recursive_recreates_a_symlink_to_an_ancestor_instead_of_following_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("pkg");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("A.java"), "class A {}").unwrap();
+    std::os::unix::fs::symlink("..", source.join("up")).unwrap();
+    let dest = dir.path().join("copy");
+
+    copy_recursive(&source, &dest).unwrap();
+
+    assert_eq!(std::fs::read_to_string(dest.join("A.java")).unwrap(), "class A {}");
+    assert_eq!(std::fs::read_link(dest.join("up")).unwrap(), Path::new(".."));
+}
+
 #[test]
 fn copy_recursive_copies_a_single_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -495,6 +535,8 @@ fn collapse_chain_stops_before_a_single_child_that_is_a_file() {
 
 #[test]
 fn collapse_chain_never_folds_a_source_root_into_its_parent_chain() {
+    // Source-root names come from the installed extensions.
+    test_support::install_grammars();
     // "main" has exactly one child ("java"), which would otherwise extend
     // the chain — but since that one child is a recognized source root, the
     // chain must stop at "main" instead of swallowing "java" into it.
@@ -506,6 +548,8 @@ fn collapse_chain_never_folds_a_source_root_into_its_parent_chain() {
 
 #[test]
 fn collapse_chain_never_folds_a_source_root_itself_even_with_one_child() {
+    // Source-root names come from the installed extensions.
+    test_support::install_grammars();
     let node = dir("java", vec![dir("com", vec![dir("example", vec![])])]);
     let collapsed = collapse_chain(&node, ".");
     assert_eq!(collapsed.label, "java");

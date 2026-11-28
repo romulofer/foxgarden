@@ -684,15 +684,27 @@ fn delete_path(path: &Path) -> std::io::Result<()> {
 /// subtree either can't mean anything sensible (pasting onto itself) or
 /// would have `copy_recursive` walk into the very directory it's still
 /// writing to (a descendant target), so both are rejected up front rather
-/// than attempted.
+/// than attempted. Compared after resolving symlinks, so a target reached
+/// through a link into `source` is caught too; `source` itself is resolved
+/// only up to its parent, since a link is pasted as a link.
 fn is_invalid_paste_target(source: &Path, target_dir: &Path) -> bool {
-    target_dir == source || target_dir.starts_with(source)
+    let source = match (source.parent().and_then(|p| p.canonicalize().ok()), source.file_name()) {
+        (Some(parent), Some(name)) => parent.join(name),
+        _ => source.to_path_buf(),
+    };
+    let target_dir = target_dir.canonicalize().unwrap_or_else(|_| target_dir.to_path_buf());
+    target_dir == source || target_dir.starts_with(&source)
 }
 
 /// Copies `source` to `dest`, recursing into every entry if `source` is a
-/// directory — `std::fs::copy` alone only ever copies a single file.
+/// directory — `std::fs::copy` alone only ever copies a single file. A
+/// symlink is recreated as a link, never followed: following one that points
+/// at an ancestor would recurse until the path got too long.
 fn copy_recursive(source: &Path, dest: &Path) -> std::io::Result<()> {
-    if source.is_dir() {
+    let metadata = std::fs::symlink_metadata(source)?;
+    if metadata.file_type().is_symlink() {
+        copy_symlink(source, dest)
+    } else if metadata.is_dir() {
         std::fs::create_dir_all(dest)?;
         for entry in std::fs::read_dir(source)? {
             let entry = entry?;
@@ -701,6 +713,21 @@ fn copy_recursive(source: &Path, dest: &Path) -> std::io::Result<()> {
         Ok(())
     } else {
         std::fs::copy(source, dest).map(|_| ())
+    }
+}
+
+#[cfg(unix)]
+fn copy_symlink(source: &Path, dest: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(std::fs::read_link(source)?, dest)
+}
+
+#[cfg(windows)]
+fn copy_symlink(source: &Path, dest: &Path) -> std::io::Result<()> {
+    let link_target = std::fs::read_link(source)?;
+    if source.is_dir() {
+        std::os::windows::fs::symlink_dir(link_target, dest)
+    } else {
+        std::os::windows::fs::symlink_file(link_target, dest)
     }
 }
 
