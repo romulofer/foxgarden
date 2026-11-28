@@ -59,7 +59,10 @@ impl Toasts {
                             ui.set_max_width(420.0);
                             ui.horizontal(|ui| {
                                 ui.colored_label(ui.visuals().error_fg_color, icons::ERROR.to_string());
-                                ui.label(message);
+                                // A label in a horizontal row never wraps on its
+                                // own; without this a long message ignores the
+                                // max width and runs off the window's left edge.
+                                ui.add(egui::Label::new(message).wrap());
                                 if ui.small_button(icons::CLOSE.to_string()).clicked() {
                                     dismissed = Some(index);
                                 }
