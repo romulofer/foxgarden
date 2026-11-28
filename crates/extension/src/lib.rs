@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use tree_sitter_language::LanguageFn;
 
 mod analyzers;
+mod arguments;
 mod capability;
 mod code_model;
 mod editing;
@@ -44,6 +45,7 @@ mod tooling;
 pub use analyzers::{
     AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerInstall, AnalyzerPackaging, AnalyzerRun, LatestRelease,
 };
+pub use arguments::split_arguments;
 pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
     CodeGeneration, MemberKind, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember,

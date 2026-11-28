@@ -132,13 +132,26 @@ pub struct RunSpec {
     /// qualified main class on the JVM, a binary name elsewhere.
     pub entry_point: String,
     /// Arguments for the *runtime*, not the program (JVM `-X…` flags and
-    /// the like). Whitespace-separated, as the user typed them.
+    /// the like), as the user typed them; split with `vm_arguments`.
     pub vm_args: String,
-    /// Arguments for the program itself, whitespace-separated.
+    /// Arguments for the program itself; split with `program_arguments`.
     pub program_args: String,
     pub env: Vec<(String, String)>,
     /// `None` means the project root.
     pub working_dir: Option<PathBuf>,
+}
+
+impl RunSpec {
+    /// `vm_args` split as a shell would (`crate::split_arguments`), so a
+    /// quoted `-Dkey="a b"` stays one argument.
+    pub fn vm_arguments(&self) -> Vec<String> {
+        crate::split_arguments(&self.vm_args)
+    }
+
+    /// `program_args` split as a shell would (`crate::split_arguments`).
+    pub fn program_arguments(&self) -> Vec<String> {
+        crate::split_arguments(&self.program_args)
+    }
 }
 
 /// How bad one build-output diagnostic is. A deliberately smaller vocabulary
