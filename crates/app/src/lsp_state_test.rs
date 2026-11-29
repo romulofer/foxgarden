@@ -19,6 +19,7 @@ fn noop_waker() -> Waker {
 fn test_config(root: &Path) -> SessionConfig {
     SessionConfig {
         root: root.to_path_buf(),
+        canonical_root: root.to_path_buf(),
         binary: PathBuf::from("jdtls"),
         args: Vec::new(),
         initialization_options: None,
@@ -509,6 +510,7 @@ sys.stdin.buffer.read()
         lang_to_server: HashMap::from([("java".to_string(), "jdtls".to_string())]),
         retiring: Vec::new(),
         runtime_release: RuntimeReleaseCache::default(),
+        server_root: ServerRootCache::default(),
         virtual_documents: HashMap::new(),
     };
 
@@ -532,6 +534,106 @@ fn fake_server_sending(body: &str) -> LspSession {
         body.len()
     );
     LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, noop_waker()).expect("sh is always available")
+}
+
+/// Syncs once with a `fake` server whose binary cannot start, so the slot
+/// ends `Failed` holding the config it tried, or `Empty` if none was wanted.
+fn scoped_sync(project: &Path, file: &Path) -> (LspState, Vec<String>) {
+    let registry = test_registry("fake", "fakelang");
+    let settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("fake", "foxgarden-no-such-server");
+    let mut doc = Document::open(file.to_path_buf(), &registry).unwrap();
+    let mut state = LspState::default();
+    let errors = state.sync(&settings, Some(project), std::slice::from_mut(&mut doc), &registry, &noop_waker());
+    (state, errors)
+}
+
+#[test]
+fn servers_start_on_the_chosen_root_folder() {
+    let dir = test_support::tempdir();
+    let billing = dir.path().join("services").join("billing");
+    let file = test_support::write_file(&billing, "Main.fakelang", "");
+    LspState::default().set_server_root(dir.path(), Some(&billing)).unwrap();
+
+    let (mut state, errors) = scoped_sync(dir.path(), &file);
+    assert_eq!(errors.len(), 1, "the unstartable server reports once: {errors:?}");
+    let Some(Slot::Failed { config }) = state.servers.get("fake") else {
+        panic!("a server was wanted for a file under the root");
+    };
+    assert_eq!(config.root, billing);
+    assert_eq!(state.scoped_server_root(dir.path()), Some(billing));
+}
+
+#[test]
+fn a_file_outside_the_chosen_root_starts_no_server() {
+    let dir = test_support::tempdir();
+    let billing = dir.path().join("services").join("billing");
+    std::fs::create_dir_all(&billing).unwrap();
+    let file = test_support::write_file(&dir.path().join("services").join("orders"), "Main.fakelang", "");
+    LspState::default().set_server_root(dir.path(), Some(&billing)).unwrap();
+
+    let (state, errors) = scoped_sync(dir.path(), &file);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(matches!(state.servers.get("fake"), Some(Slot::Empty)));
+}
+
+#[test]
+fn resetting_the_root_scopes_servers_to_the_project_again() {
+    let dir = test_support::tempdir();
+    let billing = dir.path().join("services").join("billing");
+    std::fs::create_dir_all(&billing).unwrap();
+    let mut state = LspState::default();
+    state.set_server_root(dir.path(), Some(&billing)).unwrap();
+    assert_eq!(state.scoped_server_root(dir.path()), Some(billing));
+
+    state.set_server_root(dir.path(), None).unwrap();
+    assert_eq!(state.scoped_server_root(dir.path()), None);
+    assert_eq!(fg_core::load_project_config(dir.path()).language_server_root, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_document_reached_through_the_canonical_root_is_still_served() {
+    let dir = test_support::tempdir();
+    let real = dir.path().join("real");
+    let file = test_support::write_file(&real, "In.java", "class In {}");
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let config = SessionConfig {
+        canonical_root: real.canonicalize().unwrap(),
+        ..test_config(&link)
+    };
+    assert!(serves_path(&config, &link.join("In.java")));
+    assert!(serves_path(&config, &file.canonicalize().unwrap()));
+    assert!(!serves_path(&config, &dir.path().join("other").join("In.java")));
+}
+
+#[test]
+fn a_document_outside_the_servers_root_is_never_opened_on_it() {
+    let dir = test_support::tempdir();
+    let inside = test_support::write_file(&dir.path().join("billing"), "In.java", "class In {}");
+    let outside = test_support::write_file(&dir.path().join("orders"), "Out.java", "class Out {}");
+    let mut slot = Slot::Ready {
+        config: test_config(&dir.path().join("billing")),
+        session: fake_server_sending("{}"),
+        open_documents: HashMap::new(),
+        sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+        status_message: None,
+    };
+    let mut documents = [
+        Document::open(outside.clone(), test_support::languages()).unwrap(),
+        Document::open(inside.clone(), test_support::languages()).unwrap(),
+    ];
+    let mut errors = Vec::new();
+
+    assert!(!sync_one_document(&mut slot, "java", "Test", &mut documents[0], &mut errors));
+    sync_documents(&mut slot, &["java".to_string()], "Test", &mut documents, &mut errors);
+    assert!(errors.is_empty(), "{errors:?}");
+    let Slot::Ready { open_documents, .. } = &slot else { unreachable!() };
+    assert_eq!(open_documents.keys().collect::<Vec<_>>(), [&inside]);
 }
 
 fn ready_slot_around(session: LspSession) -> Slot {

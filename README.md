@@ -170,6 +170,13 @@ npm install --save-dev svelte-language-server typescript           # Svelte
 TypeScript 7 ships no `tsserver.js`, so `typescript-language-server` cannot run on
 it; a project on 7 only needs `typescript` installed.
 
+**Large projects.** On a project with many modules, right-click a folder in the
+project tree and pick *Use as Language Server Root*: every language server then
+works on that folder alone (marked with a dot), which keeps its indexing time
+and memory to that module. Files outside it get no server features until you
+pick *Reset Language Servers to Project Root*. The choice is saved in the
+project's `.foxgarden/project.json`.
+
 ### 🗂️ Project layout
 
 | Crate | What it holds |
@@ -347,6 +354,14 @@ npm install --save-dev svelte-language-server typescript           # Svelte
 
 O TypeScript 7 não traz `tsserver.js`, então o `typescript-language-server` não
 roda nele; um projeto no 7 só precisa do `typescript` instalado.
+
+**Projetos grandes.** Num projeto com muitos módulos, clique com o botão direito
+numa pasta da árvore do projeto e escolha *Usar como Raiz dos Servidores de
+Linguagem*: todo language server passa a trabalhar só nessa pasta (marcada com
+um ponto), o que limita a indexação e a memória àquele módulo. Arquivos fora
+dela ficam sem recursos do servidor até você escolher *Voltar Servidores de
+Linguagem à Raiz do Projeto*. A escolha fica salva em `.foxgarden/project.json`
+do projeto.
 
 ### 🗂️ Estrutura do projeto
 

@@ -4,6 +4,7 @@ fn sample() -> ProjectConfig {
     ProjectConfig {
         runtime_release: Some(17),
         runtime_home: Some(PathBuf::from("/opt/jdk17")),
+        language_server_root: Some("services/billing".to_string()),
     }
 }
 
@@ -76,4 +77,53 @@ fn a_file_written_with_the_current_key_names_reads_back_and_the_old_names_still_
 
     let legacy = parse_project_config(r#"{"java_release": 11, "jdk_home": "/opt/jdk11"}"#);
     assert_eq!((legacy.runtime_release, legacy.runtime_home), (Some(11), Some(PathBuf::from("/opt/jdk11"))));
+}
+
+#[test]
+fn no_language_server_root_is_left_out_of_the_file() {
+    let config = ProjectConfig {
+        language_server_root: None,
+        ..sample()
+    };
+    assert!(!serialize_project_config(&config).contains("language_server_root"));
+}
+
+#[test]
+fn the_language_server_root_is_a_folder_inside_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("services/billing")).unwrap();
+    let config = |root: &str| ProjectConfig {
+        language_server_root: Some(root.to_string()),
+        ..ProjectConfig::default()
+    };
+    let billing = dir.path().join("services").join("billing");
+    assert_eq!(config("services/billing").language_server_root(dir.path()), billing);
+    assert_eq!(config("./services/billing/").language_server_root(dir.path()), billing);
+    assert_eq!(config("services\\billing").language_server_root(dir.path()), billing);
+}
+
+#[test]
+fn a_language_server_root_that_is_missing_or_escapes_falls_back_to_the_project_root() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("services")).unwrap();
+    std::fs::write(dir.path().join("services/notes.txt"), "").unwrap();
+    for root in ["gone", "services/notes.txt", "../elsewhere", "services/../..", "/etc", "", "."] {
+        let config = ProjectConfig {
+            language_server_root: Some(root.to_string()),
+            ..ProjectConfig::default()
+        };
+        assert_eq!(config.language_server_root(dir.path()), dir.path(), "{root:?}");
+    }
+    assert_eq!(ProjectConfig::default().language_server_root(dir.path()), dir.path());
+}
+
+#[test]
+fn a_folder_is_stored_relative_to_the_project_with_forward_slashes() {
+    let project = Path::new("/work/shop");
+    assert_eq!(
+        relative_language_server_root(project, &project.join("services").join("billing")).as_deref(),
+        Some("services/billing")
+    );
+    assert_eq!(relative_language_server_root(project, project), None);
+    assert_eq!(relative_language_server_root(project, Path::new("/work/other")), None);
 }

@@ -197,3 +197,24 @@ fn escape_cancels_a_rename_without_touching_the_file() {
     assert!(!app.path("Nope.java").exists());
     assert!(app.shows(&E2e::row("Main.java")));
 }
+
+#[test]
+fn a_folder_chosen_as_the_language_server_root_is_saved_marked_and_resettable() {
+    let mut app = E2e::launch(&[
+        ("Main.java", MAIN_JAVA),
+        ("sub/Placeholder.java", "class Placeholder {}\n"),
+    ]);
+
+    app.click_secondary_containing("sub");
+    app.click(t().side_panel.use_as_server_root);
+
+    let saved = fg_core::load_project_config(&app.path(""));
+    assert_eq!(saved.language_server_root.as_deref(), Some("sub"));
+    assert!(app.shows_containing("sub \u{2022}"), "the chosen folder's row is marked");
+
+    app.click_secondary_containing("sub");
+    app.click(t().side_panel.reset_server_root);
+
+    assert_eq!(fg_core::load_project_config(&app.path("")).language_server_root, None);
+    assert!(!app.shows_containing("\u{2022}"), "no row is marked once reset");
+}

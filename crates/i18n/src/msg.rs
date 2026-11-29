@@ -642,6 +642,14 @@ msg! {
 }
 
 msg! {
+    /// Saving the language-server root to `.foxgarden/project.json`.
+    server_root_unsaved(err: &str) {
+        pt: "não foi possível salvar a raiz dos servidores de linguagem: {err}",
+        en: "couldn't save the language server root: {err}",
+    }
+}
+
+msg! {
     scaffold_failed(err: &str) {
         pt: "falha ao gerar o projeto: {err}",
         en: "failed to scaffold the project: {err}",

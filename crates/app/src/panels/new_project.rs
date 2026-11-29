@@ -439,6 +439,7 @@ fn create_and_open(state: &NewProjectWizardState, editor_state: &mut EditorState
     let config = ProjectConfig {
         runtime_release: runtime_version,
         runtime_home: None,
+        ..ProjectConfig::default()
     };
     fg_core::save_project_config(&root, &config)
         .map_err(|e| msg::scaffolded_but_config_save_failed(&root.display().to_string(), &e.to_string()))?;

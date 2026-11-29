@@ -47,7 +47,7 @@ pub use language::Language;
 pub use profiler::{FlameNode, parse_collapsed};
 pub use project::{FileKind, FileNode, Project};
 pub use project_config::{
-    ProjectConfig, load_project_config, parse_project_config, save_project_config, serialize_project_config,
+    ProjectConfig, load_project_config, parse_project_config, relative_language_server_root, save_project_config, serialize_project_config,
 };
 pub use run_config::{RunConfig, load_run_configs, parse_run_configs, save_run_configs, serialize_run_configs};
 pub use scaffold::write_scaffold;

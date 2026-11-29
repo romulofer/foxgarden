@@ -111,6 +111,10 @@ pub struct SidePanelOutcome {
     /// `FoxGardenApp`'s own `tree_refresh_due`) — doing it inline as well
     /// would mean paying for the same walk twice, on the UI thread.
     pub tree_changed: bool,
+    /// The user scoped language servers to a folder (`Some(dir)`) or back
+    /// to the project root (`None`), for the caller to save and apply
+    /// (`LspState::set_server_root`, `TECHNICAL_DEBT.md` #30).
+    pub server_root: Option<Option<PathBuf>>,
 }
 
 /// What `path` is right now on disk — the tree distinguishes the two, and
@@ -143,9 +147,18 @@ struct TreeActions {
     /// walked (a Shift+Click's range can extend either direction, so it
     /// can't be resolved mid-walk before every node's position is known).
     select_click: Option<(PathBuf, egui::Modifiers)>,
+    /// "Use as Language Server Root" (`Some(dir)`) or its reset (`None`).
+    server_root: Option<Option<PathBuf>>,
 }
 
-pub fn show(ui: &mut egui::Ui, state: &mut EditorState, panel: &mut SidePanelState) -> SidePanelOutcome {
+/// `server_root` is the folder language servers are scoped to, when not the
+/// project root; its row is marked and its menu offers the reset.
+pub fn show(
+    ui: &mut egui::Ui,
+    state: &mut EditorState,
+    panel: &mut SidePanelState,
+    server_root: Option<&Path>,
+) -> SidePanelOutcome {
     let mut outcome = SidePanelOutcome::default();
     if let Some(path) = panel.reveal_request.take() {
         reveal(ui.ctx(), panel, &path);
@@ -222,6 +235,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut EditorState, panel: &mut SidePanelSta
                 should_focus_rename,
                 &panel.clipboard,
                 &panel.selected,
+                server_root,
                 &mut visible_order,
                 &mut actions,
             );
@@ -563,6 +577,9 @@ fn action_targets(panel: &SidePanelState, path: &Path) -> Vec<PathBuf> {
 /// click didn't put there" case `show_new_file_row`'s `created` return
 /// covers for New File.
 fn apply_tree_actions(panel: &mut SidePanelState, actions: TreeActions, outcome: &mut SidePanelOutcome) -> bool {
+    if actions.server_root.is_some() {
+        outcome.server_root = actions.server_root;
+    }
     if let Some(path) = actions.open {
         outcome.open = Some(path);
     }
@@ -895,6 +912,7 @@ fn render_node(
     should_focus_rename: bool,
     clipboard: &Option<(Vec<PathBuf>, ClipboardOp)>,
     selected: &HashSet<PathBuf>,
+    server_root: Option<&Path>,
     visible_order: &mut Vec<PathBuf>,
     actions: &mut TreeActions,
 ) {
@@ -950,8 +968,15 @@ fn render_node(
             } else {
                 icons::FOLDER
             };
-            let header =
-                collapsing.show_header(ui, |ui| row_label(ui, is_selected, folder_icon, &collapsed.label, None));
+            let is_server_root = server_root == Some(terminal.path.as_path());
+            let header = collapsing.show_header(ui, |ui| {
+                if is_server_root {
+                    let label = format!("{} \u{2022}", collapsed.label);
+                    row_label(ui, is_selected, folder_icon, &label, None).on_hover_text(t().side_panel.server_root_hint)
+                } else {
+                    row_label(ui, is_selected, folder_icon, &collapsed.label, None)
+                }
+            });
             let (_, header_response, _) = header.body(|ui| {
                 for child in &terminal.children {
                     render_node(
@@ -962,6 +987,7 @@ fn render_node(
                         should_focus_rename,
                         clipboard,
                         selected,
+                        server_root,
                         visible_order,
                         actions,
                     );
@@ -1025,6 +1051,19 @@ fn render_node(
                     .clicked()
                 {
                     actions.paste_request = Some(terminal.path.clone());
+                    ui.close();
+                }
+                ui.separator();
+                if is_server_root {
+                    if ui.button(t().side_panel.reset_server_root).clicked() {
+                        actions.server_root = Some(None);
+                        ui.close();
+                    }
+                } else if ui
+                    .add_enabled(single_target, egui::Button::new(t().side_panel.use_as_server_root))
+                    .clicked()
+                {
+                    actions.server_root = Some(Some(terminal.path.clone()));
                     ui.close();
                 }
             });

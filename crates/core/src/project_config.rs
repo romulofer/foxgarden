@@ -29,6 +29,55 @@ pub struct ProjectConfig {
     /// than leaving it to auto-detection.
     #[serde(with = "runtime_home_as_string", alias = "jdk_home")]
     pub runtime_home: Option<PathBuf>,
+    /// The folder language servers treat as the project, relative to the
+    /// project root with `/` separators (`"services/billing"`); `None` is
+    /// the project root itself. On a large multi-module project, scoping a
+    /// server to one module is what keeps its indexing to that module
+    /// (`TECHNICAL_DEBT.md` #30). Read it through `language_server_root`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language_server_root: Option<String>,
+}
+
+impl ProjectConfig {
+    /// The folder language servers should be rooted at for the project at
+    /// `project_root`: the saved `language_server_root` when it names an
+    /// existing folder inside the project, the project root otherwise (a
+    /// stale or hand-edited value never points a server outside it).
+    pub fn language_server_root(&self, project_root: &Path) -> PathBuf {
+        self.language_server_root
+            .as_deref()
+            .and_then(|relative| inside_project(project_root, relative))
+            .unwrap_or_else(|| project_root.to_path_buf())
+    }
+}
+
+/// `relative` joined onto `project_root`, if it is a plain relative path
+/// (no `..`, no root, no drive) naming an existing directory.
+fn inside_project(project_root: &Path, relative: &str) -> Option<PathBuf> {
+    let mut path = project_root.to_path_buf();
+    for part in relative.split(['/', '\\']).filter(|part| !part.is_empty() && *part != ".") {
+        let mut components = Path::new(part).components();
+        match (components.next(), components.next()) {
+            (Some(std::path::Component::Normal(name)), None) => path.push(name),
+            _ => return None,
+        }
+    }
+    (path != project_root && path.is_dir()).then_some(path)
+}
+
+/// `folder` as `ProjectConfig::language_server_root` stores it: relative to
+/// `project_root`, `/`-separated. `None` when `folder` is the project root
+/// itself or lies outside it.
+pub fn relative_language_server_root(project_root: &Path, folder: &Path) -> Option<String> {
+    let relative = folder.strip_prefix(project_root).ok()?;
+    let parts: Vec<String> = relative
+        .components()
+        .map(|component| match component {
+            std::path::Component::Normal(name) => name.to_str().map(str::to_owned),
+            _ => None,
+        })
+        .collect::<Option<_>>()?;
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// Same "lossy but infallible" reasoning as `run_config.rs`'s own

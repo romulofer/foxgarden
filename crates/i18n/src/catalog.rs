@@ -200,6 +200,9 @@ pub struct SidePanel {
     pub open_terminal_hint: &'static str,
     pub create: &'static str,
     pub no_folder_open: &'static str,
+    pub use_as_server_root: &'static str,
+    pub reset_server_root: &'static str,
+    pub server_root_hint: &'static str,
 }
 
 /// The tab bar and its close-with-unsaved-changes prompt.
@@ -670,6 +673,9 @@ pub const PT_BR: Strings = Strings {
         open_terminal_hint: "Abrir Terminal",
         create: "Criar",
         no_folder_open: "Nenhuma pasta aberta",
+        use_as_server_root: "Usar como Raiz dos Servidores de Linguagem",
+        reset_server_root: "Voltar Servidores de Linguagem à Raiz do Projeto",
+        server_root_hint: "Servidores de linguagem só veem esta pasta",
     },
     welcome: Welcome {
         tagline: "Editor leve para Java e Kotlin",
@@ -1046,6 +1052,9 @@ pub const EN_US: Strings = Strings {
         open_terminal_hint: "Open Terminal",
         create: "Create",
         no_folder_open: "No folder open",
+        use_as_server_root: "Use as Language Server Root",
+        reset_server_root: "Reset Language Servers to Project Root",
+        server_root_hint: "Language servers only see this folder",
     },
     welcome: Welcome {
         tagline: "A light editor for Java and Kotlin",

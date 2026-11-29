@@ -45,6 +45,10 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Clone, PartialEq, Eq)]
 struct SessionConfig {
     root: PathBuf,
+    /// `root` with symlinks resolved. Every URI a server sends back is
+    /// canonical (`file_uri` canonicalizes too), so a document opened from
+    /// one can carry this form instead of `root`'s; see `serves_path`.
+    canonical_root: PathBuf,
     binary: PathBuf,
     args: Vec<String>,
     /// Pre-built `initializationOptions` JSON string from the extension.
@@ -130,6 +134,7 @@ pub struct LspState {
     servers: HashMap<String, Slot>,
     retiring: Vec<RetiringSession>,
     runtime_release: RuntimeReleaseCache,
+    server_root: ServerRootCache,
     /// Maps language id → server id, rebuilt each `sync` call.
     lang_to_server: HashMap<String, String>,
     /// URI scheme → the server that serves it, rebuilt each `sync` call.
@@ -170,8 +175,16 @@ impl LspState {
             }
         }
 
+        let server_root = project_root.map(|root| self.server_root.for_project(root).to_path_buf());
+        let canonical_server_root = project_root.map(|root| self.server_root.canonical_for_project(root).to_path_buf());
         let open_language_ids: HashSet<&str> = documents
             .iter()
+            // A document outside the servers' root is none of theirs, so it
+            // does not start one either.
+            .filter(|doc| match (&server_root, &canonical_server_root) {
+                (Some(root), Some(canonical)) => doc.path.starts_with(root) || doc.path.starts_with(canonical),
+                _ => true,
+            })
             .filter_map(|doc| doc.language)
             .map(|lang| lang.id())
             .collect();
@@ -188,13 +201,39 @@ impl LspState {
                 installed_runtimes: installed_runtimes.clone(),
                 project_root: project_root.map(Path::to_path_buf),
             };
-            let config = desired_config(server, settings, project_root, needed, registry, ctx);
+            let config = desired_config(server, settings, server_root.as_deref(), needed, registry, ctx).map(|config| {
+                SessionConfig {
+                    canonical_root: project_root
+                        .map(|root| self.server_root.canonical_for_project(root).to_path_buf())
+                        .unwrap_or_else(|| config.root.clone()),
+                    ..config
+                }
+            });
             let slot = self.servers.entry(server.id.clone()).or_default();
             reconcile_slot(slot, config, &server.id, server.display_name.as_str(), &mut self.retiring, &mut errors, wake);
             sync_documents(slot, &server.language_ids, server.display_name.as_str(), documents, &mut errors);
             apply_server_messages(slot, server.display_name.as_str(), project_root, documents, &mut errors);
         }
         errors
+    }
+
+    /// The folder servers are scoped to when it is not the project root
+    /// itself, for the UI to show (`TECHNICAL_DEBT.md` #30).
+    pub fn scoped_server_root(&mut self, project_root: &Path) -> Option<PathBuf> {
+        let root = self.server_root.for_project(project_root);
+        (root != project_root).then(|| root.to_path_buf())
+    }
+
+    /// Scopes every language server to `folder` (`None`: the project root
+    /// again), saved in the project's `.foxgarden/project.json`. The next
+    /// `sync` restarts the servers on the new root, since it is part of
+    /// their configuration.
+    pub fn set_server_root(&mut self, project_root: &Path, folder: Option<&Path>) -> std::io::Result<()> {
+        let mut config = fg_core::load_project_config(project_root);
+        config.language_server_root = folder.and_then(|folder| fg_core::relative_language_server_root(project_root, folder));
+        fg_core::save_project_config(project_root, &config)?;
+        self.server_root.forget();
+        Ok(())
     }
 
     /// The display names of every server whose `initialize` handshake is
@@ -614,6 +653,39 @@ impl RuntimeReleaseCache {
     }
 }
 
+/// The servers' root for the open project, read from its
+/// `.foxgarden/project.json` once per project rather than every frame.
+#[derive(Default)]
+struct ServerRootCache {
+    project: Option<PathBuf>,
+    root: PathBuf,
+    canonical_root: PathBuf,
+}
+
+impl ServerRootCache {
+    fn for_project(&mut self, project_root: &Path) -> &Path {
+        self.refresh(project_root);
+        &self.root
+    }
+
+    fn canonical_for_project(&mut self, project_root: &Path) -> &Path {
+        self.refresh(project_root);
+        &self.canonical_root
+    }
+
+    fn refresh(&mut self, project_root: &Path) {
+        if self.project.as_deref() != Some(project_root) {
+            self.root = fg_core::load_project_config(project_root).language_server_root(project_root);
+            self.canonical_root = self.root.canonicalize().unwrap_or_else(|_| self.root.clone());
+            self.project = Some(project_root.to_path_buf());
+        }
+    }
+
+    fn forget(&mut self) {
+        self.project = None;
+    }
+}
+
 fn desired_config(
     server: &fg_extension::LanguageServerContribution,
     settings: &LspSettings,
@@ -641,6 +713,7 @@ fn desired_config(
     };
     Some(SessionConfig {
         root: root.to_path_buf(),
+        canonical_root: root.to_path_buf(),
         binary: resolved.binary,
         args: resolved.args,
         initialization_options: resolved.initialization_options,
@@ -766,14 +839,18 @@ fn sync_documents(
     let Slot::Ready {
         session,
         open_documents,
+        config,
         ..
     } = slot
     else {
         return;
     };
+    let config = config.clone();
     let serves = |doc: &&Document| {
-        doc.language
-            .is_some_and(|lang| language_ids.iter().any(|id| id == lang.id()))
+        serves_path(&config, &doc.path)
+            && doc
+                .language
+                .is_some_and(|lang| language_ids.iter().any(|id| id == lang.id()))
     };
     let current: HashSet<PathBuf> = documents.iter().filter(serves).map(|doc| doc.path.clone()).collect();
     let closed: Vec<PathBuf> = open_documents
@@ -800,8 +877,10 @@ fn sync_documents(
     }
     let language_ids = language_ids.to_vec();
     for doc in documents.iter_mut().filter(|doc| {
-        doc.language
-            .is_some_and(|lang| language_ids.iter().any(|id| id == lang.id()))
+        serves_path(&config, &doc.path)
+            && doc
+                .language
+                .is_some_and(|lang| language_ids.iter().any(|id| id == lang.id()))
     }) {
         let lang_id = doc.language.map(|l| l.id()).unwrap_or("");
         if !sync_one_document(slot, lang_id, display_name, doc, errors) {
@@ -828,16 +907,27 @@ fn sync_documents(
 /// same abort-the-rest-of-this-frame behavior as before this was
 /// extracted); `true` otherwise, including the common "nothing to send"
 /// case.
+/// Whether `path` lies under the server's root, in either spelling of it.
+fn serves_path(config: &SessionConfig, path: &Path) -> bool {
+    path.starts_with(&config.root) || path.starts_with(&config.canonical_root)
+}
+
 fn sync_one_document(slot: &mut Slot, lang_id: &str, display_name: &str, doc: &mut Document, errors: &mut Vec<String>) -> bool {
     let Slot::Ready {
         session,
         open_documents,
         sync_kind,
+        config,
         ..
     } = slot
     else {
         return true;
     };
+    // Outside the server's root (`LspState::set_server_root`): the server
+    // never sees it, so no request about it may be sent either.
+    if !serves_path(config, &doc.path) {
+        return false;
+    }
     let uri = match file_uri(&doc.path) {
         Ok(uri) => uri,
         Err(error) => {
