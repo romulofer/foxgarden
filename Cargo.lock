@@ -1193,7 +1193,7 @@ checksum = "b97b65636e5b9ef369943878ac74335ba1c55c1cb6adbf1e2c293c624248d693"
 
 [[package]]
 name = "fg-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fg-extension",
  "fg-languages",
@@ -1206,7 +1206,7 @@ dependencies = [
 
 [[package]]
 name = "fg-extension"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "tempfile",
  "tree-sitter",
@@ -1215,11 +1215,11 @@ dependencies = [
 
 [[package]]
 name = "fg-i18n"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "fg-languages"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fg-extension",
  "foxgarden-kmp",
@@ -1345,7 +1345,7 @@ dependencies = [
 
 [[package]]
 name = "foxgarden"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "accesskit",
  "arboard",
@@ -3703,7 +3703,7 @@ dependencies = [
 
 [[package]]
 name = "syntax"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fg-core",
  "fg-extension",
@@ -3748,7 +3748,7 @@ dependencies = [
 
 [[package]]
 name = "test-support"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fg-core",
  "fg-extension",
