@@ -19,6 +19,7 @@ mod rename;
 mod runtime_inventory;
 mod style;
 mod terminal;
+mod tied_child;
 mod toasts;
 mod tool_manager;
 mod widgets;

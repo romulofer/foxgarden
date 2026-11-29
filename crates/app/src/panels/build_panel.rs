@@ -459,7 +459,7 @@ impl BuildState {
 
     fn spawn_process(&mut self, mut command: std::process::Command) -> std::io::Result<()> {
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = command.spawn()?;
+        let mut child = crate::tied_child::spawn_tied(command)?;
 
         let (tx, rx) = channel();
         let stdout_thread = child.stdout.take().map(|s| spawn_line_reader(s, tx.clone()));

@@ -35,6 +35,11 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 [target.'cfg(unix)'.dependencies]
 signal-hook = { version = "0.4.4", default-features = false, features = ["iterator"] }
 
+# `PR_SET_PDEATHSIG`, so children die with the editor (`tied_child.rs`).
+# Already in the tree through signal-hook.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2.189"
+
 [dev-dependencies]
 accesskit = "0.24.1"
 egui_kittest = { version = "0.35.0", default-features = false, features = ["eframe"] }

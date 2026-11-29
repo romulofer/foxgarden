@@ -251,7 +251,7 @@ impl LspSession {
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
         }
-        let mut child = command.spawn()?;
+        let mut child = crate::tied_child::spawn_tied(command)?;
         let mut stdin = child.stdin.take().expect("stdin was piped");
         let stdout = child.stdout.take().expect("stdout was piped");
 
