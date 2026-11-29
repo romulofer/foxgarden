@@ -90,6 +90,15 @@ jobs:
             libxcb-xfixes0-dev \
             libxcb-render0-dev
 
+      # tree-sitter-scss' build script passes the GCC-style
+      # `-Wno-unused-parameter` on every platform, which MSVC's `cl` rejects
+      # (D8021). `clang-cl`, preinstalled on the Windows runner, takes both
+      # MSVC and GCC-style flags.
+      - name: Compile C with clang-cl on Windows
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: echo "CC_x86_64_pc_windows_msvc=clang-cl" >> "$GITHUB_ENV"
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
