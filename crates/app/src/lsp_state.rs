@@ -1007,6 +1007,17 @@ struct LanguageStatusParams {
     message: String,
 }
 
+/// The line a `window/showMessage` (or `showMessageRequest`) earns in the
+/// error toast: only errors and warnings, since info and log messages
+/// arrive throughout normal work and would bury the ones that matter.
+fn server_message_report(display_name: &str, params: serde_json::Value) -> Option<String> {
+    // `ShowMessageRequestParams` adds only `actions`, which serde ignores here.
+    let shown = serde_json::from_value::<lsp_types::ShowMessageParams>(params).ok()?;
+    let message = shown.message.trim();
+    let is_reported = matches!(shown.typ, lsp_types::MessageType::ERROR | lsp_types::MessageType::WARNING);
+    (is_reported && !message.is_empty()).then(|| format!("{display_name}: {message}"))
+}
+
 /// Whether an extension knows `diagnostic` to be a false positive in this
 /// project, as when a server does not understand its source-set layout. Only
 /// a diagnostic carrying a string code is asked about.
@@ -1100,6 +1111,15 @@ fn apply_server_messages(
                     }
                     _ => *status_message = Some(status.message),
                 }
+            }
+            // The standard way any server reports what went wrong on its
+            // side (a failed project import, a missing SDK, a crashed
+            // worker); without it such a failure only shows as features
+            // that silently stop resolving (`TECHNICAL_DEBT.md` #30). The
+            // request form was already answered `null` by the reader
+            // thread, which the spec reads as "dismissed".
+            "window/showMessage" | "window/showMessageRequest" => {
+                errors.extend(server_message_report(display_name, params));
             }
             _ => {}
         }

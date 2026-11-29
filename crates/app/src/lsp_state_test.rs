@@ -633,6 +633,52 @@ fn an_error_status_is_reported_through_errors_too() {
     }
 }
 
+/// A server's own `window/showMessage` error (here a failed import, as any
+/// server may report one) reaches `errors` under the server's name; it is
+/// otherwise invisible, since the slot stays `Ready` either way.
+#[test]
+fn a_show_message_error_is_reported_through_errors() {
+    let session = fake_server_sending(
+        r#"{"jsonrpc":"2.0","method":"window/showMessage","params":{"type":1,"message":"Project import failed: no build file"}}"#,
+    );
+    let mut slot = ready_slot_around(session);
+    let mut documents = [];
+    let mut errors = Vec::new();
+    while errors.is_empty() {
+        apply_server_messages(&mut slot, "Pyright", None, &mut documents, &mut errors);
+    }
+    assert_eq!(errors, vec!["Pyright: Project import failed: no build file".to_string()]);
+}
+
+/// The request form carries the same `type`/`message` (plus `actions`, which
+/// this client does not offer) and is reported the same way.
+#[test]
+fn a_show_message_request_warning_is_reported_through_errors() {
+    let session = fake_server_sending(
+        r#"{"jsonrpc":"2.0","id":7,"method":"window/showMessageRequest","params":{"type":2,"message":"SDK not found","actions":[{"title":"Configure"}]}}"#,
+    );
+    let mut slot = ready_slot_around(session);
+    let mut documents = [];
+    let mut errors = Vec::new();
+    while errors.is_empty() {
+        apply_server_messages(&mut slot, "JDTLS", None, &mut documents, &mut errors);
+    }
+    assert_eq!(errors, vec!["JDTLS: SDK not found".to_string()]);
+}
+
+/// Info and log messages arrive throughout normal work; only errors and
+/// warnings are worth a toast, and a blank message never is.
+#[test]
+fn only_error_and_warning_show_messages_are_reported() {
+    let report = |params: &str| super::server_message_report("S", serde_json::from_str(params).unwrap());
+    assert_eq!(report(r#"{"type":1,"message":" boom \n"}"#).as_deref(), Some("S: boom"));
+    assert_eq!(report(r#"{"type":2,"message":"careful"}"#).as_deref(), Some("S: careful"));
+    assert_eq!(report(r#"{"type":3,"message":"indexing"}"#), None);
+    assert_eq!(report(r#"{"type":4,"message":"started"}"#), None);
+    assert_eq!(report(r#"{"type":1,"message":"  "}"#), None);
+    assert_eq!(report(r#"{"message":"no type"}"#), None);
+}
+
 /// Where the real-server tests below look for a binary: an environment
 /// override first (a developer's own install, wherever it lives), then
 /// whatever `lsp_manager` last installed into its own cache directory.
