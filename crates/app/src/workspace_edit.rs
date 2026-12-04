@@ -122,7 +122,7 @@ fn apply_file_edits(
 /// their order in the array is the order their text appears in. Among those
 /// the later one is applied first, so each earlier one then lands in front
 /// of it — a plain stable sort on the start alone would reverse them.
-fn apply_text_edits(text: &str, edits: &[lsp_types::TextEdit]) -> Result<String, String> {
+pub(crate) fn apply_text_edits(text: &str, edits: &[lsp_types::TextEdit]) -> Result<String, String> {
     let mut ranges: Vec<(usize, std::ops::Range<usize>, &str)> = edits
         .iter()
         .enumerate()

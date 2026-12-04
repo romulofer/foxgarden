@@ -693,3 +693,53 @@ fn accepting_a_spring_annotation_already_imported_does_not_duplicate_the_import(
         1
     );
 }
+
+#[test]
+fn accepting_a_server_type_completion_also_inserts_its_import() {
+    let before = "package com.example;\n\nclass Foo {\n    void run() {\n        Arr";
+    let after = "\n    }\n}\n";
+    let source = format!("{before}{after}");
+    let (_dir, mut doc) = open_fixture(&source, "Foo.java");
+    let mut parser = parsed(Language::Java, &source);
+    let mut config_properties = crate::panels::config_properties::ConfigPropertiesState::default();
+
+    let anchor = before.len() - "Arr".len();
+    let mut state = CompletionState::open(anchor, Vec::new());
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.set_pending_lsp(rx);
+    tx.send(Ok(serde_json::json!({
+        "isIncomplete": false,
+        "items": [{
+            "label": "ArrayList - java.util",
+            "kind": 7,
+            "detail": "java.util.ArrayList",
+            "additionalTextEdits": [{
+                "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 1, "character": 0 } },
+                "newText": "\nimport java.util.ArrayList;\n"
+            }]
+        }]
+    })))
+    .unwrap();
+    state.poll_lsp();
+    let mut completion = Some(state);
+
+    typing_session(
+        &mut doc,
+        &mut parser,
+        None,
+        &mut completion,
+        &mut config_properties,
+        &mut crate::lsp_state::LspState::default(),
+        &mut FindReferencesState::default(),
+        &mut RenameBox::default(),
+        &mut CodeActionGutter::default(),
+        before.len(),
+        vec![vec![key_event(egui::Key::Enter)]],
+    );
+
+    assert!(completion.is_none(), "accepting closes the popup");
+    assert_eq!(
+        doc.buffer.to_string(),
+        "package com.example;\n\nimport java.util.ArrayList;\n\nclass Foo {\n    void run() {\n        ArrayList\n    }\n}\n"
+    );
+}

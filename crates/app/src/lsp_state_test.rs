@@ -515,7 +515,7 @@ sys.stdin.buffer.read()
     };
 
     let rx = state
-        .request_completion(&mut doc, 0)
+        .request_completion(&mut doc, 0, crate::lsp_state::CompletionTrigger::Character("."))
         .expect("a Ready Java session should accept the request");
     let value = rx
         .recv_timeout(std::time::Duration::from_secs(10))
@@ -906,6 +906,156 @@ fn java_hover_against_a_real_server_documents_a_project_owned_symbol() {
     );
 }
 
+/// Completing a type the file does not import yet (`ArrayLis`) must come
+/// back with the `import` as an additional edit: the popup applies it on
+/// accept, and jdt.ls only sends it up front when the client does not ask
+/// to resolve it later (`resolveAdditionalTextEditsSupport`, the spring
+/// extension's initialization options). Retries for the same reason the
+/// hover test does: early answers come before the project is built.
+#[test]
+#[ignore = "needs a real jdtls install and a JDK 21; run with --ignored"]
+fn java_type_completion_against_a_real_server_carries_its_import() {
+    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+    let source = "public class Sample {\n    void run() {\n        ArrayLis\n    }\n}\n";
+    let dir = test_support::tempdir();
+    let path = test_support::write_file(dir.path(), "Sample.java", source);
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    let mut settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("jdtls", &binary.display().to_string());
+    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+    let mut state = LspState::default();
+    sync_until_java_ready(&mut state, &settings, dir.path(), &mut doc, test_support::languages());
+
+    let cursor = source.find("ArrayLis").expect("the fixture types a partial name") + "ArrayLis".len();
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        let rx = state
+            .request_completion(&mut doc, cursor, crate::lsp_state::CompletionTrigger::Typing)
+            .expect("a Ready Java session should accept the request");
+        let value = rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the server answers the completion request")
+            .expect("the server replied successfully");
+        let list: Option<lsp_types::CompletionResponse> = serde_json::from_value(value).expect("a completion reply");
+        let items = match list {
+            Some(lsp_types::CompletionResponse::Array(items)) => items,
+            Some(lsp_types::CompletionResponse::List(list)) => list.items,
+            None => Vec::new(),
+        };
+        if let Some(array_list) = items.iter().find(|item| item.label.starts_with("ArrayList ") || item.label == "ArrayList") {
+            let imports: Vec<&str> = array_list
+                .additional_text_edits
+                .iter()
+                .flatten()
+                .map(|edit| edit.new_text.as_str())
+                .collect();
+            assert!(
+                imports.iter().any(|text| text.contains("import java.util.ArrayList;")),
+                "ArrayList came without its import: {array_list:?}"
+            );
+            break;
+        }
+        assert!(Instant::now() < deadline, "jdtls never offered ArrayList; last labels: {:?}", items.iter().map(|i| &i.label).collect::<Vec<_>>());
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// A Maven project using Lombok: jdt.ls must see the constructor and
+/// accessors Lombok generates, which it only does with Lombok loaded as a
+/// Java agent (the spring extension's `lombok::lombok_agent`, taken from
+/// the local Maven repository). Without it jdt.ls reports
+/// `The constructor Task(Long, String) is undefined`.
+///
+/// `#[ignore]`d like the other real-server tests; also needs
+/// `org.projectlombok:lombok:1.18.48` in `~/.m2/repository`.
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21 and lombok 1.18.48 in ~/.m2; run with --ignored"]
+fn java_lombok_generated_members_resolve_against_a_real_server() {
+    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+    let dir = test_support::tempdir();
+    let root = dir.path();
+    test_support::write_file(
+        root,
+        "pom.xml",
+        concat!(
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n",
+            "  <modelVersion>4.0.0</modelVersion>\n",
+            "  <groupId>com.example</groupId>\n",
+            "  <artifactId>lombok-fixture</artifactId>\n",
+            "  <version>1.0.0</version>\n",
+            "  <properties><maven.compiler.release>21</maven.compiler.release></properties>\n",
+            "  <dependencies><dependency>\n",
+            "    <groupId>org.projectlombok</groupId><artifactId>lombok</artifactId>\n",
+            "    <version>1.18.48</version><scope>provided</scope>\n",
+            "  </dependency></dependencies>\n",
+            "</project>\n",
+        ),
+    );
+    let main_dir = root.join("src/main/java/com/example");
+    std::fs::create_dir_all(&main_dir).expect("create the fixture's source tree");
+    test_support::write_file(
+        &main_dir,
+        "Task.java",
+        concat!(
+            "package com.example;\n",
+            "import lombok.AllArgsConstructor;\n",
+            "import lombok.Data;\n",
+            "@Data\n",
+            "@AllArgsConstructor\n",
+            "public class Task {\n",
+            "    private Long id;\n",
+            "    private String title;\n",
+            "}\n",
+        ),
+    );
+    let user = test_support::write_file(
+        &main_dir,
+        "Board.java",
+        concat!(
+            "package com.example;\n",
+            "public class Board {\n",
+            "    String first() {\n",
+            "        Task task = new Task(1L, \"Study Java\");\n",
+            "        int sentinel = \"not a number\";\n",
+            "        return task.getTitle();\n",
+            "    }\n",
+            "}\n",
+        ),
+    );
+
+    let mut doc = Document::open(user, test_support::languages()).expect("open the fixture");
+    let mut settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("jdtls", &binary.display().to_string());
+    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+    let mut state = LspState::default();
+    sync_until_java_ready(&mut state, &settings, root, &mut doc, test_support::languages());
+
+    // Early reports can come before the Maven import has finished (`Task`
+    // unresolved, say), so this waits for a report that holds the
+    // sentinel and nothing else; without the agent the constructor error
+    // never goes away and the deadline fails the test.
+    let deadline = Instant::now() + Duration::from_secs(240);
+    loop {
+        let errors = state.sync(&settings, Some(root), std::slice::from_mut(&mut doc), test_support::languages(), &noop_waker());
+        assert!(errors.is_empty(), "language server lifecycle errors: {errors:?}");
+        let messages: Vec<String> = doc.lsp_diagnostics.iter().map(|d| d.message.clone()).collect();
+        if messages.len() == 1 && messages[0].contains("cannot convert from String to int") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Lombok's generated members never resolved; last diagnostics: {messages:?}"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// `PLAN.md` Track 23 Phase 1's own checkpoint: launching a real Java
 /// program under the debugger successfully attaches. Drives the real
 /// chain end to end — a real `mvn compile`, a real jdt.ls session with
@@ -1163,7 +1313,7 @@ fn kotlin_completion_against_a_real_server_returns_the_receivers_own_members() {
     let anchor = typed.find("list.").expect("the fixture contains the receiver") + "list.".len();
 
     let rx = state
-        .request_completion(&mut doc, anchor)
+        .request_completion(&mut doc, anchor, crate::lsp_state::CompletionTrigger::Character("."))
         .expect("a Ready Kotlin session should accept the request");
     let value = rx
         .recv_timeout(Duration::from_secs(120))
@@ -1232,7 +1382,7 @@ fn jedi_completion_against_a_real_server_returns_the_receivers_own_members() {
     let anchor = typed.rfind("g.").expect("the fixture contains the receiver") + "g.".len();
 
     let rx = state
-        .request_completion(&mut doc, anchor)
+        .request_completion(&mut doc, anchor, crate::lsp_state::CompletionTrigger::Character("."))
         .expect("a Ready Python session should accept the request");
     let value = rx
         .recv_timeout(Duration::from_secs(30))
@@ -1277,7 +1427,7 @@ fn jedi_is_started_from_the_projects_virtual_environment_without_any_setting() {
     let mut state = LspState::default();
     sync_until_ready(&mut state, "jedi", &settings, dir.path(), &mut doc, test_support::languages());
     let anchor = "import os\nos.pa".len();
-    let rx = state.request_completion(&mut doc, anchor).expect("a Ready Python session accepts the request");
+    let rx = state.request_completion(&mut doc, anchor, crate::lsp_state::CompletionTrigger::Character(".")).expect("a Ready Python session accepts the request");
     let value = rx.recv_timeout(Duration::from_secs(30)).expect("answers").expect("replies");
     let labels: Vec<String> = serde_json::from_value::<lsp_types::CompletionResponse>(value)
         .map(|response| match response {
@@ -1329,7 +1479,7 @@ fn completions_after_typing(dir: &Path, file: &str, source: &str, server_id: &st
     let mut state = LspState::default();
     sync_until_ready(&mut state, server_id, &settings, dir, &mut doc, test_support::languages());
     let rx = state
-        .request_completion(&mut doc, source.len())
+        .request_completion(&mut doc, source.len(), crate::lsp_state::CompletionTrigger::Character("."))
         .expect("a Ready session accepts the request");
     let value = rx.recv_timeout(Duration::from_secs(60)).expect("the server answers").expect("the server replies");
     completion_labels(value)

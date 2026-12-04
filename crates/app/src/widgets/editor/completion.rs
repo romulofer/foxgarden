@@ -54,15 +54,44 @@ pub struct CompletionState {
     /// after the word-start for a bare word-completion) — candidates are
     /// filtered against the buffer slice from here to the current cursor.
     anchor_byte: usize,
+    /// What the popup shows: `local` merged with `lsp` (see
+    /// `rebuild_candidates`), rebuilt only when a server reply lands.
     candidates: Vec<CompletionItem>,
+    /// The candidates the editor found itself (buffer words, keywords,
+    /// templates, tree-sitter members), kept so a later server reply can be
+    /// merged against them again.
+    local: Vec<CompletionItem>,
+    /// The latest server reply's items.
+    lsp: Vec<LspCandidate>,
+    /// Whether that reply said it was incomplete (`CompletionList::
+    /// is_incomplete`): a server that caps its list (jdt.ls sends 50) must
+    /// be asked again as more of the word is typed, or a match outside the
+    /// first page never shows.
+    lsp_incomplete: bool,
     selected: usize,
     /// A `textDocument/completion` request in flight (`PLAN.md` Track 20
-    /// Phase 5), attached by the dot-completion trigger right after
-    /// `open`/`set_pending_lsp`. `None` once its response has been merged
-    /// in (or it failed) — polled once a frame by `poll_lsp`, same
-    /// non-blocking `try_recv` shape every other background op in this
-    /// app already uses.
+    /// Phase 5), attached by a trigger right after `open`/`set_pending_lsp`.
+    /// `None` once its response has been merged in (or it failed) — polled
+    /// once a frame by `poll_lsp`, same non-blocking `try_recv` shape every
+    /// other background op in this app already uses.
     pending_lsp: Option<Receiver<Result<serde_json::Value, ResponseError>>>,
+}
+
+/// One item from a server's completion reply: the popup row, plus the
+/// edits the server wants applied elsewhere in the file when it is
+/// accepted (`CompletionItem::additional_text_edits`; the `import` a type
+/// from another package needs, typically).
+#[derive(Debug, Clone)]
+pub(super) struct LspCandidate {
+    pub(super) item: CompletionItem,
+    pub(super) additional_edits: Vec<lsp_types::TextEdit>,
+}
+
+/// A decoded `textDocument/completion` reply.
+#[derive(Debug, Default)]
+pub(super) struct LspReply {
+    pub(super) items: Vec<LspCandidate>,
+    pub(super) incomplete: bool,
 }
 
 /// Where the popup's `egui::Area` should anchor: one row below
@@ -91,7 +120,10 @@ impl CompletionState {
     pub(super) fn open(anchor_byte: usize, candidates: Vec<CompletionItem>) -> Self {
         Self {
             anchor_byte,
+            local: candidates.clone(),
             candidates,
+            lsp: Vec::new(),
+            lsp_incomplete: false,
             selected: 0,
             pending_lsp: None,
         }
@@ -104,8 +136,8 @@ impl CompletionState {
     }
 
     /// Non-blocking poll of `pending_lsp`, called once a frame. A real
-    /// response gets decoded and merged into `candidates` (deduped by
-    /// exact label against what's already there, so nothing shows twice). A request error or a disconnected
+    /// response gets decoded and merged into `candidates`, replacing the
+    /// previous reply's items (see `merge_candidates`). A request error or a disconnected
     /// channel (the server exited mid-request) just clears `pending_lsp`
     /// silently — this is a best-effort second source; whatever local
     /// candidates already opened the popup with (possibly none) are a
@@ -115,7 +147,9 @@ impl CompletionState {
         let Some(rx) = &self.pending_lsp else { return };
         match rx.try_recv() {
             Ok(Ok(value)) => {
-                self.merge_candidates(from_lsp_response(value));
+                let reply = from_lsp_response(value);
+                self.lsp_incomplete = reply.incomplete;
+                self.merge_candidates(reply.items);
                 self.pending_lsp = None;
             }
             Ok(Err(_)) | Err(TryRecvError::Disconnected) => self.pending_lsp = None,
@@ -131,13 +165,43 @@ impl CompletionState {
         self.pending_lsp.is_some()
     }
 
-    fn merge_candidates(&mut self, new_items: Vec<CompletionItem>) {
-        // Owned, not borrowed: `self.candidates.extend(...)` below can
-        // reallocate the very `Vec` a borrowed `&str` set would still be
-        // pointing into mid-iteration.
-        let existing: HashSet<String> = self.candidates.iter().map(|c| c.label.clone()).collect();
-        self.candidates
-            .extend(new_items.into_iter().filter(|item| !existing.contains(&item.label)));
+    /// Whether the server should be asked again now that more of the word
+    /// is typed: its last reply was incomplete, and no request is already
+    /// in flight.
+    pub(super) fn wants_lsp_refresh(&self) -> bool {
+        self.lsp_incomplete && self.pending_lsp.is_none()
+    }
+
+    /// Takes `new_items` as the server's current answer, replacing the
+    /// previous reply's (an incomplete list asked again holds the better
+    /// matches). Server items are told apart by label *and* detail, so two
+    /// types sharing a simple name (`java.util.List`, `java.awt.List`) both
+    /// show. A local candidate with the same label as a server item gives
+    /// way to it, since the server's carries the import it may need;
+    /// templates are kept, as no server knows them.
+    fn merge_candidates(&mut self, new_items: Vec<LspCandidate>) {
+        let mut seen: HashSet<(String, Option<String>)> = HashSet::new();
+        self.lsp = new_items
+            .into_iter()
+            .filter(|c| seen.insert((c.item.label.clone(), c.item.detail.clone())))
+            .collect();
+        let lsp_labels: HashSet<&str> = self.lsp.iter().map(|c| c.item.label.as_str()).collect();
+        self.candidates = self
+            .local
+            .iter()
+            .filter(|c| c.kind == CompletionKind::Template || !lsp_labels.contains(c.label.as_str()))
+            .cloned()
+            .chain(self.lsp.iter().map(|c| c.item.clone()))
+            .collect();
+    }
+
+    /// The server's extra edits for `item` (its `import`, say), empty for
+    /// a local candidate or a server item that needs none.
+    pub(super) fn additional_edits_for(&self, item: &CompletionItem) -> &[lsp_types::TextEdit] {
+        self.lsp
+            .iter()
+            .find(|c| c.item.label == item.label && c.item.detail == item.detail)
+            .map_or(&[], |c| c.additional_edits.as_slice())
     }
 
     pub(super) fn anchor_byte(&self) -> usize {
@@ -323,13 +387,53 @@ pub(super) fn insert_completion(
 /// failure (a malformed or absent response) is just an empty `Vec` — one
 /// missing/broken source is never a reason to fail the whole popup, same
 /// spirit as every other LSP source in this app degrading silently.
-fn from_lsp_response(value: serde_json::Value) -> Vec<CompletionItem> {
-    let items = match serde_json::from_value::<Option<lsp_types::CompletionResponse>>(value) {
-        Ok(Some(lsp_types::CompletionResponse::Array(items))) => items,
-        Ok(Some(lsp_types::CompletionResponse::List(list))) => list.items,
-        Ok(None) | Err(_) => Vec::new(),
+fn from_lsp_response(value: serde_json::Value) -> LspReply {
+    let (items, incomplete) = match serde_json::from_value::<Option<lsp_types::CompletionResponse>>(value) {
+        Ok(Some(lsp_types::CompletionResponse::Array(items))) => (items, false),
+        Ok(Some(lsp_types::CompletionResponse::List(list))) => (list.items, list.is_incomplete),
+        Ok(None) | Err(_) => (Vec::new(), false),
     };
-    items.into_iter().map(completion_item_from_lsp).collect()
+    LspReply {
+        items: items
+            .into_iter()
+            .map(|mut item| LspCandidate {
+                additional_edits: item.additional_text_edits.take().unwrap_or_default(),
+                item: completion_item_from_lsp(item),
+            })
+            .collect(),
+        incomplete,
+    }
+}
+
+/// Splices an accepted server item's `additional_edits` (its `import`)
+/// into `completed_text` — the buffer with the item itself already
+/// inserted at `anchor_byte` — and moves `cursor_char` past whatever they
+/// add. The server computed them before the rest of the word was typed,
+/// so only edits that end at or before `anchor_byte` are trusted: the text
+/// there is still what the server saw. If any edit reaches past it, none
+/// are applied and only the item itself goes in.
+pub(super) fn apply_additional_edits(
+    completed_text: String,
+    anchor_byte: usize,
+    cursor_char: usize,
+    edits: &[lsp_types::TextEdit],
+) -> (String, usize) {
+    if edits.is_empty() {
+        return (completed_text, cursor_char);
+    }
+    let all_before_anchor = edits.iter().all(|edit| {
+        crate::lsp_state::utf16_range_to_bytes(&completed_text, edit.range).is_some_and(|range| range.end <= anchor_byte)
+    });
+    if !all_before_anchor {
+        return (completed_text, cursor_char);
+    }
+    match crate::workspace_edit::apply_text_edits(&completed_text, edits) {
+        Ok(edited) => {
+            let added = edited.chars().count() as isize - completed_text.chars().count() as isize;
+            (edited, cursor_char.saturating_add_signed(added))
+        }
+        Err(_) => (completed_text, cursor_char),
+    }
 }
 
 fn completion_item_from_lsp(item: lsp_types::CompletionItem) -> CompletionItem {

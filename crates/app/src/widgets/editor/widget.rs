@@ -19,7 +19,7 @@ use super::codegen::{
     self, AccessorKind, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, OverrideMethodDialog,
     generate_accessors, insert_at_class_end,
 };
-use super::completion::{CompletionItem, CompletionKind, CompletionState, insert_completion};
+use super::completion::{self, CompletionItem, CompletionKind, CompletionState, insert_completion};
 use super::context_menu;
 #[cfg(test)]
 use super::context_menu::synthetic_shortcut;
@@ -690,7 +690,12 @@ pub fn show(
             let anchor_byte = char_to_byte(&old_text, word_range.start);
             let current_run = &old_text[anchor_byte..char_to_byte(&old_text, word_range.end)];
             let candidates = word_completion_candidates(&old_text, current_run, doc.language, custom_templates);
-            *completion = Some(CompletionState::open(anchor_byte, candidates));
+            let mut state = CompletionState::open(anchor_byte, candidates);
+            let cursor_byte = char_to_byte(&old_text, cursor_char);
+            if let Some(rx) = lsp.request_completion(doc, cursor_byte, crate::lsp_state::CompletionTrigger::Typing) {
+                state.set_pending_lsp(rx);
+            }
+            *completion = Some(state);
         }
     }
 
@@ -823,7 +828,16 @@ pub fn show(
                                 _ => Some((completed_text, cursor_after_label)),
                             }
                         } else {
-                            Some(insert_completion(&old_text, anchor_char, cursor_char, &item))
+                            // A server item may carry edits elsewhere in the
+                            // file, the `import` its type needs.
+                            let (completed_text, cursor_after) =
+                                insert_completion(&old_text, anchor_char, cursor_char, &item);
+                            Some(completion::apply_additional_edits(
+                                completed_text,
+                                anchor_byte,
+                                cursor_after,
+                                state.additional_edits_for(&item),
+                            ))
                         };
 
                         if let Some((new_text, new_cursor_char)) = expansion {
@@ -1711,7 +1725,41 @@ pub fn show(
                 let anchor_byte = char_to_byte(&old_text, word_range.start);
                 let current_run = &old_text[anchor_byte..char_to_byte(&old_text, word_range.end)];
                 let candidates = word_completion_candidates(&old_text, current_run, doc.language, custom_templates);
-                *completion = Some(CompletionState::open(anchor_byte, candidates));
+                let mut state = CompletionState::open(anchor_byte, candidates);
+                // The server knows what the buffer does not: types and
+                // members from other files and libraries, each with the
+                // `import` it needs. `None` for a language with no running
+                // server, which leaves the local candidates alone.
+                let cursor_byte = char_to_byte(&old_text, cursor_char);
+                if let Some(rx) = lsp.request_completion(doc, cursor_byte, crate::lsp_state::CompletionTrigger::Typing) {
+                    state.set_pending_lsp(rx);
+                }
+                *completion = Some(state);
+            }
+        }
+    }
+
+    // An open popup whose server reply was incomplete (jdt.ls caps a reply
+    // at 50 items) asks again as the word grows, so a match beyond the
+    // first page can still appear; the new reply replaces the old one.
+    if !multi_cursor_active_at_start
+        && text_changed_this_frame
+        && let Some(state) = completion.as_mut()
+        && state.wants_lsp_refresh()
+        && let Some(cursor_char) = shell_out.caret.map(|c| c.primary)
+    {
+        let typed_identifier_char = ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(e, Event::Text(s) if s.chars().count() == 1
+                    && s.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_'))
+            })
+        });
+        if typed_identifier_char {
+            let cursor_byte = char_to_byte(&old_text, cursor_char);
+            if let Some(rx) =
+                lsp.request_completion(doc, cursor_byte, crate::lsp_state::CompletionTrigger::MoreOfIncompleteList)
+            {
+                state.set_pending_lsp(rx);
             }
         }
     }
@@ -1823,7 +1871,7 @@ pub fn show(
                 let anchor_byte = char_to_byte(&old_text, cursor_char);
                 // `request_completion` is `None` for a language with no
                 // running language server, so it needs no gate of its own.
-                let lsp_rx = lsp.request_completion(doc, anchor_byte);
+                let lsp_rx = lsp.request_completion(doc, anchor_byte, crate::lsp_state::CompletionTrigger::Character("."));
                 if local_candidates.is_some() || lsp_rx.is_some() {
                     let mut state = CompletionState::open(anchor_byte, local_candidates.unwrap_or_default());
                     if let Some(rx) = lsp_rx {

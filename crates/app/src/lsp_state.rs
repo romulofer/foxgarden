@@ -141,6 +141,18 @@ pub struct LspState {
     virtual_documents: HashMap<String, VirtualDocumentRoute>,
 }
 
+/// Why a `textDocument/completion` request is sent (its `CompletionContext`).
+#[derive(Debug, Clone, Copy)]
+pub enum CompletionTrigger<'a> {
+    /// A trigger character was just typed (`.`).
+    Character(&'a str),
+    /// A word is being typed, or Ctrl+Space was pressed.
+    Typing,
+    /// The previous reply was incomplete and more of the word has been
+    /// typed since.
+    MoreOfIncompleteList,
+}
+
 impl LspState {
     /// Reconciles the desired sessions with the open project/documents and
     /// advances every non-blocking handshake/shutdown poll. Returned strings
@@ -303,6 +315,7 @@ impl LspState {
         &mut self,
         doc: &mut Document,
         byte_offset: usize,
+        trigger: CompletionTrigger,
     ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
         let server_id = doc.language.and_then(|lang| self.lang_to_server.get(lang.id())).cloned()?;
         let slot = self.servers.get_mut(&server_id)?;
@@ -322,9 +335,19 @@ impl LspState {
             },
             work_done_progress_params: Default::default(),
             partial_result_params: Default::default(),
-            context: Some(lsp_types::CompletionContext {
-                trigger_kind: lsp_types::CompletionTriggerKind::TRIGGER_CHARACTER,
-                trigger_character: Some(".".to_string()),
+            context: Some(match trigger {
+                CompletionTrigger::Character(ch) => lsp_types::CompletionContext {
+                    trigger_kind: lsp_types::CompletionTriggerKind::TRIGGER_CHARACTER,
+                    trigger_character: Some(ch.to_string()),
+                },
+                CompletionTrigger::Typing => lsp_types::CompletionContext {
+                    trigger_kind: lsp_types::CompletionTriggerKind::INVOKED,
+                    trigger_character: None,
+                },
+                CompletionTrigger::MoreOfIncompleteList => lsp_types::CompletionContext {
+                    trigger_kind: lsp_types::CompletionTriggerKind::TRIGGER_FOR_INCOMPLETE_COMPLETIONS,
+                    trigger_character: None,
+                },
             }),
         };
         session

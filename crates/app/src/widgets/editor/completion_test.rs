@@ -204,7 +204,7 @@ fn from_lsp_response_maps_kind_strips_signatures_and_reads_detail() {
         { "label": "class", "kind": 14 },
         { "label": "SomeInterface", "kind": 8 }
     ]);
-    let items = from_lsp_response(value);
+    let items: Vec<CompletionItem> = from_lsp_response(value).items.into_iter().map(|c| c.item).collect();
     assert_eq!(items[0].label, "add");
     assert_eq!(items[0].kind, CompletionKind::Method);
     assert!(items[0].has_params);
@@ -229,7 +229,7 @@ fn from_lsp_response_never_trusts_a_snippet_formatted_insert_text() {
     let value = serde_json::json!([
         { "label": "add(E e) : boolean", "kind": 2, "insertText": "add($0)", "insertTextFormat": 2 }
     ]);
-    let items = from_lsp_response(value);
+    let items: Vec<CompletionItem> = from_lsp_response(value).items.into_iter().map(|c| c.item).collect();
     assert_eq!(items[0].label, "add");
     assert!(!items[0].label.contains('$'));
 }
@@ -240,22 +240,126 @@ fn from_lsp_response_handles_the_completion_list_wrapper_shape() {
         "isIncomplete": false,
         "items": [{ "label": "size", "kind": 2 }]
     });
-    let items = from_lsp_response(value);
+    let items: Vec<CompletionItem> = from_lsp_response(value).items.into_iter().map(|c| c.item).collect();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].label, "size");
 }
 
 #[test]
 fn from_lsp_response_a_null_response_is_an_empty_list() {
-    assert!(from_lsp_response(serde_json::Value::Null).is_empty());
+    assert!(from_lsp_response(serde_json::Value::Null).items.is_empty());
+}
+
+fn lsp_item(label: &str, detail: Option<&str>) -> LspCandidate {
+    LspCandidate {
+        item: CompletionItem {
+            label: label.to_string(),
+            kind: CompletionKind::Word,
+            detail: detail.map(str::to_string),
+            has_params: false,
+        },
+        additional_edits: Vec::new(),
+    }
 }
 
 #[test]
-fn merge_candidates_dedups_by_exact_label() {
-    let mut state = CompletionState::open(0, vec![item("add"), item("size")]);
-    state.merge_candidates(vec![item("add"), item("get")]);
+fn a_server_item_replaces_the_local_word_with_its_label() {
+    let mut state = CompletionState::open(0, vec![item("Task"), item("size")]);
+    state.merge_candidates(vec![lsp_item("Task", Some("com.example.Task")), lsp_item("get", None)]);
+    let rows: Vec<(&str, Option<&str>)> =
+        state.candidates.iter().map(|c| (c.label.as_str(), c.detail.as_deref())).collect();
+    assert_eq!(rows, vec![("size", None), ("Task", Some("com.example.Task")), ("get", None)]);
+}
+
+#[test]
+fn server_items_sharing_a_name_but_not_a_detail_both_show() {
+    let mut state = CompletionState::open(0, Vec::new());
+    state.merge_candidates(vec![
+        lsp_item("List", Some("java.util.List")),
+        lsp_item("List", Some("java.awt.List")),
+        lsp_item("List", Some("java.util.List")),
+    ]);
+    let details: Vec<Option<&str>> = state.candidates.iter().map(|c| c.detail.as_deref()).collect();
+    assert_eq!(details, vec![Some("java.util.List"), Some("java.awt.List")]);
+}
+
+#[test]
+fn a_later_reply_replaces_the_earlier_one_and_keeps_local_templates() {
+    let template = CompletionItem {
+        label: "sout".to_string(),
+        kind: CompletionKind::Template,
+        detail: None,
+        has_params: false,
+    };
+    let mut state = CompletionState::open(0, vec![template]);
+    state.merge_candidates(vec![lsp_item("ArrayDeque", None), lsp_item("sout", None)]);
+    state.merge_candidates(vec![lsp_item("ArrayList", None)]);
     let labels: Vec<&str> = state.candidates.iter().map(|c| c.label.as_str()).collect();
-    assert_eq!(labels, vec!["add", "size", "get"]);
+    assert_eq!(labels, vec!["sout", "ArrayList"]);
+}
+
+#[test]
+fn an_incomplete_reply_asks_for_a_refresh_until_one_is_in_flight() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut state = CompletionState::open(0, Vec::new());
+    state.set_pending_lsp(rx);
+    tx.send(Ok(serde_json::json!({ "isIncomplete": true, "items": [{ "label": "ArrayList" }] })))
+        .unwrap();
+    state.poll_lsp();
+    assert!(state.wants_lsp_refresh());
+    let (_tx2, rx2) = std::sync::mpsc::channel();
+    state.set_pending_lsp(rx2);
+    assert!(!state.wants_lsp_refresh(), "one request at a time");
+}
+
+#[test]
+fn additional_edits_come_back_for_the_accepted_server_item_only() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut state = CompletionState::open(0, vec![item("local")]);
+    state.set_pending_lsp(rx);
+    tx.send(Ok(serde_json::json!([{
+        "label": "ArrayList - java.util",
+        "detail": "java.util.ArrayList",
+        "additionalTextEdits": [{
+            "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } },
+            "newText": "import java.util.ArrayList;\n"
+        }]
+    }])))
+    .unwrap();
+    state.poll_lsp();
+    let array_list = state.candidates.iter().find(|c| c.label == "ArrayList").cloned().unwrap();
+    assert_eq!(state.additional_edits_for(&array_list)[0].new_text, "import java.util.ArrayList;\n");
+    assert!(state.additional_edits_for(&item("local")).is_empty());
+}
+
+fn insert_at(line: u32, character: u32, text: &str) -> lsp_types::TextEdit {
+    let position = lsp_types::Position { line, character };
+    lsp_types::TextEdit {
+        range: lsp_types::Range { start: position, end: position },
+        new_text: text.to_string(),
+    }
+}
+
+#[test]
+fn apply_additional_edits_adds_the_import_and_moves_the_cursor_past_it() {
+    let completed = "class A {\n    ArrayList\n}\n".to_string();
+    let anchor = completed.find("ArrayList").unwrap();
+    let cursor = completed[..anchor + "ArrayList".len()].chars().count();
+    let import = "import java.util.ArrayList;\n";
+    let (text, cursor_after) =
+        apply_additional_edits(completed, anchor, cursor, &[insert_at(0, 0, import)]);
+    assert_eq!(text, format!("{import}class A {{\n    ArrayList\n}}\n"));
+    assert_eq!(cursor_after, cursor + import.chars().count());
+}
+
+#[test]
+fn apply_additional_edits_skips_edits_reaching_past_the_typed_word() {
+    let completed = "class A {\n    ArrayList\n}\n".to_string();
+    let anchor = completed.find("ArrayList").unwrap();
+    let (text, cursor_after) =
+        apply_additional_edits(completed.clone(), anchor, 9, &[insert_at(2, 0, "// after\n")]);
+    assert_eq!(text, completed);
+    assert_eq!(cursor_after, 9);
 }
 
 #[test]
