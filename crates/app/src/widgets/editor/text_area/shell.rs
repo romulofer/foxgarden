@@ -177,13 +177,20 @@ pub fn char_offset_for_pos(out: &TextAreaOutput, buffer: &Rope, pos: egui::Pos2)
         .saturating_sub(1)
         .min(out.row_galleys.len() - 1);
     let (logical, galley) = &out.row_galleys[idx];
+    // `out` and `buffer` can disagree for a frame: the widget applies some
+    // edits after the text area has shaped (completion, auto-edits), so a
+    // row may name a line `buffer` no longer has. The end of the buffer is
+    // the nearest real position.
+    if *logical >= buffer.len_lines() {
+        return buffer.len_chars();
+    }
     // How far into *this entry's own* (possibly multi-row, once wrapped)
     // galley the click landed — `galley.cursor_from_pos` needs a position
     // relative to the galley's own top, not the viewport's.
     let local_y = raw_row.saturating_sub(out.row_offsets[idx]) as f32 * out.row_height;
     let local = egui::vec2(pos.x - out.content_origin.x, local_y);
     let ccursor = galley.cursor_from_pos(local);
-    buffer.line_to_char(*logical) + ccursor.index.0
+    (buffer.line_to_char(*logical) + ccursor.index.0).min(buffer.len_chars())
 }
 
 /// Interactive `show`: renders `buffer` and, when focused, edits it in
@@ -365,13 +372,22 @@ pub fn show(
             // rather than `pre.visible_rows` — with word-wrap on that field
             // is a *visual*-row range, not directly a line range, and one
             // entry can now cover more than one of those rows.
-            let lines =
-                pre.row_galleys.first().map_or(0, |(l, _)| *l)..pre.row_galleys.last().map_or(0, |(l, _)| *l + 1);
-            let row_galleys = if word_wrap {
+            //
+            // Capped at the post-edit buffer's own line count: an edit that
+            // removed lines (select-all + Backspace) leaves `pre`'s range
+            // running past the end, and `shape_line` clamps the line it
+            // shapes but the row would keep its old line number, so every
+            // overlay reading `base` against the edited buffer would index
+            // lines that no longer exist.
+            let post_lines = post_buffer.len_lines();
+            let lines = pre.row_galleys.first().map_or(0, |(l, _)| *l).min(post_lines)
+                ..pre.row_galleys.last().map_or(0, |(l, _)| *l + 1).min(post_lines);
+            let mut row_galleys = if word_wrap {
                 shape_line_range(ui, post_buffer, lines, hidden, &font_id, spans, wrap_width)
             } else {
                 shape_range(ui, post_buffer, pre.visible_rows.clone(), hidden, &font_id, spans)
             };
+            row_galleys.retain(|(line, _)| *line < post_lines);
             // Re-derived from the *post*-edit galleys' own row counts,
             // anchored at `pre`'s starting offset — an edit can change how
             // many rows a re-wrapped line takes, so reusing `pre.row_
@@ -504,8 +520,12 @@ pub fn show(
     let caret = has_focus.then_some(state.caret);
     store(ui, id, state);
 
+    // The post-edit shape, not `pre`: every overlay the caller paints over
+    // `base` (squiggles, whitespace, indent guides, hover) reads it together
+    // with the buffer *after* this frame's edit, and `pre`'s rows can name
+    // lines that edit removed.
     ShellOutput {
-        base: pre,
+        base: final_out,
         new_text,
         caret,
     }

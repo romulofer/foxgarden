@@ -784,3 +784,31 @@ fn pasting_over_an_active_block_selection_replaces_each_spanned_row_with_its_mat
         "collapses right after the first row's own pasted text"
     );
 }
+
+/// Select-all then Backspace used to close the editor: the post-edit
+/// reshape kept the pre-edit line range (`shape_line` clamps the line it
+/// shapes but the row kept its old line number), so `base` carried rows
+/// for lines the emptied buffer no longer has, and resolving the pointer
+/// over one of them (`hover::hovered_span`) panicked in
+/// `Rope::line_to_char`.
+#[test]
+fn deleting_every_line_leaves_no_rows_past_the_buffer_end() {
+    let ctx = egui::Context::default();
+    let id = egui::Id::new("delete_all");
+    let text: String = (0..50).map(|i| format!("line {i}\n")).collect();
+    let buffer = Rope::from_str(&text);
+    let _ = frame(&ctx, id, &buffer, Vec::new(), false);
+
+    let select_all = command_key_event(Key::A, Modifiers::COMMAND);
+    let out = frame(&ctx, id, &buffer, vec![select_all, key_event(Key::Backspace)], false);
+
+    let emptied = Rope::from_str(out.new_text.as_deref().expect("Backspace edited the buffer"));
+    assert_eq!(emptied.len_chars(), 0);
+    assert!(
+        out.base.row_galleys.iter().all(|(line, _)| *line < emptied.len_lines()),
+        "rows for lines the emptied buffer no longer has: {:?}",
+        out.base.row_galleys.iter().map(|(line, _)| *line).collect::<Vec<_>>()
+    );
+    let below_the_first_row = out.base.content_origin + egui::vec2(10.0, out.base.row_height * 30.5);
+    assert_eq!(char_offset_for_pos(&out.base, &emptied, below_the_first_row), 0);
+}
