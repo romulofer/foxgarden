@@ -106,9 +106,6 @@ pub struct MenuBarOutcome {
     pub profile_request: bool,
 }
 
-/// Clamp range for the Settings > Font Size control — small enough to stay
-/// legible, large enough to stay useful on a hi-DPI display.
-const FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=32.0;
 /// Clamp range for Settings > Accessibility…'s interface scale. Down to
 /// 80% (a little tighter than default, for a large display), up to 300% —
 /// that upper end is the point of the setting: at 3× the menu bar, the
@@ -171,7 +168,8 @@ pub fn show(
     let mut outcome = MenuBarOutcome::default();
 
     egui::MenuBar::new().ui(ui, |ui| {
-        ui.menu_button(t().menu.file, |ui| {
+        let mut bar_buttons = Vec::with_capacity(7);
+        bar_buttons.push(ui.menu_button(t().menu.file, |ui| {
             if ui
                 .add(egui::Button::new(t().menu.new_file).shortcut_text("Ctrl+N"))
                 .clicked()
@@ -248,9 +246,9 @@ pub fn show(
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 ui.close();
             }
-        });
+        }).response);
 
-        ui.menu_button(t().menu.settings, |ui| {
+        bar_buttons.push(ui.menu_button(t().menu.settings, |ui| {
             ui.menu_button(t().menu.theme, |ui| {
                 if ui.button(t().menu.theme_light).clicked() {
                     *dark_mode = false;
@@ -366,9 +364,9 @@ pub fn show(
                 outcome.open_external_tools_settings_request = true;
                 ui.close();
             }
-        });
+        }).response);
 
-        ui.menu_button(t().menu.tools, |ui| {
+        bar_buttons.push(ui.menu_button(t().menu.tools, |ui| {
             // Every item here is only meaningful given some precondition
             // (Java + cursor inside a class body; a non-empty selection)
             // that can't be checked from the menu — `widgets::editor::show`
@@ -497,9 +495,9 @@ pub fn show(
                     ui.close();
                 }
             }
-        });
+        }).response);
 
-        ui.menu_button(t().menu.run, |ui| {
+        bar_buttons.push(ui.menu_button(t().menu.run, |ui| {
             if ui
                 .add_enabled(state.project.is_some(), egui::Button::new(t().menu.edit_configurations))
                 .clicked()
@@ -653,9 +651,9 @@ pub fn show(
                 outcome.profile_request = true;
                 ui.close();
             }
-        });
+        }).response);
 
-        ui.menu_button(t().menu.view, |ui| {
+        bar_buttons.push(ui.menu_button(t().menu.view, |ui| {
             if checkbox_with_shortcut(ui, zen_mode, t().menu.zen_mode, "F11").changed() {
                 ui.close();
             }
@@ -769,16 +767,16 @@ pub fn show(
                 outcome.expand_all_request = true;
                 ui.close();
             }
-        });
+        }).response);
 
-        ui.menu_button(t().menu.extensions, |ui| {
+        bar_buttons.push(ui.menu_button(t().menu.extensions, |ui| {
             if ui.button(t().menu.manage_extensions).clicked() {
                 outcome.open_extensions_request = true;
                 ui.close();
             }
-        });
+        }).response);
 
-        ui.menu_button(t().menu.help, |ui| {
+        bar_buttons.push(ui.menu_button(t().menu.help, |ui| {
             if ui.button(t().menu.live_templates).clicked() {
                 menu.live_templates_open = true;
                 ui.close();
@@ -787,7 +785,8 @@ pub fn show(
                 menu.about_open = true;
                 ui.close();
             }
-        });
+        }).response);
+        switch_open_menu_on_hover(ui.ctx(), &bar_buttons);
 
         // Pinned to the far right of the menu bar — unlike the matching
         // "◀" button in the side panel's own toolbar (which disappears
@@ -821,6 +820,25 @@ pub fn show(
     show_live_templates(ui, menu, *dark_mode, custom_templates, &state.languages);
 
     outcome
+}
+
+/// egui opens a menu-bar menu on click only. Once one of them is open,
+/// pointing at another bar button opens that one instead, as desktop menu
+/// bars do; with none open, hovering does nothing. The switch shows on the
+/// next frame, hence the repaint.
+fn switch_open_menu_on_hover(ctx: &egui::Context, buttons: &[egui::Response]) {
+    let popup_ids: Vec<egui::Id> = buttons.iter().map(egui::Popup::default_response_id).collect();
+    if !popup_ids.iter().any(|id| egui::Popup::is_id_open(ctx, *id)) {
+        return;
+    }
+    let hovered_closed = buttons
+        .iter()
+        .zip(&popup_ids)
+        .find(|(button, id)| button.hovered() && !egui::Popup::is_id_open(ctx, **id));
+    if let Some((_, id)) = hovered_closed {
+        egui::Popup::open_id(ctx, *id);
+        ctx.request_repaint();
+    }
 }
 
 /// Draws a checkbox with its keyboard shortcut right-aligned in weak text,
@@ -862,7 +880,7 @@ fn show_font_settings(ui: &egui::Ui, menu: &mut MenuBarState, editor_font: &mut 
                 // a drag-to-adjust slider and, on click, an editable number
                 // box, so typing an exact size still works alongside the
                 // drag.
-                ui.add(egui::DragValue::new(font_size).range(FONT_SIZE_RANGE).speed(0.25));
+                ui.add(egui::DragValue::new(font_size).range(crate::style::fonts::FONT_SIZE_RANGE).speed(0.25));
             });
             ui.separator();
             ui.button(t().common.close).clicked()

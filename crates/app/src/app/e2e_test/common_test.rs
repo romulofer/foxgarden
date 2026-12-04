@@ -133,6 +133,14 @@ impl E2e {
         self.settle();
     }
 
+    /// Moves the pointer over the one widget labelled `label` without
+    /// clicking: the menu bar switches to a hovered menu while another is
+    /// open.
+    pub(super) fn hover(&mut self, label: &str) {
+        self.harness.get_by_label(label).hover();
+        self.settle();
+    }
+
     /// Right-clicks the one widget labelled `label`, opening its context
     /// menu — the project tree's per-row New File/Rename/Delete/Copy/Cut,
     /// the tab bar's Read-Only toggle.
@@ -419,6 +427,18 @@ impl E2e {
 
     pub(super) fn press(&mut self, modifiers: egui::Modifiers, key: egui::Key) {
         self.harness.key_press_modifiers(modifiers, key);
+        self.settle();
+    }
+
+    /// Turns the mouse wheel `lines` notches (positive is away from the user)
+    /// with `modifiers` held, then lets egui's wheel smoothing play out.
+    pub(super) fn wheel(&mut self, modifiers: egui::Modifiers, lines: f32) {
+        self.harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, lines),
+            phase: egui::TouchPhase::Move,
+            modifiers,
+        });
         self.settle();
     }
 

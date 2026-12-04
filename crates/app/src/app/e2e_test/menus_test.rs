@@ -19,6 +19,27 @@ fn file_save_writes_the_active_tab() {
 }
 
 #[test]
+fn hovering_another_menu_while_one_is_open_switches_to_it() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.click(t().menu.file);
+    assert!(app.shows_containing(t().menu.close_tab));
+
+    app.hover(t().menu.settings);
+
+    assert!(app.shows_containing(t().menu.theme));
+    assert!(!app.shows_containing(t().menu.close_tab));
+}
+
+#[test]
+fn hovering_a_menu_with_none_open_does_not_open_it() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+
+    app.hover(t().menu.settings);
+
+    assert!(!app.shows_containing(t().menu.theme));
+}
+
+#[test]
 fn file_close_tab_closes_the_active_one() {
     let mut app = E2e::launch(&[("Main.java", MAIN_JAVA), ("Other.kt", "class Other\n")]);
     app.click_tree("Main.java");
@@ -122,6 +143,28 @@ fn settings_theme_switches_between_light_and_dark() {
     app.menu(t().menu.settings, t().menu.theme);
     app.click(t().menu.theme_dark);
     assert!(app.is_dark_mode());
+}
+
+#[test]
+fn ctrl_mouse_wheel_changes_the_code_font_size_a_point_per_notch() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    let before = app.app().font_size;
+
+    app.wheel(egui::Modifiers::COMMAND, 2.0);
+    assert_eq!(app.app().font_size, before + 2.0);
+
+    app.wheel(egui::Modifiers::COMMAND, -1.0);
+    assert_eq!(app.app().font_size, before + 1.0);
+}
+
+#[test]
+fn the_mouse_wheel_without_ctrl_leaves_the_font_size_alone() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    let before = app.app().font_size;
+
+    app.wheel(egui::Modifiers::NONE, 2.0);
+
+    assert_eq!(app.app().font_size, before);
 }
 
 #[test]
@@ -253,6 +296,21 @@ fn run_edit_configurations_opens_its_dialog() {
     app.menu(t().menu.run, t().menu.edit_configurations);
 
     assert!(app.shows(t().run_configs.heading));
+}
+
+const TASK_APP: &str = "package com.example;\n\npublic class TaskApp {\n    public static void main(String[] args) {}\n}\n";
+
+#[test]
+fn a_new_run_configuration_is_filled_in_from_the_projects_main_class() {
+    let mut app = E2e::launch(&[("src/main/java/com/example/TaskApp.java", TASK_APP), ("Main.java", MAIN_JAVA)]);
+    app.menu(t().menu.run, t().menu.edit_configurations);
+
+    app.click(t().run_configs.new);
+    app.click(t().common.close);
+
+    let saved = app.on_disk(".foxgarden/run_configs.json");
+    assert!(saved.contains("\"name\": \"TaskApp\""), "{saved}");
+    assert!(saved.contains("\"main_class\": \"com.example.TaskApp\""), "{saved}");
 }
 
 #[test]

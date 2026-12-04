@@ -1,9 +1,26 @@
 use fg_i18n::t;
 use std::path::{Path, PathBuf};
 
-use fg_core::RunConfig;
+use fg_core::{EditorState, FileKind, FileNode, RunConfig};
+use fg_extension::RunKind;
+use syntax::IncrementalParser;
 
 use crate::widgets::modal::show_modal;
+
+/// Files read when no open tab has an entry point: enough for an ordinary
+/// project's sources, few enough that opening the dialog stays instant on a
+/// huge one (the walk only happens on that click).
+const MAX_SCANNED_FILES: usize = 400;
+/// Entry points kept from that walk.
+const MAX_ENTRY_POINTS: usize = 8;
+
+/// Something a new configuration can run: an entry point the run gutter
+/// would mark, as `label` (the class) and `main_class` (what is launched).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryPoint {
+    pub label: String,
+    pub main_class: String,
+}
 
 /// Transient state for the Run > Edit Configurations… dialog, owned by the
 /// caller across frames. `configs` is loaded from disk (`fg_core::
@@ -26,6 +43,9 @@ pub struct RunConfigsDialogState {
     /// thread (`crate::folder_picker`) so a portal dialog that takes its
     /// time can't freeze the editor underneath this one.
     working_dir_picker: crate::folder_picker::FolderPicker,
+    /// What "New" fills a configuration in from, found when the dialog
+    /// opened.
+    entry_points: Vec<EntryPoint>,
 }
 
 impl RunConfigsDialogState {
@@ -33,8 +53,9 @@ impl RunConfigsDialogState {
     /// dialog on it. A saved file that cannot be read leaves the dialog
     /// closed and returns the error: opening on an empty list would save
     /// that empty list over the file on close.
-    pub fn open(&mut self, project_root: &Path) -> Result<(), String> {
+    pub fn open(&mut self, project_root: &Path, entry_points: Vec<EntryPoint>) -> Result<(), String> {
         self.configs = fg_core::load_run_configs(project_root)?;
+        self.entry_points = entry_points;
         self.selected = 0;
         self.new_env_key.clear();
         self.new_env_value.clear();
@@ -73,6 +94,108 @@ pub fn show(ui: &egui::Ui, project_root: &Path, state: &mut RunConfigsDialogStat
     }
 }
 
+/// Widths of an environment variable's key and value fields. egui's default
+/// (`text_edit_width`, 280) made each row two full-width fields side by side,
+/// wider than the rest of the dialog.
+const ENV_KEY_WIDTH: f32 = 140.0;
+const ENV_VALUE_WIDTH: f32 = 220.0;
+
+/// The entry points "New" can start from: the open tabs' first (the active
+/// tab before the others, as their parse trees already stand), else a walk of
+/// the project's files for one. A file is parsed in that walk only if its
+/// text mentions `main`.
+pub fn entry_points(state: &EditorState, parsers: &[Option<IncrementalParser>]) -> Vec<EntryPoint> {
+    let mut found = Vec::new();
+    let active = state.active_tab.into_iter();
+    let others = (0..state.open_tabs.len()).filter(|index| Some(*index) != state.active_tab);
+    for index in active.chain(others) {
+        let (Some(doc), Some(Some(parser))) = (state.open_tabs.get(index), parsers.get(index)) else {
+            continue;
+        };
+        if let Some(tree) = parser.tree() {
+            let source = doc.buffer.to_string();
+            push_mains(&mut found, syntax::main_entries(tree, &source, parser.language(), doc.path()));
+        }
+    }
+    if found.is_empty()
+        && let Some(project) = &state.project
+    {
+        let mut files = Vec::new();
+        source_files(&project.tree, &mut files);
+        let mut read = 0;
+        for path in files {
+            if found.len() >= MAX_ENTRY_POINTS || read >= MAX_SCANNED_FILES {
+                break;
+            }
+            let Some(language) = state.languages.language_for_path(&path).map(|l| fg_core::Language::new(l.static_id))
+            else {
+                continue;
+            };
+            read += 1;
+            let Ok(source) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if !source.contains("main") {
+                continue;
+            }
+            let Some(mut parser) = IncrementalParser::new(language) else {
+                continue;
+            };
+            let tree = parser.parse(&source).clone();
+            push_mains(&mut found, syntax::main_entries(&tree, &source, language, &path));
+        }
+    }
+    found
+}
+
+fn push_mains(found: &mut Vec<EntryPoint>, markers: Vec<syntax::RunMarker>) {
+    for marker in markers {
+        if marker.target.kind == RunKind::Main && !found.iter().any(|e| e.main_class == marker.target.entry_point) {
+            found.push(EntryPoint {
+                label: marker.target.label,
+                main_class: marker.target.entry_point,
+            });
+        }
+    }
+}
+
+/// Every file under `node`, in tree order.
+fn source_files(node: &FileNode, out: &mut Vec<PathBuf>) {
+    match node.kind {
+        FileKind::File => out.push(node.path.clone()),
+        FileKind::Dir => node.children.iter().for_each(|child| source_files(child, out)),
+    }
+}
+
+/// A configuration for "New": the first entry point no configuration runs
+/// yet (else the first at all), named after it. Empty when nothing was
+/// found. The working directory stays unset, which means the project root.
+fn new_config(existing: &[RunConfig], entry_points: &[EntryPoint]) -> RunConfig {
+    let unused = entry_points
+        .iter()
+        .find(|entry| !existing.iter().any(|config| config.main_class == entry.main_class));
+    let Some(entry) = unused.or(entry_points.first()) else {
+        return RunConfig::default();
+    };
+    RunConfig {
+        name: unique_name(existing, &entry.label),
+        main_class: entry.main_class.clone(),
+        ..RunConfig::default()
+    }
+}
+
+/// `base`, or `base (2)`, `base (3)`, … when a configuration already has it.
+fn unique_name(existing: &[RunConfig], base: &str) -> String {
+    let taken = |name: &str| existing.iter().any(|config| config.name == name);
+    if !taken(base) {
+        return base.to_owned();
+    }
+    (2..)
+        .map(|n| format!("{base} ({n})"))
+        .find(|name| !taken(name))
+        .expect("some suffix is free")
+}
+
 fn show_config_list(ui: &mut egui::Ui, state: &mut RunConfigsDialogState) {
     ui.vertical(|ui| {
         ui.set_width(160.0);
@@ -91,7 +214,7 @@ fn show_config_list(ui: &mut egui::Ui, state: &mut RunConfigsDialogState) {
 
         ui.horizontal(|ui| {
             if ui.button(t().run_configs.new).clicked() {
-                state.configs.push(RunConfig::default());
+                state.configs.push(new_config(&state.configs, &state.entry_points));
                 state.selected = state.configs.len() - 1;
             }
             let has_selection = !state.configs.is_empty();
@@ -147,7 +270,11 @@ fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &m
                     .map(|d| d.display().to_string())
                     .unwrap_or_default();
                 if ui
-                    .add(egui::TextEdit::singleline(&mut dir_text).hint_text(t().run_configs.working_dir_hint))
+                    .add(egui::TextEdit::singleline(&mut dir_text).hint_text(format!(
+                        "{} ({})",
+                        t().run_configs.working_dir_hint,
+                        project_root.display()
+                    )))
                     .changed()
                 {
                     config.working_dir = (!dir_text.is_empty()).then(|| PathBuf::from(&dir_text));
@@ -173,9 +300,9 @@ fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &m
         let mut remove_index = None;
         for (index, (key, value)) in config.env.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                ui.text_edit_singleline(key);
+                ui.add(egui::TextEdit::singleline(key).desired_width(ENV_KEY_WIDTH));
                 ui.label("=");
-                ui.text_edit_singleline(value);
+                ui.add(egui::TextEdit::singleline(value).desired_width(ENV_VALUE_WIDTH));
                 if ui.small_button("✗").clicked() {
                     remove_index = Some(index);
                 }
@@ -186,9 +313,17 @@ fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &m
         }
 
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut state.new_env_key).hint_text(t().run_configs.env_key_hint));
+            ui.add(
+                egui::TextEdit::singleline(&mut state.new_env_key)
+                    .hint_text(t().run_configs.env_key_hint)
+                    .desired_width(ENV_KEY_WIDTH),
+            );
             ui.label("=");
-            ui.add(egui::TextEdit::singleline(&mut state.new_env_value).hint_text(t().run_configs.env_value_hint));
+            ui.add(
+                egui::TextEdit::singleline(&mut state.new_env_value)
+                    .hint_text(t().run_configs.env_value_hint)
+                    .desired_width(ENV_VALUE_WIDTH),
+            );
             if ui.button(t().run_configs.add).clicked() && !state.new_env_key.is_empty() {
                 let key = std::mem::take(&mut state.new_env_key);
                 let value = std::mem::take(&mut state.new_env_value);
@@ -197,3 +332,7 @@ fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &m
         });
     });
 }
+
+#[cfg(test)]
+#[path = "run_configs_test.rs"]
+mod run_configs_test;

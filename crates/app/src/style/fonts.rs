@@ -102,3 +102,49 @@ impl EditorFont {
         }
     }
 }
+
+/// Clamp range for the code font size, from Settings > Font… or Ctrl+mouse
+/// wheel: small enough to stay legible, large enough to stay useful on a
+/// hi-DPI display.
+pub const FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=32.0;
+
+/// Ctrl+mouse wheel (or a touchpad pinch) changes the code font size a point
+/// at a time. egui turns Ctrl+wheel into `InputState::zoom_delta`, a factor
+/// per frame that its wheel smoothing spreads over several frames, and
+/// scrolls nothing while Ctrl is held. This adds up the factors' logarithms
+/// so one wheel notch is one point, however many frames it arrives over.
+#[derive(Debug, Default)]
+pub struct WheelFontZoom {
+    /// Logarithm of the zoom not yet turned into whole points.
+    pending: f32,
+}
+
+impl WheelFontZoom {
+    /// The logarithm of one wheel notch's zoom: 40 points of scroll per line
+    /// at egui's zoom speed of 1/200 per point.
+    const STEP: f32 = 0.2;
+    /// Slack for the float error of summing a notch over several frames.
+    const SLACK: f32 = 1e-3;
+
+    /// The font size after this frame's `zoom_delta` (1.0 when there was no
+    /// zoom), within [`FONT_SIZE_RANGE`]. A size changed by whole points is
+    /// rounded first, so a 13.75 from the dialog steps to 15, not 14.75.
+    pub fn apply(&mut self, zoom_delta: f32, font_size: f32) -> f32 {
+        if zoom_delta == 1.0 || zoom_delta <= 0.0 {
+            return font_size;
+        }
+        self.pending += zoom_delta.ln();
+        let notches = self.pending / Self::STEP;
+        let steps = (notches.abs() + Self::SLACK).trunc().copysign(notches);
+        if steps == 0.0 {
+            return font_size;
+        }
+        self.pending -= steps * Self::STEP;
+        let range = FONT_SIZE_RANGE;
+        (font_size.round() + steps).clamp(*range.start(), *range.end())
+    }
+}
+
+#[cfg(test)]
+#[path = "fonts_test.rs"]
+mod fonts_test;

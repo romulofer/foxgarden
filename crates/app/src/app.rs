@@ -318,6 +318,9 @@ pub struct FoxGardenApp {
     /// Size. Independent of `editor_font` (the family) — both feed into
     /// `widgets::editor::show`'s `FontId`.
     font_size: f32,
+    /// Ctrl+mouse wheel's part-way zoom toward the next whole point of
+    /// `font_size`.
+    wheel_font_zoom: crate::style::fonts::WheelFontZoom,
     /// Mirrors whichever theme Settings > Theme last applied to
     /// `egui::Context`'s visuals — `eframe::App::save` has no `Context`
     /// access to read that back at persist time, so this field is the
@@ -1423,6 +1426,7 @@ impl FoxGardenApp {
             run_configs_dialog: RunConfigsDialogState::default(),
             editor_font,
             font_size,
+            wheel_font_zoom: Default::default(),
             dark_mode,
             indent_settings,
             view_settings,
@@ -1896,6 +1900,11 @@ impl eframe::App for FoxGardenApp {
                 ui.ctx().set_zoom_factor(self.ui_scale);
             }
         }
+        // Ctrl+mouse wheel anywhere in the window sizes the code font (the
+        // editor and the terminal), not egui's interface zoom: that one
+        // stays on Ctrl+=/Ctrl+- and Settings > Accessibility….
+        let zoom_delta = ui.input(|i| i.zoom_delta());
+        self.font_size = self.wheel_font_zoom.apply(zoom_delta, self.font_size);
         if ui.input(|i| i.key_pressed(egui::Key::F11)) {
             self.zen_mode = !self.zen_mode;
         }
@@ -2483,7 +2492,9 @@ impl eframe::App for FoxGardenApp {
 
         if menu_outcome.open_run_configs_request
             && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
-            && let Err(err) = self.run_configs_dialog.open(&root)
+            && let Err(err) = self
+                .run_configs_dialog
+                .open(&root, run_configs::entry_points(&self.state, &self.parsers))
         {
             crate::errors::report(&mut self.last_error, msg::run_configs_unreadable(&err));
         }
