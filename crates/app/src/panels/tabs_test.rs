@@ -25,7 +25,7 @@ fn save_tab_reparses_so_trimmed_content_is_not_highlighted_against_a_stale_tree(
     let mut parsers = vec![parser];
     let mut last_error = None;
 
-    save_tab(&mut state, &mut parsers, 0, &mut last_error, true);
+    save_tab(&mut state, &mut parsers, 0, &mut last_error, fg_core::SaveOptions::default());
 
     let doc = &state.open_tabs[0];
     assert_eq!(

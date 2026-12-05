@@ -86,3 +86,32 @@ fn a_java_keyword_is_offered_too() {
         "keywords are candidates alongside identifiers"
     );
 }
+
+#[test]
+fn a_long_list_near_the_bottom_opens_above_the_typed_line_instead_of_over_it() {
+    // 30 fields that all match "word", then the line typed on, near the
+    // bottom of the 800-point window: the popup has no room below it.
+    let mut source = String::from("class Words {\n");
+    for i in 0..30 {
+        source.push_str(&format!("    int word{i:02} = 0;\n"));
+    }
+    let typing_offset = source.chars().count();
+    source.push_str("\n}\n");
+    let mut app = E2e::launch(&[("Words.java", &source)]);
+    app.click_tree("Words.java");
+
+    app.type_into_active_tab(typing_offset, "    word");
+
+    let caret = app.caret_rect();
+    let popup = app.completion_popup_rect().expect("the popup must be open");
+    // The caret's rect is padded half a point past its row, so the row's
+    // middle is the line being typed on.
+    assert!(
+        popup.bottom() < caret.center().y,
+        "the popup ({popup:?}) must sit above the caret's line ({caret:?})"
+    );
+    assert!(
+        popup.height() < 30.0 * 14.0,
+        "30 matches must not all be laid out at once: {popup:?}"
+    );
+}

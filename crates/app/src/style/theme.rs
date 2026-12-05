@@ -109,6 +109,11 @@ const LIGHT_DEBUG_CURRENT_LINE: Color32 = Color32::from_rgba_unmultiplied_const(
 const DARK_LIGHTBULB: Color32 = Color32::from_rgb(229, 192, 84);
 const LIGHT_LIGHTBULB: Color32 = Color32::from_rgb(181, 137, 0);
 
+const DARK_FIND_MATCH: Color32 = Color32::from_rgba_unmultiplied_const(230, 170, 40, 60);
+const LIGHT_FIND_MATCH: Color32 = Color32::from_rgba_unmultiplied_const(240, 180, 0, 80);
+const DARK_FIND_CURRENT: Color32 = Color32::from_rgba_unmultiplied_const(240, 180, 50, 220);
+const LIGHT_FIND_CURRENT: Color32 = Color32::from_rgba_unmultiplied_const(220, 130, 0, 220);
+
 /// A matched bracket pair's outline — distinct from `occurrence_highlight`'s
 /// fill (a box outline reads as "these two characters pair up," not "this
 /// span is selected/repeated," so it shouldn't share that fill's visual
@@ -171,6 +176,17 @@ pub fn occurrence_highlight(dark_mode: bool) -> Color32 {
     } else {
         LIGHT_OCCURRENCE_HIGHLIGHT
     }
+}
+
+/// Every match of the find bar's query (`widgets::editor::find`): amber, so
+/// it never reads as the grey occurrence highlight or a selection.
+pub fn find_match(dark_mode: bool) -> Color32 {
+    if dark_mode { DARK_FIND_MATCH } else { LIGHT_FIND_MATCH }
+}
+
+/// The find match the selection covers: outlined in this, filled at half.
+pub fn find_current_match(dark_mode: bool) -> Color32 {
+    if dark_mode { DARK_FIND_CURRENT } else { LIGHT_FIND_CURRENT }
 }
 
 pub fn bracket_match(dark_mode: bool) -> Color32 {

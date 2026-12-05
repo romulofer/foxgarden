@@ -127,12 +127,40 @@ fn popup_position_near_right_edge_clamps_x_to_stay_inside_the_pane() {
 }
 
 #[test]
-fn popup_position_near_bottom_edge_clamps_y_to_stay_inside_the_pane() {
+fn popup_position_near_bottom_edge_goes_above_the_row_instead_of_covering_it() {
     let char_rect = rect(0.0, 550.0, 1.0, 18.0);
     let pane = rect(0.0, 0.0, 800.0, 600.0);
     let pos = popup_position(char_rect, egui::vec2(200.0, 80.0), pane);
-    assert_eq!(pos.x, 0.0); // x unaffected by the y clamp
-    assert_eq!(pos.y, 520.0); // pane_rect.bottom() - popup height
+    assert_eq!(pos.x, 0.0); // x unaffected by the flip
+    assert_eq!(pos.y, 470.0); // char_rect.top() - popup height
+}
+
+#[test]
+fn popup_position_taller_than_the_room_below_but_with_less_room_above_stays_below() {
+    let char_rect = rect(0.0, 100.0, 1.0, 18.0);
+    let pane = rect(0.0, 0.0, 800.0, 300.0);
+    let pos = popup_position(char_rect, egui::vec2(200.0, 250.0), pane);
+    assert_eq!(pos.y, 50.0); // clamped to pane bottom, as before
+}
+
+#[test]
+fn list_max_height_caps_at_twelve_rows() {
+    let char_rect = rect(0.0, 100.0, 1.0, 18.0);
+    let pane = rect(0.0, 0.0, 800.0, 2000.0);
+    assert_eq!(list_max_height(char_rect, pane, 20.0, 10.0), 240.0);
+}
+
+#[test]
+fn list_max_height_fits_the_larger_side_of_the_row_without_covering_it() {
+    // 100 points above the row, 82 below: the list (plus its 10-point
+    // frame) fits the 100 above.
+    let char_rect = rect(0.0, 100.0, 1.0, 18.0);
+    let pane = rect(0.0, 0.0, 800.0, 200.0);
+    let height = list_max_height(char_rect, pane, 20.0, 10.0);
+    assert_eq!(height, 90.0);
+    let pos = popup_position(char_rect, egui::vec2(200.0, height + 10.0), pane);
+    assert_eq!(pos.y, 0.0);
+    assert!(pos.y + height + 10.0 <= char_rect.top());
 }
 
 #[test]

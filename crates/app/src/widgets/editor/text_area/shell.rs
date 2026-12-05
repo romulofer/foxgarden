@@ -464,7 +464,10 @@ pub fn show(
     // TECHNICAL_DEBT.md #15 already documents for `tabs.rs`'s own
     // wrap-unaware jump-to-handler scroll math, now shared by this call
     // site too rather than a novel kind of imprecision.
-    if has_focus && (caret_moved || externally_moved) {
+    // An external move scrolls even without focus: the find bar
+    // (`editor::find`) selects a match while its own field keeps the
+    // keyboard.
+    if (has_focus && caret_moved) || externally_moved {
         let line = final_buffer.char_to_line(state.caret.primary.min(final_buffer.len_chars()));
         let visual_row = if word_wrap {
             let total_lines = final_buffer.len_lines().max(1);

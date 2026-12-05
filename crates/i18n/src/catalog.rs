@@ -93,6 +93,8 @@ pub struct Menu {
     pub auto_save_idle_seconds: &'static str,
     pub trim_trailing_whitespace: &'static str,
     pub trim_trailing_whitespace_hint: &'static str,
+    pub insert_final_newline: &'static str,
+    pub insert_final_newline_hint: &'static str,
     pub language: &'static str,
     /// Settings > Accessibility… — the low-vision settings dialog
     /// (`panels::menu_bar::show_accessibility_settings`).
@@ -190,7 +192,7 @@ pub struct About {
     /// The shortcut reference lines, in display order. A fixed-size array
     /// rather than a slice so a language that forgets a line fails to
     /// compile instead of silently showing a shorter list.
-    pub shortcuts: [&'static str; 19],
+    pub shortcuts: [&'static str; 21],
 }
 
 /// The project tree and its toolbar.
@@ -385,6 +387,17 @@ pub struct Editor {
     pub select_all: &'static str,
     pub toggle_line_comment: &'static str,
     pub duplicate_line: &'static str,
+    /// The find bar (Ctrl+F, `widgets::editor::find`): the query field's
+    /// placeholder, the option and button tooltips, and the counts shown
+    /// when nothing or one thing matches.
+    pub find_hint: &'static str,
+    pub find_match_case: &'static str,
+    pub find_whole_word: &'static str,
+    pub find_previous: &'static str,
+    pub find_next: &'static str,
+    pub find_close: &'static str,
+    pub find_no_results: &'static str,
+    pub find_one_result: &'static str,
 }
 
 /// The Generate/Override pickers the Tools menu opens over the editor.
@@ -562,6 +575,8 @@ pub const PT_BR: Strings = Strings {
         auto_save_idle_seconds: "Segundos de Inatividade",
         trim_trailing_whitespace: "Remover Espaços ao Salvar",
         trim_trailing_whitespace_hint: "Remove espaços e tabulações no fim de cada linha ao salvar. Desligue para não gerar diferenças em linhas que você não editou.",
+        insert_final_newline: "Inserir Quebra de Linha Final ao Salvar",
+        insert_final_newline_hint: "Ao salvar, termina o arquivo com uma quebra de linha se ele ainda não terminar com uma.",
         language: "Idioma",
         accessibility: "Acessibilidade…",
         language_servers: "Servidores de Linguagem…",
@@ -664,6 +679,8 @@ pub const PT_BR: Strings = Strings {
             "Alt+Shift+Up/Down — duplicar a linha atual",
             "Home — ir ao primeiro caractere não-branco, depois à coluna 0",
             "Ctrl+N — novo arquivo",
+            "Ctrl+F — localizar no arquivo",
+            "F3/Shift+F3 — próxima/anterior ocorrência",
             "Esc — fechar o diálogo atual",
         ],
     },
@@ -802,6 +819,14 @@ pub const PT_BR: Strings = Strings {
         select_all: "Selecionar Tudo",
         toggle_line_comment: "Comentar/Descomentar Linha",
         duplicate_line: "Duplicar Linha",
+        find_hint: "Localizar",
+        find_match_case: "Diferenciar Maiúsculas e Minúsculas",
+        find_whole_word: "Palavra Inteira",
+        find_previous: "Ocorrência Anterior (Shift+Enter, Shift+F3)",
+        find_next: "Próxima Ocorrência (Enter, F3)",
+        find_close: "Fechar (Esc)",
+        find_no_results: "Nenhum resultado",
+        find_one_result: "1 resultado",
     },
     codegen: Codegen {
         generate_for: "Gerar para:",
@@ -941,6 +966,8 @@ pub const EN_US: Strings = Strings {
         auto_save_idle_seconds: "Idle Seconds",
         trim_trailing_whitespace: "Trim Trailing Whitespace on Save",
         trim_trailing_whitespace_hint: "Strips spaces and tabs at the end of every line when saving. Turn off to avoid touching lines you didn't edit.",
+        insert_final_newline: "Insert Final Newline on Save",
+        insert_final_newline_hint: "When saving, ends the file with a line break if it does not already end with one.",
         language: "Language",
         accessibility: "Accessibility…",
         language_servers: "Language Servers…",
@@ -1043,6 +1070,8 @@ pub const EN_US: Strings = Strings {
             "Alt+Shift+Up/Down — duplicate the current line",
             "Home — jump to first non-whitespace, then column 0",
             "Ctrl+N — new file",
+            "Ctrl+F — find in file",
+            "F3/Shift+F3 — next/previous match",
             "Esc — close the current dialog",
         ],
     },
@@ -1181,6 +1210,14 @@ pub const EN_US: Strings = Strings {
         select_all: "Select All",
         toggle_line_comment: "Toggle Line Comment",
         duplicate_line: "Duplicate Line",
+        find_hint: "Find",
+        find_match_case: "Match Case",
+        find_whole_word: "Match Whole Word",
+        find_previous: "Previous Match (Shift+Enter, Shift+F3)",
+        find_next: "Next Match (Enter, F3)",
+        find_close: "Close (Esc)",
+        find_no_results: "No results",
+        find_one_result: "1 match",
     },
     codegen: Codegen {
         generate_for: "Generate for:",

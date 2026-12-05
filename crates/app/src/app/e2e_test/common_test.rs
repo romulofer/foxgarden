@@ -492,6 +492,27 @@ impl E2e {
         state.open_tabs[active].buffer.to_string()
     }
 
+    /// Where the focused editor's caret is on screen, from the IME position
+    /// the text area reports each frame.
+    pub(super) fn caret_rect(&self) -> egui::Rect {
+        self.harness
+            .output()
+            .platform_output
+            .ime
+            .as_ref()
+            .expect("a focused editor reports its caret for IME")
+            .cursor_rect
+    }
+
+    /// The active tab's completion popup on screen, if one was drawn.
+    pub(super) fn completion_popup_rect(&self) -> Option<egui::Rect> {
+        let state = &self.harness.state().state;
+        let active = state.active_tab.expect("a tab must be active");
+        let editor_id = egui::Id::new(state.open_tabs[active].path.to_string_lossy().into_owned());
+        let popup_id = egui::Id::new(("completion_popup", editor_id));
+        self.harness.ctx.memory(|m| m.area_rect(popup_id))
+    }
+
     /// Selects `length` characters starting at `char_offset` in the active
     /// tab, by placing the caret and holding Shift+Right — the same events a
     /// real keyboard selection produces, since there's no editor node to
@@ -501,6 +522,18 @@ impl E2e {
         for _ in 0..length {
             self.press(egui::Modifiers::SHIFT, egui::Key::ArrowRight);
         }
+    }
+
+    /// The active tab's selection as a sorted char range (empty when the
+    /// caret is collapsed), read off the editor's persisted caret: the
+    /// selection is painted, not a labelled widget.
+    pub(super) fn active_selection(&self) -> std::ops::Range<usize> {
+        let state = &self.harness.state().state;
+        let active = state.active_tab.expect("a tab must be active");
+        let editor_id = egui::Id::new(state.open_tabs[active].path.to_string_lossy().into_owned());
+        crate::widgets::editor::peek_caret(&self.harness.ctx, editor_id)
+            .expect("the active editor has drawn")
+            .range()
     }
 
     /// How many diagnostics the active tab currently has — the squiggles

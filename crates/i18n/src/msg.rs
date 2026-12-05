@@ -694,6 +694,23 @@ msg! {
     }
 }
 
+msg! {
+    /// The find bar's count while the selection is on a match.
+    find_position(current: usize, total: usize) {
+        pt: "{current} de {total}",
+        en: "{current} of {total}",
+    }
+}
+
+msg! {
+    /// The find bar's count while the selection is on none of two or more
+    /// matches.
+    find_count(total: usize) {
+        pt: "{total} resultados",
+        en: "{total} matches",
+    }
+}
+
 #[cfg(test)]
 #[path = "msg_test.rs"]
 mod msg_test;

@@ -139,3 +139,28 @@ fn settings_indentation_can_switch_to_tabs() {
         "with Tabs selected, Tab must insert a real tab character"
     );
 }
+
+#[test]
+fn a_file_picked_in_the_tree_takes_the_keyboard_and_an_open_one_keeps_its_caret() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA), ("Other.kt", "class Other\n")]);
+
+    app.click_tree("Main.java");
+    app.type_text("a");
+    assert_eq!(
+        app.active_tab_text(),
+        format!("a{MAIN_JAVA}"),
+        "a newly opened file takes typing at its start"
+    );
+
+    app.click_tree("Other.kt");
+    app.type_text("b");
+    assert_eq!(app.active_tab_text(), "bclass Other\n");
+
+    app.click_tree("Main.java");
+    app.type_text("c");
+    assert_eq!(
+        app.active_tab_text(),
+        format!("ac{MAIN_JAVA}"),
+        "an already open file keeps its caret"
+    );
+}

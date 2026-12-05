@@ -28,7 +28,7 @@ fn typing_marks_the_tab_dirty_and_saving_clears_it() {
         "saving must clear the dirty asterisk"
     );
     assert!(app.shows(&E2e::row("Main.java")));
-    assert_eq!(app.on_disk("Main.java"), format!("{MAIN_JAVA}// tail"));
+    assert_eq!(app.on_disk("Main.java"), format!("{MAIN_JAVA}// tail\n"));
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn closing_a_dirty_tab_asks_first_and_save_writes_the_file() {
         app.open_tab_names().is_empty(),
         "answering Save must also close the tab"
     );
-    assert_eq!(app.on_disk("Main.java"), format!("{MAIN_JAVA}// edited"));
+    assert_eq!(app.on_disk("Main.java"), format!("{MAIN_JAVA}// edited\n"));
 }
 
 /// A save that fails must not close the tab: the edits would otherwise
@@ -140,7 +140,7 @@ fn a_kotlin_file_edits_and_saves_the_same_way_a_java_one_does() {
 
     app.press(egui::Modifiers::COMMAND, egui::Key::S);
 
-    assert_eq!(app.on_disk("Other.kt"), "class Other\n// kotlin tail");
+    assert_eq!(app.on_disk("Other.kt"), "class Other\n// kotlin tail\n");
     assert!(!app.shows(&E2e::dirty_row("Other.kt")));
 }
 

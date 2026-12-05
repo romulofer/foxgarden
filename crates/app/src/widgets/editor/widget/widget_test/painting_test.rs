@@ -72,7 +72,7 @@ fn sticky_scroll_enabled_renders_without_panicking() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -126,7 +126,7 @@ fn renders_highlighted_valid_file_without_panicking() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -186,7 +186,7 @@ fn highlight_and_fold_caches_are_reused_across_an_idle_frame() {
                 &mut RenameBox::default(),
                 &mut CodeActionGutter::default(),
                 &crate::debug_state::DebugState::default(),
-                true,
+                fg_core::SaveOptions::default(),
                 &mut None,
                 &mut None,
             );
@@ -278,7 +278,7 @@ fn renders_squiggles_for_real_syntax_error_without_panicking() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -325,7 +325,7 @@ fn occurrence_highlighting_does_not_panic_when_the_cursor_touches_a_word() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -380,7 +380,7 @@ fn occurrence_highlight_cache_is_reused_across_an_idle_frame() {
                 &mut RenameBox::default(),
                 &mut CodeActionGutter::default(),
                 &crate::debug_state::DebugState::default(),
-                true,
+                fg_core::SaveOptions::default(),
                 &mut None,
                 &mut None,
             );
@@ -440,7 +440,7 @@ fn plain_text_file_renders_without_a_parser_and_stays_free_of_diagnostics() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -503,7 +503,7 @@ fn simulated_edit_updates_diagnostics_and_dirty_state() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -554,7 +554,7 @@ fn whitespace_and_indent_guides_render_without_panicking() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );

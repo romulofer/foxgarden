@@ -567,7 +567,7 @@ pub fn show(
     rename_box: &mut RenameBox,
     code_action_gutter: &mut CodeActionGutter,
     debug_state: &crate::debug_state::DebugState,
-    trim_trailing_whitespace_on_save: bool,
+    save_options: fg_core::SaveOptions,
     // Set to the entry point whose ▶ was clicked this frame, for the caller
     // to turn into a real run — an out-parameter for the same reason
     // `last_error` is one: this function already returns nothing and has
@@ -2289,7 +2289,7 @@ pub fn show(
         pending_input,
         last_error,
         cached_clipboard_text,
-        trim_trailing_whitespace_on_save,
+        save_options,
     );
 
     if !doc.extra_selections.is_empty() && !ctrl_d_pressed {
@@ -2526,6 +2526,10 @@ pub fn show(
             paint_occurrence_highlights(ui, &shell_out.base, &doc.buffer, &occurrences);
         }
     }
+
+    // Find in file (Ctrl+F): the bar is drawn by `panels::tabs` above this
+    // editor; its matches are painted here, over the rows just shaped.
+    super::find::paint_matches(ui, widget_id, &doc.buffer, &shell_out.base);
 
     // Bracket-pair highlighting: same collapsed-cursor gate as the
     // occurrence highlight above (a selection means there's no single
@@ -2800,6 +2804,14 @@ pub fn jump_to(ctx: &egui::Context, path: &std::path::Path, char_offset: usize) 
     ctx.memory_mut(|m| m.request_focus(widget_id));
 }
 
+/// Gives `path`'s editor (pane 0) the keyboard focus and leaves its caret
+/// where it was: `jump_to` without the caret move, for a document that is
+/// already open.
+pub fn focus(ctx: &egui::Context, path: &std::path::Path) {
+    let widget_id = egui::Id::new(editor_id_salt(path, 0));
+    ctx.memory_mut(|m| m.request_focus(widget_id));
+}
+
 /// The active language's live templates (from its extension) and any
 /// user-defined overrides for it (`custom_templates.for_language`) — the
 /// pairing both the Tab-trigger interception and the completion popup's
@@ -2950,6 +2962,11 @@ fn member_as_item(member: TypeMember) -> CompletionItem {
 /// than let each new feature reinvent its own `position` + `remove`.
 /// The salt `show` derives the editor widget's id from — see the comment at
 /// its use in `show` for why it is a pure function of path and pane.
+/// The editor widget's id for `path` in `pane`, the same one `show` uses.
+pub(super) fn editor_id(path: &std::path::Path, pane: usize) -> egui::Id {
+    egui::Id::new(editor_id_salt(path, pane))
+}
+
 fn editor_id_salt(path: &std::path::Path, pane: usize) -> String {
     if pane == 0 {
         path.to_string_lossy().into_owned()

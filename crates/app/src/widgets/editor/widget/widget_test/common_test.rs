@@ -136,7 +136,7 @@ pub(super) fn typing_session(
                 rename_box,
                 code_action_gutter,
                 &crate::debug_state::DebugState::default(),
-                true,
+                fg_core::SaveOptions::default(),
                 &mut None,
                 &mut None,
             );
@@ -231,7 +231,7 @@ pub(super) fn focused_frame_with_selection(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -296,7 +296,7 @@ pub(super) fn focused_frame_with_selection(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -350,7 +350,7 @@ pub(super) fn focused_frame_with_selection_returning_cursor(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -410,7 +410,7 @@ pub(super) fn focused_frame_with_selection_returning_cursor(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -474,7 +474,7 @@ pub(super) fn focused_frame_with_extra_selections(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -527,7 +527,7 @@ pub(super) fn focused_frame_with_extra_selections(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -585,7 +585,7 @@ pub(super) fn focused_frame_with_indent_settings(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -636,7 +636,7 @@ pub(super) fn focused_frame_with_indent_settings(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -693,7 +693,7 @@ pub(super) fn focused_frame_with_indent_settings_and_selection(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -753,7 +753,7 @@ pub(super) fn focused_frame_with_indent_settings_and_selection(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -865,7 +865,7 @@ pub(super) fn run_frame_reading_selection(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -999,7 +999,7 @@ pub(super) fn focused_frame_with_generate_request(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -1057,7 +1057,7 @@ pub(super) fn focused_frame_with_selection_and_case_request(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -1121,7 +1121,7 @@ pub(super) fn focused_frame_with_selection_and_case_request(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -1178,7 +1178,7 @@ pub(super) fn focused_frame_with_selection_and_line_op_request(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -1230,7 +1230,7 @@ pub(super) fn focused_frame_with_selection_and_line_op_request(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -1312,7 +1312,7 @@ pub(super) fn focused_frame_with_generate_method_request(
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -1354,7 +1354,7 @@ pub(super) fn show_with_defaults(ui: &mut egui::Ui, doc: &mut Document, parser: 
         &mut RenameBox::default(),
         &mut CodeActionGutter::default(),
         &crate::debug_state::DebugState::default(),
-        true,
+        fg_core::SaveOptions::default(),
         &mut None,
         &mut None,
     );

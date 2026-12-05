@@ -97,7 +97,9 @@ pub(super) struct LspReply {
 /// Where the popup's `egui::Area` should anchor: one row below
 /// `char_rect` (the trigger char's own rect, from `TextAreaOutput::
 /// char_rect`), clamped so the popup never runs off `pane_rect`'s
-/// right/bottom edge. `go_to_file.rs`/`quick_switcher.rs` never had to
+/// right/bottom edge. A popup that does not fit below the row goes above
+/// it instead when there is more room there, rather than being pushed up
+/// over the row the user is typing on. `go_to_file.rs`/`quick_switcher.rs` never had to
 /// solve this — both are centered `egui::Modal`s, not caret-anchored
 /// popups — so this is genuinely new rather than a mirrored pattern.
 pub(super) fn popup_position(char_rect: egui::Rect, popup_size: egui::Vec2, pane_rect: egui::Rect) -> egui::Pos2 {
@@ -108,8 +110,27 @@ pub(super) fn popup_position(char_rect: egui::Rect, popup_size: egui::Vec2, pane
     let x_max = (pane_rect.right() - popup_size.x).max(pane_rect.left());
     let y_max = (pane_rect.bottom() - popup_size.y).max(pane_rect.top());
     let x = char_rect.left().max(pane_rect.left()).min(x_max);
-    let y = char_rect.bottom().max(pane_rect.top()).min(y_max);
+    let room_below = pane_rect.bottom() - char_rect.bottom();
+    let room_above = char_rect.top() - pane_rect.top();
+    let y = if popup_size.y <= room_below || room_below >= room_above {
+        char_rect.bottom().max(pane_rect.top()).min(y_max)
+    } else {
+        (char_rect.top() - popup_size.y).max(pane_rect.top())
+    };
     egui::pos2(x, y)
+}
+
+/// The most completion rows shown at once; more scroll.
+const MAX_VISIBLE_ROWS: f32 = 12.0;
+
+/// How tall the completion list (inside the popup frame) may grow: at most
+/// `MAX_VISIBLE_ROWS` rows, and no taller than the larger of the room above
+/// and below `char_rect`'s row minus the frame's own height, so
+/// `popup_position` always finds a side it fits on without covering the
+/// row.
+pub(super) fn list_max_height(char_rect: egui::Rect, pane_rect: egui::Rect, row_height: f32, frame_height: f32) -> f32 {
+    let room = (pane_rect.bottom() - char_rect.bottom()).max(char_rect.top() - pane_rect.top());
+    (MAX_VISIBLE_ROWS * row_height).min(room - frame_height).max(row_height)
 }
 
 impl CompletionState {
@@ -273,6 +294,15 @@ impl CompletionState {
         let pos = popup_position(char_rect, popup_size, pane_rect);
         let visible = self.visible(text, cursor_byte);
         let selected = self.selected.min(visible.len().saturating_sub(1));
+        let spacing = &ui.style().spacing;
+        let row_height = spacing.interact_size.y + spacing.item_spacing.y;
+        let frame_height = spacing.menu_margin.sum().y + 2.0 * ui.style().visuals.window_stroke.width;
+        let max_height = list_max_height(char_rect, pane_rect, row_height, frame_height);
+        // Scroll the selected row into view only when the selection moves,
+        // so the mouse wheel can still browse the list.
+        let scrolled_to_id = id.with("scrolled_to");
+        let scroll_to_selected = ui.ctx().data(|d| d.get_temp::<usize>(scrolled_to_id)) != Some(selected);
+        ui.ctx().data_mut(|d| d.insert_temp(scrolled_to_id, selected));
 
         egui::Area::new(id)
             .fixed_pos(pos)
@@ -292,11 +322,16 @@ impl CompletionState {
                     // an explicit `set_min_width`, just content-sized here
                     // rather than a fixed modal width.
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    for (i, item) in visible.iter().enumerate() {
-                        // Click-to-accept lands with the rest of §0's mouse
-                        // handling; for now the row just renders highlighted.
-                        let _ = ui.selectable_label(i == selected, row_text(item, ui));
-                    }
+                    egui::ScrollArea::vertical().max_height(max_height).show(ui, |ui| {
+                        for (i, item) in visible.iter().enumerate() {
+                            // Click-to-accept lands with the rest of §0's mouse
+                            // handling; for now the row just renders highlighted.
+                            let response = ui.selectable_label(i == selected, row_text(item, ui));
+                            if i == selected && scroll_to_selected {
+                                response.scroll_to_me(None);
+                            }
+                        }
+                    });
                 });
             });
     }

@@ -42,6 +42,10 @@ fn every_icon_is_in_the_bundled_symbols_font() {
         LOCK,
         UNSAVED,
         CLOSE,
+        CASE_SENSITIVE,
+        WHOLE_WORD,
+        ARROW_UP,
+        ARROW_DOWN,
         ERROR,
         WARNING,
     ]) {

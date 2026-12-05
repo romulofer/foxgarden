@@ -77,10 +77,10 @@ pub(crate) fn save_document(
     doc: &mut Document,
     parser: &mut Option<IncrementalParser>,
     last_error: &mut Option<String>,
-    trim_trailing_whitespace: bool,
+    save_options: fg_core::SaveOptions,
 ) {
     let old_text = doc.buffer.to_string();
-    if let Err(err) = doc.save(trim_trailing_whitespace) {
+    if let Err(err) = doc.save(save_options) {
         crate::errors::report(last_error, msg::failed_to_save(&err.to_string()));
         return;
     }
@@ -100,7 +100,7 @@ fn save_tab(
     parsers: &mut [Option<IncrementalParser>],
     index: usize,
     last_error: &mut Option<String>,
-    trim_trailing_whitespace: bool,
+    save_options: fg_core::SaveOptions,
 ) {
     let Some(doc) = state.open_tabs.get_mut(index) else {
         return;
@@ -108,7 +108,7 @@ fn save_tab(
     let Some(parser) = parsers.get_mut(index) else {
         return;
     };
-    save_document(doc, parser, last_error, trim_trailing_whitespace);
+    save_document(doc, parser, last_error, save_options);
 }
 
 /// Renders the tab bar and the active document's editor. `parsers` is kept
@@ -151,7 +151,7 @@ pub fn show(
     debug_state: &crate::debug_state::DebugState,
     file_history: &mut FileHistoryState,
     dark_mode: bool,
-    trim_trailing_whitespace_on_save: bool,
+    save_options: fg_core::SaveOptions,
     // `side_panel_reveal` is set to the path a tab's "Reveal in Tree"
     // names, for the caller to hand to the side panel (which owns tree
     // expansion and selection).
@@ -382,7 +382,7 @@ pub fn show(
 
     let save_requested = ui.input(|i| i.key_pressed(egui::Key::S) && i.modifiers.command && !i.modifiers.shift);
     if save_requested {
-        save_active_tab(state, parsers, last_error, trim_trailing_whitespace_on_save);
+        save_active_tab(state, parsers, last_error, save_options);
     }
     let save_all_requested = ui.input(|i| i.key_pressed(egui::Key::S) && i.modifiers.command && i.modifiers.shift);
     if save_all_requested {
@@ -391,7 +391,7 @@ pub fn show(
             parsers,
             last_error,
             &HashSet::new(),
-            trim_trailing_whitespace_on_save,
+            save_options,
         );
     }
 
@@ -407,7 +407,7 @@ pub fn show(
         pending_close,
         parsers,
         last_error,
-        trim_trailing_whitespace_on_save,
+        save_options,
     );
 
     ui.separator();
@@ -457,6 +457,10 @@ pub fn show(
             let Some(parser) = parsers.get_mut(active) else {
                 return;
             };
+
+            // Ctrl+F's bar, above the scroll area so it stays put while the
+            // text scrolls; drawn first so Ctrl+F/F3 never reach the editor.
+            editor::find_bar(ui, doc, pane);
 
             // `.both()`, not `.vertical()`: with `ViewSettings::word_wrap` off, a
             // long line can run past the viewport width (the editor's own
@@ -516,7 +520,7 @@ pub fn show(
                         rename_box,
                         code_action_gutter,
                         debug_state,
-                        trim_trailing_whitespace_on_save,
+                        save_options,
                         run_request,
                         counterpart_request,
                     );
@@ -552,10 +556,10 @@ pub fn save_active_tab(
     state: &mut EditorState,
     parsers: &mut [Option<IncrementalParser>],
     last_error: &mut Option<String>,
-    trim_trailing_whitespace: bool,
+    save_options: fg_core::SaveOptions,
 ) {
     if let Some(active) = state.active_tab {
-        save_tab(state, parsers, active, last_error, trim_trailing_whitespace);
+        save_tab(state, parsers, active, last_error, save_options);
     }
 }
 
@@ -572,11 +576,11 @@ pub fn save_all_dirty_tabs(
     parsers: &mut [Option<IncrementalParser>],
     last_error: &mut Option<String>,
     external_conflicts: &HashSet<PathBuf>,
-    trim_trailing_whitespace: bool,
+    save_options: fg_core::SaveOptions,
 ) {
     for index in 0..state.open_tabs.len() {
         if state.open_tabs[index].is_dirty() && !external_conflicts.contains(state.open_tabs[index].path()) {
-            save_tab(state, parsers, index, last_error, trim_trailing_whitespace);
+            save_tab(state, parsers, index, last_error, save_options);
         }
     }
 }
@@ -671,7 +675,7 @@ fn show_close_confirm(
     pending_close: &mut Vec<PathBuf>,
     parsers: &mut Vec<Option<IncrementalParser>>,
     last_error: &mut Option<String>,
-    trim_trailing_whitespace: bool,
+    save_options: fg_core::SaveOptions,
 ) {
     // The queue front is whichever unsaved tab is being asked about right
     // now; anything in it whose tab is gone (closed by another path, or
@@ -704,7 +708,7 @@ fn show_close_confirm(
             // open and at the front of the queue, so the question is asked
             // again and Discard/Cancel remain the user's call.
             if ui.button(t().common.save).clicked() {
-                save_tab(state, parsers, index, last_error, trim_trailing_whitespace);
+                save_tab(state, parsers, index, last_error, save_options);
                 if !state.open_tabs[index].is_dirty() {
                     state.close_tab(index);
                     parsers.remove(index);
@@ -718,7 +722,7 @@ fn show_close_confirm(
             if remaining > 1 && ui.button(t().tabs.save_all).clicked() {
                 for path in std::mem::take(pending_close) {
                     if let Some(index) = state.find_tab(&path) {
-                        save_tab(state, parsers, index, last_error, trim_trailing_whitespace);
+                        save_tab(state, parsers, index, last_error, save_options);
                         if state.open_tabs[index].is_dirty() {
                             pending_close.push(path);
                         } else {

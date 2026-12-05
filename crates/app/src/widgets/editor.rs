@@ -6,8 +6,8 @@
 //! (`completion`), the hover-docs popup (`hover`), the peek-definition
 //! popup (`peek`), the right-click context menu (`context_menu`), the
 //! HTTP route map's whole-project scan (`route_scan`), the git diff
-//! gutter (`diff_gutter`), and shared byte↔char offset conversion
-//! (`text_offset`). `show` and the
+//! gutter (`diff_gutter`), the Ctrl+F find bar (`find`), and shared
+//! byte↔char offset conversion (`text_offset`). `show` and the
 //! handful of types the Tools menu needs to request generation/
 //! case-conversion are the only things used outside this module.
 
@@ -20,6 +20,7 @@ mod context_menu;
 mod counterpart_gutter;
 mod coverage_gutter;
 mod diff_gutter;
+mod find;
 mod folding;
 mod hover;
 mod multi_cursor;
@@ -38,6 +39,7 @@ mod widget;
 
 pub use auto_edit::CaseConversion;
 pub use code_action::CodeActionGutter;
+pub use find::show_bar as find_bar;
 pub use codegen::{
     AccessorKind, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, OverrideMethodDialog,
 };
@@ -54,4 +56,4 @@ pub use templates::{
 /// Where the caret sits in a given editor widget — read by the status bar,
 /// which reports a position the widget (not the document) owns.
 pub use text_area::peek_caret;
-pub use widget::{EditorRequests, jump_to, show};
+pub use widget::{EditorRequests, focus, jump_to, show};

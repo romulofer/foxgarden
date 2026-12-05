@@ -99,6 +99,8 @@ const AUTO_SAVE_IDLE_SECONDS_KEY: &str = "auto_save_idle_seconds";
 /// Settings > Trim Trailing Whitespace on Save. Absent (a fresh install)
 /// means on, matching what saving always did before this became a choice.
 const TRIM_TRAILING_WHITESPACE_KEY: &str = "trim_trailing_whitespace_on_save";
+/// Settings > Insert Final Newline on Save. Absent means on.
+const INSERT_FINAL_NEWLINE_KEY: &str = "insert_final_newline_on_save";
 /// `AUTO_SAVE_MODE_KEY`'s persisted value for `AutoSaveMode::OnFocusLoss` —
 /// an explicit string rather than `{:?}`, so a future `Debug` reformat
 /// (e.g. renaming the variant) can't silently change what's on disk and
@@ -254,6 +256,11 @@ pub struct FoxGardenApp {
     /// next time `resolve_pending_navigation` runs, once `open_path` has
     /// made that path's document the active tab.
     pending_navigation: Option<(PathBuf, usize)>,
+    /// An open document picked in the tree this frame, whose editor takes
+    /// the keyboard next frame, ahead of `tabs::show`: egui drops focus from
+    /// a widget not drawn in the frame, and the tab switch lands after this
+    /// frame's editor is already drawn.
+    pending_focus: Option<PathBuf>,
     side_panel: SidePanelState,
     /// The project tree panel's current width, in points — read back every
     /// frame from `egui::Panel::left`'s own response rect (so it tracks a
@@ -407,7 +414,7 @@ pub struct FoxGardenApp {
     /// (Settings > Trim Trailing Whitespace on Save). On by default; off
     /// exists so opening and saving a file in a codebase that never had
     /// this doesn't rewrite lines the user never touched.
-    trim_trailing_whitespace_on_save: bool,
+    save_options: fg_core::SaveOptions,
     /// Settings > Language Server — see `lsp_settings::LspSettings`. Off by
     /// default; `lsp_state::LspState` is its Phase 1 consumer and launches
     /// an external `jdtls`/`kotlin-language-server` process only after the
@@ -1039,7 +1046,7 @@ fn restore_settings(
     external_tool_paths: &mut ExternalToolPaths,
     languages: &fg_extension::Registry,
     auto_save_settings: &mut AutoSaveSettings,
-    trim_trailing_whitespace_on_save: &mut bool,
+    save_options: &mut fg_core::SaveOptions,
     lsp_settings: &mut LspSettings,
     runtimes: &mut RuntimeInventories,
 ) {
@@ -1127,7 +1134,10 @@ fn restore_settings(
         auto_save_settings.idle_seconds = idle_seconds;
     }
     if let Some(trim) = storage.get_string(TRIM_TRAILING_WHITESPACE_KEY) {
-        *trim_trailing_whitespace_on_save = trim == "true";
+        save_options.trim_trailing_whitespace = trim == "true";
+    }
+    if let Some(insert) = storage.get_string(INSERT_FINAL_NEWLINE_KEY) {
+        save_options.insert_final_newline = insert == "true";
     }
     if let Some(enabled) = storage.get_string(LSP_ENABLED_KEY) {
         lsp_settings.enabled = enabled == "true";
@@ -1196,7 +1206,7 @@ fn persist_settings(
     external_tool_paths: &ExternalToolPaths,
     languages: &fg_extension::Registry,
     auto_save_settings: AutoSaveSettings,
-    trim_trailing_whitespace_on_save: bool,
+    save_options: fg_core::SaveOptions,
     lsp_settings: &LspSettings,
     runtimes: &RuntimeInventories,
 ) {
@@ -1247,8 +1257,9 @@ fn persist_settings(
     storage.set_string(AUTO_SAVE_IDLE_SECONDS_KEY, auto_save_settings.idle_seconds.to_string());
     storage.set_string(
         TRIM_TRAILING_WHITESPACE_KEY,
-        trim_trailing_whitespace_on_save.to_string(),
+        save_options.trim_trailing_whitespace.to_string(),
     );
+    storage.set_string(INSERT_FINAL_NEWLINE_KEY, save_options.insert_final_newline.to_string());
     storage.set_string(LSP_ENABLED_KEY, lsp_settings.enabled.to_string());
     for server in languages.language_servers() {
         let keys = lsp_server_keys(&server.id);
@@ -1319,7 +1330,7 @@ impl FoxGardenApp {
         let mut custom_templates = UserTemplates::default();
         let mut external_tool_paths = ExternalToolPaths::default();
         let mut auto_save_settings = AutoSaveSettings::default();
-        let mut trim_trailing_whitespace_on_save = true;
+        let mut save_options = fg_core::SaveOptions::default();
         let mut recent_projects: Vec<PathBuf> = Vec::new();
         let mut lsp_settings = LspSettings::default();
         let mut runtimes = RuntimeInventories::default();
@@ -1361,7 +1372,7 @@ impl FoxGardenApp {
                 &mut external_tool_paths,
                 &state.languages,
                 &mut auto_save_settings,
-                &mut trim_trailing_whitespace_on_save,
+                &mut save_options,
                 &mut lsp_settings,
                 &mut runtimes,
             );
@@ -1404,6 +1415,7 @@ impl FoxGardenApp {
             pending_editor_input: Vec::new(),
             cached_clipboard_text: None,
             pending_navigation: None,
+            pending_focus: None,
             side_panel: SidePanelState::default(),
             side_panel_width,
             side_panel_visible,
@@ -1444,7 +1456,7 @@ impl FoxGardenApp {
             auto_save_settings,
             tree_refresh_due: None,
             tree_refresh_rx: None,
-            trim_trailing_whitespace_on_save,
+            save_options,
             lsp_settings,
             lsp: LspState::default(),
             lsp_servers: LspServersState::default(),
@@ -1690,14 +1702,14 @@ impl FoxGardenApp {
                 &mut self.state,
                 &mut self.parsers,
                 &mut self.last_error,
-                self.trim_trailing_whitespace_on_save,
+                self.save_options,
             ),
             Command::SaveAll => tabs::save_all_dirty_tabs(
                 &mut self.state,
                 &mut self.parsers,
                 &mut self.last_error,
                 &HashSet::new(),
-                self.trim_trailing_whitespace_on_save,
+                self.save_options,
             ),
             Command::CloseTab => {
                 if let Some(active) = self.state.active_tab {
@@ -2109,7 +2121,7 @@ impl eframe::App for FoxGardenApp {
                 &mut self.parsers,
                 &mut self.last_error,
                 &self.external_conflicts,
-                self.trim_trailing_whitespace_on_save,
+                self.save_options,
             );
         }
 
@@ -2120,6 +2132,9 @@ impl eframe::App for FoxGardenApp {
         let jump_target = resolve_pending_navigation(&self.state, &mut self.pending_navigation);
         if let Some((path, char_offset)) = &jump_target {
             jump_to(ui.ctx(), path, *char_offset);
+        }
+        if let Some(path) = self.pending_focus.take() {
+            crate::widgets::editor::focus(ui.ctx(), &path);
         }
 
         let mut outcome = side_panel::SidePanelOutcome::default();
@@ -2213,7 +2228,7 @@ impl eframe::App for FoxGardenApp {
                         &mut self.indent_settings,
                         &mut self.view_settings,
                         &mut self.auto_save_settings,
-                        &mut self.trim_trailing_whitespace_on_save,
+                        &mut self.save_options,
                         &mut self.zen_mode,
                         &mut self.side_panel_visible,
                         &mut self.bottom_dock,
@@ -2416,14 +2431,24 @@ impl eframe::App for FoxGardenApp {
         }
 
         if let Some(path) = outcome.open {
+            let already_open = self.state.open_tabs.iter().any(|doc| doc.path == path);
             open_path(
                 &mut self.state,
                 &mut self.parsers,
                 &mut self.last_error,
                 &mut self.diff,
                 diff_root.clone(),
-                path,
+                path.clone(),
             );
+            // A file picked in the tree takes the keyboard, so typing goes
+            // straight into it: an open one keeps its caret, a newly opened
+            // one starts at the top. Both apply next frame, before its
+            // editor is drawn.
+            if already_open {
+                self.pending_focus = Some(path);
+            } else if self.state.open_tabs.iter().any(|doc| doc.path == path) {
+                self.pending_navigation = Some((path, 0));
+            }
         }
         // `build_panel::show` only hands back the compiler's own 1-based
         // line/column, not a byte offset (`pending_navigation`'s own unit) —
@@ -2925,7 +2950,7 @@ impl eframe::App for FoxGardenApp {
                 &self.debug_state,
                 &mut self.file_history,
                 self.dark_mode,
-                self.trim_trailing_whitespace_on_save,
+                self.save_options,
                 &mut reveal_in_tree,
                 &mut welcome,
                 &mut run_request,
@@ -2982,7 +3007,7 @@ impl eframe::App for FoxGardenApp {
                             &mut self.parsers,
                             &mut self.last_error,
                             &HashSet::new(),
-                            self.trim_trailing_whitespace_on_save,
+                            self.save_options,
                         );
                         let config = fg_core::RunConfig {
                             name: entry.target.label.clone(),
@@ -3184,7 +3209,7 @@ impl eframe::App for FoxGardenApp {
             &self.external_tool_paths,
             &self.state.languages,
             self.auto_save_settings,
-            self.trim_trailing_whitespace_on_save,
+            self.save_options,
             &self.lsp_settings,
             &self.runtimes,
         );

@@ -88,5 +88,5 @@ fn fixing_a_broken_file_and_saving_clears_its_diagnostics() {
         0,
         "the reparse after a save must pick the fix up"
     );
-    assert_eq!(app.on_disk("Broken.java"), "class Broken {\n}");
+    assert_eq!(app.on_disk("Broken.java"), "class Broken {\n}\n");
 }

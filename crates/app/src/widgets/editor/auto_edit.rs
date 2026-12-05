@@ -5,7 +5,8 @@ use crate::style::indent::IndentSettings;
 
 /// Auto-indents after Enter: matches the new line's indentation to the line
 /// just ended, plus one extra level (per `indent_settings`) if that line
-/// ends in `{`. Only fires on a pure single-character insertion of `\n`
+/// ends in `{`; a `}` right after the caret then moves to a line of its own
+/// at the outer indentation. Only fires on a pure single-character insertion of `\n`
 /// (same guard as `apply_auto_pair`, for the same reasons — pastes/IME/
 /// selection-replace are left alone). Returns `(Cow::Borrowed(text), None)`
 /// unchanged if it doesn't apply — called on every text-changing keystroke
@@ -72,7 +73,16 @@ pub(super) fn apply_auto_indent<'t>(
         return (Cow::Borrowed(text), None);
     }
 
-    let corrected = format!("{}{new_indent}{}", &text[..inserted_end], &text[inserted_end..]);
+    // Enter between an auto-paired `{` and its `}` (`fn f() {|}`): without
+    // this the `}` stays on the caret's line, after the new indentation.
+    // Give it its own line at the opening line's indentation instead.
+    let rest = &text[inserted_end..];
+    let rest_after_ws = rest.trim_start_matches([' ', '\t']);
+    let corrected = if !extra_indent.is_empty() && rest_after_ws.starts_with('}') {
+        format!("{}{new_indent}\n{leading_ws}{rest_after_ws}", &text[..inserted_end])
+    } else {
+        format!("{}{new_indent}{rest}", &text[..inserted_end])
+    };
     let new_cursor_char = cursor_char + new_indent.chars().count();
     (Cow::Owned(corrected), Some(new_cursor_char))
 }

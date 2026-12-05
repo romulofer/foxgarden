@@ -38,7 +38,7 @@ fn a_renamed_open_file_is_still_saveable_under_its_new_name() {
     app.type_into_active_tab(MAIN_JAVA.chars().count(), "// after rename");
     app.press(egui::Modifiers::COMMAND, egui::Key::S);
 
-    assert_eq!(app.on_disk("Renamed.java"), format!("{MAIN_JAVA}// after rename"));
+    assert_eq!(app.on_disk("Renamed.java"), format!("{MAIN_JAVA}// after rename\n"));
 }
 
 #[test]

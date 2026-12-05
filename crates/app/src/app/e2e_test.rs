@@ -57,6 +57,7 @@ mod diagnostics_test;
 mod editing_test;
 mod editor_input_test;
 mod file_operations_test;
+mod find_test;
 mod menus_test;
 mod navigation_test;
 mod panels_test;

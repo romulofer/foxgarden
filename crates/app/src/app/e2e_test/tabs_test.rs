@@ -199,8 +199,8 @@ fn save_all_writes_every_dirty_tab() {
 
     app.menu(t().menu.file, t().tabs.save_all);
 
-    assert_eq!(app.on_disk("Main.java"), format!("{MAIN_JAVA}// a"));
-    assert_eq!(app.on_disk("Other.kt"), "class Other\n// b");
+    assert_eq!(app.on_disk("Main.java"), format!("{MAIN_JAVA}// a\n"));
+    assert_eq!(app.on_disk("Other.kt"), "class Other\n// b\n");
     assert!(!app.shows(&E2e::dirty_row("Main.java")));
     assert!(!app.shows(&E2e::dirty_row("Other.kt")));
 }

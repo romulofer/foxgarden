@@ -121,7 +121,7 @@ fn process_file_events_ignores_its_own_recent_save() {
     // Simulates this app's own `Document::save()`: the buffer already
     // matches what's now on disk, so the event this triggers must be a
     // no-op, not a spurious reload.
-    state.open_tabs[index].save(true).unwrap();
+    state.open_tabs[index].save(fg_core::SaveOptions::default()).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     tx.send(modify_event(path.clone())).unwrap();
 
@@ -332,6 +332,10 @@ fn persisted_settings_round_trip() {
             }],
         },
     )]);
+    let saved_save_options = fg_core::SaveOptions {
+        trim_trailing_whitespace: false,
+        insert_final_newline: false,
+    };
     persist_settings(
         &mut storage,
         EditorFont::Default,
@@ -348,7 +352,7 @@ fn persisted_settings_round_trip() {
         &saved_tools,
         &fg_languages::builtin_registry(),
         saved_auto_save,
-        false,
+        saved_save_options,
         &saved_lsp,
         &saved_runtimes,
     );
@@ -368,7 +372,7 @@ fn persisted_settings_round_trip() {
     let mut auto_save_settings = AutoSaveSettings::default();
     let mut lsp_settings = LspSettings::default();
     let mut runtimes = RuntimeInventories::default();
-    let mut trim_trailing_whitespace_on_save = true;
+    let mut save_options = fg_core::SaveOptions::default();
     restore_settings(
         &storage,
         &mut editor_font,
@@ -385,7 +389,7 @@ fn persisted_settings_round_trip() {
         &mut external_tool_paths,
         &fg_languages::builtin_registry(),
         &mut auto_save_settings,
-        &mut trim_trailing_whitespace_on_save,
+        &mut save_options,
         &mut lsp_settings,
         &mut runtimes,
     );
@@ -407,6 +411,7 @@ fn persisted_settings_round_trip() {
         assert_eq!(external_tool_paths.get(id), saved_tools.get(id), "{id}");
     }
     assert_eq!(auto_save_settings, saved_auto_save);
+    assert_eq!(save_options, saved_save_options);
     assert_eq!(lsp_settings, saved_lsp);
     assert_eq!(runtimes, saved_runtimes);
 }
@@ -459,7 +464,7 @@ fn persist_settings_writes_the_active_language() {
         &ExternalToolPaths::default(),
         &fg_extension::Registry::new(),
         AutoSaveSettings::default(),
-        true,
+        fg_core::SaveOptions::default(),
         &LspSettings::default(),
         &RuntimeInventories::default(),
     );
@@ -508,7 +513,7 @@ fn restore_settings_with_no_saved_keys_leaves_defaults_untouched() {
 
     let mut auto_save_settings = AutoSaveSettings::default();
     let mut lsp_settings = LspSettings::default();
-    let mut trim_trailing_whitespace_on_save = true;
+    let mut save_options = fg_core::SaveOptions::default();
     restore_settings(
         &storage,
         &mut editor_font,
@@ -525,7 +530,7 @@ fn restore_settings_with_no_saved_keys_leaves_defaults_untouched() {
         &mut ExternalToolPaths::default(),
         &fg_extension::Registry::new(),
         &mut auto_save_settings,
-        &mut trim_trailing_whitespace_on_save,
+        &mut save_options,
         &mut lsp_settings,
         &mut RuntimeInventories::default(),
     );
@@ -557,7 +562,7 @@ fn restore_settings_ignores_an_unparseable_font_size() {
 
     let mut auto_save_settings = AutoSaveSettings::default();
     let mut lsp_settings = LspSettings::default();
-    let mut trim_trailing_whitespace_on_save = true;
+    let mut save_options = fg_core::SaveOptions::default();
     restore_settings(
         &storage,
         &mut editor_font,
@@ -574,7 +579,7 @@ fn restore_settings_ignores_an_unparseable_font_size() {
         &mut ExternalToolPaths::default(),
         &fg_extension::Registry::new(),
         &mut auto_save_settings,
-        &mut trim_trailing_whitespace_on_save,
+        &mut save_options,
         &mut lsp_settings,
         &mut RuntimeInventories::default(),
     );
@@ -599,7 +604,7 @@ fn restore_settings_ignores_an_unparseable_indent_width() {
 
     let mut auto_save_settings = AutoSaveSettings::default();
     let mut lsp_settings = LspSettings::default();
-    let mut trim_trailing_whitespace_on_save = true;
+    let mut save_options = fg_core::SaveOptions::default();
     restore_settings(
         &storage,
         &mut editor_font,
@@ -616,7 +621,7 @@ fn restore_settings_ignores_an_unparseable_indent_width() {
         &mut ExternalToolPaths::default(),
         &fg_extension::Registry::new(),
         &mut auto_save_settings,
-        &mut trim_trailing_whitespace_on_save,
+        &mut save_options,
         &mut lsp_settings,
         &mut RuntimeInventories::default(),
     );
@@ -700,12 +705,12 @@ fn renaming_the_open_file_itself_leaves_it_saveable() {
     handle_rename(&mut state, &mut parsers, &a, &new_path);
 
     let mut last_error = None;
-    tabs::save_active_tab(&mut state, &mut parsers, &mut last_error, true);
+    tabs::save_active_tab(&mut state, &mut parsers, &mut last_error, fg_core::SaveOptions::default());
 
     assert_eq!(last_error, None, "save produced an error: {last_error:?}");
     assert_eq!(
         std::fs::read_to_string(&new_path).unwrap(),
-        "// edited\nclass Old.java {}"
+        "// edited\nclass Old.java {}\n"
     );
 }
 
@@ -788,7 +793,7 @@ fn restore_settings_ignores_an_unparseable_auto_save_idle_seconds() {
     let mut auto_save_settings = AutoSaveSettings::default();
 
     let mut lsp_settings = LspSettings::default();
-    let mut trim_trailing_whitespace_on_save = true;
+    let mut save_options = fg_core::SaveOptions::default();
     restore_settings(
         &storage,
         &mut editor_font,
@@ -805,7 +810,7 @@ fn restore_settings_ignores_an_unparseable_auto_save_idle_seconds() {
         &mut ExternalToolPaths::default(),
         &fg_extension::Registry::new(),
         &mut auto_save_settings,
-        &mut trim_trailing_whitespace_on_save,
+        &mut save_options,
         &mut lsp_settings,
         &mut RuntimeInventories::default(),
     );
@@ -837,7 +842,7 @@ fn restore_settings_falls_back_to_on_focus_loss_for_an_unrecognized_mode() {
     };
 
     let mut lsp_settings = LspSettings::default();
-    let mut trim_trailing_whitespace_on_save = true;
+    let mut save_options = fg_core::SaveOptions::default();
     restore_settings(
         &storage,
         &mut editor_font,
@@ -854,7 +859,7 @@ fn restore_settings_falls_back_to_on_focus_loss_for_an_unrecognized_mode() {
         &mut ExternalToolPaths::default(),
         &fg_extension::Registry::new(),
         &mut auto_save_settings,
-        &mut trim_trailing_whitespace_on_save,
+        &mut save_options,
         &mut lsp_settings,
         &mut RuntimeInventories::default(),
     );
@@ -900,7 +905,7 @@ fn auto_save_focus_loss_trigger_saves_only_the_dirty_tab() {
 
     // Frame 2: focus is lost — the edge fires, and the dirty tab (only) saves.
     assert!(auto_save_state.tick(settings, false, 1.0));
-    tabs::save_all_dirty_tabs(&mut state, &mut parsers, &mut last_error, &HashSet::new(), true);
+    tabs::save_all_dirty_tabs(&mut state, &mut parsers, &mut last_error, &HashSet::new(), fg_core::SaveOptions::default());
 
     assert_eq!(last_error, None, "auto-save produced an error: {last_error:?}");
     assert!(
@@ -909,7 +914,7 @@ fn auto_save_focus_loss_trigger_saves_only_the_dirty_tab() {
     );
     assert_eq!(
         std::fs::read_to_string(&dirty_path).unwrap(),
-        "// unsaved edit\nclass Dirty.java {}"
+        "// unsaved edit\nclass Dirty.java {}\n"
     );
     assert_eq!(
         std::fs::read_to_string(&clean_path).unwrap(),
@@ -947,7 +952,7 @@ fn auto_save_idle_trigger_fires_only_after_the_threshold_with_no_activity() {
         auto_save_state.tick(settings, true, 10.0),
         "10s idle: threshold reached"
     );
-    tabs::save_all_dirty_tabs(&mut state, &mut parsers, &mut last_error, &HashSet::new(), true);
+    tabs::save_all_dirty_tabs(&mut state, &mut parsers, &mut last_error, &HashSet::new(), fg_core::SaveOptions::default());
 
     assert_eq!(last_error, None, "auto-save produced an error: {last_error:?}");
     assert!(!state.open_tabs[index].is_dirty());
@@ -980,7 +985,7 @@ fn auto_save_skips_a_tab_showing_the_external_conflict_banner() {
     external_conflicts.insert(conflicted_path.clone());
     let mut last_error = None;
 
-    tabs::save_all_dirty_tabs(&mut state, &mut parsers, &mut last_error, &external_conflicts, true);
+    tabs::save_all_dirty_tabs(&mut state, &mut parsers, &mut last_error, &external_conflicts, fg_core::SaveOptions::default());
 
     assert_eq!(last_error, None, "auto-save produced an error: {last_error:?}");
     assert!(

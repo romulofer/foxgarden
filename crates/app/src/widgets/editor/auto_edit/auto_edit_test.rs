@@ -35,6 +35,35 @@ fn enter_after_open_brace_stacks_on_existing_indentation() {
 }
 
 #[test]
+fn enter_between_paired_braces_puts_the_closing_brace_on_its_own_line() {
+    let old = "function test(){}";
+    let new = "function test(){\n}";
+    let cursor_char = "function test(){\n".chars().count();
+    let (corrected, new_cursor) = apply_auto_indent(old, new, Some(cursor_char), IndentSettings::default());
+    assert_eq!(corrected, "function test(){\n    \n}");
+    assert_eq!(new_cursor, Some(cursor_char + 4));
+}
+
+#[test]
+fn enter_between_indented_paired_braces_keeps_the_closing_brace_at_the_outer_level() {
+    let old = "    if (x) { }";
+    let new = "    if (x) {\n }";
+    let cursor_char = "    if (x) {\n".chars().count();
+    let (corrected, new_cursor) = apply_auto_indent(old, new, Some(cursor_char), IndentSettings::default());
+    assert_eq!(corrected, "    if (x) {\n        \n    }");
+    assert_eq!(new_cursor, Some(cursor_char + 8));
+}
+
+#[test]
+fn enter_before_other_text_after_an_open_brace_leaves_it_on_the_caret_line() {
+    let old = "foo {bar";
+    let new = "foo {\nbar";
+    let cursor_char = "foo {\n".chars().count();
+    let (corrected, _) = apply_auto_indent(old, new, Some(cursor_char), IndentSettings::default());
+    assert_eq!(corrected, "foo {\n    bar");
+}
+
+#[test]
 fn enter_on_unindented_line_with_no_brace_is_a_no_op() {
     let old = "foo();";
     let new = "foo();\n";

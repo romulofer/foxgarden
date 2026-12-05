@@ -146,7 +146,7 @@ pub fn show(
     indent_settings: &mut IndentSettings,
     view_settings: &mut ViewSettings,
     auto_save_settings: &mut AutoSaveSettings,
-    trim_trailing_whitespace_on_save: &mut bool,
+    save_options: &mut fg_core::SaveOptions,
     zen_mode: &mut bool,
     side_panel_visible: &mut bool,
     bottom_dock: &mut BottomDock,
@@ -198,7 +198,7 @@ pub fn show(
                 )
                 .clicked()
             {
-                tabs::save_active_tab(state, parsers, last_error, *trim_trailing_whitespace_on_save);
+                tabs::save_active_tab(state, parsers, last_error, *save_options);
                 ui.close();
             }
             let any_dirty = state.open_tabs.iter().any(|doc| doc.is_dirty());
@@ -218,7 +218,7 @@ pub fn show(
                     parsers,
                     last_error,
                     &HashSet::new(),
-                    *trim_trailing_whitespace_on_save,
+                    *save_options,
                 );
                 ui.close();
             }
@@ -344,8 +344,15 @@ pub fn show(
                 });
             });
             if ui
-                .checkbox(trim_trailing_whitespace_on_save, t().menu.trim_trailing_whitespace)
+                .checkbox(&mut save_options.trim_trailing_whitespace, t().menu.trim_trailing_whitespace)
                 .on_hover_text(t().menu.trim_trailing_whitespace_hint)
+                .changed()
+            {
+                ui.close();
+            }
+            if ui
+                .checkbox(&mut save_options.insert_final_newline, t().menu.insert_final_newline)
+                .on_hover_text(t().menu.insert_final_newline_hint)
                 .changed()
             {
                 ui.close();

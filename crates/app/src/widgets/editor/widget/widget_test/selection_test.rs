@@ -48,7 +48,7 @@ fn ctrl_w_expands_selection_by_syntax_node_and_ctrl_shift_w_shrinks_back() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -146,7 +146,7 @@ fn ctrl_w_still_expands_selection_on_a_read_only_java_file() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );

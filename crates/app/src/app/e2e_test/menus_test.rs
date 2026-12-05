@@ -14,7 +14,7 @@ fn file_save_writes_the_active_tab() {
 
     app.menu(t().menu.file, t().common.save);
 
-    assert_eq!(app.on_disk("Main.java"), format!("{MAIN_JAVA}// via the menu"));
+    assert_eq!(app.on_disk("Main.java"), format!("{MAIN_JAVA}// via the menu\n"));
     assert!(!app.shows(&E2e::dirty_row("Main.java")));
 }
 
@@ -513,7 +513,7 @@ fn the_command_palette_runs_an_action_by_name() {
     app.type_text(t().tabs.save_all);
     app.press(egui::Modifiers::NONE, egui::Key::Enter);
 
-    assert_eq!(app.on_disk("Main.java"), format!("{MAIN_JAVA}// via the palette"));
+    assert_eq!(app.on_disk("Main.java"), format!("{MAIN_JAVA}// via the palette\n"));
     assert!(
         !app.shows(t().palettes.run_a_command),
         "picking a command closes the palette"

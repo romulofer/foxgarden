@@ -56,7 +56,7 @@ fn alt_click_adds_a_bare_extra_cursor_without_moving_the_primary_one() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -116,7 +116,7 @@ fn alt_click_adds_a_bare_extra_cursor_without_moving_the_primary_one() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -187,7 +187,7 @@ fn alt_click_on_the_same_position_twice_does_not_duplicate_the_extra_cursor() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -241,7 +241,7 @@ fn alt_click_on_the_same_position_twice_does_not_duplicate_the_extra_cursor() {
                 &mut RenameBox::default(),
                 &mut CodeActionGutter::default(),
                 &crate::debug_state::DebugState::default(),
-                true,
+                fg_core::SaveOptions::default(),
                 &mut None,
                 &mut None,
             );
@@ -311,7 +311,7 @@ fn double_click_selects_the_whole_word_under_the_click() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -359,7 +359,7 @@ fn double_click_selects_the_whole_word_under_the_click() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -431,7 +431,7 @@ fn triple_click_selects_the_whole_line() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -479,7 +479,7 @@ fn triple_click_selects_the_whole_line() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -543,7 +543,7 @@ fn ctrl_hover_over_an_identifier_sets_the_pointing_hand_cursor() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -598,7 +598,7 @@ fn ctrl_hover_over_an_identifier_sets_the_pointing_hand_cursor() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -658,7 +658,7 @@ fn hover_without_ctrl_leaves_the_default_cursor() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );
@@ -706,7 +706,7 @@ fn hover_without_ctrl_leaves_the_default_cursor() {
             &mut RenameBox::default(),
             &mut CodeActionGutter::default(),
             &crate::debug_state::DebugState::default(),
-            true,
+            fg_core::SaveOptions::default(),
             &mut None,
             &mut None,
         );

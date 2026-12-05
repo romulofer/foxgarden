@@ -364,6 +364,29 @@ fn auto_pair_still_works_for_a_plain_text_file_with_no_parser() {
 }
 
 #[test]
+fn typing_an_open_brace_then_enter_puts_the_closing_brace_on_its_own_line() {
+    let source = "function test()";
+    let (_dir, mut doc) = open_fixture(source, "notes.txt");
+    let mut parser: Option<IncrementalParser> = None;
+    let frames = vec![vec![egui::Event::Text("{".to_string())], vec![key_event(egui::Key::Enter)]];
+    typing_session(
+        &mut doc,
+        &mut parser,
+        None,
+        &mut None,
+        &mut crate::panels::config_properties::ConfigPropertiesState::default(),
+        &mut crate::lsp_state::LspState::default(),
+        &mut FindReferencesState::default(),
+        &mut RenameBox::default(),
+        &mut CodeActionGutter::default(),
+        source.len(),
+        frames,
+    );
+
+    assert_eq!(doc.buffer.to_string(), "function test(){\n    \n}");
+}
+
+#[test]
 fn zzz_repro_enter_hang() {
     let source = "import java.util.LinkedList;\n\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println(\"Hello\");\n        LinkedList<Integer\n        deck = new LinkedList<>();\n    }\n}\n";
     let (_dir, mut doc) = open_fixture(source, "Main.java");

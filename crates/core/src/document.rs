@@ -198,7 +198,7 @@ impl Document {
     /// intact rather than a truncated source file, which a plain
     /// `fs::write` (truncate, *then* write) cannot promise.
     ///
-    /// When `trim_trailing_whitespace` is set, trailing whitespace is
+    /// When `options.trim_trailing_whitespace` is set, trailing whitespace is
     /// stripped from every line first, and `buffer` itself (not just the
     /// bytes written to disk) is updated to match — so the editor
     /// immediately shows what's actually on disk, and `is_dirty` (derived
@@ -209,19 +209,26 @@ impl Document {
     /// first save of an otherwise-untouched file rewrites lines the user
     /// didn't edit, turning a one-line change into a noisy diff.
     ///
+    /// When `options.insert_final_newline` is set, a non-empty buffer that
+    /// does not end with a line break gets one (`\r\n` if the text already
+    /// uses CRLF), applied to `buffer` the same way.
+    ///
     /// Also snapshots the saved content into `.foxgarden/history/`
     /// (`PLAN.md` Track 4 Phase 1) when `project_root` is set —
     /// best-effort: a snapshot failure (a read-only `.foxgarden/`, a full
     /// disk) is silently swallowed rather than failing the save itself,
     /// since the file having actually saved matters far more than its own
     /// history entry existing.
-    pub fn save(&mut self, trim_trailing_whitespace: bool) -> std::io::Result<()> {
+    pub fn save(&mut self, options: SaveOptions) -> std::io::Result<()> {
         let original = self.buffer.to_string();
-        let trimmed = if trim_trailing_whitespace {
+        let mut trimmed = if options.trim_trailing_whitespace {
             trim_trailing_whitespace_in(&original)
         } else {
             original.clone()
         };
+        if options.insert_final_newline && !trimmed.is_empty() && !trimmed.ends_with('\n') {
+            trimmed.push_str(if trimmed.contains("\r\n") { "\r\n" } else { "\n" });
+        }
         if trimmed != original {
             self.lsp_version += 1;
             self.lsp_sync_pending = true;
@@ -237,6 +244,23 @@ impl Document {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+}
+
+/// What `Document::save` normalizes before writing. Both are user settings
+/// (Settings menu), on by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SaveOptions {
+    pub trim_trailing_whitespace: bool,
+    pub insert_final_newline: bool,
+}
+
+impl Default for SaveOptions {
+    fn default() -> Self {
+        Self {
+            trim_trailing_whitespace: true,
+            insert_final_newline: true,
+        }
     }
 }
 

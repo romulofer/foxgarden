@@ -58,6 +58,7 @@ all wired into one fast UI. 🚀
 
 **Editing**
 - Multi-cursor (`Ctrl+D`), `Alt+Click` extra cursors, rectangular (block) selection & paste
+- Find in file (`Ctrl+F`): match case, whole word, `Enter`/`Shift+Enter` or `F3`/`Shift+F3` to step through matches
 - Auto-indent, auto-closing pairs, wrap-selection, smart Home
 - Comment toggle (`Ctrl+/`), join lines (`Ctrl+J`), move/duplicate lines (`Alt+↑/↓`)
 - Sort / unique / case-conversion, expand-selection by syntax node (`Ctrl+W`)
@@ -240,6 +241,7 @@ git e análise estática, tudo em uma UI rápida. 🚀
 
 **Edição**
 - Multi-cursor (`Ctrl+D`), cursores extras com `Alt+Click`, seleção/colagem retangular (bloco)
+- Localizar no arquivo (`Ctrl+F`): diferenciar maiúsculas, palavra inteira, `Enter`/`Shift+Enter` ou `F3`/`Shift+F3` para percorrer as ocorrências
 - Auto-indentação, fechamento automático de pares, envolver seleção, Home inteligente
 - Alternar comentário (`Ctrl+/`), juntar linhas (`Ctrl+J`), mover/duplicar linhas (`Alt+↑/↓`)
 - Ordenar / únicas / conversão de caixa, expandir seleção por nó de sintaxe (`Ctrl+W`)

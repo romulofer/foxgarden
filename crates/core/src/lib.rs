@@ -39,7 +39,7 @@ pub use docker::{
     compose_file, container_name, docker_build_command, docker_compose_down_command, docker_compose_up_command,
     docker_run_command, docker_stop_command, has_dockerfile,
 };
-pub use document::{Document, OpenDocumentError};
+pub use document::{Document, OpenDocumentError, SaveOptions};
 pub use drafts::{Draft, discard_draft, pending_drafts, write_draft};
 pub use editor_state::{EditorState, TerminalTab};
 pub use file_history::{Snapshot, list_snapshots};

@@ -33,6 +33,12 @@ pub const UNSAVED: char = '\u{f111}';
 /// A tab's close button.
 pub const CLOSE: char = '\u{f00d}';
 
+/// The find bar's options and match navigation (codicons).
+pub const CASE_SENSITIVE: char = '\u{eab1}';
+pub const WHOLE_WORD: char = '\u{eb7e}';
+pub const ARROW_UP: char = '\u{eaa1}';
+pub const ARROW_DOWN: char = '\u{ea9a}';
+
 /// Status-bar diagnostics counters.
 pub const ERROR: char = '\u{f057}';
 pub const WARNING: char = '\u{f071}';
