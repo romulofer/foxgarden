@@ -190,6 +190,7 @@ pub fn show(
     let _hidden_tabs = ui
         .horizontal(|ui| {
             let bar_width = (ui.available_width() - overflow_width).max(0.0);
+            ui.spacing_mut().scroll = tab_bar_scroll_style();
             let hidden = egui::ScrollArea::horizontal()
                 .id_salt("tab_bar")
                 .auto_shrink([false, true])
@@ -760,3 +761,10 @@ fn show_close_confirm(
 #[cfg(test)]
 #[path = "tabs_test.rs"]
 mod tabs_test;
+
+/// The tab bar's scroll bar: a solid one, which egui gives a row of its own
+/// below the tabs (only while they overflow), instead of the app's floating
+/// style, which painted it over the tabs' lower part.
+pub(crate) fn tab_bar_scroll_style() -> egui::style::ScrollStyle {
+    egui::style::ScrollStyle::solid()
+}

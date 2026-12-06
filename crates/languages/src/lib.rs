@@ -94,6 +94,17 @@ const YAML_FOLDABLE: &[&str] = &["block_mapping_pair", "block_sequence_item", "f
 const TOML_SCOPES: &[&str] = &["table", "table_array_element"];
 const TOML_FOLDABLE: &[&str] = &["table", "table_array_element", "array", "inline_table"];
 
+/// Functions, compound statements and heredocs fold; nothing is pinned.
+const SHELL_FOLDABLE: &[&str] = &[
+    "function_definition",
+    "if_statement",
+    "for_statement",
+    "c_style_for_statement",
+    "while_statement",
+    "case_statement",
+    "heredoc_body",
+];
+
 const XML_SCOPES: &[&str] = &["element"];
 const XML_FOLDABLE: &[&str] = &["element", "Comment", "CDSect"];
 
@@ -139,6 +150,20 @@ impl Extension for FileTypesExtension {
                     }],
                     ..language("dockerfile", "Dockerfile", &["dockerfile"], CommentTokens::line("#"))
                 },
+                LanguageContribution {
+                    // `.env` files are shell assignments (`KEY=value`,
+                    // `export KEY="..."`), read by the same grammar, as Zed
+                    // does. `.env` has no extension to key off and its
+                    // variants put the stage after it (`.env.local`,
+                    // `.env.production`); the shells' own dotfiles likewise
+                    // have only a name.
+                    filename_patterns: [".bashrc", ".bash_profile", ".bash_aliases", ".bash_logout", ".profile", ".zshrc", ".zshenv", ".zprofile", ".envrc"]
+                        .into_iter()
+                        .map(|name| FilenamePattern::Exact { stem: name.to_string() })
+                        .chain([FilenamePattern::StemWithAffix { stem: ".env".to_string() }])
+                        .collect(),
+                    ..language("shellscript", "Shell Script", &["sh", "bash", "zsh", "ksh", "env"], CommentTokens::line("#"))
+                },
             ],
             grammars: vec![
                 // Three of these queries ship inside their own grammar
@@ -177,6 +202,13 @@ impl Extension for FileTypesExtension {
                     TOML_FOLDABLE,
                 ),
                 grammar(
+                    "shellscript",
+                    GrammarSource::Builtin(tree_sitter_bash::LANGUAGE),
+                    include_str!("../queries/highlights_bash.scm"),
+                    &[],
+                    SHELL_FOLDABLE,
+                ),
+                grammar(
                     "dockerfile",
                     GrammarSource::Builtin(tree_sitter_containerfile::LANGUAGE),
                     include_str!("../queries/highlights_dockerfile.scm"),
@@ -192,6 +224,7 @@ impl Extension for FileTypesExtension {
                 file_icon("jsonc", '\u{f0626}'),
                 file_icon("toml", '\u{e6b2}'),
                 file_icon("dockerfile", '\u{f308}'),
+                file_icon("shellscript", '\u{f489}'),
             ],
             ..Default::default()
         }

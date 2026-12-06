@@ -3,6 +3,7 @@
 //! on the code under test. Behavior-identical to the inline module it replaced.
 
 use super::*;
+use fg_core::Document;
 
 #[test]
 fn create_file_with_parents_creates_missing_nested_directories() {
@@ -590,4 +591,69 @@ fn deleting_and_renaming_update_the_selection() {
     selected.sort();
     assert_eq!(selected, [PathBuf::from("keep"), PathBuf::from("new/x")]);
     assert_eq!(panel.last_selected, None);
+}
+
+fn error(range: std::ops::Range<usize>) -> fg_core::Diagnostic {
+    fg_core::Diagnostic {
+        range,
+        severity: fg_core::Severity::Error,
+        message: "broken".to_string(),
+        server: None,
+    }
+}
+
+#[test]
+fn error_paths_mark_a_file_with_an_error_and_every_folder_up_to_the_root() {
+    let root = test_support::tempdir();
+    let broken = test_support::write_file(root.path(), "src/app/Broken.java", "class Broken {\n");
+    let clean = test_support::write_file(root.path(), "src/Clean.java", "class Clean {}\n");
+    let mut broken = Document::open(broken, test_support::languages()).expect("open");
+    let clean = Document::open(clean, test_support::languages()).expect("open");
+    broken.lsp_diagnostics.push(error(0..5));
+
+    let broken_path = broken.path.clone();
+    let paths = error_paths(&[broken, clean], root.path());
+
+    let expected: HashSet<PathBuf> = [
+        broken_path,
+        root.path().join("src/app"),
+        root.path().join("src"),
+        root.path().to_path_buf(),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(paths, expected, "the clean file and nothing above the root is marked");
+}
+
+#[test]
+fn error_paths_ignore_warnings_and_files_outside_the_project() {
+    let root = test_support::tempdir();
+    let elsewhere = test_support::tempdir();
+    let warned = test_support::write_file(root.path(), "Warned.java", "class Warned {}\n");
+    let outside = test_support::write_file(elsewhere.path(), "Outside.java", "class Outside {}\n");
+    let mut warned = Document::open(warned, test_support::languages()).expect("open");
+    let mut outside = Document::open(outside, test_support::languages()).expect("open");
+    warned.lsp_diagnostics.push(fg_core::Diagnostic {
+        severity: fg_core::Severity::Warning,
+        ..error(0..5)
+    });
+    outside.diagnostics.push(error(0..5));
+
+    assert!(error_paths(&[warned, outside], root.path()).is_empty());
+}
+
+#[test]
+fn error_paths_read_syntax_and_analyzer_errors_too() {
+    let root = test_support::tempdir();
+    let a = test_support::write_file(root.path(), "a/A.java", "class A {}\n");
+    let b = test_support::write_file(root.path(), "b/B.java", "class B {}\n");
+    let mut a = Document::open(a, test_support::languages()).expect("open");
+    let mut b = Document::open(b, test_support::languages()).expect("open");
+    a.diagnostics.push(error(0..5));
+    b.analyzer_diagnostics.insert("pmd".to_string(), vec![error(0..5)]);
+
+    let (a_path, b_path) = (a.path.clone(), b.path.clone());
+    let paths = error_paths(&[a, b], root.path());
+    assert!(paths.contains(&a_path) && paths.contains(&b_path));
+    assert!(paths.contains(&root.path().join("a")) && paths.contains(&root.path().join("b")));
 }

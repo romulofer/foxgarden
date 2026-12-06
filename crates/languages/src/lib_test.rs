@@ -6,7 +6,7 @@ fn every_shipped_extension_registers_without_conflicting() {
     let registry = builtin_registry();
     let ids: Vec<&str> = registry.extensions().iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, vec!["spring", "kmp", "python", "ts", "svelte", "lua", "love2d", "file-types"]);
-    assert_eq!(registry.languages().count(), 18);
+    assert_eq!(registry.languages().count(), 19);
 }
 
 /// The six languages the closed `fg_core::Language` enum used to hardcode,
@@ -188,4 +188,46 @@ fn file_types_declare_their_comment_markers() {
     assert_eq!(comments("xml"), fg_extension::CommentTokens::block("<!--", "-->"));
     assert_eq!(comments("json"), fg_extension::CommentTokens::default());
     assert_eq!(comments("jsonc").line.as_deref(), Some("//"));
+}
+
+#[test]
+fn env_files_and_shell_scripts_resolve_to_shell_script() {
+    let registry = builtin_registry();
+    for name in [
+        ".env",
+        ".env.local",
+        ".env.production",
+        ".ENV",
+        "prod.env",
+        "deploy.sh",
+        "build.bash",
+        "setup.zsh",
+        ".bashrc",
+        ".zshrc",
+        ".envrc",
+        ".profile",
+    ] {
+        assert_eq!(
+            registry.language_for_path(Path::new(name)).map(|l| l.language.id.as_str()),
+            Some("shellscript"),
+            "{name}"
+        );
+    }
+    assert_eq!(registry.language("shellscript").unwrap().language.display_name, "Shell Script");
+    assert_eq!(
+        registry.language("shellscript").unwrap().language.comments,
+        fg_extension::CommentTokens::line("#")
+    );
+}
+
+#[test]
+fn names_that_only_resemble_env_files_are_not_shell_scripts() {
+    let registry = builtin_registry();
+    for name in [".environment", "env", ".envoy", "notes.env.json"] {
+        assert_ne!(
+            registry.language_for_path(Path::new(name)).map(|l| l.language.id.as_str()),
+            Some("shellscript"),
+            "{name}"
+        );
+    }
 }

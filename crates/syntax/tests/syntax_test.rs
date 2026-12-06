@@ -788,3 +788,41 @@ fn lua_highlight_query_covers_keywords_strings_comments_and_names() {
     assert_eq!(scopes_exactly(&spans, LUA_MODULE, "MAX_GREETINGS"), [Scope::Constant], "{spans:?}");
     assert_eq!(scopes_exactly(&spans, LUA_MODULE, ".."), [Scope::Operator], "{spans:?}");
 }
+
+#[test]
+fn env_file_names_values_comments_and_export_have_their_scopes() {
+    let source = "# database\nDB_HOST=localhost\nexport API_KEY=\"abc 123\"\nPORT=5432 # inline\nURL=${DB_HOST}:5432\n";
+    let language = Language::new("shellscript");
+    let mut parser = parser(language);
+    let tree = parser.parse(source);
+    assert_eq!(syntax_errors(tree), vec![]);
+    let spans = highlight_spans(tree, source, language);
+
+    assert_eq!(scopes_exactly(&spans, source, "# database"), vec![Scope::Comment]);
+    assert_eq!(scopes_exactly(&spans, source, "# inline"), vec![Scope::Comment]);
+    assert_eq!(scopes_exactly(&spans, source, "DB_HOST"), vec![Scope::Property]);
+    assert_eq!(scopes_exactly(&spans, source, "API_KEY"), vec![Scope::Property]);
+    assert_eq!(scopes_exactly(&spans, source, "localhost"), vec![Scope::String]);
+    assert_eq!(scopes_exactly(&spans, source, "\"abc 123\""), vec![Scope::String]);
+    assert_eq!(scopes_exactly(&spans, source, "export"), vec![Scope::Keyword]);
+    assert_eq!(scopes_exactly(&spans, source, "${DB_HOST}"), vec![Scope::Constant]);
+    // The literal parts of a value built around an expansion.
+    assert_eq!(scopes_exactly(&spans, source, ":5432"), vec![Scope::String]);
+}
+
+#[test]
+fn shell_script_commands_keywords_and_flags_have_their_scopes() {
+    let source = "#!/bin/sh\ndeploy() {\n  if [ -f out ]; then\n    rm -rf \"$DIR\"\n  fi\n}\n";
+    let language = Language::new("shellscript");
+    let mut parser = parser(language);
+    let tree = parser.parse(source);
+    assert_eq!(syntax_errors(tree), vec![]);
+    let spans = highlight_spans(tree, source, language);
+
+    assert_eq!(scopes_exactly(&spans, source, "deploy"), vec![Scope::Function]);
+    assert_eq!(scopes_exactly(&spans, source, "rm"), vec![Scope::Function]);
+    assert_eq!(scopes_exactly(&spans, source, "-rf"), vec![Scope::Constant]);
+    assert_eq!(scopes_exactly(&spans, source, "if"), vec![Scope::Keyword]);
+    assert_eq!(scopes_exactly(&spans, source, "fi"), vec![Scope::Keyword]);
+}
+

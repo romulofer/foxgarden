@@ -252,6 +252,7 @@ pub fn show(
         // recursion is enough — no need for `render_node` to reach back
         // into `panel` itself for it).
         let should_focus_rename = std::mem::take(&mut panel.focus_rename);
+        let errors = error_paths(&state.open_tabs, &project.root);
         egui::ScrollArea::vertical().show(ui, |ui| {
             render_node(
                 ui,
@@ -262,6 +263,7 @@ pub fn show(
                 &panel.clipboard,
                 &panel.selected,
                 server_root,
+                &errors,
                 &mut visible_order,
                 &mut actions,
             );
@@ -408,6 +410,34 @@ fn reveal(ctx: &egui::Context, panel: &mut SidePanelState, path: &Path) {
     panel.scroll_target = Some((path.to_path_buf(), 30));
 }
 
+/// Every path the tree marks as having an error: each open file with an
+/// error-severity diagnostic (its own syntax errors, an analyzer's or a
+/// language server's), and every folder from it up to `root`. Only open
+/// files hold diagnostics, so only they (and their folders) can be marked.
+/// Built once per frame before the tree walk; it scans open documents, never
+/// the project, and stops at a file's first error.
+pub(crate) fn error_paths(open: &[fg_core::Document], root: &Path) -> HashSet<PathBuf> {
+    let mut paths = HashSet::new();
+    for doc in open {
+        let has_error = doc
+            .diagnostics
+            .iter()
+            .chain(doc.analyzer_diagnostics.values().flatten())
+            .chain(doc.lsp_diagnostics.iter())
+            .any(|diagnostic| diagnostic.severity == fg_core::Severity::Error);
+        if !has_error || !doc.path.starts_with(root) {
+            continue;
+        }
+        for path in doc.path.ancestors() {
+            // Another file in the same folder already marked the rest.
+            if !paths.insert(path.to_path_buf()) || path == root {
+                break;
+            }
+        }
+    }
+    paths
+}
+
 /// One row of the project tree: an icon, then the name, laid out so a name
 /// too long for the panel is truncated with an ellipsis instead of wrapping
 /// onto a second line (which broke the row's alignment and pushed every
@@ -417,8 +447,21 @@ fn reveal(ctx: &egui::Context, panel: &mut SidePanelState, path: &Path) {
 /// `full_path`, when given, becomes the row's tooltip: two modules in the
 /// same project routinely hold files with identical names, and the tree
 /// shows only the name.
-fn row_label(ui: &mut egui::Ui, selected: bool, icon: char, name: &str, full_path: Option<&Path>) -> egui::Response {
-    let text = egui::RichText::new(format!("{icon} {name}"));
+///
+/// `has_error` paints the row in the error color: a file with an error, or
+/// a folder holding one (`error_paths`).
+fn row_label(
+    ui: &mut egui::Ui,
+    selected: bool,
+    icon: char,
+    name: &str,
+    full_path: Option<&Path>,
+    has_error: bool,
+) -> egui::Response {
+    let mut text = egui::RichText::new(format!("{icon} {name}"));
+    if has_error {
+        text = text.color(crate::style::theme::error_squiggle(ui.visuals().dark_mode));
+    }
     let response = ui.add(egui::Button::selectable(selected, text).truncate());
     match full_path {
         Some(path) => response.on_hover_text(path.display().to_string()),
@@ -966,6 +1009,7 @@ fn render_node(
     clipboard: &Option<(Vec<PathBuf>, ClipboardOp)>,
     selected: &HashSet<PathBuf>,
     server_root: Option<&Path>,
+    errors: &HashSet<PathBuf>,
     visible_order: &mut Vec<PathBuf>,
     actions: &mut TreeActions,
 ) {
@@ -985,6 +1029,9 @@ fn render_node(
     }
 
     let is_selected = selected.contains(effective_path);
+    // For a collapsed chain of directories, its first (outermost) node
+    // holds whatever any of the rest does.
+    let has_error = errors.contains(&node.path);
 
     match collapsed {
         Some(collapsed) => {
@@ -1025,9 +1072,10 @@ fn render_node(
             let header = collapsing.show_header(ui, |ui| {
                 if is_server_root {
                     let label = format!("{} \u{2022}", collapsed.label);
-                    row_label(ui, is_selected, folder_icon, &label, None).on_hover_text(t().side_panel.server_root_hint)
+                    row_label(ui, is_selected, folder_icon, &label, None, has_error)
+                        .on_hover_text(t().side_panel.server_root_hint)
                 } else {
-                    row_label(ui, is_selected, folder_icon, &collapsed.label, None)
+                    row_label(ui, is_selected, folder_icon, &collapsed.label, None, has_error)
                 }
             });
             let (_, header_response, _) = header.body(|ui| {
@@ -1041,6 +1089,7 @@ fn render_node(
                         clipboard,
                         selected,
                         server_root,
+                        errors,
                         visible_order,
                         actions,
                     );
@@ -1132,6 +1181,7 @@ fn render_node(
                 icons::for_file(&node.path),
                 &node.name,
                 Some(&node.path),
+                has_error,
             );
             if actions.scroll_to.as_ref() == Some(&node.path) {
                 if ui.clip_rect().contains_rect(response.rect) {

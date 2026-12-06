@@ -66,7 +66,7 @@ all wired into one fast UI. 🚀
 - Occurrence & bracket-pair highlighting, auto-save
 
 **Navigation & project**
-- Project tree with create/rename/delete, cut/copy/paste, **multi-select**, and a target button that selects the open file
+- Project tree with create/rename/delete, cut/copy/paste, **multi-select**, a target button that selects the open file, and open files with errors (and their folders) marked in red
 - Fuzzy Go-to-File (`Ctrl+P`), recent files (`Ctrl+E`), command palette (`Ctrl+Shift+P`)
 - Tabs with dirty tracking, reopen-closed (`Ctrl+Shift+T`), read-only toggle
 - Session persistence, transparent external-change reload with conflict banner
@@ -80,7 +80,7 @@ all wired into one fast UI. 🚀
 
 **Look & feel**
 - Light/dark themes, selectable font, zen mode (`F11`), sticky scroll
-- Syntax highlighting for Java, Kotlin, Python, JavaScript, TypeScript, TSX, HTML, CSS, SCSS, Svelte, Lua, JSON, YAML, TOML, XML, `.properties`, Dockerfile; folding and sticky scroll in JSON, YAML, TOML and XML; `Ctrl+/` writes each language's own comment
+- Syntax highlighting for Java, Kotlin, Python, JavaScript, TypeScript, TSX, HTML, CSS, SCSS, Svelte, Lua, JSON, YAML, TOML, XML, `.properties`, Dockerfile, shell scripts and `.env` files; folding and sticky scroll in JSON, YAML, TOML and XML; `Ctrl+/` writes each language's own comment
 - Bilingual UI (English / Português)
 
 **Beyond the JVM**
@@ -257,7 +257,7 @@ git e análise estática, tudo em uma UI rápida. 🚀
 - Destaque de ocorrências e de pares de parênteses, salvamento automático
 
 **Navegação & projeto**
-- Árvore do projeto com criar/renomear/excluir, recortar/copiar/colar, **multisseleção** e um botão de alvo que seleciona o arquivo aberto
+- Árvore do projeto com criar/renomear/excluir, recortar/copiar/colar, **multisseleção**, um botão de alvo que seleciona o arquivo aberto, e arquivos abertos com erro (e suas pastas) marcados em vermelho
 - Ir-para-arquivo fuzzy (`Ctrl+P`), arquivos recentes (`Ctrl+E`), paleta de comandos (`Ctrl+Shift+P`)
 - Abas com controle de alterações, reabrir fechada (`Ctrl+Shift+T`), alternar somente-leitura
 - Persistência de sessão, recarga transparente de alteração externa com banner de conflito
@@ -271,7 +271,7 @@ git e análise estática, tudo em uma UI rápida. 🚀
 
 **Aparência**
 - Temas claro/escuro, fonte selecionável, modo zen (`F11`), rolagem fixa
-- Realce de sintaxe para Java, Kotlin, Python, JavaScript, TypeScript, TSX, HTML, CSS, SCSS, Svelte, Lua, JSON, YAML, TOML, XML, `.properties`, Dockerfile; dobra de código e sticky scroll em JSON, YAML, TOML e XML; `Ctrl+/` usa o comentário de cada linguagem
+- Realce de sintaxe para Java, Kotlin, Python, JavaScript, TypeScript, TSX, HTML, CSS, SCSS, Svelte, Lua, JSON, YAML, TOML, XML, `.properties`, Dockerfile, shell scripts e arquivos `.env`; dobra de código e sticky scroll em JSON, YAML, TOML e XML; `Ctrl+/` usa o comentário de cada linguagem
 - Interface bilíngue (English / Português)
 
 **Além da JVM**

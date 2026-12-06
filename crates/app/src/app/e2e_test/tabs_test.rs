@@ -204,3 +204,35 @@ fn save_all_writes_every_dirty_tab() {
     assert!(!app.shows(&E2e::dirty_row("Main.java")));
     assert!(!app.shows(&E2e::dirty_row("Other.kt")));
 }
+
+/// With more tabs than fit, the bar's horizontal scroll bar used to float
+/// over the tabs and cover their lower part. It now has a row of its own
+/// below them, taken only while the tabs overflow: the editor sits lower
+/// by the scroll bar's height then, and nowhere else.
+#[test]
+fn an_overflowing_tab_bar_gives_its_scroll_bar_its_own_row() {
+    let names: Vec<String> = (0..12).map(|i| format!("AQuiteLongControllerName{i:02}.java")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "class A {}\n")).collect();
+    let mut app = E2e::launch(&files);
+
+    app.click_tree(&names[0]);
+    let editor_top_with_one_tab = app.caret_rect().top();
+    app.click_tree(&names[1]);
+    assert_eq!(
+        app.caret_rect().top(),
+        editor_top_with_one_tab,
+        "tabs that fit take no room for a scroll bar"
+    );
+
+    for name in &names[2..] {
+        app.click_tree(name);
+    }
+    assert!(app.shows_containing(t().tabs.more_tabs), "the tabs must overflow for this test");
+    let bar = crate::panels::tabs::tab_bar_scroll_style().allocated_width();
+    assert!(bar > 0.0);
+    assert_eq!(
+        app.caret_rect().top(),
+        editor_top_with_one_tab + bar,
+        "the scroll bar takes its own row instead of covering the tabs"
+    );
+}
