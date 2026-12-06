@@ -118,7 +118,7 @@ fn a_pre_freeze_manifest_still_registers_and_an_unknown_version_does_not() {
     let mut registry = Registry::new();
     let problems = crate::register_installed(&mut registry, root.path(), &[]);
     assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("schema version 99"), "{problems:?}");
+    assert!(problems[0].message.contains("schema version 99"), "{problems:?}");
     assert!(registry.language("ini").is_some(), "the version 0 extension loads");
 }
 
@@ -227,6 +227,7 @@ display_name"#);
     let before = registry.languages().count();
     let problems = crate::register_installed(&mut registry, root.path(), &[]);
     assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].dir, dir, "the problem names the extension's folder");
     assert_eq!(registry.languages().count(), before);
 }
 
@@ -280,7 +281,7 @@ fn a_declared_language_server_needs_the_process_exec_capability() {
     let mut registry = Registry::new();
     let problems = crate::register_installed(&mut registry, root.path(), &[]);
     assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("process_exec") && problems[0].contains("a language server"), "{problems:?}");
+    assert!(problems[0].message.contains("process_exec") && problems[0].message.contains("a language server"), "{problems:?}");
     assert!(registry.language("nopermission").is_none());
 
     let servers = registry.language_servers_for("permitted");
@@ -400,7 +401,7 @@ file_extensions = ["toy"]
         let mut registry = Registry::new();
         let problems = crate::register_installed(&mut registry, root.path(), &[]);
         assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("an analyzer"), "{problems:?}");
+        assert!(problems[0].message.contains("an analyzer"), "{problems:?}");
     }
 
     #[test]
@@ -532,7 +533,7 @@ esac
 
         let mut registry = Registry::new();
         let problems = crate::register_installed(&mut registry, other.path(), &[]);
-        assert!(problems.iter().any(|p| p.contains("a build tool")), "{problems:?}");
+        assert!(problems.iter().any(|p| p.message.contains("a build tool")), "{problems:?}");
     }
 
     #[test]

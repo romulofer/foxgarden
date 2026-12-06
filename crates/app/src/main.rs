@@ -10,12 +10,14 @@ mod lsp_client;
 mod lsp_manager;
 mod lsp_settings;
 mod lsp_state;
+mod open_folder;
 mod panels;
 mod profiler_manager;
 mod profiler_state;
 mod pty_session;
 mod quit_signal;
 mod rename;
+mod restart;
 mod runtime_inventory;
 mod style;
 mod terminal;
@@ -41,7 +43,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
 
-    eframe::run_native(
+    let result = eframe::run_native(
         "FoxGarden",
         native_options,
         Box::new(|cc| {
@@ -50,5 +52,7 @@ fn main() -> eframe::Result {
             app.quit_signal = quit_signal::QuitSignal::install(cc.egui_ctx.clone());
             Ok(Box::new(app))
         }),
-    )
+    );
+    restart::relaunch_if_requested();
+    result
 }

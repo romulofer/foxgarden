@@ -29,8 +29,10 @@ pub use foxgarden_ts::TsExtension;
 pub use foxgarden_spring::SpringExtension;
 
 mod installed;
+mod manage;
 mod process;
 pub use installed::{InstalledExtension, LoadError, MANIFEST_FILE};
+pub use manage::{install_from, uninstall, ManageError};
 
 fn language(id: &str, display_name: &str, extensions: &[&str], comments: CommentTokens) -> LanguageContribution {
     LanguageContribution {
@@ -225,26 +227,43 @@ pub fn register_builtins(registry: &mut Registry, disabled: &[String]) -> Result
 /// Registers the extensions installed under `root` (see [`installed`]), after
 /// the built-in ones so a clash is the installed extension's to lose. One that
 /// cannot be loaded or registered is skipped and reported, never fatal: it is
-/// somebody else's file. Returns a message per skipped extension.
-pub fn register_installed(registry: &mut Registry, root: &std::path::Path, disabled: &[String]) -> Vec<String> {
-    let (loaded, load_errors) = installed::load_all(root);
-    let mut problems: Vec<String> = load_errors.iter().map(ToString::to_string).collect();
-    for extension in loaded {
-        let id = extension.manifest().id;
-        if disabled.contains(&id) {
-            continue;
-        }
-        if let Err(error) = registry.register(Box::new(extension)) {
-            problems.push(error.to_string());
+/// somebody else's file. Returns a problem per skipped extension, naming its
+/// directory so the extension manager can show it beside that extension.
+pub fn register_installed(registry: &mut Registry, root: &std::path::Path, disabled: &[String]) -> Vec<LoadError> {
+    let mut problems = Vec::new();
+    for (dir, outcome) in installed::load_each(root) {
+        match outcome {
+            Ok(extension) => {
+                if disabled.contains(&extension.manifest().id) {
+                    continue;
+                }
+                if let Err(error) = registry.register(Box::new(extension)) {
+                    problems.push(LoadError { dir, message: error.to_string() });
+                }
+            }
+            Err(error) => problems.push(error),
         }
     }
     problems
 }
 
-/// What each extension installed under `root` brings, for the extension
-/// manager. Unloadable ones are left out; `register_installed` reports them.
-pub fn installed_extension_infos(root: &std::path::Path) -> Vec<ExtensionInfo> {
-    installed::load_all(root).0.iter().map(|e| ExtensionInfo::of(e)).collect()
+/// One directory under the installed-extensions root, for the extension
+/// manager: what the extension brings, or why its manifest could not be read.
+#[derive(Debug, Clone)]
+pub struct InstalledEntry {
+    pub dir: std::path::PathBuf,
+    pub info: Result<ExtensionInfo, String>,
+}
+
+/// Every extension directory under `root`, loadable or not, in name order.
+pub fn installed_extensions(root: &std::path::Path) -> Vec<InstalledEntry> {
+    installed::load_each(root)
+        .into_iter()
+        .map(|(dir, outcome)| InstalledEntry {
+            dir,
+            info: outcome.map(|extension| ExtensionInfo::of(&extension)).map_err(|error| error.message),
+        })
+        .collect()
 }
 
 /// A registry with exactly this build's own languages in it.

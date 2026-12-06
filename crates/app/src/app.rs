@@ -1307,8 +1307,8 @@ impl FoxGardenApp {
         let mut state = EditorState::with_languages(registry);
         let mut parsers: Vec<Option<IncrementalParser>> = Vec::new();
         let mut last_error = None;
-        for problem in installed_problems {
-            crate::errors::report(&mut last_error, problem);
+        for problem in &installed_problems {
+            crate::errors::report(&mut last_error, problem.to_string());
         }
         // Declaring a language and being able to parse it are two separate
         // things since Track 24 Phase 3: an extension contributes a
@@ -1470,11 +1470,11 @@ impl FoxGardenApp {
             runtimes_ui: RuntimesState::default(),
             source_set_cache: std::cell::RefCell::new(None),
             extensions_ui: ExtensionsState::new(
-                fg_languages::shipped_extensions()
-                    .into_iter()
-                    .chain(installed_dir.iter().flat_map(|dir| fg_languages::installed_extension_infos(dir)))
-                    .collect(),
+                fg_languages::shipped_extensions(),
+                installed_dir.as_deref().map(fg_languages::installed_extensions).unwrap_or_default(),
+                &installed_problems,
                 disabled_extensions,
+                installed_dir.clone(),
             ),
             new_project_wizard: NewProjectWizardState::default(),
             auto_save_state: AutoSaveState::default(),

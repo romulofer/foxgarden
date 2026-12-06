@@ -119,9 +119,12 @@ processes or downloads files must declare the `process_exec` / `download_file`
 capability, or it is refused. Only install extensions you trust: a grammar is
 a native library and an extension's program runs with your permissions.
 
-Manage them from the **Extensions** menu: *Manage Extensions…* lists each
-extension with what it contributes and lets you switch it off (applies on the
-next launch).
+Manage them from the **Extensions** menu: *Manage Extensions…* lists the
+built-in and installed extensions with a search field; the selected one shows
+what it contributes, its permissions, its folder and, for an installed one that
+did not load, why. From there you can switch an extension off, install one from
+a folder holding an `extension.toml`, uninstall one, or open the extensions
+folder. Changes apply on the next launch, and *Restart Now* starts it.
 
 ### 🛠️ Build & run
 
@@ -304,9 +307,12 @@ capacidade `process_exec` / `download_file`, senão é recusada. Instale só
 extensões confiáveis: uma gramática é uma biblioteca nativa e o programa de uma
 extensão roda com as suas permissões.
 
-Gerencie-as no menu **Extensões**: *Gerenciar Extensões…* lista cada extensão
-com o que ela contribui e permite desativá-la (vale a partir da próxima
-inicialização).
+Gerencie-as no menu **Extensões**: *Gerenciar Extensões…* lista as extensões
+embutidas e as instaladas, com um campo de busca; a selecionada mostra o que ela
+contribui, suas permissões, sua pasta e, para uma instalada que não carregou, o
+motivo. Dali dá para desativar uma extensão, instalar uma a partir de uma pasta
+com um `extension.toml`, desinstalar uma ou abrir a pasta de extensões. As
+mudanças valem a partir da próxima inicialização, e *Reiniciar Agora* reinicia.
 
 ### 🛠️ Compilar & executar
 

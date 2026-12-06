@@ -714,10 +714,27 @@ impl Extension for InstalledExtension {
 /// Loads every extension directory directly under `root`, in name order so
 /// registration (and so which of two clashing extensions wins) does not
 /// depend on the filesystem. A missing `root` is no extensions, not an error.
-/// A bad one is reported and skipped; it never stops the others.
+/// A bad one is reported and skipped; it never stops the others. The editor
+/// itself goes through [`load_each`]; this split is what the tests assert on.
+#[cfg(test)]
 pub fn load_all(root: &Path) -> (Vec<InstalledExtension>, Vec<LoadError>) {
+    let mut loaded = Vec::new();
+    let mut errors = Vec::new();
+    for (_, outcome) in load_each(root) {
+        match outcome {
+            Ok(extension) => loaded.push(extension),
+            Err(error) => errors.push(error),
+        }
+    }
+    (loaded, errors)
+}
+
+/// [`load_all`], keeping each outcome next to the directory it came from: the
+/// extension manager lists a folder whose manifest is broken, and a
+/// registration refusal has to name the folder too.
+pub fn load_each(root: &Path) -> Vec<(PathBuf, Result<InstalledExtension, LoadError>)> {
     let Ok(entries) = std::fs::read_dir(root) else {
-        return (Vec::new(), Vec::new());
+        return Vec::new();
     };
     let mut dirs: Vec<PathBuf> = entries
         .filter_map(Result::ok)
@@ -725,15 +742,12 @@ pub fn load_all(root: &Path) -> (Vec<InstalledExtension>, Vec<LoadError>) {
         .filter(|p| p.join(MANIFEST_FILE).is_file())
         .collect();
     dirs.sort();
-    let mut loaded = Vec::new();
-    let mut errors = Vec::new();
-    for dir in dirs {
-        match InstalledExtension::load(&dir) {
-            Ok(extension) => loaded.push(extension),
-            Err(error) => errors.push(error),
-        }
-    }
-    (loaded, errors)
+    dirs.into_iter()
+        .map(|dir| {
+            let outcome = InstalledExtension::load(&dir);
+            (dir, outcome)
+        })
+        .collect()
 }
 
 #[cfg(test)]

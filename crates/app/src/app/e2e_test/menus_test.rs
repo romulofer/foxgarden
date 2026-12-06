@@ -338,9 +338,12 @@ fn extensions_manage_lists_the_shipped_extensions_and_flags_a_restart() {
         .into_iter()
         .find(|e| e.manifest.id == "file-types")
         .expect("file-types ships with the build");
-    app.click_checkbox(&format!("{} {}", file_types.manifest.name, file_types.manifest.version));
+    app.click(&file_types.manifest.name);
+    assert!(app.shows(&format!("{} · {}", file_types.manifest.id, file_types.manifest.version)));
+    app.click_checkbox(t().extensions.enabled);
 
     assert!(app.shows(t().extensions.restart_required));
+    assert!(app.shows(t().extensions.restart_now));
     assert_eq!(app.app().extensions_ui.disabled(), ["file-types"]);
     app.click(t().common.close);
     assert!(!app.shows(t().extensions.intro));
