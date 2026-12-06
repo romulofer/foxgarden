@@ -67,6 +67,9 @@ pub struct EditorRequests {
     pub doc_comment: bool,
     pub fold_all: bool,
     pub expand_all: bool,
+    /// Tools > Find… / Replace…: opens the find bar, which `panels::tabs`
+    /// draws before `show`; `show` itself ignores it.
+    pub find: Option<super::find::FindMode>,
 }
 
 /// Persisted (via `egui::Context`'s per-frame-surviving temp storage, same
@@ -455,7 +458,31 @@ fn occurrences_for(
 /// could forget the reparse step and silently drift out of sync, the same
 /// bug `save_tab` in `panels::tabs` had before it started reusing this
 /// pattern too).
-pub(super) fn apply_edit(doc: &mut Document, parser: &mut Option<IncrementalParser>, old_text: &str, new_text: &str) {
+///
+/// Also records `old_text` as an undo step on the editor `widget_id`
+/// (`text_area::record_edit`): these edits are made here rather than by the
+/// text area's own input handling, so its undo history would otherwise never
+/// hear of them and Ctrl+Z would skip straight past a comment toggle, a
+/// joined line or a moved line to whatever was typed before it. The one
+/// caller that must not record is the text area's own output, which it has
+/// already checkpointed itself (`write_edit`).
+pub(super) fn apply_edit(
+    ctx: &egui::Context,
+    widget_id: egui::Id,
+    doc: &mut Document,
+    parser: &mut Option<IncrementalParser>,
+    old_text: &str,
+    new_text: &str,
+) {
+    if old_text != new_text {
+        text_area::record_edit(ctx, widget_id, old_text);
+    }
+    write_edit(doc, parser, old_text, new_text);
+}
+
+/// `apply_edit` without the undo step, for an edit the text area already
+/// recorded: the text it produced from typed input, undo and redo included.
+fn write_edit(doc: &mut Document, parser: &mut Option<IncrementalParser>, old_text: &str, new_text: &str) {
     doc.buffer.replace(Rope::from_str(new_text));
     doc.lsp_version += 1;
     doc.lsp_sync_pending = true;
@@ -841,7 +868,7 @@ pub fn show(
                         };
 
                         if let Some((new_text, new_cursor_char)) = expansion {
-                            apply_edit(doc, parser, &old_text, &new_text);
+                            apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &new_text);
                             manual_caret = Some(Caret::at(new_cursor_char));
                             old_text = new_text;
                         }
@@ -888,7 +915,7 @@ pub fn show(
 
                 let (new_text, new_cursors) = multi_cursor::apply_multi_edit(&old_text, &selections, &op);
 
-                apply_edit(doc, parser, &old_text, &new_text);
+                apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &new_text);
                 manual_caret = Some(Caret::at(new_cursors[0]));
                 // A cursor folded into another selection comes back sharing
                 // its position; keep one cursor per position.
@@ -935,7 +962,7 @@ pub fn show(
                     && let Some((wrapped, sel_start, sel_end)) =
                         wrap_selection(&old_text, range.start, range.end, opener)
                 {
-                    apply_edit(doc, parser, &old_text, &wrapped);
+                    apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &wrapped);
                     manual_caret = Some(Caret {
                         primary: sel_end,
                         anchor: sel_start,
@@ -1004,7 +1031,7 @@ pub fn show(
                         let dedent = ui.input(|i| i.modifiers.shift);
                         let (indented, sel_start, sel_end) =
                             indent_selected_lines(&old_text, range.start, range.end, dedent, indent_settings);
-                        apply_edit(doc, parser, &old_text, &indented);
+                        apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &indented);
                         manual_caret = Some(Caret {
                             primary: sel_end,
                             anchor: sel_start,
@@ -1026,7 +1053,7 @@ pub fn show(
                     if removed.is_some() {
                         let (dedented, _, new_cursor) =
                             indent_selected_lines(&old_text, range.start, range.start, true, indent_settings);
-                        apply_edit(doc, parser, &old_text, &dedented);
+                        apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &dedented);
                         manual_caret = Some(Caret::at(new_cursor));
                         old_text = dedented;
                     }
@@ -1069,7 +1096,7 @@ pub fn show(
                                 let inserted = format!("{}{unit}{}", &old_text[..byte], &old_text[byte..]);
                                 (inserted, range.start + unit.chars().count())
                             };
-                            apply_edit(doc, parser, &old_text, &new_full_text);
+                            apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &new_full_text);
                             manual_caret = Some(Caret::at(new_cursor));
                             old_text = new_full_text;
                         }
@@ -1123,7 +1150,7 @@ pub fn show(
                         _ => None,
                     };
                     if let Some((new_full_text, new_cursor)) = outcome {
-                        apply_edit(doc, parser, &old_text, &new_full_text);
+                        apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &new_full_text);
                         manual_caret = Some(Caret::at(new_cursor));
                         old_text = new_full_text;
                     }
@@ -1189,8 +1216,9 @@ pub fn show(
         }
     }
 
-    // Ctrl+/: toggle `//` line comments on every line the selection
-    // touches (or just the cursor's line, for a collapsed selection).
+    // Ctrl+/: toggle the language's comment marker on every line the
+    // selection touches (or just the cursor's line, for a collapsed
+    // selection); nothing happens in a language without comments.
     // Pre-apply, same interception shape as Tab/Alt+Arrow above — and for
     // an extra reason beyond "the widget's own handling would otherwise
     // compete with it": reading the *persisted* selection from before this
@@ -1215,9 +1243,12 @@ pub fn show(
                     |e| matches!(e, Event::Key { key: Key::Slash, pressed: true, modifiers, .. } if modifiers.command),
                 );
 
-                if removed.is_some() {
-                    let (toggled, sel_start, sel_end) = toggle_line_comments(&old_text, range.start, range.end);
-                    apply_edit(doc, parser, &old_text, &toggled);
+                let comments = parser.as_ref().map(|p| syntax::comment_tokens(p.language())).unwrap_or_default();
+                if removed.is_some()
+                    && let Some((toggled, sel_start, sel_end)) =
+                        toggle_line_comments(&old_text, range.start, range.end, &comments)
+                {
+                    apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &toggled);
                     manual_caret = Some(Caret {
                         primary: sel_end,
                         anchor: sel_start,
@@ -1263,7 +1294,7 @@ pub fn show(
                     if let Some((converted, sel_start, sel_end)) =
                         convert_selection_case(&old_text, range.start, range.end, case)
                     {
-                        apply_edit(doc, parser, &old_text, &converted);
+                        apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &converted);
                         manual_caret = Some(Caret {
                             primary: sel_end,
                             anchor: sel_start,
@@ -1298,7 +1329,7 @@ pub fn show(
             } else {
                 unique_lines(&old_text, range.start, range.end)
             };
-            apply_edit(doc, parser, &old_text, &transformed);
+            apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &transformed);
             manual_caret = Some(Caret {
                 primary: sel_end,
                 anchor: sel_start,
@@ -1321,7 +1352,7 @@ pub fn show(
             Some(stub) => {
                 let mut transformed = old_text.clone();
                 transformed.insert_str(stub.byte, &stub.text);
-                apply_edit(doc, parser, &old_text, &transformed);
+                apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &transformed);
                 // The caret lands on the empty summary line of the new comment.
                 let summary_byte = stub.byte + stub.text.find("* ").map_or(0, |i| i + 2);
                 manual_caret = Some(Caret::at(byte_to_char(&transformed, summary_byte)));
@@ -1662,7 +1693,7 @@ pub fn show(
             apply_auto_pair_delete(&old_text, &paired, cursor_char)
         };
 
-        apply_edit(doc, parser, &old_text, &corrected);
+        write_edit(doc, parser, &old_text, &corrected);
         old_text = corrected;
     }
 
@@ -2000,7 +2031,7 @@ pub fn show(
     if ctrl_j_pressed && let Some(primary_caret) = shell_out.caret {
         let text_now = doc.buffer.to_string();
         if let Some((joined, new_cursor)) = join_lines(&text_now, primary_caret.primary) {
-            apply_edit(doc, parser, &text_now, &joined);
+            apply_edit(ui.ctx(), widget_id, doc, parser, &text_now, &joined);
             // Everything later this frame (occurrences, bracket match,
             // diagnostic painting) reads `old_text` as the buffer's text.
             old_text = joined;
@@ -2077,7 +2108,7 @@ pub fn show(
                     } else {
                         let (inserted, new_cursor) =
                             insert_at_class_end(&text_now, classes[0].insertion_byte, &generated);
-                        apply_edit(doc, parser, &text_now, &inserted);
+                        apply_edit(ui.ctx(), widget_id, doc, parser, &text_now, &inserted);
                         old_text = inserted;
                         manual_caret = Some(Caret::at(new_cursor));
                     }
@@ -2104,7 +2135,7 @@ pub fn show(
         {
             match outcome {
                 Ok((inserted, new_cursor)) => {
-                    apply_edit(doc, parser, &doc_text_for_dialog, &inserted);
+                    apply_edit(ui.ctx(), widget_id, doc, parser, &doc_text_for_dialog, &inserted);
                     old_text = inserted;
                     manual_caret = Some(Caret::at(new_cursor));
                 }
@@ -2138,7 +2169,7 @@ pub fn show(
                         kind,
                     );
                     let (inserted, new_cursor) = insert_at_class_end(&text_now, classes[0].insertion_byte, &generated);
-                    apply_edit(doc, parser, &text_now, &inserted);
+                    apply_edit(ui.ctx(), widget_id, doc, parser, &text_now, &inserted);
                     old_text = inserted;
                     manual_caret = Some(Caret::at(new_cursor));
                 }
@@ -2159,7 +2190,7 @@ pub fn show(
             &doc_text_for_dialog,
             &indent_settings.unit(),
         ) {
-            apply_edit(doc, parser, &doc_text_for_dialog, &inserted);
+            apply_edit(ui.ctx(), widget_id, doc, parser, &doc_text_for_dialog, &inserted);
             old_text = inserted;
             manual_caret = Some(Caret::at(new_cursor));
         }
@@ -2265,7 +2296,7 @@ pub fn show(
         ) {
             match outcome {
                 Ok((inserted, new_cursor)) => {
-                    apply_edit(doc, parser, &doc_text_for_dialog, &inserted);
+                    apply_edit(ui.ctx(), widget_id, doc, parser, &doc_text_for_dialog, &inserted);
                     old_text = inserted;
                     manual_caret = Some(Caret::at(new_cursor));
                 }
@@ -2802,6 +2833,19 @@ pub fn jump_to(ctx: &egui::Context, path: &std::path::Path, char_offset: usize) 
     let widget_id = egui::Id::new(path.to_string_lossy().into_owned());
     text_area::set_caret(ctx, widget_id, Caret::at(char_offset));
     ctx.memory_mut(|m| m.request_focus(widget_id));
+}
+
+/// Records `before` as an undo step in every editor pane showing `path`, for
+/// an edit made to an open document from outside the editor widget (a
+/// language server's rename or quick fix, a version restored from local
+/// history), so Ctrl+Z in the editor puts the text back like any other edit.
+/// Call it before writing the new text into the buffer.
+pub fn record_undo_step(ctx: &egui::Context, path: &std::path::Path, before: &str) {
+    // Two panes at most (`PLAN.md` Track 11); a pane that never showed
+    // `path` has no history and `record_edit` leaves it alone.
+    for pane in 0..2 {
+        text_area::record_edit(ctx, editor_id(path, pane), before);
+    }
 }
 
 /// Gives `path`'s editor (pane 0) the keyboard focus and leaves its caret

@@ -51,6 +51,7 @@ fn tab_after_a_trigger_word_expands_even_in_tabs_mode() {
     let tabs_mode = IndentSettings {
         use_tabs: true,
         width: 4,
+        detect: true,
     };
     focused_frame_with_indent_settings_and_selection(
         &mut doc,

@@ -18,7 +18,7 @@
 //! rather than in a `match` in the middle of the editor.
 
 use fg_extension::{
-    Contributions, Extension, ExtensionInfo, FileIcon, ExtensionManifest, FilenamePattern, GrammarContribution, GrammarSource,
+    CommentTokens, Contributions, Extension, ExtensionInfo, FileIcon, ExtensionManifest, FilenamePattern, GrammarContribution, GrammarSource,
     LanguageContribution, NodeKinds, RegisterError, Registry, CURRENT_SCHEMA_VERSION,
 };
 
@@ -32,12 +32,13 @@ mod installed;
 mod process;
 pub use installed::{InstalledExtension, LoadError, MANIFEST_FILE};
 
-fn language(id: &str, display_name: &str, extensions: &[&str]) -> LanguageContribution {
+fn language(id: &str, display_name: &str, extensions: &[&str], comments: CommentTokens) -> LanguageContribution {
     LanguageContribution {
         id: id.to_string(),
         display_name: display_name.to_string(),
         file_extensions: extensions.iter().map(|e| (*e).to_string()).collect(),
         filename_patterns: Vec::new(),
+        comments,
     }
 }
 
@@ -49,17 +50,46 @@ fn file_icon(language_id: &str, glyph: char) -> FileIcon {
     }
 }
 
-/// These formats parse and highlight but declare no node-kind vocabulary:
-/// sticky scroll and folding are no-ops for them, exactly as they were when
-/// the core hardcoded entries for Java alone.
-fn grammar(language_id: &str, source: GrammarSource, highlight_query: &str) -> GrammarContribution {
+/// `scopes` are pinned by sticky scroll, `foldable` collapse; both empty
+/// (properties, Dockerfile) leaves those features off for the format.
+fn grammar(
+    language_id: &str,
+    source: GrammarSource,
+    highlight_query: &str,
+    scopes: &[&str],
+    foldable: &[&str],
+) -> GrammarContribution {
+    let names = |kinds: &[&str]| kinds.iter().map(|k| (*k).to_string()).collect();
     GrammarContribution {
         language_id: language_id.to_string(),
         source,
         highlight_query: Some(highlight_query.to_string()),
-        node_kinds: NodeKinds::default(),
+        node_kinds: NodeKinds { scopes: names(scopes), foldable: names(foldable), import: None },
     }
 }
+
+/// JSON's own highlight query (`queries/highlights_json.scm`), shared by
+/// plain JSON and JSON with comments: one grammar parses both.
+const JSON_HIGHLIGHTS: &str = include_str!("../queries/highlights_json.scm");
+
+/// A JSON member whose value spans lines is pinned by its key line; the
+/// object or array after the key is what folds.
+const JSON_SCOPES: &[&str] = &["pair"];
+const JSON_FOLDABLE: &[&str] = &["object", "array"];
+
+/// A YAML key or list item is both: its header line stays visible while its
+/// nested lines scroll or fold. Flow collections (`{a: 1}`, `[1, 2]`) fold
+/// when written over several lines.
+const YAML_SCOPES: &[&str] = &["block_mapping_pair", "block_sequence_item"];
+const YAML_FOLDABLE: &[&str] = &["block_mapping_pair", "block_sequence_item", "flow_mapping", "flow_sequence"];
+
+/// A `[table]` or `[[array]]` header owns the pairs under it, so it is both
+/// pinned and folded; multi-line arrays and inline tables fold too.
+const TOML_SCOPES: &[&str] = &["table", "table_array_element"];
+const TOML_FOLDABLE: &[&str] = &["table", "table_array_element", "array", "inline_table"];
+
+const XML_SCOPES: &[&str] = &["element"];
+const XML_FOLDABLE: &[&str] = &["element", "Comment", "CDSect"];
 
 /// Config and markup formats the editor opens but has no language tooling
 /// for.
@@ -78,9 +108,18 @@ impl Extension for FileTypesExtension {
     fn contributions(&self) -> Contributions {
         Contributions {
             languages: vec![
-                language("properties", "Properties", &["properties"]),
-                language("yaml", "YAML", &["yml", "yaml"]),
-                language("xml", "XML", &["xml"]),
+                language("properties", "Properties", &["properties"], CommentTokens::line("#")),
+                language("yaml", "YAML", &["yml", "yaml"], CommentTokens::line("#")),
+                // Maven poms, Android layouts and Spring contexts are XML
+                // under their own extensions.
+                language("xml", "XML", &["xml", "xsd", "xsl", "xslt", "svg", "pom"], CommentTokens::block("<!--", "-->")),
+                // Plain JSON has no comments, so Ctrl+/ leaves it alone;
+                // `.jsonc` (VS Code settings, some `tsconfig`s) gets `//`.
+                language("json", "JSON", &["json", "webmanifest"], CommentTokens::default()),
+                language("jsonc", "JSON with Comments", &["jsonc"], CommentTokens::c_style()),
+                // `Cargo.lock` and `poetry.lock` are TOML too, but `.lock`
+                // is not always TOML (`yarn.lock`), so they stay unrecognized.
+                language("toml", "TOML", &["toml"], CommentTokens::line("#")),
                 LanguageContribution {
                     // A Dockerfile is the one shipped language that cannot
                     // be recognized by extension: the canonical spelling
@@ -92,40 +131,60 @@ impl Extension for FileTypesExtension {
                     filename_patterns: vec![FilenamePattern::StemWithAffix {
                         stem: "Dockerfile".to_string(),
                     }],
-                    ..language("dockerfile", "Dockerfile", &["dockerfile"])
+                    ..language("dockerfile", "Dockerfile", &["dockerfile"], CommentTokens::line("#"))
                 },
             ],
             grammars: vec![
-                // Three of these four queries ship inside their own grammar
+                // Three of these queries ship inside their own grammar
                 // crate, so they travel with the grammar they were written
-                // against automatically. Dockerfile's is this repository's
-                // own (`queries/highlights_dockerfile.scm`) — see its header
-                // for what it does differently.
+                // against automatically. Dockerfile's, JSON's and TOML's are
+                // this repository's own (`queries/highlights_*.scm`) — see
+                // their headers for what they do differently.
                 grammar(
                     "properties",
                     GrammarSource::Builtin(tree_sitter_properties::LANGUAGE),
                     tree_sitter_properties::HIGHLIGHTS_QUERY,
+                    &[],
+                    &[],
                 ),
                 grammar(
                     "yaml",
                     GrammarSource::Builtin(tree_sitter_yaml::LANGUAGE),
                     tree_sitter_yaml::HIGHLIGHTS_QUERY,
+                    YAML_SCOPES,
+                    YAML_FOLDABLE,
                 ),
                 grammar(
                     "xml",
                     GrammarSource::Builtin(tree_sitter_xml::LANGUAGE_XML),
                     tree_sitter_xml::XML_HIGHLIGHT_QUERY,
+                    XML_SCOPES,
+                    XML_FOLDABLE,
+                ),
+                grammar("json", GrammarSource::Builtin(tree_sitter_json::LANGUAGE), JSON_HIGHLIGHTS, JSON_SCOPES, JSON_FOLDABLE),
+                grammar("jsonc", GrammarSource::Builtin(tree_sitter_json::LANGUAGE), JSON_HIGHLIGHTS, JSON_SCOPES, JSON_FOLDABLE),
+                grammar(
+                    "toml",
+                    GrammarSource::Builtin(tree_sitter_toml_ng::LANGUAGE),
+                    include_str!("../queries/highlights_toml.scm"),
+                    TOML_SCOPES,
+                    TOML_FOLDABLE,
                 ),
                 grammar(
                     "dockerfile",
                     GrammarSource::Builtin(tree_sitter_containerfile::LANGUAGE),
                     include_str!("../queries/highlights_dockerfile.scm"),
+                    &[],
+                    &[],
                 ),
             ],
             file_icons: vec![
                 file_icon("properties", '\u{f013}'),
                 file_icon("yaml", '\u{f0219}'),
                 file_icon("xml", '\u{e619}'),
+                file_icon("json", '\u{f0626}'),
+                file_icon("jsonc", '\u{f0626}'),
+                file_icon("toml", '\u{e6b2}'),
                 file_icon("dockerfile", '\u{f308}'),
             ],
             ..Default::default()

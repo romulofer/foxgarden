@@ -59,3 +59,13 @@ fn a_language_without_a_scope_vocabulary_returns_empty() {
     let inside = source.find("run").unwrap();
     assert!(enclosing_scope_starts(&tree, inside, Language::Yaml).is_empty());
 }
+
+#[test]
+fn a_nested_yaml_key_pins_every_enclosing_key_line() {
+    let source = "spring:\n  datasource:\n    url: jdbc\n    user: sa\n";
+    let mut parser = IncrementalParser::new(Language::Yaml).expect("a shipped grammar must load");
+    let tree = parser.parse(source).clone();
+    let starts = enclosing_scope_starts(&tree, source.find("user").unwrap(), Language::Yaml);
+    let pinned: Vec<usize> = vec![source.find("spring").unwrap(), source.find("datasource").unwrap()];
+    assert_eq!(&starts[..2], &pinned[..], "{starts:?}");
+}

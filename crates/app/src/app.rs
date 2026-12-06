@@ -44,7 +44,7 @@ use crate::style::indent::IndentSettings;
 use crate::style::theme;
 use crate::style::view::ViewSettings;
 use crate::widgets::editor::{
-    CodeActionGutter, CompletionState, FindReferencesState, GenerateAccessorsDialog, GenerateMethodDialog, HoverState,
+    CodeActionGutter, CompletionState, FindMode, FindReferencesState, GenerateAccessorsDialog, GenerateMethodDialog, HoverState,
     OverrideMethodDialog, PeekState, RenameBox, UserTemplates, jump_to,
 };
 use crate::widgets::modal::show_modal;
@@ -74,6 +74,7 @@ const DARK_MODE_KEY: &str = "dark_mode";
 const LANGUAGE_KEY: &str = "language";
 const INDENT_USE_TABS_KEY: &str = "indent_use_tabs";
 const INDENT_WIDTH_KEY: &str = "indent_width";
+const INDENT_DETECT_KEY: &str = "indent_detect";
 const WORD_WRAP_KEY: &str = "word_wrap";
 const SHOW_WHITESPACE_KEY: &str = "show_whitespace";
 const SHOW_INDENT_GUIDES_KEY: &str = "show_indent_guides";
@@ -705,6 +706,7 @@ fn reload_tab_from_disk(
     let doc = &mut state.open_tabs[index];
     doc.buffer.replace(Rope::from_str(new_content));
     doc.saved_buffer = doc.buffer.rope().clone();
+    doc.detected_indent = fg_core::detect_indent(new_content);
     doc.lsp_version += 1;
     doc.lsp_sync_pending = true;
     parsers[index] = tabs::open_parser_for(doc);
@@ -1070,6 +1072,9 @@ fn restore_settings(
     {
         indent_settings.width = width;
     }
+    if let Some(detect) = storage.get_string(INDENT_DETECT_KEY) {
+        indent_settings.detect = detect == "true";
+    }
     if let Some(word_wrap) = storage.get_string(WORD_WRAP_KEY) {
         view_settings.word_wrap = word_wrap == "true";
     }
@@ -1220,6 +1225,7 @@ fn persist_settings(
     storage.set_string(LANGUAGE_KEY, fg_i18n::lang().tag().to_string());
     storage.set_string(INDENT_USE_TABS_KEY, indent_settings.use_tabs.to_string());
     storage.set_string(INDENT_WIDTH_KEY, indent_settings.width.to_string());
+    storage.set_string(INDENT_DETECT_KEY, indent_settings.detect.to_string());
     storage.set_string(WORD_WRAP_KEY, view_settings.word_wrap.to_string());
     storage.set_string(SHOW_WHITESPACE_KEY, view_settings.show_whitespace.to_string());
     storage.set_string(SHOW_INDENT_GUIDES_KEY, view_settings.show_indent_guides.to_string());
@@ -1753,6 +1759,8 @@ impl FoxGardenApp {
             Command::RunTests => menu_outcome.run_tests_request = true,
             Command::FoldAll => menu_outcome.fold_all_request = true,
             Command::ExpandAll => menu_outcome.expand_all_request = true,
+            Command::Find => menu_outcome.find_request = Some(FindMode::Find),
+            Command::Replace => menu_outcome.find_request = Some(FindMode::Replace),
             Command::SortLines => menu_outcome.sort_lines_request = true,
             Command::UniqueLines => menu_outcome.unique_lines_request = true,
         }
@@ -1861,7 +1869,7 @@ impl FoxGardenApp {
                 .language
                 .and_then(|language| self.state.languages.language(language.id()))
                 .map(|registered| registered.language.display_name.clone()),
-            indent: self.indent_settings,
+            indent: self.indent_settings.for_document(doc),
             errors,
             warnings,
         })
@@ -2936,6 +2944,7 @@ impl eframe::App for FoxGardenApp {
                     doc_comment: menu_outcome.generate_doc_comment_request,
                     fold_all: menu_outcome.fold_all_request,
                     expand_all: menu_outcome.expand_all_request,
+                    find: menu_outcome.find_request,
                 },
                 &mut self.last_error,
                 &mut self.pending_editor_input,
@@ -3066,7 +3075,7 @@ impl eframe::App for FoxGardenApp {
             self.rename
                 .request(&mut self.state.open_tabs[index], char_offset, &new_name, &mut self.lsp);
         }
-        if let Some(Err(err)) = self.rename.poll(&mut self.state, &mut self.parsers) {
+        if let Some(Err(err)) = self.rename.poll(ui.ctx(), &mut self.state, &mut self.parsers) {
             crate::errors::report(&mut self.last_error, msg::failed_to_rename(&err));
         }
 
@@ -3077,7 +3086,7 @@ impl eframe::App for FoxGardenApp {
         // just the same shared `workspace_edit::apply` primitive
         // `rename.rs`'s own `apply_reply` uses.
         if let Some(edit) = self.code_action_gutter.take_confirmed()
-            && let Err(err) = crate::workspace_edit::apply(edit, &mut self.state, &mut self.parsers)
+            && let Err(err) = crate::workspace_edit::apply(ui.ctx(), edit, &mut self.state, &mut self.parsers)
         {
             crate::errors::report(&mut self.last_error, msg::failed_to_apply_code_action(&err));
         }

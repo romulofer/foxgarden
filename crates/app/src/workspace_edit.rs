@@ -26,6 +26,7 @@ use syntax::IncrementalParser;
 /// read or written, or a range that no longer fits the file's current
 /// text), for the caller to surface through `last_error`.
 pub(crate) fn apply(
+    ctx: &egui::Context,
     edit: lsp_types::WorkspaceEdit,
     state: &mut EditorState,
     parsers: &mut [Option<IncrementalParser>],
@@ -33,7 +34,7 @@ pub(crate) fn apply(
     let per_file = edits_by_file(&edit);
     let changed = per_file.len();
     for (path, edits) in per_file {
-        apply_file_edits(&path, &edits, state, parsers)?;
+        apply_file_edits(ctx, &path, &edits, state, parsers)?;
     }
     Ok(changed)
 }
@@ -87,6 +88,7 @@ fn as_text_edit(edit: &lsp_types::OneOf<lsp_types::TextEdit, lsp_types::Annotate
 /// needs to show up as dirty, same as if they'd typed it themselves) or
 /// straight to disk for a file with no open tab.
 fn apply_file_edits(
+    ctx: &egui::Context,
     path: &Path,
     edits: &[lsp_types::TextEdit],
     state: &mut EditorState,
@@ -95,6 +97,11 @@ fn apply_file_edits(
     if let Some(index) = state.find_tab(path) {
         let text = state.open_tabs[index].buffer.to_string();
         let new_text = apply_text_edits(&text, edits)?;
+        // An undo step, like any edit the user makes: Ctrl+Z after a
+        // rename or a quick fix puts this file's text back.
+        if new_text != text {
+            crate::widgets::editor::record_undo_step(ctx, path, &text);
+        }
         let doc = &mut state.open_tabs[index];
         doc.buffer.replace(Rope::from_str(&new_text));
         doc.lsp_version += 1;

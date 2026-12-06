@@ -108,7 +108,7 @@ pub(super) fn show_context_menu(
                 let end = char_to_byte(text, range.end);
                 ui.ctx().copy_text(text[start..end].to_string());
                 let new_text = format!("{}{}", &text[..start], &text[end..]);
-                apply_edit(doc, parser, text, &new_text);
+                apply_edit(ui.ctx(), widget_id, doc, parser, text, &new_text);
                 *manual_caret = Some(Caret::at(range.start));
                 *text = new_text;
             }
@@ -144,7 +144,7 @@ pub(super) fn show_context_menu(
                 let end = char_to_byte(text, range.end);
                 let new_text = format!("{}{pasted}{}", &text[..start], &text[end..]);
                 let new_cursor = range.start + pasted.chars().count();
-                apply_edit(doc, parser, text, &new_text);
+                apply_edit(ui.ctx(), widget_id, doc, parser, text, &new_text);
                 *manual_caret = Some(Caret::at(new_cursor));
                 *text = new_text;
             }
@@ -161,13 +161,16 @@ pub(super) fn show_context_menu(
 
         ui.separator();
 
+        let comments = parser.as_ref().map(|p| syntax::comment_tokens(p.language())).unwrap_or_default();
+        let has_comments = comments.line.is_some() || comments.block.is_some();
         if ui
-            .add(egui::Button::new(t().editor.toggle_line_comment).shortcut_text("Ctrl+/"))
+            .add_enabled(has_comments, egui::Button::new(t().editor.toggle_line_comment).shortcut_text("Ctrl+/"))
             .clicked()
         {
-            if let Some(range) = primary_caret.map(|c| c.range()) {
-                let (commented, new_start, new_end) = toggle_line_comments(text, range.start, range.end);
-                apply_edit(doc, parser, text, &commented);
+            if let Some(range) = primary_caret.map(|c| c.range())
+                && let Some((commented, new_start, new_end)) = toggle_line_comments(text, range.start, range.end, &comments)
+            {
+                apply_edit(ui.ctx(), widget_id, doc, parser, text, &commented);
                 *manual_caret = Some(Caret {
                     primary: new_end,
                     anchor: new_start,
@@ -182,7 +185,7 @@ pub(super) fn show_context_menu(
         {
             if let Some(cursor_char) = cursor_char {
                 let (duplicated, new_cursor) = duplicate_line(text, cursor_char);
-                apply_edit(doc, parser, text, &duplicated);
+                apply_edit(ui.ctx(), widget_id, doc, parser, text, &duplicated);
                 *manual_caret = Some(Caret::at(new_cursor));
                 *text = duplicated;
             }

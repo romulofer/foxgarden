@@ -134,6 +134,35 @@ pub struct LanguageContribution {
     pub file_extensions: Vec<String>,
     /// Whole-filename patterns, for files an extension cannot identify.
     pub filename_patterns: Vec<FilenamePattern>,
+    /// How a line is commented out in this language (Ctrl+/). Both empty
+    /// means the language has no comments (plain JSON), and Ctrl+/ does
+    /// nothing in its files.
+    pub comments: CommentTokens,
+}
+
+/// A language's comment delimiters. Ctrl+/ prefers `line`; a language with
+/// only `block` (HTML, CSS, XML) gets each touched line wrapped on its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CommentTokens {
+    /// The line comment marker, with no trailing space: `//`, `#`.
+    pub line: Option<String>,
+    /// The block comment's opening and closing markers: `("/*", "*/")`.
+    pub block: Option<(String, String)>,
+}
+
+impl CommentTokens {
+    pub fn line(marker: &str) -> Self {
+        Self { line: Some(marker.to_string()), block: None }
+    }
+
+    pub fn block(open: &str, close: &str) -> Self {
+        Self { line: None, block: Some((open.to_string(), close.to_string())) }
+    }
+
+    /// `//` line comments and `/* */` blocks, the C family's pair.
+    pub fn c_style() -> Self {
+        Self { line: Some("//".to_string()), block: Some(("/*".to_string(), "*/".to_string())) }
+    }
 }
 
 /// A whole-filename match, for languages whose files may carry no usable

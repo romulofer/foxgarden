@@ -58,15 +58,15 @@ all wired into one fast UI. 🚀
 
 **Editing**
 - Multi-cursor (`Ctrl+D`), `Alt+Click` extra cursors, rectangular (block) selection & paste
-- Find in file (`Ctrl+F`): match case, whole word, `Enter`/`Shift+Enter` or `F3`/`Shift+F3` to step through matches
-- Auto-indent, auto-closing pairs, wrap-selection, smart Home
+- Find and replace in file (`Ctrl+F`, `Ctrl+H`, Tools > Find… / Replace…): match case, whole word, regular expressions (`$1` groups in the replacement), `Enter`/`Shift+Enter` or `F3`/`Shift+F3` to step through matches, replace one at a time or all at once (one undo step)
+- Auto-indent, auto-closing pairs, wrap-selection, smart Home; indentation (tabs or 2/4 spaces) detected per file
 - Comment toggle (`Ctrl+/`), join lines (`Ctrl+J`), move/duplicate lines (`Alt+↑/↓`)
 - Sort / unique / case-conversion, expand-selection by syntax node (`Ctrl+W`)
 - Code completion (word, keyword, dot, live templates), code folding
 - Occurrence & bracket-pair highlighting, auto-save
 
 **Navigation & project**
-- Project tree with create/rename/delete, cut/copy/paste, **multi-select**
+- Project tree with create/rename/delete, cut/copy/paste, **multi-select**, and a target button that selects the open file
 - Fuzzy Go-to-File (`Ctrl+P`), recent files (`Ctrl+E`), command palette (`Ctrl+Shift+P`)
 - Tabs with dirty tracking, reopen-closed (`Ctrl+Shift+T`), read-only toggle
 - Session persistence, transparent external-change reload with conflict banner
@@ -80,7 +80,7 @@ all wired into one fast UI. 🚀
 
 **Look & feel**
 - Light/dark themes, selectable font, zen mode (`F11`), sticky scroll
-- Syntax highlighting for Java, Kotlin, Python, JavaScript, TypeScript, TSX, HTML, CSS, SCSS, Svelte, YAML, XML, `.properties`, Dockerfile
+- Syntax highlighting for Java, Kotlin, Python, JavaScript, TypeScript, TSX, HTML, CSS, SCSS, Svelte, JSON, YAML, TOML, XML, `.properties`, Dockerfile; folding and sticky scroll in JSON, YAML, TOML and XML; `Ctrl+/` writes each language's own comment
 - Bilingual UI (English / Português)
 
 **Beyond the JVM**
@@ -241,15 +241,15 @@ git e análise estática, tudo em uma UI rápida. 🚀
 
 **Edição**
 - Multi-cursor (`Ctrl+D`), cursores extras com `Alt+Click`, seleção/colagem retangular (bloco)
-- Localizar no arquivo (`Ctrl+F`): diferenciar maiúsculas, palavra inteira, `Enter`/`Shift+Enter` ou `F3`/`Shift+F3` para percorrer as ocorrências
-- Auto-indentação, fechamento automático de pares, envolver seleção, Home inteligente
+- Localizar e substituir no arquivo (`Ctrl+F`, `Ctrl+H`, Ferramentas > Localizar… / Substituir…): diferenciar maiúsculas, palavra inteira, expressões regulares (grupos `$1` na substituição), `Enter`/`Shift+Enter` ou `F3`/`Shift+F3` para percorrer as ocorrências, substituir uma a uma ou todas de uma vez (um só passo de desfazer)
+- Auto-indentação, fechamento automático de pares, envolver seleção, Home inteligente; indentação (tabs ou 2/4 espaços) detectada por arquivo
 - Alternar comentário (`Ctrl+/`), juntar linhas (`Ctrl+J`), mover/duplicar linhas (`Alt+↑/↓`)
 - Ordenar / únicas / conversão de caixa, expandir seleção por nó de sintaxe (`Ctrl+W`)
 - Completar código (palavra, keyword, ponto, live templates), dobramento de código
 - Destaque de ocorrências e de pares de parênteses, salvamento automático
 
 **Navegação & projeto**
-- Árvore do projeto com criar/renomear/excluir, recortar/copiar/colar, **multisseleção**
+- Árvore do projeto com criar/renomear/excluir, recortar/copiar/colar, **multisseleção** e um botão de alvo que seleciona o arquivo aberto
 - Ir-para-arquivo fuzzy (`Ctrl+P`), arquivos recentes (`Ctrl+E`), paleta de comandos (`Ctrl+Shift+P`)
 - Abas com controle de alterações, reabrir fechada (`Ctrl+Shift+T`), alternar somente-leitura
 - Persistência de sessão, recarga transparente de alteração externa com banner de conflito
@@ -263,7 +263,7 @@ git e análise estática, tudo em uma UI rápida. 🚀
 
 **Aparência**
 - Temas claro/escuro, fonte selecionável, modo zen (`F11`), rolagem fixa
-- Realce de sintaxe para Java, Kotlin, Python, JavaScript, TypeScript, TSX, HTML, CSS, SCSS, Svelte, YAML, XML, `.properties`, Dockerfile
+- Realce de sintaxe para Java, Kotlin, Python, JavaScript, TypeScript, TSX, HTML, CSS, SCSS, Svelte, JSON, YAML, TOML, XML, `.properties`, Dockerfile; dobra de código e sticky scroll em JSON, YAML, TOML e XML; `Ctrl+/` usa o comentário de cada linguagem
 - Interface bilíngue (English / Português)
 
 **Além da JVM**

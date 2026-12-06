@@ -26,6 +26,8 @@ pub const FILE: char = '\u{f15b}';
 pub const OPEN_FOLDER: char = '\u{f07c}';
 pub const NEW_FILE: char = '\u{f0214}';
 pub const TERMINAL: char = '\u{f120}';
+/// Selects the open file in the tree, as IntelliJ's target button does.
+pub const LOCATE_FILE: char = '\u{f01a4}';
 
 /// A read-only tab, and the dot marking one with unsaved changes.
 pub const LOCK: char = '\u{f023}';
@@ -38,6 +40,13 @@ pub const CASE_SENSITIVE: char = '\u{eab1}';
 pub const WHOLE_WORD: char = '\u{eb7e}';
 pub const ARROW_UP: char = '\u{eaa1}';
 pub const ARROW_DOWN: char = '\u{ea9a}';
+pub const REGEX: char = '\u{eb38}';
+/// The find bar's replace row: the toggle that shows it (collapsed and
+/// expanded) and its two buttons.
+pub const CHEVRON_RIGHT: char = '\u{eab6}';
+pub const CHEVRON_DOWN: char = '\u{eab4}';
+pub const REPLACE: char = '\u{eb3d}';
+pub const REPLACE_ALL: char = '\u{eb3c}';
 
 /// Status-bar diagnostics counters.
 pub const ERROR: char = '\u{f057}';

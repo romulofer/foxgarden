@@ -58,6 +58,7 @@ impl RenameState {
     /// silently, same as everywhere else).
     pub fn poll(
         &mut self,
+        ctx: &egui::Context,
         state: &mut EditorState,
         parsers: &mut [Option<IncrementalParser>],
     ) -> Option<Result<usize, String>> {
@@ -65,7 +66,7 @@ impl RenameState {
         match rx.try_recv() {
             Ok(Ok(value)) => {
                 self.rx = None;
-                Some(apply_reply(value, state, parsers))
+                Some(apply_reply(ctx, value, state, parsers))
             }
             Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
                 self.rx = None;
@@ -82,6 +83,7 @@ impl RenameState {
 /// silently rather than surfaced, matching this app's every other "can't
 /// make sense of what the server sent" decode path.
 fn apply_reply(
+    ctx: &egui::Context,
     value: serde_json::Value,
     state: &mut EditorState,
     parsers: &mut [Option<IncrementalParser>],
@@ -92,5 +94,5 @@ fn apply_reply(
     else {
         return Ok(0);
     };
-    crate::workspace_edit::apply(edit, state, parsers)
+    crate::workspace_edit::apply(ctx, edit, state, parsers)
 }

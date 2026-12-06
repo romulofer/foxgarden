@@ -312,6 +312,59 @@ fn redo_reapplies_what_undo_just_undid() {
     assert_eq!(out.new_text.as_deref(), Some("a"));
 }
 
+/// An edit made outside `show` (a comment toggle, a line move, …) is one
+/// undo step of its own: Ctrl+Z after it restores the text it replaced, and
+/// a second Ctrl+Z reaches the typing before it.
+#[test]
+fn an_edit_recorded_from_outside_is_undone_before_the_typing_under_it() {
+    let ctx = egui::Context::default();
+    let id = egui::Id::new("recorded_edit");
+
+    let mut buffer = Rope::from_str("");
+    let out = frame(&ctx, id, &buffer, vec![Event::Text("a".into())], false);
+    assert_eq!(out.new_text.as_deref(), Some("a"));
+
+    super::record_edit(&ctx, id, "a");
+    buffer = Rope::from_str("// a");
+
+    let undo = command_key_event(Key::Z, Modifiers::COMMAND);
+    let out = frame(&ctx, id, &buffer, vec![undo.clone()], false);
+    buffer = Rope::from_str(out.new_text.as_deref().expect("the recorded edit is undoable"));
+    assert_eq!(buffer.to_string(), "a");
+
+    let out = frame(&ctx, id, &buffer, vec![undo], false);
+    buffer = Rope::from_str(out.new_text.as_deref().expect("and so is the typing under it"));
+    assert_eq!(buffer.to_string(), "");
+
+    let redo = command_key_event(Key::Y, Modifiers::COMMAND);
+    let out = frame(&ctx, id, &buffer, vec![redo.clone()], false);
+    buffer = Rope::from_str(out.new_text.as_deref().expect("redo"));
+    let out = frame(&ctx, id, &buffer, vec![redo], false);
+    assert_eq!(out.new_text.as_deref(), Some("// a"), "redo walks forward through both steps");
+}
+
+/// A recorded edit never merges into the typing run before it, even though
+/// nothing moved the caret in between.
+#[test]
+fn a_recorded_edit_breaks_the_typing_run() {
+    let ctx = egui::Context::default();
+    let id = egui::Id::new("recorded_edit_run");
+
+    let mut buffer = Rope::from_str("");
+    let out = frame(&ctx, id, &buffer, vec![Event::Text("a".into())], false);
+    assert_eq!(out.new_text.as_deref(), Some("a"));
+    super::record_edit(&ctx, id, "a");
+    // Inserted after the caret, so the caret still sits right after `a`.
+    buffer = Rope::from_str("ab");
+    let out = frame(&ctx, id, &buffer, vec![Event::Text("c".into())], false);
+    buffer = Rope::from_str(out.new_text.as_deref().expect("typed"));
+    assert_eq!(buffer.to_string(), "acb");
+
+    let undo = command_key_event(Key::Z, Modifiers::COMMAND);
+    let out = frame(&ctx, id, &buffer, vec![undo], false);
+    assert_eq!(out.new_text.as_deref(), Some("ab"), "only the typing after the recorded edit");
+}
+
 #[test]
 fn undo_is_a_no_op_once_the_widget_turns_read_only() {
     let ctx = egui::Context::default();

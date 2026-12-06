@@ -130,6 +130,7 @@ fn tab_with_no_selection_inserts_a_literal_tab_in_tabs_mode() {
     let tabs_mode = IndentSettings {
         use_tabs: true,
         width: 4,
+        detect: true,
     };
     focused_frame_with_indent_settings(&mut doc, &mut parser, tabs_mode, vec![key_event(egui::Key::Tab)]);
 
@@ -147,6 +148,7 @@ fn tab_with_no_selection_inserts_spaces_in_spaces_mode() {
     let spaces_mode = IndentSettings {
         use_tabs: false,
         width: 4,
+        detect: true,
     };
     focused_frame_with_indent_settings(&mut doc, &mut parser, spaces_mode, vec![key_event(egui::Key::Tab)]);
 
@@ -161,6 +163,7 @@ fn tab_with_no_selection_respects_a_configured_width() {
     let two_space_mode = IndentSettings {
         use_tabs: false,
         width: 2,
+        detect: true,
     };
     focused_frame_with_indent_settings(&mut doc, &mut parser, two_space_mode, vec![key_event(egui::Key::Tab)]);
 
@@ -178,6 +181,7 @@ fn shift_tab_with_no_selection_dedents_the_current_line() {
     let spaces_mode = IndentSettings {
         use_tabs: false,
         width: 4,
+        detect: true,
     };
     // Collapsed cursor mid-line (char 6, inside "abc").
     focused_frame_with_indent_settings_and_selection(
@@ -199,6 +203,7 @@ fn shift_tab_with_no_selection_respects_tabs_mode() {
     let tabs_mode = IndentSettings {
         use_tabs: true,
         width: 4,
+        detect: true,
     };
     focused_frame_with_indent_settings_and_selection(
         &mut doc,

@@ -705,3 +705,58 @@ fn an_ordinary_template_literal_is_not_embedded() {
 
     assert!(!scopes_over(&spans, source, "color").contains(&Scope::Property), "{spans:?}");
 }
+
+/// The scope over exactly `needle`'s first occurrence; `None` if no span
+/// covers exactly that range.
+fn exact_scopes(spans: &[(std::ops::Range<usize>, Scope)], source: &str, needle: &str) -> Vec<Scope> {
+    let start = source.find(needle).unwrap();
+    let end = start + needle.len();
+    spans.iter().filter(|(r, _)| r.start == start && r.end == end).map(|(_, s)| *s).collect()
+}
+
+#[test]
+fn json_keys_are_properties_and_values_keep_their_own_colors() {
+    let source = "{\n  \"name\": \"fox\",\n  \"port\": 8080,\n  \"debug\": true,\n  \"extra\": null\n}\n";
+    let language = Language::new("json");
+    let mut parser = parser(language);
+    let tree = parser.parse(source);
+    assert_eq!(syntax_errors(tree), vec![]);
+    let spans = highlight_spans(tree, source, language);
+
+    assert_eq!(exact_scopes(&spans, source, "\"name\""), vec![Scope::Property], "a key is only a property");
+    assert_eq!(exact_scopes(&spans, source, "\"fox\""), vec![Scope::String]);
+    assert_eq!(exact_scopes(&spans, source, "8080"), vec![Scope::Constant]);
+    assert_eq!(exact_scopes(&spans, source, "true"), vec![Scope::Constant]);
+    assert_eq!(exact_scopes(&spans, source, "null"), vec![Scope::Constant]);
+}
+
+#[test]
+fn jsonc_parses_and_highlights_comments() {
+    let source = "{\n  // editor settings\n  \"tabSize\": 4\n}\n";
+    let language = Language::new("jsonc");
+    let mut parser = parser(language);
+    let tree = parser.parse(source);
+    assert_eq!(syntax_errors(tree), vec![]);
+    let spans = highlight_spans(tree, source, language);
+    assert_eq!(exact_scopes(&spans, source, "// editor settings"), vec![Scope::Comment]);
+    assert_eq!(exact_scopes(&spans, source, "\"tabSize\""), vec![Scope::Property]);
+}
+
+#[test]
+fn toml_tables_are_types_keys_are_properties_and_values_keep_their_colors() {
+    let source = "# build\n[package]\nname = \"fox\"\nedition = 2024\n\n[profile.dev]\nopt-level = 2\nlto = false\n";
+    let language = Language::new("toml");
+    let mut parser = parser(language);
+    let tree = parser.parse(source);
+    assert_eq!(syntax_errors(tree), vec![]);
+    let spans = highlight_spans(tree, source, language);
+
+    assert_eq!(exact_scopes(&spans, source, "# build"), vec![Scope::Comment]);
+    assert_eq!(exact_scopes(&spans, source, "package"), vec![Scope::Type]);
+    assert_eq!(exact_scopes(&spans, source, "profile"), vec![Scope::Type]);
+    assert_eq!(exact_scopes(&spans, source, "name"), vec![Scope::Property]);
+    assert_eq!(exact_scopes(&spans, source, "opt-level"), vec![Scope::Property]);
+    assert_eq!(exact_scopes(&spans, source, "\"fox\""), vec![Scope::String]);
+    assert_eq!(exact_scopes(&spans, source, "2024"), vec![Scope::Constant]);
+    assert_eq!(exact_scopes(&spans, source, "false"), vec![Scope::Constant]);
+}

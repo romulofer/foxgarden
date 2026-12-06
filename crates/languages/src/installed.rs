@@ -28,7 +28,7 @@
 use std::path::{Path, PathBuf};
 
 use fg_extension::{
-    AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerRun, BuildProblem, BuildTask, BuildToolContribution, Capability, CommandSpec, ProblemSeverity,
+    AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerRun, BuildProblem, BuildTask, BuildToolContribution, Capability, CommandSpec, CommentTokens, ProblemSeverity,
     Contributions, Extension, ExtensionManifest, FileIcon, FilenamePattern, GrammarContribution, GrammarSource,
     InjectionContribution, LanguageContribution, LanguageServerContribution, NodeKinds, RunSpec, Snippet, TestCase, TestOutcome,
 };
@@ -120,6 +120,11 @@ struct LanguageTable {
     file_extensions: Vec<String>,
     #[serde(default)]
     filename_patterns: Vec<FilenamePatternTable>,
+    /// `line_comment = "#"`, for Ctrl+/.
+    line_comment: Option<String>,
+    /// `block_comment = ["<!--", "-->"]`, used by Ctrl+/ when there is no
+    /// `line_comment`.
+    block_comment: Option<(String, String)>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -270,6 +275,7 @@ impl InstalledExtension {
                     display_name: l.display_name,
                     file_extensions: l.file_extensions.into_iter().map(|e| e.to_lowercase()).collect(),
                     filename_patterns,
+                    comments: CommentTokens { line: l.line_comment, block: l.block_comment },
                 })
             })
             .collect::<Result<Vec<_>, LoadError>>()?;

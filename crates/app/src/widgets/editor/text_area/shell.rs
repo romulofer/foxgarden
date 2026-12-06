@@ -122,6 +122,34 @@ pub fn set_caret(ctx: &egui::Context, id: Id, caret: Caret) {
     });
 }
 
+/// Records `before` (the whole buffer as it stood just ahead of an edit) as an
+/// undo step for widget `id`, with the caret where it stands now. For edits
+/// made outside this module's own input handling (`widget.rs`'s comment
+/// toggle, line moves, joins, case conversion, generated code, the context
+/// menu, a language server's rename, …): `show` checkpoints only what it
+/// edits itself, so without this Ctrl+Z would never undo them. Never
+/// coalesces with the run before it, and clears redo like any new edit.
+/// Does nothing for a widget `show` has never run for: it has no history to
+/// add to, and the second editor pane of an unsplit window should not start
+/// holding copies of a buffer it never showed.
+pub fn record_edit(ctx: &egui::Context, id: Id, before: &str) {
+    ctx.data_mut(|d| {
+        // `get_temp` clones, which is cheap: the history is behind `Arc`s.
+        if d.get_temp::<ShellState>(id).is_none() {
+            return;
+        }
+        let state = d.get_temp_mut_or_default::<ShellState>(id);
+        let caret = state.caret;
+        state.history.checkpoint(
+            Snapshot {
+                text: before.to_owned(),
+                caret,
+            },
+            EditKind::Other,
+        );
+    });
+}
+
 /// What an interactive frame produces: the underlying render geometry (for
 /// any overlay that still wants it) plus the editing outcome — `new_text`,
 /// set exactly on a frame where an event actually mutated the buffer, is the
@@ -498,11 +526,16 @@ pub fn show(
         }
     }
 
-    paint_rows(ui, &final_out, text_color);
+    // Selections under the text, the caret over it: `selection.bg_fill` is
+    // opaque, and painted last it hid the selected characters.
     if has_focus {
         if let Some(block) = &state.block_selection {
             paint_block_selection(ui, &final_out, block);
         }
+        paint_selection(ui, &final_out, final_buffer, &state);
+    }
+    paint_rows(ui, &final_out, text_color);
+    if has_focus {
         paint_caret(ui, &final_out, final_buffer, &state, text_color, cursor_blink);
 
         // Tell the platform integration where to anchor its IME candidate
@@ -534,11 +567,32 @@ pub fn show(
     }
 }
 
+/// The primary selection, if any: a filled rect per visible row it
+/// touches. Painted before the text, which stays readable on top.
+fn paint_selection(ui: &egui::Ui, out: &TextAreaOutput, buffer: &Rope, state: &ShellState) {
+    let range = state.caret.range();
+    if range.is_empty() {
+        return;
+    }
+    let painter = ui.painter();
+    let selection_color = ui.visuals().selection.bg_fill;
+    for (i, (logical, _)) in out.row_galleys.iter().enumerate() {
+        let line_start = buffer.line_to_char(*logical);
+        let line_len = line_char_len(buffer, *logical);
+        let line_end = line_start + line_len;
+        if range.end <= line_start || range.start > line_end {
+            continue;
+        }
+        let start_col = range.start.max(line_start) - line_start;
+        let end_col = range.end.min(line_end) - line_start;
+        paint_column_span(painter, out, i, start_col..end_col, selection_color);
+    }
+}
+
 /// Paints the primary caret — blinking, on the same on/off cycle
 /// `egui::text_selection::visuals::paint_text_cursor` drives real
 /// `egui::TextEdit`s with, anchored at `state.last_interaction` rather than
-/// unconditionally solid — and, when there's a selection, a filled rect per
-/// visible row it touches.
+/// unconditionally solid.
 fn paint_caret(
     ui: &egui::Ui,
     out: &TextAreaOutput,
@@ -549,23 +603,7 @@ fn paint_caret(
 ) {
     let painter = ui.painter();
     let caret_color = ui.visuals().text_cursor.stroke.color;
-    let selection_color = ui.visuals().selection.bg_fill;
     let _ = text_color;
-
-    let range = state.caret.range();
-    if !range.is_empty() {
-        for (i, (logical, _)) in out.row_galleys.iter().enumerate() {
-            let line_start = buffer.line_to_char(*logical);
-            let line_len = line_char_len(buffer, *logical);
-            let line_end = line_start + line_len;
-            if range.end <= line_start || range.start > line_end {
-                continue;
-            }
-            let start_col = range.start.max(line_start) - line_start;
-            let end_col = range.end.min(line_end) - line_start;
-            paint_column_span(painter, out, i, start_col..end_col, selection_color);
-        }
-    }
 
     if let Some(rect) = out.char_rect(buffer, state.caret.primary) {
         if caret_visible(ui, state.last_interaction, cursor_blink) {

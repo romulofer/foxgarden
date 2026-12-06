@@ -52,6 +52,7 @@ fn lang(id: &str, exts: &[&str]) -> LanguageContribution {
         display_name: id.to_uppercase(),
         file_extensions: exts.iter().map(|e| (*e).to_string()).collect(),
         filename_patterns: Vec::new(),
+        comments: Default::default(),
     }
 }
 
@@ -99,6 +100,7 @@ fn a_filename_pattern_resolves_a_file_with_no_usable_extension() {
                 filename_patterns: vec![FilenamePattern::StemWithAffix {
                     stem: "Dockerfile".to_string(),
                 }],
+                comments: Default::default(),
             }],
             ..Default::default()
         })))

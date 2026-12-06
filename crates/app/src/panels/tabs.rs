@@ -374,6 +374,9 @@ pub fn show(
         && let Some(index) = state.find_tab(path)
     {
         let doc = &mut state.open_tabs[index];
+        // Restoring a version is an edit like any other: Ctrl+Z goes back to
+        // the text it replaced.
+        crate::widgets::editor::record_undo_step(ui.ctx(), &doc.path, &doc.buffer.to_string());
         doc.buffer.replace(Rope::from_str(&content));
         doc.lsp_version += 1;
         doc.lsp_sync_pending = true;
@@ -460,7 +463,7 @@ pub fn show(
 
             // Ctrl+F's bar, above the scroll area so it stays put while the
             // text scrolls; drawn first so Ctrl+F/F3 never reach the editor.
-            editor::find_bar(ui, doc, pane);
+            editor::find_bar(ui, doc, parser, pane, requests_for_pane.find);
 
             // `.both()`, not `.vertical()`: with `ViewSettings::word_wrap` off, a
             // long line can run past the viewport width (the editor's own
@@ -489,6 +492,9 @@ pub fn show(
                         ui.scroll_to_rect(rect, Some(egui::Align::Center));
                     }
 
+                    // Each file is indented the way it is already written
+                    // (Settings > Indentation > Detect From File).
+                    let indent_settings = indent_settings.for_document(doc);
                     editor::show(
                         ui,
                         doc,

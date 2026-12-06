@@ -86,6 +86,7 @@ pub struct Menu {
     pub indent_spaces: &'static str,
     pub indent_tabs: &'static str,
     pub indent_width: &'static str,
+    pub indent_detect: &'static str,
     pub auto_save: &'static str,
     pub auto_save_enabled: &'static str,
     pub auto_save_on_focus_loss: &'static str,
@@ -114,6 +115,10 @@ pub struct Menu {
     pub convert_to_uppercase: &'static str,
     pub convert_to_lowercase: &'static str,
     pub convert_to_title_case: &'static str,
+    /// Tools > Find… / Replace…: the find bar, with or without its
+    /// replace row.
+    pub find: &'static str,
+    pub replace: &'static str,
     pub sort_lines: &'static str,
     pub unique_lines: &'static str,
 
@@ -192,7 +197,7 @@ pub struct About {
     /// The shortcut reference lines, in display order. A fixed-size array
     /// rather than a slice so a language that forgets a line fails to
     /// compile instead of silently showing a shorter list.
-    pub shortcuts: [&'static str; 21],
+    pub shortcuts: [&'static str; 22],
 }
 
 /// The project tree and its toolbar.
@@ -200,6 +205,9 @@ pub struct SidePanel {
     pub open_folder_hint: &'static str,
     pub new_file_hint: &'static str,
     pub open_terminal_hint: &'static str,
+    /// The toolbar's target button: expands the tree down to the open
+    /// file, selects it and scrolls it into view.
+    pub select_opened_file_hint: &'static str,
     pub create: &'static str,
     pub no_folder_open: &'static str,
     pub use_as_server_root: &'static str,
@@ -398,6 +406,16 @@ pub struct Editor {
     pub find_close: &'static str,
     pub find_no_results: &'static str,
     pub find_one_result: &'static str,
+    /// The find bar's regex option, and what it shows when the query does
+    /// not compile.
+    pub find_regex: &'static str,
+    pub find_invalid_regex: &'static str,
+    /// The replace row (Ctrl+H): the toggle that shows it, its field's
+    /// placeholder and its two buttons.
+    pub find_toggle_replace: &'static str,
+    pub find_replace_hint: &'static str,
+    pub find_replace: &'static str,
+    pub find_replace_all: &'static str,
 }
 
 /// The Generate/Override pickers the Tools menu opens over the editor.
@@ -568,6 +586,7 @@ pub const PT_BR: Strings = Strings {
         indent_spaces: "Espaços",
         indent_tabs: "Tabulações",
         indent_width: "Largura",
+        indent_detect: "Detectar pelo Arquivo",
         auto_save: "Salvamento Automático",
         auto_save_enabled: "Ativado",
         auto_save_on_focus_loss: "Ao Perder o Foco",
@@ -594,6 +613,8 @@ pub const PT_BR: Strings = Strings {
         convert_to_uppercase: "Converter para MAIÚSCULAS",
         convert_to_lowercase: "Converter para minúsculas",
         convert_to_title_case: "Converter para Iniciais Maiúsculas",
+        find: "Localizar…",
+        replace: "Substituir…",
         sort_lines: "Ordenar Linhas",
         unique_lines: "Remover Linhas Duplicadas",
 
@@ -680,6 +701,7 @@ pub const PT_BR: Strings = Strings {
             "Home — ir ao primeiro caractere não-branco, depois à coluna 0",
             "Ctrl+N — novo arquivo",
             "Ctrl+F — localizar no arquivo",
+            "Ctrl+H — substituir no arquivo",
             "F3/Shift+F3 — próxima/anterior ocorrência",
             "Esc — fechar o diálogo atual",
         ],
@@ -688,6 +710,7 @@ pub const PT_BR: Strings = Strings {
         open_folder_hint: "Abrir Pasta",
         new_file_hint: "Novo Arquivo",
         open_terminal_hint: "Abrir Terminal",
+        select_opened_file_hint: "Selecionar Arquivo Aberto na Árvore",
         create: "Criar",
         no_folder_open: "Nenhuma pasta aberta",
         use_as_server_root: "Usar como Raiz dos Servidores de Linguagem",
@@ -827,6 +850,12 @@ pub const PT_BR: Strings = Strings {
         find_close: "Fechar (Esc)",
         find_no_results: "Nenhum resultado",
         find_one_result: "1 resultado",
+        find_regex: "Usar Expressão Regular",
+        find_invalid_regex: "Expressão regular inválida",
+        find_toggle_replace: "Alternar Substituição (Ctrl+H)",
+        find_replace_hint: "Substituir",
+        find_replace: "Substituir (Enter)",
+        find_replace_all: "Substituir Tudo",
     },
     codegen: Codegen {
         generate_for: "Gerar para:",
@@ -959,6 +988,7 @@ pub const EN_US: Strings = Strings {
         indent_spaces: "Spaces",
         indent_tabs: "Tabs",
         indent_width: "Width",
+        indent_detect: "Detect From File",
         auto_save: "Auto-save",
         auto_save_enabled: "Enabled",
         auto_save_on_focus_loss: "On Focus Loss",
@@ -985,6 +1015,8 @@ pub const EN_US: Strings = Strings {
         convert_to_uppercase: "Convert to UPPERCASE",
         convert_to_lowercase: "Convert to lowercase",
         convert_to_title_case: "Convert to Title Case",
+        find: "Find…",
+        replace: "Replace…",
         sort_lines: "Sort Lines",
         unique_lines: "Unique Lines",
 
@@ -1071,6 +1103,7 @@ pub const EN_US: Strings = Strings {
             "Home — jump to first non-whitespace, then column 0",
             "Ctrl+N — new file",
             "Ctrl+F — find in file",
+            "Ctrl+H — replace in file",
             "F3/Shift+F3 — next/previous match",
             "Esc — close the current dialog",
         ],
@@ -1079,6 +1112,7 @@ pub const EN_US: Strings = Strings {
         open_folder_hint: "Open Folder",
         new_file_hint: "New File",
         open_terminal_hint: "Open Terminal",
+        select_opened_file_hint: "Select Opened File in Tree",
         create: "Create",
         no_folder_open: "No folder open",
         use_as_server_root: "Use as Language Server Root",
@@ -1218,6 +1252,12 @@ pub const EN_US: Strings = Strings {
         find_close: "Close (Esc)",
         find_no_results: "No results",
         find_one_result: "1 match",
+        find_regex: "Use Regular Expression",
+        find_invalid_regex: "Invalid regular expression",
+        find_toggle_replace: "Toggle Replace (Ctrl+H)",
+        find_replace_hint: "Replace",
+        find_replace: "Replace (Enter)",
+        find_replace_all: "Replace All",
     },
     codegen: Codegen {
         generate_for: "Generate for:",

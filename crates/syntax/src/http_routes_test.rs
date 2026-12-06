@@ -30,6 +30,7 @@ impl Extension for FakeRouter {
                 display_name: "Quenya".to_string(),
                 file_extensions: vec!["qya".to_string()],
                 filename_patterns: Vec::new(),
+                comments: Default::default(),
             }],
             http_route_languages: vec!["quenya".to_string()],
             ..Default::default()

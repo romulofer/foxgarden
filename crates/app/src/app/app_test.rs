@@ -261,6 +261,7 @@ fn persisted_settings_round_trip() {
     let saved_indent = IndentSettings {
         use_tabs: true,
         width: 2,
+        detect: false,
     };
     let saved_view = ViewSettings {
         word_wrap: false,

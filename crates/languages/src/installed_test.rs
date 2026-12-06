@@ -1,38 +1,39 @@
 use super::*;
 use fg_extension::Registry;
 
-const MINIMAL: &str = r#"
-id = "toml-lang"
-name = "TOML"
+const MINIMAL: &str = r##"
+id = "ini-lang"
+name = "INI"
 version = "0.1.0"
 schema_version = 1
 
 [[languages]]
-id = "toml"
-display_name = "TOML"
-file_extensions = ["TOML"]
+id = "ini"
+display_name = "INI"
+file_extensions = ["INI"]
 filename_patterns = [{ stem = "Cargo", match = "with_affix" }]
+line_comment = "#"
 
 [[grammars]]
-language_id = "toml"
-library = "toml.so"
-symbol = "tree_sitter_toml"
+language_id = "ini"
+library = "ini.so"
+symbol = "tree_sitter_ini"
 highlights = "highlights.scm"
 node_kinds = { scopes = ["table"], foldable = ["table"], import = "use" }
 
 [[file_icons]]
-language_id = "toml"
+language_id = "ini"
 glyph = ""
 
 [[snippets]]
-language_id = "toml"
+language_id = "ini"
 trigger = "dep"
 body = "name = \"$0\""
 
 [[keywords]]
-language_id = "toml"
+language_id = "ini"
 words = ["true", "false"]
-"#;
+"##;
 
 fn install(root: &Path, dir: &str, manifest: &str) -> PathBuf {
     let dir = root.join(dir);
@@ -48,16 +49,17 @@ fn with_query(dir: &Path) {
 #[test]
 fn a_manifest_becomes_the_contributions_it_declares() {
     let root = tempfile::tempdir().unwrap();
-    let dir = install(root.path(), "toml-lang", MINIMAL);
+    let dir = install(root.path(), "ini-lang", MINIMAL);
     with_query(&dir);
 
     let extension = InstalledExtension::load(&dir).unwrap();
-    assert_eq!(extension.manifest().id, "toml-lang");
+    assert_eq!(extension.manifest().id, "ini-lang");
     let contributions = extension.contributions();
 
     let language = &contributions.languages[0];
-    assert_eq!(language.file_extensions, vec!["toml"], "extensions are matched lowercase");
+    assert_eq!(language.file_extensions, vec!["ini"], "extensions are matched lowercase");
     assert!(language.filename_patterns[0].matches("Cargo.lock"));
+    assert_eq!(language.comments, fg_extension::CommentTokens::line("#"));
 
     let grammar = &contributions.grammars[0];
     assert_eq!(grammar.highlight_query.as_deref(), Some("(comment) @comment"));
@@ -65,20 +67,20 @@ fn a_manifest_becomes_the_contributions_it_declares() {
     let GrammarSource::SharedLibrary { path, symbol } = &grammar.source else {
         panic!("an installed grammar is always a shared library: {:?}", grammar.source);
     };
-    assert_eq!(path, &dir.join("toml.so"));
-    assert_eq!(symbol, "tree_sitter_toml");
+    assert_eq!(path, &dir.join("ini.so"));
+    assert_eq!(symbol, "tree_sitter_ini");
 
     assert_eq!(contributions.file_icons[0].glyph, '\u{e6b2}');
-    assert_eq!(extension.snippets("toml")[0].trigger, "dep");
+    assert_eq!(extension.snippets("ini")[0].trigger, "dep");
     assert!(extension.snippets("yaml").is_empty());
-    assert_eq!(extension.keywords("toml"), vec!["true", "false"]);
+    assert_eq!(extension.keywords("ini"), vec!["true", "false"]);
 }
 
 #[test]
 fn an_unknown_table_is_refused_instead_of_ignored() {
     let root = tempfile::tempdir().unwrap();
     let manifest = format!("{MINIMAL}\n[[build_tools]]\nid = \"cargo\"\n");
-    let dir = install(root.path(), "toml-lang", &manifest);
+    let dir = install(root.path(), "ini-lang", &manifest);
     with_query(&dir);
 
     let error = InstalledExtension::load(&dir).err().expect("a build tool table is not loadable yet");
@@ -88,9 +90,9 @@ fn an_unknown_table_is_refused_instead_of_ignored() {
 #[test]
 fn a_path_leaving_the_extension_directory_is_refused() {
     let root = tempfile::tempdir().unwrap();
-    for escaping in ["../other/toml.so", "/usr/lib/toml.so"] {
-        let manifest = MINIMAL.replace("toml.so", escaping);
-        let dir = install(root.path(), "toml-lang", &manifest);
+    for escaping in ["../other/ini.so", "/usr/lib/ini.so"] {
+        let manifest = MINIMAL.replace("ini.so", escaping);
+        let dir = install(root.path(), "ini-lang", &manifest);
         with_query(&dir);
         let error = InstalledExtension::load(&dir).err().expect(escaping);
         assert!(error.message.contains("inside the extension directory"), "{escaping}: {error}");
@@ -100,7 +102,7 @@ fn a_path_leaving_the_extension_directory_is_refused() {
 #[test]
 fn a_missing_highlight_query_names_the_file() {
     let root = tempfile::tempdir().unwrap();
-    let dir = install(root.path(), "toml-lang", MINIMAL);
+    let dir = install(root.path(), "ini-lang", MINIMAL);
     let error = InstalledExtension::load(&dir).err().expect("highlights.scm was never written");
     assert!(error.message.contains("highlights.scm"), "{error}");
 }
@@ -110,38 +112,38 @@ fn a_pre_freeze_manifest_still_registers_and_an_unknown_version_does_not() {
     let root = tempfile::tempdir().unwrap();
     let old = install(root.path(), "a-old", &MINIMAL.replace("schema_version = 1", "schema_version = 0"));
     with_query(&old);
-    let future = install(root.path(), "b-future", &MINIMAL.replace("schema_version = 1", "schema_version = 99").replace("toml-lang", "toml-future").replace("\"toml\"", "\"toml2\"").replace("symbol = \"tree_sitter_toml2\"", "symbol = \"tree_sitter_toml\""));
+    let future = install(root.path(), "b-future", &MINIMAL.replace("schema_version = 1", "schema_version = 99").replace("ini-lang", "ini-future").replace("\"ini\"", "\"ini2\"").replace("symbol = \"tree_sitter_ini2\"", "symbol = \"tree_sitter_ini\""));
     with_query(&future);
 
     let mut registry = Registry::new();
     let problems = crate::register_installed(&mut registry, root.path(), &[]);
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("schema version 99"), "{problems:?}");
-    assert!(registry.language("toml").is_some(), "the version 0 extension loads");
+    assert!(registry.language("ini").is_some(), "the version 0 extension loads");
 }
 
 const WITH_INJECTION: &str = r#"
 [[injections]]
-language_id = "toml"
+language_id = "ini"
 query = "injections.scm"
 "#;
 
 #[test]
 fn an_injection_query_is_read_from_the_extension_directory() {
     let root = tempfile::tempdir().unwrap();
-    let dir = install(root.path(), "toml-lang", &format!("{MINIMAL}{WITH_INJECTION}"));
+    let dir = install(root.path(), "ini-lang", &format!("{MINIMAL}{WITH_INJECTION}"));
     with_query(&dir);
     std::fs::write(dir.join("injections.scm"), "((comment) @injection.content)").unwrap();
 
     let injections = InstalledExtension::load(&dir).unwrap().contributions().injections;
     assert_eq!(injections.len(), 1);
-    assert_eq!((injections[0].language_id.as_str(), injections[0].query.as_str()), ("toml", "((comment) @injection.content)"));
+    assert_eq!((injections[0].language_id.as_str(), injections[0].query.as_str()), ("ini", "((comment) @injection.content)"));
 }
 
 #[test]
 fn a_missing_or_escaping_injection_query_is_refused() {
     let root = tempfile::tempdir().unwrap();
-    let dir = install(root.path(), "toml-lang", &format!("{MINIMAL}{WITH_INJECTION}"));
+    let dir = install(root.path(), "ini-lang", &format!("{MINIMAL}{WITH_INJECTION}"));
     with_query(&dir);
     let error = InstalledExtension::load(&dir).err().expect("injections.scm was never written");
     assert!(error.message.contains("injections.scm"), "{error}");
@@ -156,7 +158,7 @@ fn a_missing_or_escaping_injection_query_is_refused() {
 #[test]
 fn an_unknown_filename_match_kind_is_refused() {
     let root = tempfile::tempdir().unwrap();
-    let dir = install(root.path(), "toml-lang", &MINIMAL.replace("with_affix", "fuzzy"));
+    let dir = install(root.path(), "ini-lang", &MINIMAL.replace("with_affix", "fuzzy"));
     with_query(&dir);
     let error = InstalledExtension::load(&dir).err().unwrap();
     assert!(error.message.contains("fuzzy"), "{error}");
@@ -165,7 +167,7 @@ fn an_unknown_filename_match_kind_is_refused() {
 #[test]
 fn one_bad_extension_does_not_stop_the_others() {
     let root = tempfile::tempdir().unwrap();
-    install(root.path(), "a-broken", "this is not toml = = =");
+    install(root.path(), "a-broken", "this is not ini = = =");
     let good = install(root.path(), "b-good", MINIMAL);
     with_query(&good);
     std::fs::create_dir(root.path().join("not-an-extension")).unwrap();
@@ -185,40 +187,40 @@ fn a_missing_extensions_directory_is_no_extensions() {
 #[test]
 fn installed_extensions_register_next_to_the_built_in_ones() {
     let root = tempfile::tempdir().unwrap();
-    let dir = install(root.path(), "toml-lang", MINIMAL);
+    let dir = install(root.path(), "ini-lang", MINIMAL);
     with_query(&dir);
 
     let mut registry = crate::builtin_registry();
     let problems = crate::register_installed(&mut registry, root.path(), &[]);
     assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!(registry.language_for_extension("toml").unwrap().language.id, "toml");
+    assert_eq!(registry.language_for_extension("ini").unwrap().language.id, "ini");
     let handle = registry
         .handles()
         .into_iter()
-        .find(|h| &*h.id == "toml-lang")
+        .find(|h| &*h.id == "ini-lang")
         .expect("registered");
-    assert_eq!(handle.snippets("toml").len(), 1, "the registered extension must answer for its language");
+    assert_eq!(handle.snippets("ini").len(), 1, "the registered extension must answer for its language");
 }
 
 #[test]
 fn a_disabled_installed_extension_is_not_registered() {
     let root = tempfile::tempdir().unwrap();
-    let dir = install(root.path(), "toml-lang", MINIMAL);
+    let dir = install(root.path(), "ini-lang", MINIMAL);
     with_query(&dir);
 
     let mut registry = Registry::new();
-    let problems = crate::register_installed(&mut registry, root.path(), &["toml-lang".to_string()]);
+    let problems = crate::register_installed(&mut registry, root.path(), &["ini-lang".to_string()]);
     assert!(problems.is_empty());
-    assert!(registry.language_for_extension("toml").is_none());
+    assert!(registry.language_for_extension("ini").is_none());
 }
 
 #[test]
 fn a_clash_with_a_built_in_language_is_reported_and_leaves_the_registry_alone() {
     let root = tempfile::tempdir().unwrap();
-    let manifest = MINIMAL.replace(r#"id = "toml"
+    let manifest = MINIMAL.replace(r#"id = "ini"
 display_name"#, r#"id = "yaml"
 display_name"#);
-    let dir = install(root.path(), "toml-lang", &manifest);
+    let dir = install(root.path(), "ini-lang", &manifest);
     with_query(&dir);
 
     let mut registry = crate::builtin_registry();
@@ -587,4 +589,16 @@ esac
             .unwrap();
         assert!(error.message.contains("message"), "{error}");
     }
+}
+
+#[test]
+fn a_language_may_declare_only_a_block_comment() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = MINIMAL.replace("line_comment = \"#\"", "block_comment = [\"(*\", \"*)\"]");
+    let dir = install(root.path(), "ini-lang", &manifest);
+    with_query(&dir);
+
+    let extension = InstalledExtension::load(&dir).unwrap();
+    let language = &extension.contributions().languages[0];
+    assert_eq!(language.comments, fg_extension::CommentTokens::block("(*", "*)"));
 }

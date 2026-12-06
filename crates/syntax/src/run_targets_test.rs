@@ -31,6 +31,7 @@ impl Extension for FakeRunner {
                 display_name: "Forge".to_string(),
                 file_extensions: vec!["forge".to_string()],
                 filename_patterns: Vec::new(),
+                comments: Default::default(),
             }],
             ..Default::default()
         }
@@ -146,6 +147,7 @@ impl Extension for FakeTests {
                 display_name: "Quiz".to_string(),
                 file_extensions: vec!["quiz".to_string()],
                 filename_patterns: Vec::new(),
+                comments: Default::default(),
             }],
             ..Default::default()
         }

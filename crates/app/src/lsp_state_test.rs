@@ -58,6 +58,7 @@ impl Extension for AlwaysOkExtension {
                 display_name: self.language_id.clone(),
                 file_extensions: vec![self.language_id.clone()],
                 filename_patterns: Vec::new(),
+                comments: Default::default(),
             }],
             language_servers: vec![LanguageServerContribution {
                 id: self.server_id.clone(),

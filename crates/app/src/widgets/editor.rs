@@ -39,7 +39,7 @@ mod widget;
 
 pub use auto_edit::CaseConversion;
 pub use code_action::CodeActionGutter;
-pub use find::show_bar as find_bar;
+pub use find::{show_bar as find_bar, FindMode};
 pub use codegen::{
     AccessorKind, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, OverrideMethodDialog,
 };
@@ -56,4 +56,4 @@ pub use templates::{
 /// Where the caret sits in a given editor widget — read by the status bar,
 /// which reports a position the widget (not the document) owns.
 pub use text_area::peek_caret;
-pub use widget::{EditorRequests, focus, jump_to, show};
+pub use widget::{EditorRequests, focus, jump_to, record_undo_step, show};

@@ -84,7 +84,7 @@ fn hidden_span_never_includes_the_marker_line() {
 fn a_language_without_a_foldable_vocabulary_returns_empty() {
     let source = "class Foo {\n    void a() {\n        step();\n    }\n}\n";
     let tree = parsed(source);
-    assert!(foldable_ranges(&tree, source, Language::Yaml).is_empty());
+    assert!(foldable_ranges(&tree, source, Language::Properties).is_empty());
 }
 
 #[test]
@@ -239,4 +239,55 @@ fn kotlin_folds_a_multi_line_block_comment() {
     assert_eq!(ranges.len(), 1);
     assert_eq!(ranges[0].marker_line, 0);
     assert!(hidden(source, &ranges[0]).contains("docs"));
+}
+
+fn parsed_as(language: Language, source: &str) -> Tree {
+    let mut parser = IncrementalParser::new(language).expect("a shipped grammar must load");
+    parser.parse(source).clone()
+}
+
+/// The first line of every fold, so a test reads as the lines a user sees
+/// the markers on.
+fn marker_lines(source: &str, language: Language) -> Vec<&str> {
+    let tree = parsed_as(language, source);
+    foldable_ranges(&tree, source, language)
+        .iter()
+        .map(|r| source.lines().nth(r.marker_line).unwrap().trim())
+        .collect()
+}
+
+#[test]
+fn yaml_folds_a_key_with_nested_lines_and_a_multi_line_list_item() {
+    let source = "\
+server:
+  port: 8080
+  ssl:
+    enabled: true
+items:
+  - name: a
+    size: 1
+  - b
+";
+    assert_eq!(marker_lines(source, Language::Yaml), vec!["server:", "ssl:", "items:", "- name: a"]);
+}
+
+#[test]
+fn json_folds_multi_line_objects_and_arrays_but_not_one_line_ones() {
+    let source = "{\n  \"a\": {\n    \"b\": 1\n  },\n  \"c\": [1, 2],\n  \"d\": [\n    3\n  ]\n}\n";
+    assert_eq!(marker_lines(source, Language::new("json")), vec!["{", "\"a\": {", "\"d\": ["]);
+}
+
+#[test]
+fn toml_folds_each_table_and_a_multi_line_array() {
+    let source = "[package]\nname = \"x\"\nversion = \"1\"\n\n[dependencies]\nserde = [\n  \"derive\",\n]\n";
+    assert_eq!(marker_lines(source, Language::new("toml")), vec!["[package]", "[dependencies]", "serde = ["]);
+}
+
+#[test]
+fn xml_folds_multi_line_elements_and_comments() {
+    let source = "<project>\n  <!-- a\n       note -->\n  <dependencies>\n    <dependency/>\n  </dependencies>\n  <name>x</name>\n</project>\n";
+    assert_eq!(
+        marker_lines(source, Language::Xml),
+        vec!["<project>", "<!-- a", "<dependencies>"]
+    );
 }

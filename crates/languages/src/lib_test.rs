@@ -6,7 +6,7 @@ fn every_shipped_extension_registers_without_conflicting() {
     let registry = builtin_registry();
     let ids: Vec<&str> = registry.extensions().iter().map(|e| e.id.as_str()).collect();
     assert_eq!(ids, vec!["spring", "kmp", "python", "ts", "svelte", "file-types"]);
-    assert_eq!(registry.languages().count(), 14);
+    assert_eq!(registry.languages().count(), 17);
 }
 
 /// The six languages the closed `fg_core::Language` enum used to hardcode,
@@ -157,4 +157,34 @@ fn the_jvm_extension_declares_what_it_runs_and_the_file_types_extension_needs_no
         vec![fg_extension::Capability::ProcessExec, fg_extension::Capability::DownloadFile]
     );
     assert!(capabilities("file-types").is_empty());
+}
+
+#[test]
+fn json_toml_and_more_xml_spellings_resolve_by_extension() {
+    let registry = builtin_registry();
+    for (ext, id) in [
+        ("json", "json"),
+        ("jsonc", "jsonc"),
+        ("toml", "toml"),
+        ("xsd", "xml"),
+        ("svg", "xml"),
+    ] {
+        assert_eq!(registry.language_for_extension(ext).map(|l| l.language.id.as_str()), Some(id), ".{ext}");
+    }
+    for name in ["package.json", "tsconfig.json", "Cargo.toml", "pyproject.toml"] {
+        assert!(registry.language_for_path(Path::new(name)).is_some(), "{name}");
+    }
+}
+
+/// Ctrl+/ writes what the language declares: `#` in YAML, a wrapped line in
+/// XML, nothing in plain JSON (which has no comments).
+#[test]
+fn file_types_declare_their_comment_markers() {
+    let registry = builtin_registry();
+    let comments = |id: &str| registry.language(id).unwrap().language.comments.clone();
+    assert_eq!(comments("yaml"), fg_extension::CommentTokens::line("#"));
+    assert_eq!(comments("toml"), fg_extension::CommentTokens::line("#"));
+    assert_eq!(comments("xml"), fg_extension::CommentTokens::block("<!--", "-->"));
+    assert_eq!(comments("json"), fg_extension::CommentTokens::default());
+    assert_eq!(comments("jsonc").line.as_deref(), Some("//"));
 }

@@ -143,6 +143,12 @@ pub fn file_icon(path: &std::path::Path) -> Option<char> {
     })
 }
 
+/// How `language` comments out a line (Ctrl+/). Empty for a language with
+/// no comments, or one no extension registered.
+pub fn comment_tokens(language: Language) -> fg_extension::CommentTokens {
+    providers().comments.get(language.id()).cloned().unwrap_or_default()
+}
+
 /// The words installed extensions reserve in `language`, for completion.
 pub fn language_keywords(language: Language) -> Vec<String> {
     providers().keywords.get(language.id()).cloned().unwrap_or_default()

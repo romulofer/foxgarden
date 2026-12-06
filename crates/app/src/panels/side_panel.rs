@@ -23,6 +23,11 @@ pub struct SidePanelState {
     /// `request_reveal` (a tab's "Reveal in Tree"), consumed on the next
     /// frame this panel draws.
     reveal_request: Option<PathBuf>,
+    /// The row `reveal` selected, still to be scrolled into view, and how
+    /// many more frames to try: the ancestors it opened animate open, so the
+    /// row may need a few frames to be drawn where it ends up, and a path
+    /// with no row (outside the tree) must not be chased forever.
+    scroll_target: Option<(PathBuf, u8)>,
     /// The project root this panel has already auto-expanded, so opening a
     /// project expands its first few rows exactly once and never fights the
     /// user's own collapsing afterwards.
@@ -149,6 +154,11 @@ struct TreeActions {
     select_click: Option<(PathBuf, egui::Modifiers)>,
     /// "Use as Language Server Root" (`Some(dir)`) or its reset (`None`).
     server_root: Option<Option<PathBuf>>,
+    /// Not an action but its input: the file row to scroll into view
+    /// (`SidePanelState::scroll_target`), and whether it was drawn fully in
+    /// view this frame.
+    scroll_to: Option<PathBuf>,
+    scrolled_into_view: bool,
 }
 
 /// `server_root` is the folder language servers are scoped to, when not the
@@ -207,6 +217,19 @@ pub fn show(
             {
                 outcome.error = Some(msg::failed_to_open_terminal(&err.to_string()));
             }
+            let open_file = state
+                .active_tab
+                .and_then(|index| state.open_tabs.get(index))
+                .map(|doc| doc.path.clone())
+                .filter(|path| path.starts_with(&root));
+            if ui
+                .add_enabled(open_file.is_some(), egui::Button::new(icons::LOCATE_FILE.to_string()))
+                .on_hover_text(t().side_panel.select_opened_file_hint)
+                .clicked()
+                && let Some(path) = open_file
+            {
+                reveal(ui.ctx(), panel, &path);
+            }
         }
     });
 
@@ -214,7 +237,10 @@ pub fn show(
 
     ui.separator();
 
-    let mut actions = TreeActions::default();
+    let mut actions = TreeActions {
+        scroll_to: panel.scroll_target.as_ref().map(|(path, _)| path.clone()),
+        ..Default::default()
+    };
     // This frame's flattened, currently-visible node order (depth-first,
     // skipping a collapsed directory's children) — built alongside the walk
     // itself so a Shift+Click's range can be resolved against it afterward,
@@ -246,6 +272,14 @@ pub fn show(
 
     if let Some((path, modifiers)) = actions.select_click.take() {
         apply_selection_click(panel, &path, modifiers, &visible_order);
+    }
+    if let Some((_, frames_left)) = &mut panel.scroll_target {
+        if actions.scrolled_into_view || *frames_left == 0 {
+            panel.scroll_target = None;
+        } else {
+            *frames_left -= 1;
+            ui.ctx().request_repaint();
+        }
     }
 
     let pasted = apply_tree_actions(panel, actions, &mut outcome);
@@ -371,6 +405,7 @@ fn reveal(ctx: &egui::Context, panel: &mut SidePanelState, path: &Path) {
     panel.selected.clear();
     panel.selected.insert(path.to_path_buf());
     panel.last_selected = Some(path.to_path_buf());
+    panel.scroll_target = Some((path.to_path_buf(), 30));
 }
 
 /// One row of the project tree: an icon, then the name, laid out so a name
@@ -1080,6 +1115,13 @@ fn render_node(
                 &node.name,
                 Some(&node.path),
             );
+            if actions.scroll_to.as_ref() == Some(&node.path) {
+                if ui.clip_rect().contains_rect(response.rect) {
+                    actions.scrolled_into_view = true;
+                } else {
+                    response.scroll_to_me(Some(egui::Align::Center));
+                }
+            }
             if response.clicked() {
                 let modifiers = ui.input(|i| i.modifiers);
                 actions.select_click = Some((node.path.clone(), modifiers));

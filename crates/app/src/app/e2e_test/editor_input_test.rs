@@ -46,6 +46,102 @@ fn ctrl_slash_comments_the_current_line_and_uncomments_it_again() {
     assert_eq!(app.active_tab_text(), BODY_JAVA, "the same shortcut toggles back");
 }
 
+/// The editor's own line edits are undo steps like typing: Ctrl+Z after a
+/// comment toggle, a join or a line move puts the text back, and Ctrl+Z
+/// again reaches whatever was typed before it.
+#[test]
+fn ctrl_z_undoes_the_editors_own_line_edits_one_at_a_time() {
+    let mut app = E2e::launch(&[("Body.java", BODY_JAVA)]);
+    app.click_tree("Body.java");
+    app.type_into_active_tab(line_two_start(), "X");
+    let typed = "class Body {\nX    int a = 1;\n    int b = 2;\n}\n";
+    assert_eq!(app.active_tab_text(), typed);
+
+    app.press(egui::Modifiers::COMMAND, egui::Key::Slash);
+    app.press(egui::Modifiers::ALT, egui::Key::ArrowDown);
+    app.press(egui::Modifiers::COMMAND, egui::Key::J);
+    let edited = app.active_tab_text();
+    assert_ne!(edited, typed);
+
+    app.press(egui::Modifiers::COMMAND, egui::Key::Z);
+    app.press(egui::Modifiers::COMMAND, egui::Key::Z);
+    app.press(egui::Modifiers::COMMAND, egui::Key::Z);
+    assert_eq!(app.active_tab_text(), typed, "one Ctrl+Z per line edit");
+
+    app.press(egui::Modifiers::COMMAND, egui::Key::Z);
+    assert_eq!(app.active_tab_text(), BODY_JAVA, "then the typing under them");
+
+    app.press(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z);
+    app.press(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z);
+    app.press(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z);
+    app.press(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z);
+    assert_eq!(app.active_tab_text(), edited, "and redo walks forward again");
+}
+
+/// Each file is indented the way it is written: Tab inserts two spaces in a
+/// two-space YAML file and four in a four-space Java file, whatever the
+/// global setting, and the status bar says which applies.
+#[test]
+fn tab_indents_each_file_the_way_it_is_already_written() {
+    let yaml = "server:\n  port: 8080\n";
+    let mut app = E2e::launch(&[("application.yml", yaml), ("Body.java", BODY_JAVA)]);
+
+    app.click_tree("application.yml");
+    app.type_into_active_tab("server:\n".chars().count(), "");
+    app.press(egui::Modifiers::NONE, egui::Key::Tab);
+    assert_eq!(app.active_tab_text(), "server:\n    port: 8080\n");
+    assert!(app.shows(&fg_i18n::msg::status_indent_spaces(2)));
+
+    app.click_tree("Body.java");
+    app.type_into_active_tab(line_two_start(), "");
+    app.press(egui::Modifiers::NONE, egui::Key::Tab);
+    assert_eq!(app.active_tab_text(), "class Body {\n        int a = 1;\n    int b = 2;\n}\n");
+    assert!(app.shows(&fg_i18n::msg::status_indent_spaces(4)));
+}
+
+/// Settings > Indentation > Detect From File off: every file takes the
+/// global setting again.
+#[test]
+fn with_detection_off_a_two_space_file_takes_the_global_width() {
+    let yaml = "server:\n  port: 8080\n";
+    let mut app = E2e::launch(&[("application.yml", yaml)]);
+    app.click_tree("application.yml");
+
+    app.menu(t().menu.settings, t().menu.indentation);
+    app.click(t().menu.indent_detect);
+
+    app.type_into_active_tab("server:\n".chars().count(), "");
+    app.press(egui::Modifiers::NONE, egui::Key::Tab);
+    assert_eq!(app.active_tab_text(), "server:\n      port: 8080\n");
+}
+
+/// Ctrl+/ writes the file's own comment: `#` in YAML, a wrapped line in XML,
+/// and nothing at all in plain JSON, which has no comments.
+#[test]
+fn ctrl_slash_uses_each_languages_comment_marker() {
+    let yaml = "server:\n  port: 8080\n";
+    let xml = "<project>\n  <name>x</name>\n</project>\n";
+    let json = "{\n  \"a\": 1\n}\n";
+    let mut app = E2e::launch(&[("application.yml", yaml), ("pom.xml", xml), ("package.json", json)]);
+
+    app.click_tree("application.yml");
+    app.type_into_active_tab("server:\n".chars().count(), "");
+    app.press(egui::Modifiers::COMMAND, egui::Key::Slash);
+    assert_eq!(app.active_tab_text(), "server:\n#   port: 8080\n");
+
+    app.click_tree("pom.xml");
+    app.type_into_active_tab("<project>\n".chars().count(), "");
+    app.press(egui::Modifiers::COMMAND, egui::Key::Slash);
+    assert_eq!(app.active_tab_text(), "<project>\n<!--   <name>x</name> -->\n</project>\n");
+    app.press(egui::Modifiers::COMMAND, egui::Key::Slash);
+    assert_eq!(app.active_tab_text(), xml, "the same shortcut unwraps the line");
+
+    app.click_tree("package.json");
+    app.type_into_active_tab("{\n".chars().count(), "");
+    app.press(egui::Modifiers::COMMAND, egui::Key::Slash);
+    assert_eq!(app.active_tab_text(), json, "JSON has no comment to write");
+}
+
 #[test]
 fn ctrl_j_joins_the_current_line_with_the_next() {
     let mut app = E2e::launch(&[("Body.java", BODY_JAVA)]);
@@ -178,13 +274,15 @@ fn tab_at_the_start_of_a_line_indents_by_the_configured_width() {
 
 #[test]
 fn shift_tab_dedents_the_line_again() {
-    let mut app = E2e::launch(&[("Body.java", "class Body {\n        int a = 1;\n}\n")]);
+    // A four-space file, so one level is four spaces whether it is read
+    // from the file or from the default setting.
+    let mut app = E2e::launch(&[("Body.java", "class Body {\n    {\n        int a = 1;\n    }\n}\n")]);
     app.click_tree("Body.java");
 
-    app.type_into_active_tab("class Body {\n".chars().count(), "");
+    app.type_into_active_tab("class Body {\n    {\n".chars().count(), "");
     app.press(egui::Modifiers::SHIFT, egui::Key::Tab);
 
-    assert_eq!(app.active_tab_text(), "class Body {\n    int a = 1;\n}\n");
+    assert_eq!(app.active_tab_text(), "class Body {\n    {\n    int a = 1;\n    }\n}\n");
 }
 
 #[test]

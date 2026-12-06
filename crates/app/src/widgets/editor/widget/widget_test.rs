@@ -21,3 +21,4 @@ mod painting_test;
 mod read_only_test;
 mod selection_test;
 mod templates_test;
+mod undo_test;

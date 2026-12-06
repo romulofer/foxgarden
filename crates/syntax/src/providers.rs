@@ -26,6 +26,8 @@ pub(crate) struct Providers {
     /// for them on a keystroke, and they never change afterwards.
     pub(crate) snippets: HashMap<String, Vec<Snippet>>,
     pub(crate) keywords: HashMap<String, Vec<String>>,
+    /// Each language's comment markers, for Ctrl+/.
+    pub(crate) comments: HashMap<String, fg_extension::CommentTokens>,
     /// Languages a breakpoint gutter is drawn for.
     pub(crate) debuggable: std::collections::HashSet<String>,
     /// Directory names the project tree treats as source roots.
@@ -66,6 +68,7 @@ impl Providers {
                     self.icons_by_filename.push((pattern.clone(), glyph));
                 }
             }
+            self.comments.entry(id.clone()).or_insert_with(|| registered.language.comments.clone());
             if registry.is_debuggable(id) {
                 self.debuggable.insert(id.clone());
             }

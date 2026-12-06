@@ -44,6 +44,7 @@ fn index_resolves_extensions_case_insensitively() {
         display_name: "YAML".to_string(),
         file_extensions: vec!["yml".to_string(), "yaml".to_string()],
         filename_patterns: Vec::new(),
+        comments: Default::default(),
     });
 
     assert_eq!(index.by_extension("yml").map(String::as_str), Some("yaml"));
@@ -70,6 +71,7 @@ impl Extension for Probe {
                 display_name: "ZZ".to_string(),
                 file_extensions: vec!["zz".to_string()],
                 filename_patterns: Vec::new(),
+                comments: Default::default(),
             }],
             ..Default::default()
         }

@@ -88,6 +88,11 @@ pub struct Document {
     /// cursor/selection remains owned by the editor widget's own state;
     /// this only tracks the extras layered on top of it.
     pub extra_selections: Vec<Range<usize>>,
+    /// The indentation the file was written with (`crate::detect_indent`),
+    /// learned when it was opened or reloaded, or `None` when its text shows
+    /// none. The editor indents with this instead of the global setting
+    /// unless that is turned off.
+    pub detected_indent: Option<crate::DetectedIndent>,
     /// User-toggled "don't let me edit this by accident" flag — session-local
     /// only (not persisted; a fresh open always starts editable), same as
     /// `zen_mode`. Blocks every edit path in `widgets::editor::show`, not
@@ -167,6 +172,7 @@ impl Document {
         };
         let buffer = Rope::from_str(&contents);
         let saved_buffer = buffer.clone();
+        let detected_indent = crate::detect_indent(&contents);
 
         Ok(Document {
             path,
@@ -181,6 +187,7 @@ impl Document {
             diff_hunks: Vec::new(),
             blame: Vec::new(),
             extra_selections: Vec::new(),
+            detected_indent,
             read_only: false,
             folded_lines: HashSet::new(),
             coverage_lines: Vec::new(),

@@ -13,7 +13,7 @@ use crate::style::indent::IndentSettings;
 use crate::style::theme;
 use crate::style::view::ViewSettings;
 use crate::widgets::editor::{
-    AccessorKind, CaseConversion, GenerateMethodKind, UserTemplate,
+    AccessorKind, CaseConversion, FindMode, GenerateMethodKind, UserTemplate,
     UserTemplates,
 };
 use crate::widgets::modal::show_modal;
@@ -53,6 +53,8 @@ pub struct MenuBarOutcome {
     /// declaration at the caret.
     pub generate_doc_comment_request: bool,
     pub case_conversion_request: Option<CaseConversion>,
+    /// Tools > Find… / Replace….
+    pub find_request: Option<FindMode>,
     pub sort_lines_request: bool,
     pub unique_lines_request: bool,
     pub open_run_configs_request: bool,
@@ -303,6 +305,12 @@ pub fn show(
                         ui.add(egui::DragValue::new(&mut indent_settings.width).range(INDENT_WIDTH_RANGE));
                     });
                 });
+                ui.separator();
+                // On: each file keeps the indentation it is written with,
+                // and the choice above covers only files that show none.
+                if ui.checkbox(&mut indent_settings.detect, t().menu.indent_detect).clicked() {
+                    ui.close();
+                }
             });
             ui.menu_button(t().menu.auto_save, |ui| {
                 if ui
@@ -388,6 +396,20 @@ pub fn show(
                     .clicked()
             {
                 ui.close();
+            }
+            ui.separator();
+            let find_items = [
+                (t().menu.find, "Ctrl+F", FindMode::Find),
+                (t().menu.replace, "Ctrl+H", FindMode::Replace),
+            ];
+            for (label, shortcut, mode) in find_items {
+                if ui
+                    .add_enabled(has_active_tab, egui::Button::new(label).shortcut_text(shortcut))
+                    .clicked()
+                {
+                    outcome.find_request = Some(mode);
+                    ui.close();
+                }
             }
             ui.separator();
             if ui

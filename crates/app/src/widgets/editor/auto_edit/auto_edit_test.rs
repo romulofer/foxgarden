@@ -435,27 +435,39 @@ fn move_line_up_then_down_is_the_identity() {
     assert_eq!(restored, original);
 }
 
+fn slashes() -> fg_extension::CommentTokens {
+    fg_extension::CommentTokens::c_style()
+}
+
+fn hashes() -> fg_extension::CommentTokens {
+    fg_extension::CommentTokens::line("#")
+}
+
+fn xml_comment() -> fg_extension::CommentTokens {
+    fg_extension::CommentTokens::block("<!--", "-->")
+}
+
 #[test]
 fn toggle_line_comments_comments_a_single_uncommented_line() {
-    let (text, ..) = toggle_line_comments("foo();", 0, 0);
+    let (text, ..) = toggle_line_comments("foo();", 0, 0, &slashes()).unwrap();
     assert_eq!(text, "// foo();");
 }
 
 #[test]
 fn toggle_line_comments_uncomments_an_already_commented_line() {
-    let (text, ..) = toggle_line_comments("// foo();", 0, 0);
+    let (text, ..) = toggle_line_comments("// foo();", 0, 0, &slashes()).unwrap();
     assert_eq!(text, "foo();");
 }
 
 #[test]
 fn toggle_line_comments_uncomment_tolerates_no_space_after_the_marker() {
-    let (text, ..) = toggle_line_comments("//foo();", 0, 0);
+    let (text, ..) = toggle_line_comments("//foo();", 0, 0, &slashes()).unwrap();
     assert_eq!(text, "foo();");
 }
 
 #[test]
 fn toggle_line_comments_comments_every_touched_line() {
-    let (text, ..) = toggle_line_comments("foo\nbar\nbaz", 0, 7); // touches "foo" and "bar"
+    let (text, ..) = toggle_line_comments("foo\nbar\nbaz", 0, 7, &slashes()).unwrap(); // touches "foo" and "bar"
     assert_eq!(text, "// foo\n// bar\nbaz");
 }
 
@@ -464,19 +476,19 @@ fn toggle_line_comments_uncomments_only_when_every_touched_line_is_commented() {
     // "foo" is commented, "bar" isn't — mixed, so the whole selection
     // is treated as "not fully commented" and gets commented further
     // rather than uncommenting just the one that qualifies.
-    let (text, ..) = toggle_line_comments("// foo\nbar", 0, 10);
+    let (text, ..) = toggle_line_comments("// foo\nbar", 0, 10, &slashes()).unwrap();
     assert_eq!(text, "// // foo\n// bar");
 }
 
 #[test]
 fn toggle_line_comments_uncomments_every_touched_line_when_all_are_commented() {
-    let (text, ..) = toggle_line_comments("// foo\n// bar", 0, 13);
+    let (text, ..) = toggle_line_comments("// foo\n// bar", 0, 13, &slashes()).unwrap();
     assert_eq!(text, "foo\nbar");
 }
 
 #[test]
 fn toggle_line_comments_comments_a_blank_touched_line_too() {
-    let (text, ..) = toggle_line_comments("foo\n\nbar", 0, 8);
+    let (text, ..) = toggle_line_comments("foo\n\nbar", 0, 8, &slashes()).unwrap();
     assert_eq!(text, "// foo\n// \n// bar");
 }
 
@@ -484,16 +496,65 @@ fn toggle_line_comments_comments_a_blank_touched_line_too() {
 fn toggle_line_comments_ignores_blank_lines_when_deciding_to_uncomment() {
     // A blank line among otherwise-fully-commented lines shouldn't
     // block recognizing the selection as "commented".
-    let (text, ..) = toggle_line_comments("// foo\n\n// bar", 0, 14);
+    let (text, ..) = toggle_line_comments("// foo\n\n// bar", 0, 14, &slashes()).unwrap();
     assert_eq!(text, "foo\n\nbar");
 }
 
 #[test]
 fn toggle_line_comments_round_trips() {
     let original = "if (x) {\nfoo();\n}";
-    let (commented, ..) = toggle_line_comments(original, 0, original.chars().count());
-    let (restored, ..) = toggle_line_comments(&commented, 0, commented.chars().count());
+    let (commented, ..) = toggle_line_comments(original, 0, original.chars().count(), &slashes()).unwrap();
+    let (restored, ..) = toggle_line_comments(&commented, 0, commented.chars().count(), &slashes()).unwrap();
     assert_eq!(restored, original);
+}
+
+#[test]
+fn toggle_line_comments_uses_the_languages_line_marker() {
+    let (text, start, end) = toggle_line_comments("key: 1\nother: 2", 0, 9, &hashes()).unwrap();
+    assert_eq!(text, "# key: 1\n# other: 2");
+    assert_eq!((start, end), (0, 13), "the end keeps its place in \"other\"");
+    let (restored, ..) = toggle_line_comments(&text, 0, text.chars().count(), &hashes()).unwrap();
+    assert_eq!(restored, "key: 1\nother: 2");
+}
+
+#[test]
+fn a_language_without_comments_is_left_alone() {
+    assert!(toggle_line_comments("{\"a\": 1}", 0, 0, &fg_extension::CommentTokens::default()).is_none());
+}
+
+#[test]
+fn a_block_only_language_wraps_each_touched_line() {
+    let original = "<a>\n  <b/>\n</a>";
+    let (text, ..) = toggle_line_comments(original, 0, original.chars().count(), &xml_comment()).unwrap();
+    assert_eq!(text, "<!-- <a> -->\n<!--   <b/> -->\n<!-- </a> -->");
+    let (restored, ..) = toggle_line_comments(&text, 0, text.chars().count(), &xml_comment()).unwrap();
+    assert_eq!(restored, original);
+}
+
+#[test]
+fn a_wrapped_line_uncomments_without_spaces_and_with_trailing_whitespace() {
+    let (text, ..) = toggle_line_comments("<!--<b/>-->  ", 0, 0, &xml_comment()).unwrap();
+    assert_eq!(text, "<b/>  ");
+}
+
+#[test]
+fn a_caret_at_the_end_of_a_wrapped_line_stays_before_the_closing_marker() {
+    // Caret after "<b/>" on the second line.
+    let (text, start, end) = toggle_line_comments("<a/>\n<b/>", 9, 9, &xml_comment()).unwrap();
+    assert_eq!(text, "<a/>\n<!-- <b/> -->");
+    assert_eq!((start, end), (14, 14));
+    assert_eq!(&text[..14], "<a/>\n<!-- <b/>");
+}
+
+#[test]
+fn a_selection_end_after_a_wrapped_line_shifts_by_both_markers() {
+    // Selecting from inside "<a/>" to the start of the next line touches
+    // only the first line; the end moves by its whole growth.
+    let source = "<a/>\n<b/>";
+    let (text, start, end) = toggle_line_comments(source, 1, 5, &xml_comment()).unwrap();
+    assert_eq!(text, "<!-- <a/> -->\n<b/>");
+    assert_eq!((start, end), (6, 14));
+    assert_eq!(&text[end..], "<b/>");
 }
 
 #[test]

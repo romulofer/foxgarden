@@ -164,3 +164,18 @@ fn a_file_picked_in_the_tree_takes_the_keyboard_and_an_open_one_keeps_its_caret(
         "an already open file keeps its caret"
     );
 }
+
+/// The toolbar's target button, as in IntelliJ: the open file's folders are
+/// collapsed, and one click opens them and selects its row.
+#[test]
+fn the_target_button_opens_the_tree_down_to_the_open_file() {
+    let mut app = E2e::launch_restoring(
+        &[("src/main/Deep.txt", "deep"), ("top.txt", "top")],
+        "src/main/Deep.txt",
+        &[],
+    );
+    assert_eq!(app.label_count("Deep.txt"), 1, "only the tab: its folder is collapsed");
+
+    app.click(&crate::style::icons::LOCATE_FILE.to_string());
+    assert_eq!(app.label_count("Deep.txt"), 2, "the tree row is shown too");
+}

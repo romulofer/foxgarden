@@ -30,7 +30,7 @@ pub(super) use cache::hash_hidden;
 pub(super) use input::Caret;
 pub(super) use render::{HighlightSpan, TextAreaOutput};
 pub use shell::peek_caret;
-pub(super) use shell::{char_offset_for_pos, set_caret, show as show_interactive};
+pub(super) use shell::{char_offset_for_pos, record_edit, set_caret, show as show_interactive};
 
 /// The inclusive-start, exclusive-end range of **visual rows** at least
 /// partially inside a viewport `viewport_h` tall scrolled down by `scroll_y`,

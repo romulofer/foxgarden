@@ -35,6 +35,7 @@ impl Extension for FakeExtension {
                 display_name: self.language_id.to_string(),
                 file_extensions: vec![self.language_id.to_string()],
                 filename_patterns: Vec::new(),
+                comments: Default::default(),
             }],
             grammars: vec![GrammarContribution {
                 language_id: self.language_id.to_string(),
@@ -223,6 +224,6 @@ fn the_shipped_grammars_carry_the_vocabularies_the_core_used_to_hardcode() {
     assert!(crate::node_kinds::scope_kinds(Language::Kotlin).is_empty());
 
     // A format with no vocabulary at all: both features are no-ops for it.
-    assert!(crate::node_kinds::scope_kinds(Language::Yaml).is_empty());
-    assert!(crate::node_kinds::foldable_kinds(Language::Yaml).is_empty());
+    assert!(crate::node_kinds::scope_kinds(Language::Properties).is_empty());
+    assert!(crate::node_kinds::foldable_kinds(Language::Properties).is_empty());
 }

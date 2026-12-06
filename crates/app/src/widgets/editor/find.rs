@@ -1,6 +1,8 @@
-//! Find in the open file (Ctrl+F): a bar above the editor pane holds the
-//! query, every match in the painted rows is highlighted, and Enter /
-//! Shift+Enter (or F3 / Shift+F3) select the next / previous one.
+//! Find and replace in the open file (Ctrl+F / Ctrl+H): a bar above the
+//! editor pane holds the query, every match in the painted rows is
+//! highlighted, and Enter / Shift+Enter (or F3 / Shift+F3) select the next /
+//! previous one. Its replace row (Ctrl+H, or the bar's chevron) replaces the
+//! selected match and moves on, or every match at once.
 //!
 //! The bar is drawn by `panels::tabs` *before* `editor::show`, not inside
 //! it: `show` sets aside every keyboard event while its own text area lacks
@@ -11,7 +13,9 @@
 //!
 //! Matches are recomputed only when the query, an option or the buffer
 //! revision changes, never on an idle frame; painting binary-searches them
-//! down to the rows the text area shaped.
+//! down to the rows the text area shaped. A replacement goes through
+//! `widget::apply_edit`, so it reparses and is one undo step, replace-all
+//! included.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -19,26 +23,53 @@ use std::sync::Arc;
 use egui::{Event, Key, Modifiers};
 use fg_core::{Document, TextBuffer};
 use fg_i18n::{msg, t};
+use regex::{Regex, RegexBuilder};
+use syntax::IncrementalParser;
 
 use super::text_area::{self, Caret, TextAreaOutput};
 use crate::style::{icons, theme};
 
+/// What a request to open the bar shows: the query alone, or the replace
+/// row under it as well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FindMode {
+    Find,
+    Replace,
+}
+
+/// The bar's toggles: how the query is matched.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct FindOptions {
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+    /// The query is a regular expression (`regex` crate syntax, `^`/`$` per
+    /// line), and the replacement may use its groups (`$1`, `${name}`) and
+    /// `\n`/`\t`.
+    pub regex: bool,
+}
+
 #[derive(Clone, Default)]
 struct FindState {
     open: bool,
+    replace_open: bool,
     query: String,
-    case_sensitive: bool,
-    whole_word: bool,
+    replacement: String,
+    options: FindOptions,
     cache: Option<CachedMatches>,
+    /// The field opening the bar focused, focused again on the next frame:
+    /// opened from a menu or the palette, the click's release makes an egui
+    /// text field give its focus up on the frame it was requested.
+    focus_again: Option<egui::Id>,
 }
 
 #[derive(Clone)]
 struct CachedMatches {
     revision: u64,
     query: String,
-    case_sensitive: bool,
-    whole_word: bool,
+    options: FindOptions,
     matches: Arc<Vec<Range<usize>>>,
+    /// The query, with the regex option on, does not compile.
+    invalid: bool,
 }
 
 impl FindState {
@@ -50,21 +81,30 @@ impl FindState {
         }
         if let Some(cached) = &self.cache
             && cached.revision == revision
-            && cached.case_sensitive == self.case_sensitive
-            && cached.whole_word == self.whole_word
+            && cached.options == self.options
             && cached.query == self.query
         {
             return cached.matches.clone();
         }
-        let matches = Arc::new(find_matches(&text(), &self.query, self.case_sensitive, self.whole_word));
+        let found = find_matches(&text(), &self.query, self.options);
+        let invalid = found.is_none();
+        let matches = Arc::new(found.unwrap_or_default());
         self.cache = Some(CachedMatches {
             revision,
             query: self.query.clone(),
-            case_sensitive: self.case_sensitive,
-            whole_word: self.whole_word,
+            options: self.options,
             matches: matches.clone(),
+            invalid,
         });
         matches
+    }
+
+    /// Whether the last `matches` call found the query to be a regex that
+    /// does not compile.
+    fn invalid_regex(&self) -> bool {
+        self.cache
+            .as_ref()
+            .is_some_and(|c| c.invalid && c.query == self.query && c.options == self.options)
     }
 }
 
@@ -78,6 +118,11 @@ pub(super) fn query_id(editor_id: egui::Id) -> egui::Id {
     editor_id.with("find_query")
 }
 
+/// The replacement field's id, on the same scheme as `query_id`.
+pub(super) fn replacement_id(editor_id: egui::Id) -> egui::Id {
+    editor_id.with("find_replacement")
+}
+
 fn load(ctx: &egui::Context, editor_id: egui::Id) -> Option<FindState> {
     ctx.data(|d| d.get_temp::<FindState>(state_id(editor_id)))
 }
@@ -86,19 +131,62 @@ fn store(ctx: &egui::Context, editor_id: egui::Id, state: FindState) {
     ctx.data_mut(|d| d.insert_temp(state_id(editor_id), state));
 }
 
-/// Every non-overlapping occurrence of `query` in `text`, as char ranges in
-/// ascending order. `whole_word` keeps only those not touching an
+fn is_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// The compiled query for the regex option, or `None` when it does not
+/// compile. `^`/`$` match at every line, as in other editors.
+fn build_regex(query: &str, case_sensitive: bool) -> Option<Regex> {
+    RegexBuilder::new(query)
+        .case_insensitive(!case_sensitive)
+        .multi_line(true)
+        .build()
+        .ok()
+}
+
+/// Every non-overlapping, non-empty occurrence of `query` in `text`, as char
+/// ranges in ascending order; `None` when the regex option is on and the
+/// query does not compile. `whole_word` keeps only those not touching an
 /// identifier character (`alnum` or `_`) on either side.
-pub(super) fn find_matches(text: &str, query: &str, case_sensitive: bool, whole_word: bool) -> Vec<Range<usize>> {
-    let needle: Vec<char> = query.chars().collect();
-    if needle.is_empty() {
-        return Vec::new();
+pub(super) fn find_matches(text: &str, query: &str, options: FindOptions) -> Option<Vec<Range<usize>>> {
+    if query.is_empty() {
+        return Some(Vec::new());
     }
+    if options.regex {
+        regex_matches(text, query, options)
+    } else {
+        Some(literal_matches(text, query, options))
+    }
+}
+
+fn regex_matches(text: &str, query: &str, options: FindOptions) -> Option<Vec<Range<usize>>> {
+    let regex = build_regex(query, options.case_sensitive)?;
+    let mut chars = CharCounter::new(text);
+    let mut found = Vec::new();
+    for m in regex.find_iter(text) {
+        // An empty match (`^`, `a*`) selects nothing and replaces nothing.
+        if m.is_empty() {
+            continue;
+        }
+        if options.whole_word
+            && (text[..m.start()].chars().next_back().is_some_and(is_word)
+                || text[m.end()..].chars().next().is_some_and(is_word))
+        {
+            continue;
+        }
+        let start = chars.at(m.start());
+        found.push(start..chars.at(m.end()));
+    }
+    Some(found)
+}
+
+fn literal_matches(text: &str, query: &str, options: FindOptions) -> Vec<Range<usize>> {
+    let needle: Vec<char> = query.chars().collect();
     let haystack: Vec<char> = text.chars().collect();
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let same = |a: char, b: char| {
         a == b
-            || (!case_sensitive
+            || (!options.case_sensitive
                 && if a.is_ascii() && b.is_ascii() {
                     a.eq_ignore_ascii_case(&b)
                 } else {
@@ -111,7 +199,7 @@ pub(super) fn find_matches(text: &str, query: &str, case_sensitive: bool, whole_
     while start + needle.len() <= haystack.len() {
         let end = start + needle.len();
         let hit = haystack[start..end].iter().zip(&needle).all(|(&a, &b)| same(a, b))
-            && (!whole_word
+            && (!options.whole_word
                 || ((start == 0 || !is_word(haystack[start - 1]))
                     && (end == haystack.len() || !is_word(haystack[end]))));
         if hit {
@@ -122,6 +210,115 @@ pub(super) fn find_matches(text: &str, query: &str, case_sensitive: bool, whole_
         }
     }
     found
+}
+
+/// Turns ascending byte offsets into char offsets in one pass over `text`.
+struct CharCounter<'a> {
+    text: &'a str,
+    byte: usize,
+    chars: usize,
+}
+
+impl<'a> CharCounter<'a> {
+    fn new(text: &'a str) -> Self {
+        Self { text, byte: 0, chars: 0 }
+    }
+
+    /// The char offset of `byte`, which must not be before the last one asked.
+    fn at(&mut self, byte: usize) -> usize {
+        self.chars += self.text[self.byte..byte].chars().count();
+        self.byte = byte;
+        self.chars
+    }
+}
+
+/// The byte ranges of ascending char ranges in `text`, in one pass.
+fn to_byte_ranges(text: &str, ranges: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut offsets = text.char_indices().map(|(byte, _)| byte).chain(std::iter::once(text.len()));
+    let mut next_char = 0;
+    let mut last = 0;
+    let mut byte_of = |char_idx: usize| {
+        while next_char <= char_idx {
+            last = offsets.next().unwrap_or(text.len());
+            next_char += 1;
+        }
+        last
+    };
+    ranges.iter().map(|r| byte_of(r.start)..byte_of(r.end)).collect()
+}
+
+/// `\n`, `\t` and `\\` in a regex-mode replacement, as other editors read
+/// them; any other backslash stays as typed.
+fn unescape(replacement: &str) -> String {
+    let mut out = String::with_capacity(replacement.len());
+    let mut chars = replacement.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('\\') => out.push('\\'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// What replaces the match at `bytes`: `replacement` as typed, or with a
+/// regex, with that match's groups expanded into it.
+fn replacement_for(text: &str, bytes: Range<usize>, regex: Option<&Regex>, replacement: &str) -> String {
+    let captures = regex
+        .and_then(|r| r.captures_at(text, bytes.start))
+        .filter(|c| c.get_match().range() == bytes);
+    match captures {
+        Some(captures) => {
+            let mut out = String::new();
+            captures.expand(replacement, &mut out);
+            out
+        }
+        None => replacement.to_owned(),
+    }
+}
+
+/// `text` with each of `matches` (ascending char ranges, as `find_matches`
+/// returns them for `query` and `options`) replaced, and the char range
+/// each replacement ended up at.
+pub(super) fn replace_matches(
+    text: &str,
+    matches: &[Range<usize>],
+    query: &str,
+    options: FindOptions,
+    replacement: &str,
+) -> (String, Vec<Range<usize>>) {
+    let (regex, replacement) = if options.regex {
+        (build_regex(query, options.case_sensitive), unescape(replacement))
+    } else {
+        (None, replacement.to_owned())
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut placed = Vec::with_capacity(matches.len());
+    let mut last = 0;
+    // How far the chars after the edits so far have moved.
+    let mut shift: isize = 0;
+    for (bytes, chars) in to_byte_ranges(text, matches).into_iter().zip(matches) {
+        out.push_str(&text[last..bytes.start]);
+        let inserted = replacement_for(text, bytes.clone(), regex.as_ref(), &replacement);
+        let start = chars.start.saturating_add_signed(shift);
+        let len = inserted.chars().count();
+        placed.push(start..start + len);
+        shift += len as isize - chars.len() as isize;
+        out.push_str(&inserted);
+        last = bytes.end;
+    }
+    out.push_str(&text[last..]);
+    (out, placed)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,49 +366,86 @@ fn take_key(ui: &egui::Ui, key: Key, modifiers: Modifiers) -> bool {
     })
 }
 
-/// Focuses the query field with its whole text selected, so typing replaces
-/// the previous query.
-fn focus_query(ctx: &egui::Context, query_id: egui::Id, query_chars: usize) {
-    let mut text_state = egui::text_edit::TextEditState::load(ctx, query_id).unwrap_or_default();
+/// Focuses a field of the bar with its whole text selected, so typing
+/// replaces what was there.
+fn focus_field(ctx: &egui::Context, field_id: egui::Id, chars: usize) {
+    let mut text_state = egui::text_edit::TextEditState::load(ctx, field_id).unwrap_or_default();
     text_state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
         egui::text::CCursor::new(0),
-        egui::text::CCursor::new(query_chars),
+        egui::text::CCursor::new(chars),
     )));
-    text_state.store(ctx, query_id);
-    ctx.memory_mut(|m| m.request_focus(query_id));
+    text_state.store(ctx, field_id);
+    ctx.memory_mut(|m| m.request_focus(field_id));
+}
+
+/// What the replace row asked for this frame.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replace {
+    /// The selected match, then select the next one.
+    Current,
+    All,
 }
 
 /// The find bar for `doc`'s editor in `pane`. Ctrl+F (with the editor or
-/// the bar focused) opens it, prefilled with a single-line selection; it
-/// draws nothing while closed. Call it before `editor::show` for the same
-/// pane, so Ctrl+F and F3 never reach the text area.
-pub fn show_bar(ui: &mut egui::Ui, doc: &Document, pane: usize) {
+/// the bar focused) opens it, Ctrl+H with its replace row, and so does
+/// `request` (Tools > Find… / Replace…, the command palette), prefilled
+/// with a single-line selection; it draws nothing while closed. Call it
+/// before `editor::show` for the same pane, so Ctrl+F, Ctrl+H and F3 never
+/// reach the text area.
+pub fn show_bar(
+    ui: &mut egui::Ui,
+    doc: &mut Document,
+    parser: &mut Option<IncrementalParser>,
+    pane: usize,
+    request: Option<FindMode>,
+) {
     let ctx = ui.ctx().clone();
     let editor_id = super::widget::editor_id(&doc.path, pane);
     let query_id = query_id(editor_id);
+    let replacement_id = replacement_id(editor_id);
     let editor_focused = ctx.memory(|m| m.has_focus(editor_id));
-    let query_focused = ctx.memory(|m| m.has_focus(query_id));
+    let bar_focused = ctx.memory(|m| m.has_focus(query_id) || m.has_focus(replacement_id));
+    let keyboard_here = editor_focused || bar_focused;
     let caret = text_area::peek_caret(&ctx, editor_id).unwrap_or(Caret::at(0));
 
-    let open_requested = (editor_focused || query_focused) && take_key(ui, Key::F, Modifiers::COMMAND);
+    let mut open_mode = request;
+    if keyboard_here {
+        if take_key(ui, Key::F, Modifiers::COMMAND) {
+            open_mode = Some(FindMode::Find);
+        } else if take_key(ui, Key::H, Modifiers::COMMAND) {
+            open_mode = Some(FindMode::Replace);
+        }
+    }
     let stored = load(&ctx, editor_id);
-    if !open_requested && !stored.as_ref().is_some_and(|s| s.open) {
+    if open_mode.is_none() && !stored.as_ref().is_some_and(|s| s.open) {
         return;
     }
     let mut state = stored.unwrap_or_default();
+    if let Some(field) = state.focus_again.take() {
+        ctx.memory_mut(|m| m.request_focus(field));
+    }
 
     let mut step = None;
-    if open_requested {
+    if let Some(mode) = open_mode {
         let selection = caret.range();
-        if editor_focused
+        if !bar_focused
             && !selection.is_empty()
             && doc.buffer.char_to_line(selection.start) == doc.buffer.char_to_line(selection.end)
         {
             state.query = doc.buffer.slice(selection).to_string();
         }
         state.open = true;
-        focus_query(&ctx, query_id, state.query.chars().count());
-    } else if editor_focused || query_focused {
+        state.replace_open = mode == FindMode::Replace;
+        let (field, chars) = if state.replace_open && !state.query.is_empty() {
+            (replacement_id, state.replacement.chars().count())
+        } else {
+            (query_id, state.query.chars().count())
+        };
+        focus_field(&ctx, field, chars);
+        if request.is_some() {
+            state.focus_again = Some(field);
+        }
+    } else if keyboard_here {
         if take_key(ui, Key::F3, Modifiers::SHIFT) {
             step = Some(Step::Previous);
         } else if take_key(ui, Key::F3, Modifiers::NONE) {
@@ -219,111 +453,207 @@ pub fn show_bar(ui: &mut egui::Ui, doc: &Document, pane: usize) {
         }
     }
 
-    let mut refocus = false;
+    let mut refocus = None;
     let mut close = false;
-    ui.horizontal(|ui| {
-        let response = ui.add(
-            egui::TextEdit::singleline(&mut state.query)
-                .id(query_id)
-                .hint_text(t().editor.find_hint)
-                .desired_width(240.0),
-        );
-        if response.changed() {
-            step = Some(Step::FromSelectionStart);
-        }
-        if response.lost_focus() {
-            if ui.input(|i| i.key_pressed(Key::Enter)) {
-                step = Some(if ui.input(|i| i.modifiers.shift) {
-                    Step::Previous
+    let mut replace = None;
+    let can_edit = !doc.read_only;
+    ui.vertical(|ui| {
+        let mut toggle_width = 0.0;
+        ui.horizontal(|ui| {
+            let chevron = if state.replace_open {
+                icons::CHEVRON_DOWN
+            } else {
+                icons::CHEVRON_RIGHT
+            };
+            let toggle = ui
+                .button(chevron.to_string())
+                .on_hover_text(t().editor.find_toggle_replace);
+            toggle_width = toggle.rect.width() + ui.spacing().item_spacing.x;
+            if toggle.clicked() {
+                state.replace_open = !state.replace_open;
+                refocus = Some(if state.replace_open { replacement_id } else { query_id });
+            }
+
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut state.query)
+                    .id(query_id)
+                    .hint_text(t().editor.find_hint)
+                    .desired_width(240.0),
+            );
+            if response.changed() {
+                step = Some(Step::FromSelectionStart);
+            }
+            if response.lost_focus() {
+                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    step = Some(if ui.input(|i| i.modifiers.shift) {
+                        Step::Previous
+                    } else {
+                        Step::Next
+                    });
+                    refocus = Some(query_id);
+                } else if ui.input(|i| i.key_pressed(Key::Escape)) {
+                    close = true;
+                }
+            }
+
+            let toggles = [
+                (
+                    &mut state.options.case_sensitive,
+                    icons::CASE_SENSITIVE,
+                    t().editor.find_match_case,
+                ),
+                (
+                    &mut state.options.whole_word,
+                    icons::WHOLE_WORD,
+                    t().editor.find_whole_word,
+                ),
+                (&mut state.options.regex, icons::REGEX, t().editor.find_regex),
+            ];
+            for (flag, icon, hint) in toggles {
+                if ui
+                    .add(egui::Button::selectable(*flag, icon.to_string()))
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    *flag = !*flag;
+                    step = Some(Step::FromSelectionStart);
+                    refocus = Some(query_id);
+                }
+            }
+
+            let matches = state.matches(doc.buffer.revision(), || doc.buffer.to_string());
+            if !state.query.is_empty() {
+                let label = if state.invalid_regex() {
+                    t().editor.find_invalid_regex.to_string()
+                } else if matches.is_empty() {
+                    t().editor.find_no_results.to_string()
+                } else if let Some(index) = current_index(&matches, &caret.range()) {
+                    msg::find_position(index + 1, matches.len())
+                } else if matches.len() == 1 {
+                    t().editor.find_one_result.to_string()
                 } else {
-                    Step::Next
-                });
-                refocus = true;
-            } else if ui.input(|i| i.key_pressed(Key::Escape)) {
+                    msg::find_count(matches.len())
+                };
+                ui.label(label);
+            }
+
+            let buttons = [
+                (icons::ARROW_UP, t().editor.find_previous, Step::Previous),
+                (icons::ARROW_DOWN, t().editor.find_next, Step::Next),
+            ];
+            for (icon, hint, button_step) in buttons {
+                if ui
+                    .add_enabled(!matches.is_empty(), egui::Button::new(icon.to_string()))
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    step = Some(button_step);
+                    refocus = Some(query_id);
+                }
+            }
+            if ui
+                .button(icons::CLOSE.to_string())
+                .on_hover_text(t().editor.find_close)
+                .clicked()
+            {
                 close = true;
             }
-        }
+        });
 
-        let toggles = [
-            (
-                &mut state.case_sensitive,
-                icons::CASE_SENSITIVE,
-                t().editor.find_match_case,
-            ),
-            (&mut state.whole_word, icons::WHOLE_WORD, t().editor.find_whole_word),
-        ];
-        for (flag, icon, hint) in toggles {
-            if ui
-                .add(egui::Button::selectable(*flag, icon.to_string()))
-                .on_hover_text(hint)
-                .clicked()
-            {
-                *flag = !*flag;
-                step = Some(Step::FromSelectionStart);
-                refocus = true;
+        if !state.replace_open {
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.add_space(toggle_width - ui.spacing().item_spacing.x);
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut state.replacement)
+                    .id(replacement_id)
+                    .hint_text(t().editor.find_replace_hint)
+                    .desired_width(240.0),
+            );
+            if response.lost_focus() {
+                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    replace = Some(Replace::Current);
+                    refocus = Some(replacement_id);
+                } else if ui.input(|i| i.key_pressed(Key::Escape)) {
+                    close = true;
+                }
             }
-        }
-
-        let matches = state.matches(doc.buffer.revision(), || doc.buffer.to_string());
-        if !state.query.is_empty() {
-            let label = if matches.is_empty() {
-                t().editor.find_no_results.to_string()
-            } else if let Some(index) = current_index(&matches, &caret.range()) {
-                msg::find_position(index + 1, matches.len())
-            } else if matches.len() == 1 {
-                t().editor.find_one_result.to_string()
-            } else {
-                msg::find_count(matches.len())
-            };
-            ui.label(label);
-        }
-
-        let buttons = [
-            (icons::ARROW_UP, t().editor.find_previous, Step::Previous),
-            (icons::ARROW_DOWN, t().editor.find_next, Step::Next),
-        ];
-        for (icon, hint, button_step) in buttons {
-            if ui
-                .add_enabled(!matches.is_empty(), egui::Button::new(icon.to_string()))
-                .on_hover_text(hint)
-                .clicked()
-            {
-                step = Some(button_step);
-                refocus = true;
+            let has_matches = !state.matches(doc.buffer.revision(), || doc.buffer.to_string()).is_empty();
+            let buttons = [
+                (icons::REPLACE, t().editor.find_replace, Replace::Current),
+                (icons::REPLACE_ALL, t().editor.find_replace_all, Replace::All),
+            ];
+            for (icon, hint, action) in buttons {
+                if ui
+                    .add_enabled(can_edit && has_matches, egui::Button::new(icon.to_string()))
+                    .on_hover_text(hint)
+                    .clicked()
+                {
+                    replace = Some(action);
+                    refocus = Some(replacement_id);
+                }
             }
-        }
-        if ui
-            .button(icons::CLOSE.to_string())
-            .on_hover_text(t().editor.find_close)
-            .clicked()
-        {
-            close = true;
-        }
+        });
     });
+
+    let mut selection = None;
+    if let Some(action) = replace
+        && !close
+        && can_edit
+    {
+        let matches = state.matches(doc.buffer.revision(), || doc.buffer.to_string());
+        let current = caret.range();
+        let replaced = match action {
+            Replace::Current => current_index(&matches, &current).map(|index| vec![matches[index].clone()]),
+            Replace::All => (!matches.is_empty()).then(|| matches.to_vec()),
+        };
+        match replaced {
+            Some(targets) => {
+                let old_text = doc.buffer.to_string();
+                let (new_text, placed) =
+                    replace_matches(&old_text, &targets, &state.query, state.options, &state.replacement);
+                super::widget::apply_edit(&ctx, editor_id, doc, parser, &old_text, &new_text);
+                let after = placed.last().map_or(0, |p| p.end);
+                selection = Some(match action {
+                    // On to the next match after the replacement, if any is left.
+                    Replace::Current => {
+                        let left = state.matches(doc.buffer.revision(), || new_text);
+                        target(&left, after..after, Step::FromSelectionStart).unwrap_or(after..after)
+                    }
+                    Replace::All => after..after,
+                });
+            }
+            // No match is selected yet: select the next one, replace nothing.
+            None => step = Some(Step::Next),
+        }
+    }
 
     if let Some(step) = step
         && !close
+        && selection.is_none()
     {
         let matches = state.matches(doc.buffer.revision(), || doc.buffer.to_string());
-        if let Some(found) = target(&matches, caret.range(), step) {
-            text_area::set_caret(
-                &ctx,
-                editor_id,
-                Caret {
-                    anchor: found.start,
-                    primary: found.end,
-                },
-            );
-            // The match count reads the caret before this move.
-            ctx.request_repaint();
-        }
+        selection = target(&matches, caret.range(), step);
+    }
+    if let Some(found) = selection {
+        text_area::set_caret(
+            &ctx,
+            editor_id,
+            Caret {
+                anchor: found.start,
+                primary: found.end,
+            },
+        );
+        // The match count reads the caret before this move.
+        ctx.request_repaint();
     }
 
     if close {
         state.open = false;
         ctx.memory_mut(|m| m.request_focus(editor_id));
-    } else if refocus {
-        ctx.memory_mut(|m| m.request_focus(query_id));
+    } else if let Some(field) = refocus {
+        ctx.memory_mut(|m| m.request_focus(field));
     }
     store(&ctx, editor_id, state);
 }
