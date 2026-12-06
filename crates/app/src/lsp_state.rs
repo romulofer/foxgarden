@@ -1148,6 +1148,10 @@ fn server_fields(diagnostic: &lsp_types::Diagnostic) -> fg_core::ServerDiagnosti
         code: diagnostic.code.as_ref().and_then(|code| serde_json::to_string(code).ok()),
         source: diagnostic.source.clone(),
         data: diagnostic.data.as_ref().map(|data| data.to_string()),
+        unnecessary: diagnostic
+            .tags
+            .as_ref()
+            .is_some_and(|tags| tags.contains(&lsp_types::DiagnosticTag::UNNECESSARY)),
     }
 }
 
@@ -1156,6 +1160,7 @@ fn with_server_fields(mut diagnostic: lsp_types::Diagnostic, server: &fg_core::S
     diagnostic.code = server.code.as_deref().and_then(|code| serde_json::from_str(code).ok());
     diagnostic.source = server.source.clone();
     diagnostic.data = server.data.as_deref().and_then(|data| serde_json::from_str(data).ok());
+    diagnostic.tags = server.unnecessary.then(|| vec![lsp_types::DiagnosticTag::UNNECESSARY]);
     diagnostic
 }
 
@@ -1414,6 +1419,15 @@ fn initialize_params(display_name: &str, config: &SessionConfig) -> Result<Initi
                 hover: Some(lsp_types::HoverClientCapabilities {
                     dynamic_registration: Some(false),
                     content_format: Some(vec![lsp_types::MarkupKind::PlainText, lsp_types::MarkupKind::Markdown]),
+                }),
+                // Servers tag unused code (jdtls: an unused import or
+                // variable) only when the client says it reads the tag; the
+                // editor paints such a range faded (`TECHNICAL_DEBT.md` #35).
+                publish_diagnostics: Some(lsp_types::PublishDiagnosticsClientCapabilities {
+                    tag_support: Some(lsp_types::TagSupport {
+                        value_set: vec![lsp_types::DiagnosticTag::UNNECESSARY],
+                    }),
+                    ..Default::default()
                 }),
                 ..Default::default()
             }),

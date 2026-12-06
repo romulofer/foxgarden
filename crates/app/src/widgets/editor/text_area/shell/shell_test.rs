@@ -592,8 +592,8 @@ fn alt_drag_produces_a_rectangular_block_selection_spanning_multiple_rows() {
     );
 
     // Frame 2: a small move while still down — the frame where egui itself
-    // first classifies this gesture as a drag (`drag_started()`), so
-    // *this* frame's position is what becomes the block's anchor corner.
+    // first classifies this gesture as a drag (`drag_started()`); the
+    // block's anchor corner is the press point, not this position.
     pointer_frame(&ctx, id, &buffer, vec![Event::PointerMoved(drag_start_pos)], alt);
 
     // Frame 3: the button's still down from frame 1 (egui tracks that
@@ -619,6 +619,50 @@ fn alt_drag_produces_a_rectangular_block_selection_spanning_multiple_rows() {
         Some(Caret::at(0)),
         "block-select must never move the ordinary linear caret"
     );
+}
+
+/// `TECHNICAL_DEBT.md` #34: egui reports `drag_started()` only after the
+/// pointer has moved past its click threshold, so anchoring the selection
+/// at that frame's position started it one character after the press.
+/// The anchor must be the character under the press point.
+#[test]
+fn drag_select_anchors_at_the_press_point_not_where_the_drag_was_recognized() {
+    let ctx = egui::Context::default();
+    let id = egui::Id::new("drag_anchor_at_press");
+    let buffer = Rope::from_str("abcdefghijklmnop\n");
+
+    let geometry = frame(&ctx, id, &buffer, vec![], false).base;
+    let (_, galley) = &geometry.row_galleys[0];
+    let char_width = galley.rows[0].rect().width() / 16.0;
+    // Pressed on the left half of `c` (offset 2), so a press-point anchor
+    // sits before `c`.
+    let press_pos = geometry.content_origin + egui::vec2(char_width * 2.25, geometry.row_height * 0.5);
+    // Past egui's 6 px click threshold: the drag is recognized over `d`.
+    let drag_start_pos = press_pos + egui::vec2(char_width * 1.2, 0.0);
+    let far_pos = geometry.content_origin + egui::vec2(char_width * 8.25, geometry.row_height * 0.5);
+    assert!(
+        (drag_start_pos - press_pos).length() > 6.0,
+        "the second move must be far enough for egui to call it a drag"
+    );
+
+    pointer_frame(
+        &ctx,
+        id,
+        &buffer,
+        vec![Event::PointerButton {
+            pos: press_pos,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }],
+        Modifiers::NONE,
+    );
+    pointer_frame(&ctx, id, &buffer, vec![Event::PointerMoved(drag_start_pos)], Modifiers::NONE);
+    let out = pointer_frame(&ctx, id, &buffer, vec![Event::PointerMoved(far_pos)], Modifiers::NONE);
+
+    let caret = out.caret.expect("a focused drag reports its caret");
+    assert_eq!(caret.anchor, 2, "the selection starts at the pressed character");
+    assert_eq!(caret.primary, 8, "the moving end follows the pointer");
 }
 
 /// Same as `pointer_frame`, but forces the enclosing `ScrollArea` to a
@@ -716,8 +760,8 @@ fn drag_select_stays_anchored_when_its_anchor_scrolls_out_of_view() {
         }],
         offset1,
     );
-    // Frame 2: a small move while still down — `drag_started()`, so this
-    // frame's position (still the anchor row) fixes the anchor.
+    // Frame 2: a small move while still down — `drag_started()`, which
+    // fixes the anchor at the press point (frame 1's position).
     scrolled_pointer_frame(&ctx, id, &buffer, vec![Event::PointerMoved(drag_start_pos)], offset1);
     // Frame 3: the viewport has scrolled down 13 rows (the anchor row is now
     // above its top, no longer shaped) and the still-held pointer moves to a

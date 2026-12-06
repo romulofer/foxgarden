@@ -43,6 +43,7 @@ fn every_icon_is_in_the_bundled_symbols_font() {
         LOCK,
         UNSAVED,
         CLOSE,
+        CHECK,
         CASE_SENSITIVE,
         WHOLE_WORD,
         ARROW_UP,

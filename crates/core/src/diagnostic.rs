@@ -28,4 +28,8 @@ pub struct ServerDiagnostic {
     pub code: Option<String>,
     pub source: Option<String>,
     pub data: Option<String>,
+    /// The server tagged the range as unused or unnecessary
+    /// (`DiagnosticTag::Unnecessary`, e.g. an unused import); the editor
+    /// paints it faded.
+    pub unnecessary: bool,
 }

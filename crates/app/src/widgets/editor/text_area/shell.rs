@@ -340,6 +340,16 @@ pub fn show(
     if let Some(pos) = pre.response.interact_pointer_pos() {
         let extend = ui.input(|i| i.modifiers.shift);
         let offset = char_offset_for_pos(&pre, buffer, pos);
+        // egui reports `drag_started()` only once the pointer has moved past
+        // its click threshold (`max_click_dist`, 6 px, most of a character),
+        // so a drag's anchor is resolved at the press point, not where the
+        // drag was recognized (`TECHNICAL_DEBT.md` #34).
+        let press_offset = if pre.response.drag_started() {
+            ui.input(|i| i.pointer.press_origin())
+                .map_or(offset, |origin| char_offset_for_pos(&pre, buffer, origin))
+        } else {
+            offset
+        };
         // Alt+drag (`PLAN.md` Track 7): its own
         // selection mode, entirely separate from `caret` below — checked
         // first so a block drag never also moves the linear caret this same
@@ -352,7 +362,8 @@ pub fn show(
         if ui.input(|i| i.modifiers.alt) && (pre.response.drag_started() || pre.response.dragged()) {
             let (line, col) = index.line_col(offset);
             state.block_selection = Some(if pre.response.drag_started() {
-                BlockSelection::at(line, col)
+                let (press_line, press_col) = index.line_col(press_offset);
+                BlockSelection::at(press_line, press_col).moved_to(line, col)
             } else {
                 state
                     .block_selection
@@ -369,7 +380,7 @@ pub fn show(
             if pre.response.drag_started() {
                 state.caret = Caret {
                     primary: offset,
-                    anchor: if extend { state.caret.anchor } else { offset },
+                    anchor: if extend { state.caret.anchor } else { press_offset },
                 };
                 state.history.break_run();
             } else if pre.response.dragged() || pre.response.clicked() {

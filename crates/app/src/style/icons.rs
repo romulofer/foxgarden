@@ -32,8 +32,10 @@ pub const LOCATE_FILE: char = '\u{f01a4}';
 /// A read-only tab, and the dot marking one with unsaved changes.
 pub const LOCK: char = '\u{f023}';
 pub const UNSAVED: char = '\u{f111}';
-/// A tab's close button.
+/// A tab's close button, and any small remove/cancel button.
 pub const CLOSE: char = '\u{f00d}';
+/// A small confirm button (the tree's inline rename).
+pub const CHECK: char = '\u{f00c}';
 
 /// The find bar's options and match navigation (codicons).
 pub const CASE_SENSITIVE: char = '\u{eab1}';

@@ -303,7 +303,7 @@ fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &m
                 ui.add(egui::TextEdit::singleline(key).desired_width(ENV_KEY_WIDTH));
                 ui.label("=");
                 ui.add(egui::TextEdit::singleline(value).desired_width(ENV_VALUE_WIDTH));
-                if ui.small_button("✗").clicked() {
+                if ui.small_button(crate::style::icons::CLOSE.to_string()).clicked() {
                     remove_index = Some(index);
                 }
             });

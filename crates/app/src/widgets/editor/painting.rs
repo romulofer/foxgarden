@@ -67,7 +67,7 @@ pub(super) fn paint_diagnostics(
     let char_offset_for = char_offsets_for(text, &queries);
 
     let painter = ui.painter();
-    let squiggle_color = theme::error_squiggle(ui.visuals().dark_mode);
+    let fade = ui.visuals().panel_fill.gamma_multiply(UNNECESSARY_FADE);
     for (i, start, end) in spans {
         let diag = diagnostics[i];
         let char_start = char_offset_for[&start];
@@ -82,7 +82,14 @@ pub(super) fn paint_diagnostics(
             .max(start_rect.left() + 4.0);
         let (x_start, top, y) = (start_rect.left(), start_rect.top(), start_rect.bottom());
 
-        paint_squiggle(painter, y, x_start, x_end, squiggle_color);
+        if diag.server.as_ref().is_some_and(|server| server.unnecessary)
+            && let Some(end_rect) = out.char_rect(buffer, char_end)
+        {
+            for rect in fade_rects(start_rect, end_rect, out.content_origin.x, out.response.rect.right()) {
+                painter.rect_filled(rect, 0.0, fade);
+            }
+        }
+        paint_squiggle(painter, y, x_start, x_end, severity_color(ui, diag.severity));
 
         // Sense::hover() only — this must not steal clicks/drags from the
         // editor underneath, just report when the pointer is sitting over
@@ -126,10 +133,7 @@ pub(super) fn paint_diagnostic_ruler(
         }
         let line = buffer.byte_to_line(start) as f32;
         let y = rect.top() + (line / total_lines) * rect.height();
-        let color = match diagnostic.severity {
-            Severity::Error => theme::error_squiggle(ui.visuals().dark_mode),
-            Severity::Warning => ui.visuals().warn_fg_color,
-        };
+        let color = severity_color(ui, diagnostic.severity);
         painter.rect_filled(
             egui::Rect::from_min_size(
                 egui::pos2(x - RULER_WIDTH / 2.0, y),
@@ -139,6 +143,38 @@ pub(super) fn paint_diagnostic_ruler(
             color,
         );
     }
+}
+
+/// The squiggle's and the ruler mark's color: red for an error, the theme's
+/// warning color for a warning.
+fn severity_color(ui: &egui::Ui, severity: Severity) -> Color32 {
+    match severity {
+        Severity::Error => theme::error_squiggle(ui.visuals().dark_mode),
+        Severity::Warning => ui.visuals().warn_fg_color,
+    }
+}
+
+/// How much of the background is laid over an unnecessary range's text
+/// (an unused import): enough to read as faded, as IDEs show it, while the
+/// text stays legible (`TECHNICAL_DEBT.md` #35).
+const UNNECESSARY_FADE: f32 = 0.5;
+
+/// The rectangles covering the text from `start` to `end` (caret rects at
+/// both ends, as `TextAreaOutput::char_rect` gives them): one when both sit
+/// on the same row, else the rest of the first row, the full rows between
+/// and the start of the last row, from `left` (the text's left edge) to
+/// `right` (the editor's right edge).
+pub(super) fn fade_rects(start: egui::Rect, end: egui::Rect, left: f32, right: f32) -> Vec<egui::Rect> {
+    let rect = |x0: f32, y0: f32, x1: f32, y1: f32| egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1));
+    if (start.top() - end.top()).abs() < 0.5 {
+        return vec![rect(start.left(), start.top(), end.left(), start.bottom())];
+    }
+    let mut rects = vec![rect(start.left(), start.top(), right, start.bottom())];
+    if end.top() > start.bottom() + 0.5 {
+        rects.push(rect(left, start.bottom(), right, end.top()));
+    }
+    rects.push(rect(left, end.top(), end.left(), end.bottom()));
+    rects
 }
 
 /// Width of the diagnostics strip, in points — wide enough to read as a

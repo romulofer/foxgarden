@@ -218,3 +218,24 @@ fn a_folder_chosen_as_the_language_server_root_is_saved_marked_and_resettable() 
     assert_eq!(fg_core::load_project_config(&app.path("")).language_server_root, None);
     assert!(!app.shows_containing("\u{2022}"), "no row is marked once reset");
 }
+
+/// `TECHNICAL_DEBT.md` #33: the New File row (and the inline rename field)
+/// was wider than a default-width panel, so the panel grew to fit it and
+/// kept the grown width (it is persisted every frame). Both now fit the
+/// panel instead.
+#[test]
+fn new_file_and_rename_rows_keep_the_tree_panel_width() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    let width = app.app().side_panel_width;
+
+    app.press(egui::Modifiers::COMMAND, egui::Key::N);
+    app.type_text("AVeryLongFileNameThatWouldNotFitInTheDefaultPanel.java");
+    assert_eq!(app.app().side_panel_width, width, "the open New File row fits the panel");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.path("AVeryLongFileNameThatWouldNotFitInTheDefaultPanel.java").exists());
+    assert_eq!(app.app().side_panel_width, width, "and creating the file leaves it as it was");
+
+    app.click_tree_secondary("Main.java");
+    app.click(t().common.rename);
+    assert_eq!(app.app().side_panel_width, width, "so does the rename field");
+}

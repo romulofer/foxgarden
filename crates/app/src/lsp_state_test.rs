@@ -216,6 +216,37 @@ fn initialize_params_declare_code_action_literal_support() {
 }
 
 #[test]
+fn initialize_params_declare_the_unnecessary_diagnostic_tag() {
+    let params = initialize_params("TestServer", &test_config(Path::new("."))).unwrap();
+    let publish = params.capabilities.text_document.unwrap().publish_diagnostics.unwrap();
+    assert_eq!(
+        publish.tag_support.unwrap().value_set,
+        [lsp_types::DiagnosticTag::UNNECESSARY]
+    );
+}
+
+#[test]
+fn the_unnecessary_tag_is_kept_and_handed_back_to_the_server() {
+    let range = lsp_types::Range::default();
+    let tagged = lsp_types::Diagnostic {
+        tags: Some(vec![lsp_types::DiagnosticTag::UNNECESSARY]),
+        ..lsp_types::Diagnostic::new_simple(range, "The import java.util.List is never used".to_string())
+    };
+    let kept = server_fields(&tagged);
+    assert!(kept.unnecessary);
+    let returned = with_server_fields(lsp_types::Diagnostic::new_simple(range, String::new()), &kept);
+    assert_eq!(returned.tags, tagged.tags);
+
+    let untagged = lsp_types::Diagnostic::new_simple(range, "plain".to_string());
+    assert!(!server_fields(&untagged).unnecessary);
+    let deprecated = lsp_types::Diagnostic {
+        tags: Some(vec![lsp_types::DiagnosticTag::DEPRECATED]),
+        ..untagged
+    };
+    assert!(!server_fields(&deprecated).unnecessary, "only Unnecessary fades a range");
+}
+
+#[test]
 fn file_uri_percent_encodes_a_space() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("project with space");
@@ -1630,4 +1661,57 @@ fn a_server_whose_program_is_missing_says_how_to_get_it_instead_of_the_os_error(
     assert!(message.contains("Jedi Language Server"), "{message}");
     assert!(message.contains("`foxgarden-no-such-language-server`"), "{message}");
     assert!(!message.contains("os error"), "{message}");
+}
+
+/// `TECHNICAL_DEBT.md` #35: jdtls reports an unused import as a warning,
+/// and tags it `Unnecessary` (painted faded) only when the client declares
+/// `publishDiagnostics.tagSupport`. A Maven layout, as in a Spring project.
+#[test]
+#[ignore = "needs a real jdtls install and a JDK 21; run with --ignored"]
+fn java_unused_import_against_a_real_server_is_tagged_unnecessary() {
+    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+    let dir = test_support::tempdir();
+    test_support::write_file(
+        dir.path(),
+        "pom.xml",
+        concat!(
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n",
+            "  <modelVersion>4.0.0</modelVersion>\n",
+            "  <groupId>com.example</groupId>\n",
+            "  <artifactId>unused-import-fixture</artifactId>\n",
+            "  <version>1.0.0</version>\n",
+            "  <properties><maven.compiler.release>21</maven.compiler.release></properties>\n",
+            "</project>\n",
+        ),
+    );
+    let src = dir.path().join("src/main/java/com/example");
+    std::fs::create_dir_all(&src).expect("create the fixture's source tree");
+    let source = "package com.example;\n\nimport java.util.List;\n\npublic class Sample {\n}\n";
+    let path = test_support::write_file(&src, "Sample.java", source);
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    let mut settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("jdtls", &binary.display().to_string());
+    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+    let mut state = LspState::default();
+    sync_until_java_ready(&mut state, &settings, dir.path(), &mut doc, test_support::languages());
+
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let import = source.find("java.util.List").expect("the fixture imports List");
+    loop {
+        let errors = state.sync(&settings, Some(dir.path()), std::slice::from_mut(&mut doc), test_support::languages(), &noop_waker());
+        assert!(errors.is_empty(), "language server lifecycle errors: {errors:?}");
+        if let Some(unused) = doc.lsp_diagnostics.iter().find(|d| d.range.start == import) {
+            assert_eq!(unused.severity, fg_core::Severity::Warning, "{unused:?}");
+            assert!(
+                unused.server.as_ref().is_some_and(|server| server.unnecessary),
+                "the unused import must come tagged Unnecessary: {unused:?}"
+            );
+            break;
+        }
+        assert!(Instant::now() < deadline, "jdtls never reported the unused import: {:?}", doc.lsp_diagnostics);
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }

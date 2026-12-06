@@ -437,8 +437,12 @@ fn row_label(ui: &mut egui::Ui, selected: bool, icon: char, name: &str, full_pat
 /// as a submit) — so `lost_focus()` paired with the specific key pressed
 /// distinguishes "confirmed" from "cancelled" from an unrelated, ordinary
 /// focus change (e.g. clicking elsewhere), which should count as neither.
+///
+/// The field takes the width left in `ui`, never egui's default 280 px: a
+/// row wider than the panel makes `egui::Panel::left` grow to fit it, and
+/// that width is persisted (`TECHNICAL_DEBT.md` #33).
 fn text_field_outcome(ui: &mut egui::Ui, text: &mut String, should_focus: bool) -> (bool, bool) {
-    let response = ui.text_edit_singleline(text);
+    let response = ui.add(egui::TextEdit::singleline(text).desired_width(ui.available_width()));
     if should_focus {
         response.request_focus();
     }
@@ -471,16 +475,19 @@ fn show_new_file_row(
 
     let mut close_draft = false;
     let mut created = false;
-    ui.horizontal(|ui| {
-        let dir_label = dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| dir.display().to_string());
-        ui.label(msg::new_file_in(&dir_label));
-
+    let dir_label = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| dir.display().to_string());
+    // The label on its own line, truncated, and the field filling the row
+    // the buttons leave, so the panel keeps its width (`text_field_outcome`).
+    ui.add(egui::Label::new(msg::new_file_in(&dir_label)).truncate());
+    fitted_row(ui, |ui| {
+        let cancel = ui.button(t().common.cancel).clicked();
+        let create = ui.button(t().side_panel.create).clicked();
         let (confirmed, escaped) = text_field_outcome(ui, name, should_focus);
 
-        if ui.button(t().side_panel.create).clicked() || confirmed {
+        if create || confirmed {
             let trimmed = name.trim();
             if has_unsafe_path_component(trimmed) {
                 outcome.error = Some(msg::invalid_path_name(trimmed));
@@ -517,7 +524,7 @@ fn show_new_file_row(
                 }
             }
         }
-        if ui.button(t().common.cancel).clicked() || escaped {
+        if cancel || escaped {
             close_draft = true;
         }
     });
@@ -871,15 +878,26 @@ fn show_delete_confirm(ui: &mut egui::Ui, panel: &mut SidePanelState, outcome: &
 /// (directories render a `CollapsingHeader` with children, files a plain
 /// selectable label) but hand off to identical rename UI once renaming.
 fn show_rename_field(ui: &mut egui::Ui, name: &mut String, should_focus: bool, actions: &mut TreeActions) {
-    ui.horizontal(|ui| {
+    fitted_row(ui, |ui| {
+        let cancel = ui.small_button(icons::CLOSE.to_string()).clicked();
+        let confirm = ui.small_button(icons::CHECK.to_string()).clicked();
         let (confirmed, escaped) = text_field_outcome(ui, name, should_focus);
-        if confirmed || ui.small_button("✓").clicked() {
+        if confirmed || confirm {
             actions.confirm_rename = Some(name.clone());
         }
-        if escaped || ui.small_button("✗").clicked() {
+        if escaped || cancel {
             actions.cancel_rename = true;
         }
     });
+}
+
+/// One row as wide as `ui`, laid out right to left: the buttons, added
+/// first, sit at the right edge, and the text field added last fills the
+/// width they leave (`text_field_outcome`).
+fn fitted_row<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), add_contents)
+        .inner
 }
 
 /// One or more consecutive single-child directories collapsed into a

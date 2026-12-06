@@ -1081,7 +1081,7 @@ fn show_template_group(ui: &mut egui::Ui, templates: &[crate::widgets::editor::T
 
 /// The editable "Your Templates" section beneath one language's built-in
 /// cards: an editable trigger/body pair per existing custom template (with
-/// a "✗" to remove it) plus a blank trigger/body row at the bottom that
+/// a close button to remove it) plus a blank trigger/body row at the bottom that
 /// appends a new one to `templates` on "+ Add" — same "type into scratch
 /// fields, `mem::take` them into a new entry" shape as `run_configs`' own
 /// environment-variable adder. `id_prefix` keeps the two languages'
@@ -1113,7 +1113,7 @@ fn show_user_templates_editor(
                         .text_color(trigger_color)
                         .desired_width(100.0),
                 );
-                if ui.small_button("✗").on_hover_text(t().common.remove).clicked() {
+                if ui.small_button(crate::style::icons::CLOSE.to_string()).on_hover_text(t().common.remove).clicked() {
                     remove_index = Some(index);
                 }
             });
