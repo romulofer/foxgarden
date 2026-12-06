@@ -59,3 +59,45 @@ fn every_shipped_file_icon_is_in_the_embedded_fonts() {
         .collect();
     assert!(missing.is_empty(), "file icons with no glyph: {missing:?}");
 }
+
+/// Which font of `family`'s fallback chain draws `glyph`: the first one that
+/// has it. Each font is probed through a family of its own.
+fn font_drawing(definitions: &egui::FontDefinitions, family: &egui::FontFamily, glyph: char) -> Option<String> {
+    let chain = definitions.families[family].clone();
+    let mut probed = definitions.clone();
+    for key in &chain {
+        probed.families.insert(egui::FontFamily::Name(format!("probe:{key}").into()), vec![key.clone()]);
+    }
+    let ctx = egui::Context::default();
+    ctx.set_fonts(probed);
+    let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+    chain.into_iter().find(|key| {
+        let probe = egui::FontId::new(14.0, egui::FontFamily::Name(format!("probe:{key}").into()));
+        ctx.fonts_mut(|fonts| fonts.has_glyph(&probe, glyph))
+    })
+}
+
+/// The icons come from the Nerd Font even where egui's own icon font, earlier
+/// in the chain, also maps the code point: `.ts`'s U+E628 was drawn as a
+/// Reddit logo, `.kt`'s, `pom.xml`'s and `.lua`'s as other unrelated icons.
+#[test]
+fn file_and_interface_icons_are_drawn_by_the_nerd_font_not_eguis_icon_font() {
+    let definitions = super::definitions();
+    let registry = fg_languages::builtin_registry();
+    let mut glyphs: Vec<char> = registry.languages().filter_map(|l| registry.file_icon(&l.language.id)).collect();
+    glyphs.extend([
+        crate::style::icons::FOLDER,
+        crate::style::icons::FILE,
+        crate::style::icons::CLOSE,
+        crate::style::icons::ERROR,
+        crate::style::icons::REPLACE_ALL,
+    ]);
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        let elsewhere: Vec<(char, Option<String>)> = glyphs
+            .iter()
+            .map(|&glyph| (glyph, font_drawing(&definitions, &family, glyph)))
+            .filter(|(_, font)| font.as_deref() != Some(super::NERD_FONT_SYMBOLS_KEY))
+            .collect();
+        assert!(elsewhere.is_empty(), "{family:?}: icons drawn by another font: {elsewhere:?}");
+    }
+}

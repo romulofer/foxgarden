@@ -5,8 +5,8 @@ const NERD_FONT_SYMBOLS_KEY: &str = "NerdFontSymbols";
 /// egui's built-in families (left untouched, reachable as `EditorFont::Default`).
 /// Also registers the bundled Nerd Font "Symbols Only" font (the official
 /// `ryanoasis/nerd-fonts` release meant exactly for this — a fallback
-/// alongside any regular text font, not a full patched font family) as the
-/// *last* fallback on both `EditorFont` chains: the embedded terminal
+/// alongside any regular text font, not a full patched font family) as a
+/// fallback on both `EditorFont` chains (see `add_icon_font` for where): the embedded terminal
 /// (`terminal_widget::show`) renders with whatever `EditorFont` the editor
 /// itself uses, and a real shell prompt (Powerlevel10k, Starship, Oh My
 /// Zsh's git plugin, ...) routinely emits Powerline/Nerd Font glyphs
@@ -20,6 +20,16 @@ const NERD_FONT_SYMBOLS_KEY: &str = "NerdFontSymbols";
 /// matching a monospace grid the way the terminal's own cell layout needs,
 /// where a variable-width icon glyph would misalign the grid.
 pub fn install(ctx: &egui::Context) {
+    ctx.set_fonts(definitions());
+}
+
+/// egui's bundled `emoji-icon-font`, which draws its own icons over the whole
+/// Private Use Area (U+E600-F8FF).
+const EGUI_ICON_FONT_KEY: &str = "emoji-icon-font";
+
+/// The font definitions `install` sets: egui's defaults plus JetBrains Mono
+/// and the Nerd Font symbols.
+fn definitions() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         JETBRAINS_MONO_KEY.to_owned(),
@@ -41,21 +51,23 @@ pub fn install(ctx: &egui::Context) {
             NERD_FONT_SYMBOLS_KEY.to_owned(),
         ],
     );
-    fonts
-        .families
-        .entry(egui::FontFamily::Monospace)
-        .or_default()
-        .push(NERD_FONT_SYMBOLS_KEY.to_owned());
+    add_icon_font(fonts.families.entry(egui::FontFamily::Monospace).or_default());
     // Proportional too, because the *UI* draws icons from this same font
     // (`style::icons`) — the project tree, tab bar, side-panel toolbar and
     // status bar all render in the proportional family, and without this
     // every one of those icons would be a missing glyph.
+    add_icon_font(fonts.families.entry(egui::FontFamily::Proportional).or_default());
     fonts
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default()
-        .push(NERD_FONT_SYMBOLS_KEY.to_owned());
-    ctx.set_fonts(fonts);
+}
+
+/// Adds the Nerd Font symbols to a fallback chain, ahead of egui's
+/// `emoji-icon-font`: that font also maps the Private Use Area, so behind it
+/// the file icons at U+E600-E6FF (TypeScript, Kotlin, XML, Lua) were drawn as
+/// egui's unrelated icons (a Reddit logo for `.ts`). egui's own widgets use
+/// no Private Use Area glyph, so nothing of theirs moves.
+fn add_icon_font(chain: &mut Vec<String>) {
+    let at = chain.iter().position(|key| key == EGUI_ICON_FONT_KEY).unwrap_or(chain.len());
+    chain.insert(at, NERD_FONT_SYMBOLS_KEY.to_owned());
 }
 
 /// The editor's code-font choice, selectable via Settings > Font.
