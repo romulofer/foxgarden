@@ -1223,6 +1223,8 @@ version = "0.3.0"
 dependencies = [
  "fg-extension",
  "foxgarden-kmp",
+ "foxgarden-love2d",
+ "foxgarden-lua",
  "foxgarden-python",
  "foxgarden-spring",
  "foxgarden-svelte",
@@ -1387,6 +1389,22 @@ version = "0.1.0"
 dependencies = [
  "fg-extension",
  "quick-xml",
+]
+
+[[package]]
+name = "foxgarden-love2d"
+version = "0.1.0"
+dependencies = [
+ "fg-extension",
+]
+
+[[package]]
+name = "foxgarden-lua"
+version = "0.1.0"
+dependencies = [
+ "fg-extension",
+ "tree-sitter",
+ "tree-sitter-lua",
 ]
 
 [[package]]
@@ -4021,6 +4039,16 @@ name = "tree-sitter-language"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009994f150cc0cd50ff54917d5bc8bffe8cad10ca10d81c34da2ec421ae61782"
+
+[[package]]
+name = "tree-sitter-lua"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8daaf5f4235188a58603c39760d5fa5d4b920d36a299c934adddae757f32a10c"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
 
 [[package]]
 name = "tree-sitter-properties"

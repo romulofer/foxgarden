@@ -760,3 +760,31 @@ fn toml_tables_are_types_keys_are_properties_and_values_keep_their_colors() {
     assert_eq!(exact_scopes(&spans, source, "2024"), vec![Scope::Constant]);
     assert_eq!(exact_scopes(&spans, source, "false"), vec![Scope::Constant]);
 }
+
+const LUA_MODULE: &str = "---@param name string\nlocal function greet(name)\n  -- say hi\n  print(\"hi \" .. name)\n  return MAX_GREETINGS\nend\n";
+
+/// The scopes on exactly `needle`'s range: one node can match several
+/// patterns, and only the last one should survive.
+fn scopes_exactly(spans: &[(std::ops::Range<usize>, Scope)], source: &str, needle: &str) -> Vec<Scope> {
+    let start = source.find(needle).unwrap();
+    let range = start..start + needle.len();
+    spans.iter().filter(|(r, _)| *r == range).map(|(_, scope)| *scope).collect()
+}
+
+#[test]
+fn lua_highlight_query_covers_keywords_strings_comments_and_names() {
+    let lua = Language::new("lua");
+    let mut parser = parser(lua);
+    let tree = parser.parse(LUA_MODULE);
+    assert!(syntax_errors(tree).is_empty());
+    let spans = highlight_spans(tree, LUA_MODULE, lua);
+
+    assert_eq!(scopes_exactly(&spans, LUA_MODULE, "local"), [Scope::Keyword], "{spans:?}");
+    assert_eq!(scopes_exactly(&spans, LUA_MODULE, "greet"), [Scope::Function], "{spans:?}");
+    assert_eq!(scopes_exactly(&spans, LUA_MODULE, "print"), [Scope::Function], "{spans:?}");
+    assert_eq!(scopes_exactly(&spans, LUA_MODULE, "\"hi \""), [Scope::String], "{spans:?}");
+    assert_eq!(scopes_exactly(&spans, LUA_MODULE, "-- say hi"), [Scope::Comment], "{spans:?}");
+    assert_eq!(scopes_exactly(&spans, LUA_MODULE, "---@param name string"), [Scope::DocComment], "{spans:?}");
+    assert_eq!(scopes_exactly(&spans, LUA_MODULE, "MAX_GREETINGS"), [Scope::Constant], "{spans:?}");
+    assert_eq!(scopes_exactly(&spans, LUA_MODULE, ".."), [Scope::Operator], "{spans:?}");
+}
