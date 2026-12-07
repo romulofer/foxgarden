@@ -87,7 +87,7 @@ all wired into one fast UI. 🚀
 - **Svelte**: highlighting (with `<script>`, `<style>` and `{...}` highlighted as the languages they hold), folding, `svelte-language-server`
 - **Python**: highlighting, folding, Jedi language server, run a file from its `if __name__ == "__main__":` marker and pytest tests, with the project's `.venv`
 - **JavaScript / TypeScript / TSX / HTML / CSS / SCSS**: highlighting, folding, language servers (TypeScript 6 through `typescript-language-server`, TypeScript 7 through its own native `tsc --lsp`)
-- **Lua**: highlighting (LuaLS `---@` annotations as doc comments), folding, `lua-language-server`, run a script from the ▶ beside its first statement (with the `lua` on `PATH`; a module that ends in `return` gets none), its errors clickable in the run output; LÖVE (love2d) is registered as its own extension, with nothing to contribute yet
+- **Lua**: highlighting (LuaLS `---@` annotations as doc comments), folding, `lua-language-server`, run a script from the ▶ beside its first statement (with the `lua` on `PATH`; a module that ends in `return` gets none), its errors clickable in the run output; LÖVE (love2d), its own extension: run a game with `love` from the ▶ beside `love.load`, its output streamed and its errors clickable
 - Servers for these languages are not bundled: Settings ▸ Language Servers… shows where each was found, or that it was not
 
 </details>
@@ -278,7 +278,7 @@ git e análise estática, tudo em uma UI rápida. 🚀
 - **Svelte**: realce (com `<script>`, `<style>` e `{...}` realçados como a linguagem que contêm), dobramento, `svelte-language-server`
 - **Python**: realce, dobramento, language server Jedi, executar um arquivo pelo marcador de `if __name__ == "__main__":` e testes pytest, com o `.venv` do projeto
 - **JavaScript / TypeScript / TSX / HTML / CSS / SCSS**: realce, dobramento, language servers (TypeScript 6 via `typescript-language-server`, TypeScript 7 pelo próprio `tsc --lsp` nativo)
-- **Lua**: realce (anotações `---@` do LuaLS como comentários de documentação), dobramento, `lua-language-server`, executar um script pelo ▶ ao lado da primeira instrução (com o `lua` do `PATH`; um módulo que termina em `return` não tem marcador), com os erros clicáveis na saída; LÖVE (love2d) é registrada como uma extensão própria, ainda sem contribuições
+- **Lua**: realce (anotações `---@` do LuaLS como comentários de documentação), dobramento, `lua-language-server`, executar um script pelo ▶ ao lado da primeira instrução (com o `lua` do `PATH`; um módulo que termina em `return` não tem marcador), com os erros clicáveis na saída; LÖVE (love2d), uma extensão própria: executar um jogo com o `love` pelo ▶ ao lado de `love.load`, com a saída em tempo real e os erros clicáveis
 - Os servidores dessas linguagens não vêm embutidos: Configurações ▸ Language Servers… mostra onde cada um foi encontrado, ou que não foi
 
 </details>

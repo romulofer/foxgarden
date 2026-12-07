@@ -125,6 +125,72 @@ fn a_test_task_ends_with_the_summary_of_the_reports_it_left() {
     assert_eq!(state.last_success, Some(false));
 }
 
+/// A launched program names files relative to where it runs (LÖVE's
+/// `Error: main.lua:6: ...` is relative to the game folder), so a run's
+/// problems resolve against its working directory, not the project root.
+#[cfg(unix)]
+#[test]
+fn a_launched_programs_relative_error_paths_resolve_against_its_working_directory() {
+    use fg_extension::{BuildProblem, BuildToolContribution, CommandSpec, Contributions, Extension, ExtensionManifest, RunSpec};
+
+    struct Echo;
+    impl Extension for Echo {
+        fn manifest(&self) -> ExtensionManifest {
+            ExtensionManifest {
+                id: "echo".to_string(),
+                name: "Echo".to_string(),
+                version: "0".to_string(),
+                schema_version: fg_extension::CURRENT_SCHEMA_VERSION,
+            }
+        }
+        fn capabilities(&self) -> Vec<fg_extension::Capability> {
+            vec![fg_extension::Capability::ProcessExec]
+        }
+        fn contributions(&self) -> Contributions {
+            Contributions {
+                build_tools: vec![BuildToolContribution {
+                    id: "echo".to_string(),
+                    display_name: "Echo".to_string(),
+                    marker_files: vec!["echo.marker".to_string()],
+                }],
+                ..Contributions::default()
+            }
+        }
+        fn run_command(&self, _: &str, project_root: &Path, _: &RunSpec) -> Option<Result<CommandSpec, String>> {
+            Some(Ok(CommandSpec::new("sh", project_root.join("game")).args(["-c", "echo 'boom.lua:3: bad'"])))
+        }
+        fn parse_build_output_line(&self, _: &str, line: &str) -> Option<BuildProblem> {
+            let (path, rest) = line.split_once(':')?;
+            let (line, message) = rest.split_once(": ")?;
+            Some(BuildProblem {
+                path: PathBuf::from(path),
+                line: line.parse().ok()?,
+                column: 1,
+                severity: fg_extension::ProblemSeverity::Error,
+                message: message.to_string(),
+            })
+        }
+    }
+
+    let dir = test_support::tempdir();
+    let root = dir.path().to_path_buf();
+    std::fs::create_dir_all(root.join("game")).unwrap();
+    let mut registry = fg_extension::Registry::new();
+    registry.register(Box::new(Echo)).unwrap();
+    let tool = registry.build_tool("echo").unwrap();
+
+    let mut state = BuildState::default();
+    state.start_run(&root, &tool, RunConfig::default()).unwrap();
+    while state.running() {
+        state.poll();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    state.poll();
+
+    let problem = state.rows.iter().find_map(|row| row.problem.as_ref()).expect("the error line is a problem");
+    assert_eq!(problem.path, root.join("game/boom.lua"));
+}
+
 /// A Python project has nothing to compile, so a run launches the file at once
 /// with the project's own interpreter. A stand-in `.venv/bin/python` echoes
 /// what it was asked to run.

@@ -267,6 +267,8 @@ impl BuildState {
     /// established).
     ///
     /// A tool with nothing to compile (an interpreter's) launches at once.
+    /// Relative paths in a launched program's output are read against its
+    /// working directory.
     pub fn start_run(&mut self, project_root: &Path, tool: &BuildToolHandle, config: RunConfig) -> std::io::Result<()> {
         self.reset();
         if tool.command(project_root, fg_core::BuildTask::Compile).is_none() {
@@ -275,7 +277,7 @@ impl BuildState {
                 .unwrap_or_else(|| Err(format!("{} cannot launch a program", tool.display_name)))
                 .map_err(std::io::Error::other)?;
             self.output_tool = Some(tool.clone());
-        self.output_root = Some(project_root.to_path_buf());
+            self.output_root = Some(spec.cwd.clone());
             self.spawn_process(spec.to_command())?;
             self.stage = Some(Stage::RunLaunched);
             return Ok(());
@@ -600,7 +602,12 @@ impl BuildState {
                             .unwrap_or_else(|| Err(format!("{} cannot launch a program", tool.display_name)))
                         {
                             Ok(spec) => match self.spawn_process(spec.to_command()) {
-                                Ok(()) => self.stage = Some(Stage::RunLaunched),
+                                Ok(()) => {
+                                    // The program's own errors name files relative to
+                                    // where it runs, not to the project.
+                                    self.output_root = Some(spec.cwd.clone());
+                                    self.stage = Some(Stage::RunLaunched);
+                                }
                                 Err(err) => {
                                     self.rows.push(BuildRow {
                                         text: format!("Failed to launch: {err}"),

@@ -1397,6 +1397,7 @@ name = "foxgarden-love2d"
 version = "0.1.0"
 dependencies = [
  "fg-extension",
+ "tree-sitter",
 ]
 
 [[package]]
