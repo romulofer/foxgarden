@@ -1,4 +1,5 @@
 use fg_core::Language;
+use fg_extension::{Walk, walk_tree};
 use tree_sitter::{Node, Tree};
 
 use crate::node_kinds::{foldable_kinds, import_kind};
@@ -68,18 +69,16 @@ fn collect_ranges(tree: &Tree, source: &str, language: Language, depth: usize, r
     }
 }
 
-fn collect(node: Node, source: &str, kinds: &[&str], out: &mut Vec<FoldRange>) {
-    if kinds.contains(&node.kind())
-        && node.start_position().row != node.end_position().row
-        && let Some(range) = fold_range_for(node, source)
-    {
-        out.push(range);
-    }
-
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        collect(child, source, kinds, out);
-    }
+fn collect(root: Node, source: &str, kinds: &[&str], out: &mut Vec<FoldRange>) {
+    walk_tree(root, |node, _| {
+        if kinds.contains(&node.kind())
+            && node.start_position().row != node.end_position().row
+            && let Some(range) = fold_range_for(node, source)
+        {
+            out.push(range);
+        }
+        Walk::Descend
+    });
 }
 
 /// Turns a `marker_line..end_byte` span (starting at `start_byte`) into its

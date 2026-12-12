@@ -21,3 +21,5 @@ tree-sitter-language = "0.1"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# A grammar for `tree_walk`'s tests; already in the build through `fg-languages`.
+tree-sitter-json = "0.24.8"

@@ -1210,6 +1210,7 @@ version = "0.3.0"
 dependencies = [
  "tempfile",
  "tree-sitter",
+ "tree-sitter-json",
  "tree-sitter-language",
 ]
 

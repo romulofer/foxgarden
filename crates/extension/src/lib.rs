@@ -41,6 +41,7 @@ mod registry;
 mod runtimes;
 mod servers;
 mod tooling;
+mod tree_walk;
 
 pub use analyzers::{
     AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerInstall, AnalyzerPackaging, AnalyzerRun, LatestRelease,
@@ -57,6 +58,7 @@ pub use profilers::{ProfileEvent, ProfileRequest, ProfilerContribution, Profiler
 pub use registry::{RegisterError, Registry};
 pub use runtimes::{RuntimeContribution, RuntimeHandle, RuntimeInstall};
 pub use servers::{ArchiveKind, LatestVersionSource, ServerInstall, ServerInstallHandle};
+pub use tree_walk::{Walk, walk_tree};
 pub use tooling::{
     AnalyzerHandle, BuildProblem, BuildTask, BuildToolContribution, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty,
     CoverageReport, Counterpart, ExtensionHandle, FileDiagnostic, HttpRoute, ProjectTask, ProjectTaskHandle, TaskTestResult, ProjectRelease, LocalizedText, RunKind, RunTarget, ScaffoldContribution, ScaffoldSpec,

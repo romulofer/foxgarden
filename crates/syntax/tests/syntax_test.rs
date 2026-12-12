@@ -42,6 +42,20 @@ fn valid_kotlin_has_no_syntax_errors() {
     assert_eq!(syntax_errors(tree), vec![]);
 }
 
+/// An error deep inside sits under as many `has_error` levels, and the error
+/// walk used to recurse once per level until the stack overflowed
+/// (`TECHNICAL_DEBT.md` #31).
+#[test]
+fn a_syntax_error_nested_far_deeper_than_the_stack_allows_is_still_reported() {
+    let depth = 200_000;
+    let source = format!("{}1 2{}", "[".repeat(depth), "]".repeat(depth));
+    let mut parser = parser(Language::new("json"));
+    let errors = syntax_errors(parser.parse(&source));
+
+    assert!(!errors.is_empty(), "the missing comma deep inside is reported");
+    assert!(errors.iter().all(|e| e.range.start >= depth), "{errors:?}");
+}
+
 #[test]
 fn unclosed_brace_reports_diagnostic_at_expected_span() {
     let mut parser = parser(Language::Java);

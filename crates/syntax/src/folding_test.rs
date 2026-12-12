@@ -291,3 +291,19 @@ fn xml_folds_multi_line_elements_and_comments() {
         vec!["<project>", "<!-- a", "<dependencies>"]
     );
 }
+
+/// tree-sitter parses deep nesting on its own heap stack; the fold walk used
+/// to recurse once per level and abort the editor with a stack overflow
+/// (`TECHNICAL_DEBT.md` #31).
+#[test]
+fn a_file_nested_far_deeper_than_the_stack_allows_still_folds() {
+    let depth = 200_000;
+    let source = format!("{}1{}", "[\n".repeat(depth), "]".repeat(depth));
+    let mut parser = IncrementalParser::new(Language::new("json")).expect("a bundled grammar must load");
+    let tree = parser.parse(&source).clone();
+
+    let ranges = foldable_ranges(&tree, &source, Language::new("json"));
+
+    assert_eq!(ranges.first().map(|r| r.marker_line), Some(0));
+    assert!(ranges.len() > depth / 2, "the inner arrays fold too ({} folds)", ranges.len());
+}
