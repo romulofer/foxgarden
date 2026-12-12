@@ -1406,6 +1406,7 @@ name = "foxgarden-lua"
 version = "0.1.0"
 dependencies = [
  "fg-extension",
+ "serde_json",
  "tree-sitter",
  "tree-sitter-lua",
 ]
