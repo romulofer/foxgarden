@@ -3170,7 +3170,7 @@ impl eframe::App for FoxGardenApp {
                 path,
             );
         }
-        if let Some((path, handler_byte)) = http_routes::show(ui, &self.state, &mut self.http_routes) {
+        if let Some((path, route)) = http_routes::show(ui, &self.state, &mut self.http_routes) {
             open_path(
                 &mut self.state,
                 &mut self.parsers,
@@ -3179,6 +3179,7 @@ impl eframe::App for FoxGardenApp {
                 diff_root.clone(),
                 path.clone(),
             );
+            let handler_byte = http_routes::handler_byte_in_open_buffer(&self.state, &path, &route);
             self.pending_navigation = Some((path, handler_byte));
         }
         if let Some(root) = self.state.project.as_ref().map(|p| p.root.clone()) {

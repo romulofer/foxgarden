@@ -105,6 +105,33 @@ class UserController {
     assert!(!app.shows(t().palettes.http_routes));
 }
 
+/// `TECHNICAL_DEBT.md` #15: the route scan reads saved files, so a pick in
+/// a tab with unsaved edits above the handler must still land on the
+/// handler, not on the saved text's offset.
+#[test]
+fn a_route_picked_in_a_tab_with_unsaved_edits_lands_on_its_handler() {
+    const CONTROLLER: &str = "\
+@RestController
+@RequestMapping(\"/api\")
+class UserController {
+    @GetMapping(\"/users\")
+    public String list() { return \"\"; }
+}
+";
+    let mut app = E2e::launch(&[("UserController.java", CONTROLLER)]);
+    open_by_search(&mut app, "UserController");
+    app.type_into_active_tab(0, "        ");
+    assert_ne!(app.on_disk("UserController.java"), app.active_tab_text(), "the tab must be dirty");
+
+    app.press(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::E);
+    assert!(app.wait_for_containing("/api/users"));
+    app.click_containing("/api/users");
+
+    let text = app.active_tab_text();
+    let handler = text[..text.find("list()").unwrap()].chars().count();
+    assert_eq!(app.active_selection(), handler..handler, "the caret lands on the handler's name");
+}
+
 const BUILD_KMP: &str = "plugins { kotlin(\"multiplatform\") }\n";
 
 fn open_by_search(app: &mut E2e, query: &str) {

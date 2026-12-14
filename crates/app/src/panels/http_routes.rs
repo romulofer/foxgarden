@@ -119,16 +119,16 @@ fn poll_scan(popup: &mut HttpRoutesState) {
     }
 }
 
-/// Draws the popup if `popup.open`, returning `(path, handler_byte)` for
+/// Draws the popup if `popup.open`, returning `(path, route)` for
 /// the entry the user picked (by click or Enter on the highlighted row)
-/// this frame, if any — the caller acts on it (open the file, jump to the
-/// byte) elsewhere; picking here doesn't navigate by itself. Closes the
+/// this frame, if any — the caller acts on it (open the file, jump to
+/// [`handler_byte_in_open_buffer`]) elsewhere; picking here doesn't navigate by itself. Closes the
 /// popup on a pick or on Escape, same shape as `go_to_file::show`/
 /// `quick_switcher::show`. `_state` isn't read yet (every row's text comes
 /// from `popup.routes`, filled in once the background scan `toggle`
 /// started completes) but is kept so this call site matches those two
 /// popups' own `show(ui, &state, &mut popup)` shape.
-pub fn show(ui: &egui::Ui, _state: &EditorState, popup: &mut HttpRoutesState) -> Option<(PathBuf, usize)> {
+pub fn show(ui: &egui::Ui, _state: &EditorState, popup: &mut HttpRoutesState) -> Option<(PathBuf, HttpRoute)> {
     if !popup.open {
         return None;
     }
@@ -184,7 +184,7 @@ pub fn show(ui: &egui::Ui, _state: &EditorState, popup: &mut HttpRoutesState) ->
                 let is_selected = index == popup.selected;
                 let response = ui.selectable_label(is_selected, row_label(entry));
                 if response.clicked() || (is_selected && enter_pressed) {
-                    chosen = Some((path.clone(), entry.handler_byte));
+                    chosen = Some((path.clone(), entry.clone()));
                 }
             }
         });
@@ -194,6 +194,41 @@ pub fn show(ui: &egui::Ui, _state: &EditorState, popup: &mut HttpRoutesState) ->
         popup.open = false;
     }
     chosen
+}
+
+/// Where `route`'s handler is in `path`'s buffer as it stands now: the
+/// scan reads saved files (`route_scan::scan_file`), so its
+/// `handler_byte` is an offset into the text on disk, and a tab with
+/// unsaved edits above the handler would put the caret off by the size of
+/// the edit (`TECHNICAL_DEBT.md` #15). A dirty open tab is parsed again
+/// here, once per pick and never per frame, and the route is found by
+/// method and path, else by owner and handler name; a clean or closed file,
+/// or a route the edit removed, keeps the scanned offset.
+pub fn handler_byte_in_open_buffer(state: &EditorState, path: &std::path::Path, route: &HttpRoute) -> usize {
+    let Some(doc) = state.open_tabs.iter().find(|doc| doc.path == path) else {
+        return route.handler_byte;
+    };
+    if !doc.is_dirty() {
+        return route.handler_byte;
+    }
+    let Some(language) = doc.language else {
+        return route.handler_byte;
+    };
+    let Some(mut parser) = syntax::IncrementalParser::new(language) else {
+        return route.handler_byte;
+    };
+    let source = doc.buffer.to_string();
+    let tree = parser.parse(&source).clone();
+    let current = syntax::http_routes(&tree, &source, language);
+    current
+        .iter()
+        .find(|found| found.method == route.method && found.path == route.path)
+        .or_else(|| {
+            current
+                .iter()
+                .find(|found| found.owner == route.owner && found.handler == route.handler)
+        })
+        .map_or(route.handler_byte, |found| found.handler_byte)
 }
 
 #[cfg(test)]

@@ -183,3 +183,66 @@ fn toggle_keeps_the_cache_across_a_close_and_reopen() {
         "the reopened scan should still have the cached entry, not start from empty"
     );
 }
+
+const CONTROLLER: &str = "\
+@RestController
+@RequestMapping(\"/api\")
+class UserController {
+    @GetMapping(\"/users\")
+    public String list() { return \"\"; }
+}
+";
+
+/// An open tab on `CONTROLLER` saved to disk, with `buffer` as its unsaved
+/// text, and the route the scan found in the saved text.
+fn dirty_controller(buffer: &str) -> (tempfile::TempDir, EditorState, std::path::PathBuf, HttpRoute) {
+    let (dir, path) = test_support::temp_file("UserController.java", CONTROLLER);
+    let mut state = test_support::editor_state();
+    state.open_tab(path.clone()).unwrap();
+    state.open_tabs[0].buffer.replace(ropey::Rope::from_str(buffer));
+    let route = entry_at("GET", "/api/users", "UserController", "list", CONTROLLER.find("list()").unwrap());
+    (dir, state, path, route)
+}
+
+fn entry_at(method: &str, path: &str, owner: &str, handler: &str, handler_byte: usize) -> HttpRoute {
+    HttpRoute {
+        handler_byte,
+        ..entry(method, path, owner, handler)
+    }
+}
+
+#[test]
+fn a_dirty_tab_finds_the_handler_again_in_its_buffer() {
+    let buffer = format!("// added above\n{CONTROLLER}");
+    let (_dir, state, path, route) = dirty_controller(&buffer);
+    assert_eq!(
+        handler_byte_in_open_buffer(&state, &path, &route),
+        buffer.find("list()").unwrap()
+    );
+}
+
+#[test]
+fn a_renamed_path_is_still_found_by_its_handler_name() {
+    let buffer = format!("// added above\n{}", CONTROLLER.replace("/users", "/people"));
+    let (_dir, state, path, route) = dirty_controller(&buffer);
+    assert_eq!(
+        handler_byte_in_open_buffer(&state, &path, &route),
+        buffer.find("list()").unwrap()
+    );
+}
+
+#[test]
+fn a_route_the_edit_removed_keeps_the_scanned_offset() {
+    let (_dir, state, path, route) = dirty_controller("class UserController {}\n");
+    assert_eq!(handler_byte_in_open_buffer(&state, &path, &route), route.handler_byte);
+}
+
+#[test]
+fn a_closed_file_keeps_the_scanned_offset() {
+    let route = entry_at("GET", "/api/users", "UserController", "list", 42);
+    let state = test_support::editor_state();
+    assert_eq!(
+        handler_byte_in_open_buffer(&state, std::path::Path::new("/nowhere/UserController.java"), &route),
+        42
+    );
+}
