@@ -8,12 +8,13 @@
 //! extracts that, mirroring `tool_manager`'s shape (pinned checksum,
 //! `directories`-provided cache, `Receiver`-polled background thread).
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use directories::ProjectDirs;
 use fg_extension::{ArchiveKind, ProfilerHandle, ProfilerInstall};
+
+use crate::pinned_download::{download, sha256_hex};
 
 /// Where a completed install landed: `launcher` is the path the extension's
 /// `profiler_command` is handed.
@@ -43,13 +44,6 @@ pub fn installed_launcher(profiler: &ProfilerHandle) -> Option<PathBuf> {
     launcher.exists().then_some(launcher)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::Digest;
-
-    let digest = sha2::Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
 /// Refuses `downloaded` unless it hashes to exactly the pinned SHA-256 — same
 /// integrity rationale as `tool_manager`'s own `verify_download`: the archive
 /// becomes native code this app then executes and injects into a live process,
@@ -64,17 +58,6 @@ fn verify_download(name: &str, install: &ProfilerInstall, downloaded: &[u8]) -> 
         ));
     }
     Ok(())
-}
-
-fn download(url: &str) -> Result<Vec<u8>, String> {
-    let mut response = ureq::get(url).call().map_err(|e| format!("download failed: {e}"))?;
-    let mut bytes = Vec::new();
-    response
-        .body_mut()
-        .as_reader()
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("download failed: {e}"))?;
-    Ok(bytes)
 }
 
 /// Extracts `downloaded` under `dir` and returns the launcher inside the

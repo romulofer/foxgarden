@@ -12,6 +12,7 @@ mod lsp_settings;
 mod lsp_state;
 mod open_folder;
 mod panels;
+mod pinned_download;
 mod profiler_manager;
 mod profiler_state;
 mod pty_session;

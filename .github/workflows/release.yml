@@ -34,8 +34,7 @@ jobs:
     steps:
       # The languages crate depends on the extension repos by relative path
       # (`../spring-foxgarden`, ...), so every repo is checked out side by
-      # side, the app in `foxgarden/`. Spring carries the bundled language
-      # server archives in Git LFS.
+      # side, the app in `foxgarden/`.
       - uses: actions/checkout@v4
         with:
           path: foxgarden
@@ -43,7 +42,6 @@ jobs:
         with:
           repository: romulofer/spring-foxgarden
           path: spring-foxgarden
-          lfs: true
       - uses: actions/checkout@v4
         with:
           repository: romulofer/kmp-foxgarden
@@ -60,19 +58,6 @@ jobs:
         with:
           repository: romulofer/svelte-foxgarden
           path: svelte-foxgarden
-
-      # A checkout without the LFS objects leaves ~130-byte pointer files,
-      # which `include_bytes!` would embed as broken installers
-      # (`TECHNICAL_DEBT.md` #21).
-      - name: Check the bundled server archives are real
-        shell: bash
-        run: |
-          for archive in spring-foxgarden/vendor/lsp-servers/*; do
-            if head -c 100 "$archive" | grep -q "git-lfs.github.com/spec"; then
-              echo "::error::$archive is a Git LFS pointer, not the archive"
-              exit 1
-            fi
-          done
 
       # eframe (winit) needs X11/Wayland/xkbcommon dev headers to build, and
       # rfd's Linux backend needs GTK3 for its native file-open/save

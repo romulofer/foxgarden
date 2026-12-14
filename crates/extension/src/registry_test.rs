@@ -186,8 +186,11 @@ fn elvish_servers() -> Contributions {
                 "bundled",
                 Some(ServerInstall {
                     version: "1.0.0".to_string(),
+                    download_url: "https://example.invalid/bundled-1.0.0.tar.gz".to_string(),
+                    sha256: "0".repeat(64),
                     archive: ArchiveKind::TarGz,
                     launcher: vec!["bin".to_string(), "bundled".to_string()],
+                    companions: Vec::new(),
                     github_repo: "rivendell/bundled".to_string(),
                     latest_version_source: LatestVersionSource::Releases,
                     note: String::new(),
@@ -206,9 +209,7 @@ fn only_a_server_with_an_installer_is_offered_for_installation() {
     let installs = registry.server_installs();
     assert_eq!(installs.len(), 1);
     assert_eq!(installs[0].id(), "bundled");
-    // The fake carries no bytes, and an extension that does not override the
-    // prerequisite check has none.
-    assert!(installs[0].archive().is_none());
+    // An extension that does not override the prerequisite check has none.
     assert_eq!(installs[0].check_prerequisites(), Ok(()));
 }
 
@@ -1451,6 +1452,23 @@ fn an_analyzer_install_needs_download_file_on_top_of_process_exec() {
         contributions: downloaded_linter,
     };
     assert_eq!(registry.register(Box::new(both)), Ok(()));
+}
+
+#[test]
+fn a_server_install_needs_download_file_on_top_of_process_exec() {
+    let mut registry = Registry::new();
+    let ext = Declaring {
+        declared: vec![Capability::ProcessExec],
+        contributions: elvish_servers,
+    };
+    assert_eq!(
+        registry.register(Box::new(ext)),
+        Err(RegisterError::UndeclaredCapability {
+            extension_id: "declaring".to_string(),
+            capability: Capability::DownloadFile,
+            needed_by: "a language server install",
+        })
+    );
 }
 
 #[test]

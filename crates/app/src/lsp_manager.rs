@@ -3,19 +3,21 @@
 //! — so none has to be found, downloaded and unpacked by hand before
 //! FoxGarden can use it.
 //!
-//! Which servers there are, how their archives are packed, where each
-//! launcher sits inside and what the machine needs to run them is the
-//! contributing extension's (`fg_extension::ServerInstall`); the archives'
-//! bytes ride in the extension too, so an install needs no network, `git`
-//! or build. This module only extracts them into the cache and runs the
-//! update check against GitHub.
+//! Which servers there are, which release of each is pinned (URL and
+//! SHA-256), how it is packed, where each launcher sits inside and what the
+//! machine needs to run them is the contributing extension's
+//! (`fg_extension::ServerInstall`). This module downloads, verifies and
+//! extracts that into the cache (`pinned_download`, shared with the analyzer
+//! and profiler installers) and runs the update check against GitHub.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use directories::ProjectDirs;
-use fg_extension::{ArchiveKind, HostRuntime, LatestVersionSource, ServerInstallHandle};
+use fg_extension::{ArchiveKind, CompanionFile, HostRuntime, LatestVersionSource, ServerInstallHandle};
+
+use crate::pinned_download::fetch_verified;
 
 /// Where a completed install landed. `binary` is exactly what the matching
 /// `LspSettings` binary field should be set to — a launcher script that
@@ -80,42 +82,38 @@ fn ensure_executable(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Catches the one way `include_bytes!` can embed something that isn't the
-/// archive at all: the vendored archives are tracked via Git LFS, and a clone
-/// made without `git-lfs` installed leaves a ~130-byte text *pointer* at
-/// each of those paths instead of the real bytes. That compiles perfectly
-/// happily, and only fails at install time — as an unreadable `failed to
-/// iterate over archive` out of the tar/zip decoder — so name the actual
-/// problem here instead.
-fn reject_lfs_pointer(bytes: &[u8]) -> Result<(), String> {
-    if bytes.starts_with(b"version https://git-lfs.github.com/spec/v1") {
-        return Err(
-            "this FoxGarden build embedded a Git LFS pointer instead of the server's archive — the \
-             vendored files weren't fetched. Install git-lfs, run `git lfs pull`, and rebuild"
-                .to_string(),
-        );
-    }
-    Ok(())
-}
-
 /// Extracts a `.zip` archive's bytes (Kotlin Language Server's own
-/// `server.zip`, vendored verbatim) into `dir`.
+/// `server.zip`) into `dir`.
 fn extract_zip(bytes: &[u8], dir: &Path) -> Result<(), String> {
-    reject_lfs_pointer(bytes)?;
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not a valid zip: {e}"))?;
     archive
         .extract(dir)
         .map_err(|e| format!("failed to extract archive: {e}"))
 }
 
-/// Extracts a gzipped tarball's bytes (jdt.ls' own milestone distribution,
-/// vendored verbatim) into `dir`.
+/// Extracts a gzipped tarball's bytes (jdt.ls' own milestone distribution)
+/// into `dir`.
 fn extract_tar_gz(bytes: &[u8], dir: &Path) -> Result<(), String> {
-    reject_lfs_pointer(bytes)?;
     let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
     archive
         .unpack(dir)
         .map_err(|e| format!("failed to extract archive: {e}"))
+}
+
+/// The bytes of `companion` out of its verified download: the download
+/// itself, or the one entry of it the extension named.
+fn companion_bytes(companion: &CompanionFile, downloaded: Vec<u8>) -> Result<Vec<u8>, String> {
+    let Some(entry) = &companion.zip_entry else {
+        return Ok(downloaded);
+    };
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(downloaded)).map_err(|e| format!("not a valid zip: {e}"))?;
+    let mut file = archive
+        .by_name(entry)
+        .map_err(|e| format!("{} has no {entry}: {e}", companion.download_url))?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut bytes).map_err(|e| format!("couldn't read {entry}: {e}"))?;
+    Ok(bytes)
 }
 
 /// The install a server should run on: the first one of its host runtime the
@@ -132,27 +130,34 @@ fn detect_runtime_home(host: &HostRuntime, runtimes: &[fg_extension::RuntimeHand
         .map(|install| install.home)
 }
 
-/// Extracts the server's bundled archive into `dir` and returns the
-/// launcher's path — the only install path there is: the bytes are embedded
-/// in the FoxGarden binary itself, by the extension that contributes the
-/// server.
-fn install_bundled(server: &ServerInstallHandle, dir: &Path, report: &dyn Fn(String)) -> Result<PathBuf, String> {
+/// Downloads the server's pinned archive, verifies and extracts it into
+/// `dir`, fetches its companion files beside it, and returns the launcher's
+/// path.
+fn install_pinned(server: &ServerInstallHandle, dir: &Path, report: &dyn Fn(String)) -> Result<PathBuf, String> {
     report("Checking prerequisites…".to_string());
     server.check_prerequisites()?;
 
-    report(format!("Extracting bundled {}…", server.display_name()));
-    let archive = server
-        .archive()
-        .ok_or_else(|| format!("{} carries no archive for this server", server.display_name()))?;
-    match server.install.archive {
-        ArchiveKind::TarGz => extract_tar_gz(archive, dir)?,
-        ArchiveKind::Zip => extract_zip(archive, dir)?,
+    let install = &server.install;
+    report(format!("Downloading {} {}…", server.display_name(), install.version));
+    let archive = fetch_verified(server.display_name(), &install.download_url, &install.sha256)?;
+    report(format!("Extracting {}…", server.display_name()));
+    match install.archive {
+        ArchiveKind::TarGz => extract_tar_gz(&archive, dir)?,
+        ArchiveKind::Zip => extract_zip(&archive, dir)?,
     }
 
-    let launcher = dir.join(server.install.launcher.iter().collect::<PathBuf>());
+    for companion in &install.companions {
+        report(format!("Downloading {}…", companion.file_name));
+        let downloaded = fetch_verified(&companion.file_name, &companion.download_url, &companion.sha256)?;
+        let path = dir.join(&companion.file_name);
+        std::fs::write(&path, companion_bytes(companion, downloaded)?)
+            .map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+    }
+
+    let launcher = dir.join(install.launcher.iter().collect::<PathBuf>());
     if !launcher.exists() {
         return Err(format!(
-            "{}'s bundled archive didn't contain the expected launcher at {}",
+            "{}'s archive didn't contain the expected launcher at {}",
             server.display_name(),
             launcher.display()
         ));
@@ -163,12 +168,13 @@ fn install_bundled(server: &ServerInstallHandle, dir: &Path, report: &dyn Fn(Str
 
 /// Installs one specific `version` of `server`, reporting each step through
 /// `report`. Runs entirely on a background thread (see
-/// `LspManagerState::install`) so extraction never blocks the UI thread.
-/// Only the bundled version can actually be installed.
+/// `LspManagerState::install`) so the download never blocks the UI thread.
+/// Only the pinned version can be installed: it is the only one with a
+/// checksum to verify against.
 fn install_sync(server: &ServerInstallHandle, version: &str, report: &dyn Fn(String)) -> InstallResult {
     if version != server.install.version {
         return Err(format!(
-            "only the version bundled with this FoxGarden build ({}) can be installed — {version} isn't vendored",
+            "only the version this FoxGarden build pins ({}) can be installed — {version} has no checksum to verify",
             server.install.version
         ));
     }
@@ -176,7 +182,7 @@ fn install_sync(server: &ServerInstallHandle, version: &str, report: &dyn Fn(Str
     let dir = install_dir(server.id(), version)?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
 
-    let binary = install_bundled(server, &dir, report)?;
+    let binary = install_pinned(server, &dir, report)?;
 
     Ok(Installed {
         server: server.id().to_string(),

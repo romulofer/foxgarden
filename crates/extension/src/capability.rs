@@ -64,5 +64,8 @@ pub fn required(contributions: &Contributions) -> Vec<(Capability, &'static str)
     if contributions.analyzers.iter().any(|a| a.install.is_some()) {
         needed.push((Capability::DownloadFile, "an analyzer install"));
     }
+    if contributions.language_servers.iter().any(|s| s.install.is_some()) {
+        needed.push((Capability::DownloadFile, "a language server install"));
+    }
     needed
 }

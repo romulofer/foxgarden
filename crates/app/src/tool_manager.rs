@@ -11,12 +11,13 @@
 //! launcher, and do it off the UI thread.
 
 use std::collections::HashMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use directories::ProjectDirs;
 use fg_extension::{AnalyzerInstall, AnalyzerPackaging, LatestRelease};
+
+use crate::pinned_download::{download, sha256_hex};
 
 /// Where a completed install landed: `binary` is what the analyzer's
 /// binary-path setting should be set to (a bare jar, which the extension
@@ -37,14 +38,6 @@ fn cache_dir() -> Result<PathBuf, String> {
     ProjectDirs::from("", "", "foxgarden")
         .map(|dirs| dirs.cache_dir().join("tools"))
         .ok_or_else(|| "couldn't determine a cache directory for this platform".to_string())
-}
-
-/// Lowercase hex SHA-256 of `bytes`.
-fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::Digest;
-
-    let digest = sha2::Sha256::digest(bytes);
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// Refuses `downloaded` unless it hashes to exactly what the extension
@@ -68,17 +61,6 @@ fn verify_download(display_name: &str, install: &AnalyzerInstall, downloaded: &[
         ));
     }
     Ok(())
-}
-
-fn download(url: &str) -> Result<Vec<u8>, String> {
-    let mut response = ureq::get(url).call().map_err(|e| format!("download failed: {e}"))?;
-    let mut bytes = Vec::new();
-    response
-        .body_mut()
-        .as_reader()
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("download failed: {e}"))?;
-    Ok(bytes)
 }
 
 /// Extracts `downloaded` (a zip's raw bytes) under `dir`, then locates

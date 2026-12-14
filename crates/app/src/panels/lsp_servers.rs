@@ -221,9 +221,8 @@ fn show_server_section(ui: &mut egui::Ui, state: &mut LspServersState, settings:
             state.manager.check_latest(server.clone());
         }
 
-        // `install` can only ever install the version bundled with this
-        // FoxGarden build (`ServerInstall::version`'s own
-        // doc comment) — so a newer upstream version is reported for
+        // `install` can only ever install the version this FoxGarden build
+        // pins (`ServerInstall::version`'s own doc comment) — so a newer upstream version is reported for
         // awareness only, never as a clickable update that would just fail.
         match state.latest_version(server.id()) {
             Some(Ok(latest)) if *latest == server.install.version => {

@@ -1,13 +1,14 @@
-//! Installing a language server the extension ships with: what the archive
-//! is and where its launcher ends up. The extension owns the bytes (it is the
-//! only thing that knows the server exists); the app owns extracting them
-//! into its cache and the settings that point at the result.
+//! Installing a language server: which pinned release to download, how it
+//! is packed and where its launcher ends up. The extension owns the pin (it
+//! is the only thing that knows the server exists); the app owns
+//! downloading, verifying and extracting it into its cache and the settings
+//! that point at the result, the same split as analyzers and profilers.
 
 use std::sync::Arc;
 
 use crate::{Extension, LanguageServerContribution};
 
-/// How a server's bundled archive is packed.
+/// How a downloaded archive is packed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveKind {
     Zip,
@@ -23,15 +24,25 @@ pub enum LatestVersionSource {
     Tags,
 }
 
-/// A server FoxGarden can install from bytes the extension carries.
+/// A pinned, verifiable release of a server FoxGarden can install.
+///
+/// Like [`crate::AnalyzerInstall`], `sha256` is required: the download
+/// becomes code the editor runs, and a release asset can be replaced under
+/// the same tag, so a download that does not hash to it is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerInstall {
-    /// The one version bundled — the only one that can be installed.
+    /// The one version pinned — the only one that can be installed.
     pub version: String,
+    pub download_url: String,
+    /// Lowercase hex SHA-256 of exactly what `download_url` serves.
+    pub sha256: String,
     pub archive: ArchiveKind,
     /// The launcher's path inside the extracted archive, one component per
     /// entry (so no separator is baked in).
     pub launcher: Vec<String>,
+    /// Further pinned files the server needs beside it (a plugin bundle),
+    /// fetched into the same install directory.
+    pub companions: Vec<CompanionFile>,
     /// `owner/name` on GitHub, for the update check and the install tooltip.
     pub github_repo: String,
     pub latest_version_source: LatestVersionSource,
@@ -39,8 +50,21 @@ pub struct ServerInstall {
     pub note: String,
 }
 
-/// A server with an installer, bundled with the extension that carries its
-/// archive. Owns an `Arc` like [`crate::RuntimeHandle`], so an install can
+/// One extra file of a [`ServerInstall`], saved as `file_name` at the top of
+/// the server's install directory, where the extension looks for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanionFile {
+    pub download_url: String,
+    /// Lowercase hex SHA-256 of exactly what `download_url` serves.
+    pub sha256: String,
+    /// When the download is a zip that carries the file, the entry's path
+    /// inside it; `None` when the download is the file itself.
+    pub zip_entry: Option<String>,
+    pub file_name: String,
+}
+
+/// A server with an installer, together with the extension that pins it.
+/// Owns an `Arc` like [`crate::RuntimeHandle`], so an install can
 /// run on a background thread that cannot borrow the registry.
 #[derive(Clone)]
 pub struct ServerInstallHandle {
@@ -68,11 +92,6 @@ impl ServerInstallHandle {
 
     pub fn display_name(&self) -> &str {
         &self.server.display_name
-    }
-
-    /// The bundled archive's bytes, or `None` if the extension has none.
-    pub fn archive(&self) -> Option<&'static [u8]> {
-        self.extension.server_archive(&self.server.id)
     }
 
     /// Whether the machine can run the server, checked before installing so

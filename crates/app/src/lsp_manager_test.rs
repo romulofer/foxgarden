@@ -23,13 +23,13 @@ fn launcher_paths_match_each_artifacts_real_layout() {
     assert_eq!(launcher("jdtls"), Path::new("bin").join("jdtls"));
 }
 
-/// Only the vendored version can actually be installed — asking for
+/// Only the pinned version can actually be installed — asking for
 /// anything else must fail loudly rather than silently installing the
 /// wrong bytes under the requested version's label.
 #[test]
-fn install_sync_rejects_a_version_that_is_not_the_bundled_one() {
+fn install_sync_rejects_a_version_that_is_not_the_pinned_one() {
     let jdtls = server("jdtls");
-    let error = install_sync(&jdtls, "0.0.1", &|_| {}).expect_err("not vendored");
+    let error = install_sync(&jdtls, "0.0.1", &|_| {}).expect_err("not pinned");
     assert!(error.contains(&jdtls.install.version), "{error}");
     assert!(error.contains("0.0.1"), "{error}");
 }
@@ -68,78 +68,87 @@ fn install_dirs_are_per_server_and_per_version() {
     assert_ne!(install_dir("jdtls", "1.60.0"), install_dir("kotlin-language-server", "1.60.0"));
 }
 
-/// Whether this build actually has the vendored archives, rather than
-/// the Git LFS pointer files a clone without `git lfs` leaves in their
-/// place (TECHNICAL_DEBT.md #21). `include_bytes!` embeds whatever is
-/// on disk, pointer included, so a developer who cloned without LFS
-/// gets a binary whose "archives" are 130-byte text files.
-///
-/// The tests that unpack those archives skip themselves in that case
-/// instead of failing: a red suite there reports a *checkout* problem
-/// as if it were a broken change, which is both misleading and
-/// unactionable from the test name. The real user-facing failure is
-/// still loud — `reject_lfs_pointer` refuses the install at runtime
-/// with an instruction to run `git lfs pull`.
-fn vendored_archives_present() -> bool {
-    let missing = all_servers()
-        .iter()
-        .any(|server| server.archive().is_none_or(|archive| reject_lfs_pointer(archive).is_err()));
-    if missing {
-        eprintln!("skipping: the extension's vendored archives are Git LFS pointers, not the real archives — run `git lfs pull`");
-    }
-    !missing
+fn zip_with(entry: &str, contents: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file(entry, zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(contents).unwrap();
+    zip.finish().unwrap().into_inner()
 }
 
-/// End-to-end against the real vendored archives — no network, no
-/// `#[ignore]` needed, since the bytes are already embedded in the test
-/// binary: extracts each server's bundled archive and proves the
-/// launcher lands exactly where the contribution claims, executable.
-/// Goes through `extract_zip`/`extract_tar_gz` directly rather than
-/// `install_bundled` — this proves the *archive layout*, which doesn't
-/// depend on this machine happening to have a JDK 21 on it (a separate
-/// concern `java_major_version`'s own tests already cover with synthetic
-/// banners).
-#[test]
-fn bundled_archives_extract_with_the_launcher_at_its_documented_path() {
-    if !vendored_archives_present() {
-        return;
+fn companion(zip_entry: Option<&str>) -> CompanionFile {
+    CompanionFile {
+        download_url: "https://example.invalid/plugin.vsix".to_string(),
+        sha256: String::new(),
+        zip_entry: zip_entry.map(str::to_string),
+        file_name: "plugin.jar".to_string(),
     }
+}
+
+/// java-debug ships inside a `.vsix`: the companion is one entry of the
+/// download, not the download itself.
+#[test]
+fn a_companion_named_by_zip_entry_is_taken_out_of_its_download() {
+    let vsix = zip_with("extension/server/plugin.jar", b"the jar");
+    let bytes = companion_bytes(&companion(Some("extension/server/plugin.jar")), vsix).expect("has the entry");
+    assert_eq!(bytes, b"the jar");
+}
+
+#[test]
+fn a_companion_without_a_zip_entry_is_the_download_itself() {
+    let bytes = companion_bytes(&companion(None), b"the jar".to_vec()).expect("as is");
+    assert_eq!(bytes, b"the jar");
+}
+
+#[test]
+fn a_missing_companion_entry_names_what_was_missing() {
+    let vsix = zip_with("extension/other.jar", b"x");
+    let error = companion_bytes(&companion(Some("extension/server/plugin.jar")), vsix).expect_err("no such entry");
+    assert!(error.contains("extension/server/plugin.jar"), "{error}");
+}
+
+/// Every server must pin a checksum: an empty one would make
+/// `fetch_verified` refuse every download.
+#[test]
+fn every_installable_server_pins_its_download_and_companions() {
+    for server in all_servers() {
+        let install = &server.install;
+        assert!(install.download_url.starts_with("https://"), "{}", server.id());
+        assert_eq!(install.sha256.len(), 64, "{}", server.id());
+        for companion in &install.companions {
+            assert!(companion.download_url.starts_with("https://"), "{}", companion.file_name);
+            assert_eq!(companion.sha256.len(), 64, "{}", companion.file_name);
+        }
+    }
+}
+
+/// End-to-end against the real pinned downloads (network, ~140 MB, hence
+/// `#[ignore]`): each verifies against its pin, extracts with the launcher
+/// exactly where the contribution claims, and its companions land beside it.
+/// Goes through `install_pinned`'s parts rather than `install_sync`, which
+/// would also need a JDK 21 for jdt.ls' prerequisite check.
+#[test]
+#[ignore = "downloads every pinned server"]
+fn pinned_downloads_verify_and_extract_with_the_launcher_at_its_documented_path() {
     for server in all_servers() {
         let dir = test_support::tempdir();
-        let archive = server.archive().expect("bundled");
-        match server.install.archive {
-            ArchiveKind::TarGz => extract_tar_gz(archive, dir.path()),
-            ArchiveKind::Zip => extract_zip(archive, dir.path()),
+        let install = &server.install;
+        let archive = fetch_verified(server.display_name(), &install.download_url, &install.sha256).expect("verifies");
+        match install.archive {
+            ArchiveKind::TarGz => extract_tar_gz(&archive, dir.path()),
+            ArchiveKind::Zip => extract_zip(&archive, dir.path()),
         }
         .expect("extracts");
 
-        let launcher = dir.path().join(server.install.launcher.iter().collect::<PathBuf>());
+        let launcher = dir.path().join(install.launcher.iter().collect::<PathBuf>());
         assert!(launcher.is_file(), "{}", launcher.display());
-        #[cfg(unix)]
-        {
-            ensure_executable(&launcher).expect("chmod");
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&launcher).unwrap().permissions().mode();
-            assert!(mode & 0o111 != 0, "the launcher must be executable, got {mode:o}");
+        for companion in &install.companions {
+            let downloaded =
+                fetch_verified(&companion.file_name, &companion.download_url, &companion.sha256).expect("verifies");
+            let bytes = companion_bytes(companion, downloaded).expect("has the entry");
+            assert!(bytes.starts_with(b"PK"), "{} must be a jar", companion.file_name);
         }
-    }
-}
-
-
-/// A clone made without `git-lfs` leaves a text pointer where each
-/// vendored archive should be; the resulting install failure has to say
-/// so, not just report an unreadable decoder error.
-#[test]
-fn an_lfs_pointer_is_reported_as_itself_rather_than_as_a_broken_archive() {
-    let pointer = b"version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 50925681\n";
-    let dir = test_support::tempdir();
-
-    for error in [
-        extract_tar_gz(pointer, dir.path()).expect_err("a pointer is not a tarball"),
-        extract_zip(pointer, dir.path()).expect_err("a pointer is not a zip"),
-    ] {
-        assert!(error.contains("Git LFS pointer"), "{error}");
-        assert!(error.contains("git lfs pull"), "{error}");
     }
 }
 

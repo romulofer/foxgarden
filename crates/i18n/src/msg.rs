@@ -550,8 +550,8 @@ msg! {
 
 msg! {
     available_upstream(version: &str) {
-        pt: "{version} disponível no upstream (ainda não incluída)",
-        en: "{version} available upstream (not yet bundled)",
+        pt: "{version} disponível no upstream (ainda não fixada)",
+        en: "{version} available upstream (not yet pinned)",
     }
 }
 

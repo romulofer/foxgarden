@@ -57,7 +57,7 @@ pub use info::ExtensionInfo;
 pub use profilers::{ProfileEvent, ProfileRequest, ProfilerContribution, ProfilerHandle, ProfilerInstall};
 pub use registry::{RegisterError, Registry};
 pub use runtimes::{RuntimeContribution, RuntimeHandle, RuntimeInstall};
-pub use servers::{ArchiveKind, LatestVersionSource, ServerInstall, ServerInstallHandle};
+pub use servers::{ArchiveKind, CompanionFile, LatestVersionSource, ServerInstall, ServerInstallHandle};
 pub use tree_walk::{Walk, walk_tree};
 pub use tooling::{
     AnalyzerHandle, BuildProblem, BuildTask, BuildToolContribution, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty,
@@ -530,15 +530,8 @@ pub trait Extension: Send + Sync {
         None
     }
 
-    /// The bundled archive of server `server_id`, described by its
-    /// `LanguageServerContribution::install`. `None` — the default — for a
-    /// server this extension does not carry.
-    fn server_archive(&self, _server_id: &str) -> Option<&'static [u8]> {
-        None
-    }
-
     /// Whether this machine can run server `server_id` (a missing or too-old
-    /// runtime, say), checked before its archive is extracted. `Err` is a
+    /// runtime, say), checked before its archive is downloaded. `Err` is a
     /// message for the user. Blocking: called off the UI thread.
     fn check_server_prerequisites(&self, _server_id: &str) -> Result<(), String> {
         Ok(())
