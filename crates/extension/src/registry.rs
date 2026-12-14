@@ -106,6 +106,12 @@ pub enum RegisterError {
         runtime_id: String,
         extension_id: String,
     },
+    /// Two extensions claim the same save action id, which is also the key
+    /// its setting is stored under.
+    DuplicateSaveAction {
+        action_id: String,
+        extension_id: String,
+    },
     /// A scaffold names a build tool nobody registered. Like
     /// `UnknownLanguage`, not necessarily the contributor's fault — the tool
     /// may live in an extension that is absent — so both sides are named.
@@ -200,6 +206,10 @@ impl std::fmt::Display for RegisterError {
                 f,
                 "extension {extension_id} declares runtime {runtime_id}, which is already registered"
             ),
+            Self::DuplicateSaveAction { action_id, extension_id } => write!(
+                f,
+                "extension {extension_id} declares save action {action_id}, which is already registered"
+            ),
             Self::UnknownBuildTool { tool_id, extension_id } => write!(
                 f,
                 "extension {extension_id} scaffolds for build tool {tool_id}, which no registered extension contributes"
@@ -293,6 +303,8 @@ pub struct Registry {
     injections: HashMap<LanguageId, String>,
     /// Client-applied workspace-edit command names, each once.
     workspace_edit_commands: Vec<String>,
+    /// Save actions in registration order, the order Settings lists them in.
+    save_actions: Vec<crate::SaveActionContribution>,
     index: LanguageIndex,
 }
 
@@ -471,6 +483,17 @@ impl Registry {
             profilers_seen.push(&profiler.id);
         }
 
+        let mut save_actions_seen: Vec<&str> = Vec::new();
+        for action in &contributions.save_actions {
+            if self.save_actions.iter().any(|a| a.id == action.id) || save_actions_seen.contains(&action.id.as_str()) {
+                return Err(RegisterError::DuplicateSaveAction {
+                    action_id: action.id.clone(),
+                    extension_id: manifest.id.clone(),
+                });
+            }
+            save_actions_seen.push(&action.id);
+        }
+
         let mut runtimes_seen: Vec<&str> = Vec::new();
         for runtime in &contributions.runtimes {
             if self.runtimes.iter().any(|(r, _)| r.id == runtime.id) || runtimes_seen.contains(&runtime.id.as_str()) {
@@ -585,6 +608,7 @@ impl Registry {
                 self.http_route_languages.push(language_id);
             }
         }
+        self.save_actions.extend(contributions.save_actions);
         for command in contributions.workspace_edit_commands {
             if !self.workspace_edit_commands.contains(&command) {
                 self.workspace_edit_commands.push(command);
@@ -688,6 +712,11 @@ impl Registry {
     /// files get a breakpoint gutter.
     pub fn is_debuggable(&self, language_id: &str) -> bool {
         self.debug_adapters.iter().any(|(adapter, _)| adapter.language_id == language_id)
+    }
+
+    /// Every save action, in registration order: what Settings lists.
+    pub fn save_actions(&self) -> &[crate::SaveActionContribution] {
+        &self.save_actions
     }
 
     /// Command names whose first argument is a `WorkspaceEdit` the client

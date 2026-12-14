@@ -12,6 +12,7 @@ mod imports;
 mod run_targets;
 mod node_kinds;
 mod providers;
+mod save_actions;
 mod selection;
 mod sticky;
 
@@ -34,6 +35,7 @@ pub use highlight::{Scope, highlight_spans, highlight_spans_in};
 pub use http_routes::http_routes;
 pub use imports::{annotation_candidates, doc_stub, import_edit};
 pub use providers::install as install_extension_providers;
+pub use save_actions::apply_save_actions;
 pub use run_targets::{RunMarker, file_test_marker, main_entries};
 pub use selection::expand_selection;
 pub use sticky::{enclosing_scope_starts, enclosing_scope_starts_in};

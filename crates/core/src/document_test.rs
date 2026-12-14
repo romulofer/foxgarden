@@ -3,10 +3,12 @@ use super::*;
 const TRIM_ONLY: SaveOptions = SaveOptions {
     trim_trailing_whitespace: true,
     insert_final_newline: false,
+    save_actions: Vec::new(),
 };
 const NO_NORMALIZING: SaveOptions = SaveOptions {
     trim_trailing_whitespace: false,
     insert_final_newline: false,
+    save_actions: Vec::new(),
 };
 
 #[test]
@@ -27,7 +29,7 @@ fn save_clears_dirty_state() {
     doc.buffer.insert(0, "// comment\n");
     assert!(doc.is_dirty());
 
-    doc.save(TRIM_ONLY).unwrap();
+    doc.save(&TRIM_ONLY).unwrap();
     assert!(!doc.is_dirty());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), doc.buffer.to_string());
 }
@@ -51,7 +53,7 @@ fn save_snapshots_into_history_when_project_root_is_set() {
     doc.project_root = Some(dir.path().to_path_buf());
 
     doc.buffer.insert(0, "// comment\n");
-    doc.save(TRIM_ONLY).unwrap();
+    doc.save(&TRIM_ONLY).unwrap();
 
     let history_dir = dir.path().join(".foxgarden/history/Hello.java");
     let snapshots: Vec<_> = std::fs::read_dir(&history_dir).unwrap().collect();
@@ -65,7 +67,7 @@ fn save_writes_no_history_without_a_project_root() {
     assert_eq!(doc.project_root, None);
 
     doc.buffer.insert(0, "// comment\n");
-    doc.save(TRIM_ONLY).unwrap();
+    doc.save(&TRIM_ONLY).unwrap();
 
     assert!(!dir.path().join(".foxgarden").exists());
 }
@@ -98,7 +100,7 @@ fn save_trims_trailing_whitespace_from_every_line() {
 
     doc.buffer
         .replace(Rope::from_str("class Hello {   \n\tint x;\t\t\n}   \n"));
-    doc.save(TRIM_ONLY).unwrap();
+    doc.save(&TRIM_ONLY).unwrap();
 
     let expected = "class Hello {\n\tint x;\n}\n";
     assert_eq!(doc.buffer.to_string(), expected);
@@ -112,7 +114,7 @@ fn save_trims_a_final_line_with_no_trailing_newline() {
     let mut doc = Document::open(path, test_support::languages()).unwrap();
 
     doc.buffer.replace(Rope::from_str("class Hello {}  "));
-    doc.save(TRIM_ONLY).unwrap();
+    doc.save(&TRIM_ONLY).unwrap();
 
     // No newline should be added where there wasn't one.
     assert_eq!(doc.buffer.to_string(), "class Hello {}");
@@ -125,7 +127,7 @@ fn save_leaves_trailing_whitespace_alone_when_trimming_is_off() {
 
     let untouched = "class Hello {   \n\tint x;\t\t\n}   \n";
     doc.buffer.replace(Rope::from_str(untouched));
-    doc.save(NO_NORMALIZING).unwrap();
+    doc.save(&NO_NORMALIZING).unwrap();
 
     assert_eq!(doc.buffer.to_string(), untouched);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), untouched);
@@ -138,7 +140,7 @@ fn save_preserves_crlf_line_endings_while_trimming() {
     let mut doc = Document::open(path, test_support::languages()).unwrap();
 
     doc.buffer.replace(Rope::from_str("class Hello {}  \r\n  int x;\r\n"));
-    doc.save(TRIM_ONLY).unwrap();
+    doc.save(&TRIM_ONLY).unwrap();
 
     assert_eq!(doc.buffer.to_string(), "class Hello {}\r\n  int x;\r\n");
 }
@@ -149,7 +151,7 @@ fn save_adds_a_missing_final_newline() {
     let mut doc = Document::open(path.clone(), test_support::languages()).unwrap();
 
     doc.buffer.replace(Rope::from_str("class Hello {}  "));
-    doc.save(SaveOptions::default()).unwrap();
+    doc.save(&SaveOptions::default()).unwrap();
 
     assert_eq!(doc.buffer.to_string(), "class Hello {}\n");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "class Hello {}\n");
@@ -162,7 +164,7 @@ fn save_adds_a_crlf_final_newline_to_a_crlf_file() {
     let mut doc = Document::open(path, test_support::languages()).unwrap();
 
     doc.buffer.replace(Rope::from_str("class Hello {\r\n}"));
-    doc.save(SaveOptions::default()).unwrap();
+    doc.save(&SaveOptions::default()).unwrap();
 
     assert_eq!(doc.buffer.to_string(), "class Hello {\r\n}\r\n");
 }
@@ -173,11 +175,11 @@ fn save_keeps_an_existing_final_newline_and_an_empty_file_as_they_are() {
     let mut doc = Document::open(path, test_support::languages()).unwrap();
 
     doc.buffer.replace(Rope::from_str("class Hello {}\n"));
-    doc.save(SaveOptions::default()).unwrap();
+    doc.save(&SaveOptions::default()).unwrap();
     assert_eq!(doc.buffer.to_string(), "class Hello {}\n");
 
     doc.buffer.replace(Rope::from_str(""));
-    doc.save(SaveOptions::default()).unwrap();
+    doc.save(&SaveOptions::default()).unwrap();
     assert_eq!(doc.buffer.to_string(), "");
 }
 
@@ -187,7 +189,7 @@ fn save_adds_no_final_newline_when_the_setting_is_off() {
     let mut doc = Document::open(path, test_support::languages()).unwrap();
 
     doc.buffer.replace(Rope::from_str("class Hello {}"));
-    doc.save(NO_NORMALIZING).unwrap();
+    doc.save(&NO_NORMALIZING).unwrap();
 
     assert_eq!(doc.buffer.to_string(), "class Hello {}");
 }

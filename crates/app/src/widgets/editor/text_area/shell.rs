@@ -122,6 +122,24 @@ pub fn set_caret(ctx: &egui::Context, id: Id, caret: Caret) {
     });
 }
 
+/// Moves widget `id`'s caret and selection anchor through `map`, a char
+/// offset in the old buffer to one in the new, for an edit made outside the
+/// widget that kept the caret's text (a save's normalizing). Unlike
+/// `set_caret` it does not scroll: the caret stays where the user left it.
+/// Does nothing for a widget `show` has never run for.
+pub fn map_caret(ctx: &egui::Context, id: Id, map: impl Fn(usize) -> usize) {
+    ctx.data_mut(|d| {
+        if d.get_temp::<ShellState>(id).is_none() {
+            return;
+        }
+        let state = d.get_temp_mut_or_default::<ShellState>(id);
+        state.caret = Caret {
+            primary: map(state.caret.primary),
+            anchor: map(state.caret.anchor),
+        };
+    });
+}
+
 /// Records `before` (the whole buffer as it stood just ahead of an edit) as an
 /// undo step for widget `id`, with the caret where it stands now. For edits
 /// made outside this module's own input handling (`widget.rs`'s comment

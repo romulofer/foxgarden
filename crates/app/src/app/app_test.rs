@@ -121,7 +121,7 @@ fn process_file_events_ignores_its_own_recent_save() {
     // Simulates this app's own `Document::save()`: the buffer already
     // matches what's now on disk, so the event this triggers must be a
     // no-op, not a spurious reload.
-    state.open_tabs[index].save(fg_core::SaveOptions::default()).unwrap();
+    state.open_tabs[index].save(&fg_core::SaveOptions::default()).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     tx.send(modify_event(path.clone())).unwrap();
 
@@ -333,9 +333,12 @@ fn persisted_settings_round_trip() {
             }],
         },
     )]);
+    // The TypeScript extension's semicolon action is off by default, so
+    // restoring it on proves the stored choice wins over the default.
     let saved_save_options = fg_core::SaveOptions {
         trim_trailing_whitespace: false,
         insert_final_newline: false,
+        save_actions: vec!["ts.semicolons".to_string()],
     };
     persist_settings(
         &mut storage,
@@ -353,7 +356,7 @@ fn persisted_settings_round_trip() {
         &saved_tools,
         &fg_languages::builtin_registry(),
         saved_auto_save,
-        saved_save_options,
+        &saved_save_options,
         &saved_lsp,
         &saved_runtimes,
     );
@@ -465,7 +468,7 @@ fn persist_settings_writes_the_active_language() {
         &ExternalToolPaths::default(),
         &fg_extension::Registry::new(),
         AutoSaveSettings::default(),
-        fg_core::SaveOptions::default(),
+        &fg_core::SaveOptions::default(),
         &LspSettings::default(),
         &RuntimeInventories::default(),
     );
@@ -706,7 +709,7 @@ fn renaming_the_open_file_itself_leaves_it_saveable() {
     handle_rename(&mut state, &mut parsers, &a, &new_path);
 
     let mut last_error = None;
-    tabs::save_active_tab(&mut state, &mut parsers, &mut last_error, fg_core::SaveOptions::default());
+    tabs::save_active_tab(&egui::Context::default(), &mut state, &mut parsers, &mut last_error, &fg_core::SaveOptions::default());
 
     assert_eq!(last_error, None, "save produced an error: {last_error:?}");
     assert_eq!(
@@ -906,7 +909,7 @@ fn auto_save_focus_loss_trigger_saves_only_the_dirty_tab() {
 
     // Frame 2: focus is lost — the edge fires, and the dirty tab (only) saves.
     assert!(auto_save_state.tick(settings, false, 1.0));
-    tabs::save_all_dirty_tabs(&mut state, &mut parsers, &mut last_error, &HashSet::new(), fg_core::SaveOptions::default());
+    tabs::save_all_dirty_tabs(&egui::Context::default(), &mut state, &mut parsers, &mut last_error, &HashSet::new(), &fg_core::SaveOptions::default());
 
     assert_eq!(last_error, None, "auto-save produced an error: {last_error:?}");
     assert!(
@@ -953,7 +956,7 @@ fn auto_save_idle_trigger_fires_only_after_the_threshold_with_no_activity() {
         auto_save_state.tick(settings, true, 10.0),
         "10s idle: threshold reached"
     );
-    tabs::save_all_dirty_tabs(&mut state, &mut parsers, &mut last_error, &HashSet::new(), fg_core::SaveOptions::default());
+    tabs::save_all_dirty_tabs(&egui::Context::default(), &mut state, &mut parsers, &mut last_error, &HashSet::new(), &fg_core::SaveOptions::default());
 
     assert_eq!(last_error, None, "auto-save produced an error: {last_error:?}");
     assert!(!state.open_tabs[index].is_dirty());
@@ -986,7 +989,7 @@ fn auto_save_skips_a_tab_showing_the_external_conflict_banner() {
     external_conflicts.insert(conflicted_path.clone());
     let mut last_error = None;
 
-    tabs::save_all_dirty_tabs(&mut state, &mut parsers, &mut last_error, &external_conflicts, fg_core::SaveOptions::default());
+    tabs::save_all_dirty_tabs(&egui::Context::default(), &mut state, &mut parsers, &mut last_error, &external_conflicts, &fg_core::SaveOptions::default());
 
     assert_eq!(last_error, None, "auto-save produced an error: {last_error:?}");
     assert!(

@@ -594,7 +594,7 @@ pub fn show(
     rename_box: &mut RenameBox,
     code_action_gutter: &mut CodeActionGutter,
     debug_state: &crate::debug_state::DebugState,
-    save_options: fg_core::SaveOptions,
+    save_options: &fg_core::SaveOptions,
     // Set to the entry point whose ▶ was clicked this frame, for the caller
     // to turn into a real run — an out-parameter for the same reason
     // `last_error` is one: this function already returns nothing and has

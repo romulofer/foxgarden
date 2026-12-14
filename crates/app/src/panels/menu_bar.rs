@@ -157,6 +157,7 @@ pub fn show(
     custom_templates: &mut UserTemplates,
     analyzers: &[AnalyzerEntry],
     runtime_names: &[String],
+    save_actions: &[fg_extension::SaveActionContribution],
     build_running: bool,
     run_running: bool,
     test_running: bool,
@@ -200,7 +201,7 @@ pub fn show(
                 )
                 .clicked()
             {
-                tabs::save_active_tab(state, parsers, last_error, *save_options);
+                tabs::save_active_tab(ui.ctx(), state, parsers, last_error, &*save_options);
                 ui.close();
             }
             let any_dirty = state.open_tabs.iter().any(|doc| doc.is_dirty());
@@ -216,11 +217,12 @@ pub fn show(
                 // which deliberately skips a tab whose file changed on disk
                 // rather than silently picking a winner.
                 tabs::save_all_dirty_tabs(
+                    ui.ctx(),
                     state,
                     parsers,
                     last_error,
                     &HashSet::new(),
-                    *save_options,
+                    &*save_options,
                 );
                 ui.close();
             }
@@ -364,6 +366,18 @@ pub fn show(
                 .changed()
             {
                 ui.close();
+            }
+            // One checkbox per extension save action, labeled in the
+            // extension's own words.
+            for action in save_actions {
+                let mut enabled = save_options.save_actions.contains(&action.id);
+                if ui.checkbox(&mut enabled, action.label(fg_i18n::lang().tag())).changed() {
+                    save_options.save_actions.retain(|id| *id != action.id);
+                    if enabled {
+                        save_options.save_actions.push(action.id.clone());
+                    }
+                    ui.close();
+                }
             }
             if ui.button(t().menu.language_servers).clicked() {
                 outcome.open_lsp_servers_settings_request = true;

@@ -39,6 +39,9 @@ pub(crate) struct Providers {
     /// `Registry::language_for_path` does).
     pub(crate) icons_by_extension: HashMap<String, char>,
     pub(crate) icons_by_filename: Vec<(fg_extension::FilenamePattern, char)>,
+    /// Each save action's id and the languages it applies to, so a save in
+    /// any other language parses nothing.
+    pub(crate) save_action_languages: Vec<(String, Vec<String>)>,
 }
 
 impl Providers {
@@ -51,6 +54,11 @@ impl Providers {
         for command in registry.workspace_edit_commands() {
             if !self.workspace_edit_commands.contains(command) {
                 self.workspace_edit_commands.push(command.clone());
+            }
+        }
+        for action in registry.save_actions() {
+            if !self.save_action_languages.iter().any(|(id, _)| *id == action.id) {
+                self.save_action_languages.push((action.id.clone(), action.language_ids.clone()));
             }
         }
         for name in registry.source_root_dir_names() {

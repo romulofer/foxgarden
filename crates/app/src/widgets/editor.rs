@@ -30,6 +30,7 @@ mod references;
 mod rename;
 mod route_scan;
 mod run_gutter;
+mod save_follow;
 mod import_completion;
 mod config_completion;
 mod templates;
@@ -56,4 +57,5 @@ pub use templates::{
 /// Where the caret sits in a given editor widget — read by the status bar,
 /// which reports a position the widget (not the document) owns.
 pub use text_area::peek_caret;
+pub use save_follow::follow_save;
 pub use widget::{EditorRequests, focus, jump_to, record_undo_step, show};

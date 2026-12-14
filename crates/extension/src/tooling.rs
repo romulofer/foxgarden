@@ -664,6 +664,18 @@ impl ExtensionHandle {
         self.extension.import_edit(language_id, tree, source, qualified_name)
     }
 
+    /// The edits save action `action_id` makes before a `language_id` file is
+    /// written.
+    pub fn save_action_edits(
+        &self,
+        action_id: &str,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+    ) -> Vec<crate::SaveEdit> {
+        self.extension.save_action_edits(action_id, language_id, tree, source)
+    }
+
     /// The live templates offered in `language_id` files.
     pub fn snippets(&self, language_id: &str) -> Vec<crate::Snippet> {
         self.extension.snippets(language_id)

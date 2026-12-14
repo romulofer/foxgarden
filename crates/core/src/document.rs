@@ -226,7 +226,7 @@ impl Document {
     /// disk) is silently swallowed rather than failing the save itself,
     /// since the file having actually saved matters far more than its own
     /// history entry existing.
-    pub fn save(&mut self, options: SaveOptions) -> std::io::Result<()> {
+    pub fn save(&mut self, options: &SaveOptions) -> std::io::Result<()> {
         let original = self.buffer.to_string();
         let mut trimmed = if options.trim_trailing_whitespace {
             trim_trailing_whitespace_in(&original)
@@ -254,12 +254,17 @@ impl Document {
     }
 }
 
-/// What `Document::save` normalizes before writing. Both are user settings
-/// (Settings menu), on by default.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a save normalizes before writing, all user settings (Settings menu).
+/// `Document::save` applies the first two, both on by default.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SaveOptions {
     pub trim_trailing_whitespace: bool,
     pub insert_final_newline: bool,
+    /// The ids of the extensions' save actions the user has on
+    /// (`fg_extension::SaveActionContribution`). `Document::save` ignores
+    /// them: the editor applies them first, since their edits come from the
+    /// file's syntax tree.
+    pub save_actions: Vec<String>,
 }
 
 impl Default for SaveOptions {
@@ -267,6 +272,7 @@ impl Default for SaveOptions {
         Self {
             trim_trailing_whitespace: true,
             insert_final_newline: true,
+            save_actions: Vec::new(),
         }
     }
 }

@@ -225,3 +225,28 @@ fn drafts_are_offered_back_when_the_session_is_restored_after_a_crash() {
     app.click(t().common.restore);
     assert_eq!(app.active_tab_text(), draft_text);
 }
+
+/// The TypeScript extension's save action (`ts.semicolons`), turned on from
+/// Settings: saving writes the semicolons automatic insertion left out, the
+/// caret ends up after the one added where it stood, and Ctrl+Z takes them
+/// back out.
+#[test]
+fn the_semicolon_save_action_adds_them_on_save_once_enabled() {
+    let label = "Adicionar Ponto e Vírgula Faltante ao Salvar (JavaScript/TypeScript)";
+    let mut app = E2e::launch(&[("app.ts", "const a = 1\n")]);
+    app.click_tree("app.ts");
+    app.type_into_active_tab(12, "foo()");
+    app.press(egui::Modifiers::COMMAND, egui::Key::S);
+    assert_eq!(app.on_disk("app.ts"), "const a = 1\nfoo()\n", "the action is off by default");
+
+    app.click(t().menu.settings);
+    app.click_checkbox(label);
+    app.type_into_active_tab(18, "bar()");
+    app.press(egui::Modifiers::COMMAND, egui::Key::S);
+
+    assert_eq!(app.on_disk("app.ts"), "const a = 1;\nfoo();\nbar();\n");
+    assert_eq!(app.active_selection(), 26..26, "the caret follows its line's `;`");
+
+    app.press(egui::Modifiers::COMMAND, egui::Key::Z);
+    assert_eq!(app.active_tab_text(), "const a = 1\nfoo()\nbar()");
+}

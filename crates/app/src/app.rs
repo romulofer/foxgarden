@@ -102,6 +102,12 @@ const AUTO_SAVE_IDLE_SECONDS_KEY: &str = "auto_save_idle_seconds";
 const TRIM_TRAILING_WHITESPACE_KEY: &str = "trim_trailing_whitespace_on_save";
 /// Settings > Insert Final Newline on Save. Absent means on.
 const INSERT_FINAL_NEWLINE_KEY: &str = "insert_final_newline_on_save";
+
+/// Settings' checkbox for an extension's save action `id`, stored as
+/// `"true"`/`"false"`. Absent means the action's own default.
+fn save_action_key(id: &str) -> String {
+    format!("save_action.{id}")
+}
 /// `AUTO_SAVE_MODE_KEY`'s persisted value for `AutoSaveMode::OnFocusLoss` —
 /// an explicit string rather than `{:?}`, so a future `Debug` reformat
 /// (e.g. renaming the variant) can't silently change what's on disk and
@@ -1144,6 +1150,15 @@ fn restore_settings(
     if let Some(insert) = storage.get_string(INSERT_FINAL_NEWLINE_KEY) {
         save_options.insert_final_newline = insert == "true";
     }
+    save_options.save_actions = languages
+        .save_actions()
+        .iter()
+        .filter(|action| match storage.get_string(&save_action_key(&action.id)) {
+            Some(stored) => stored == "true",
+            None => action.enabled_by_default,
+        })
+        .map(|action| action.id.clone())
+        .collect();
     if let Some(enabled) = storage.get_string(LSP_ENABLED_KEY) {
         lsp_settings.enabled = enabled == "true";
     }
@@ -1211,7 +1226,7 @@ fn persist_settings(
     external_tool_paths: &ExternalToolPaths,
     languages: &fg_extension::Registry,
     auto_save_settings: AutoSaveSettings,
-    save_options: fg_core::SaveOptions,
+    save_options: &fg_core::SaveOptions,
     lsp_settings: &LspSettings,
     runtimes: &RuntimeInventories,
 ) {
@@ -1266,6 +1281,12 @@ fn persist_settings(
         save_options.trim_trailing_whitespace.to_string(),
     );
     storage.set_string(INSERT_FINAL_NEWLINE_KEY, save_options.insert_final_newline.to_string());
+    for action in languages.save_actions() {
+        storage.set_string(
+            &save_action_key(&action.id),
+            save_options.save_actions.contains(&action.id).to_string(),
+        );
+    }
     storage.set_string(LSP_ENABLED_KEY, lsp_settings.enabled.to_string());
     for server in languages.language_servers() {
         let keys = lsp_server_keys(&server.id);
@@ -1705,17 +1726,19 @@ impl FoxGardenApp {
 
         match command {
             Command::Save => tabs::save_active_tab(
+                ctx,
                 &mut self.state,
                 &mut self.parsers,
                 &mut self.last_error,
-                self.save_options,
+                &self.save_options,
             ),
             Command::SaveAll => tabs::save_all_dirty_tabs(
+                ctx,
                 &mut self.state,
                 &mut self.parsers,
                 &mut self.last_error,
                 &HashSet::new(),
-                self.save_options,
+                &self.save_options,
             ),
             Command::CloseTab => {
                 if let Some(active) = self.state.active_tab {
@@ -2125,11 +2148,12 @@ impl eframe::App for FoxGardenApp {
 
         if auto_save_fired {
             tabs::save_all_dirty_tabs(
+                ui.ctx(),
                 &mut self.state,
                 &mut self.parsers,
                 &mut self.last_error,
                 &self.external_conflicts,
-                self.save_options,
+                &self.save_options,
             );
         }
 
@@ -2182,6 +2206,7 @@ impl eframe::App for FoxGardenApp {
             .map(|runtime| runtime.display_name().to_string())
             .collect();
         let analyzer_names: Vec<String> = analyzers.iter().map(|a| a.display_name().to_string()).collect();
+        let save_actions = self.state.languages.save_actions().to_vec();
         if !self.command_palette.is_open() {
             self.palette_tasks = None;
         } else if self.palette_tasks.is_none() {
@@ -2251,6 +2276,7 @@ impl eframe::App for FoxGardenApp {
                             })
                             .collect::<Vec<_>>(),
                         &runtime_names,
+                        &save_actions,
                         self.build_state.is_build_running(),
                         self.build_state.is_run_running(),
                         self.build_state.is_test_running(),
@@ -2959,7 +2985,7 @@ impl eframe::App for FoxGardenApp {
                 &self.debug_state,
                 &mut self.file_history,
                 self.dark_mode,
-                self.save_options,
+                &self.save_options,
                 &mut reveal_in_tree,
                 &mut welcome,
                 &mut run_request,
@@ -3012,11 +3038,12 @@ impl eframe::App for FoxGardenApp {
                 Some(root) => match self.state.languages.detect_build_tool_of(&root, &entry.extension_id) {
                     Some(tool) => {
                         tabs::save_all_dirty_tabs(
+                            ui.ctx(),
                             &mut self.state,
                             &mut self.parsers,
                             &mut self.last_error,
                             &HashSet::new(),
-                            self.save_options,
+                            &self.save_options,
                         );
                         let config = fg_core::RunConfig {
                             name: entry.target.label.clone(),
@@ -3219,7 +3246,7 @@ impl eframe::App for FoxGardenApp {
             &self.external_tool_paths,
             &self.state.languages,
             self.auto_save_settings,
-            self.save_options,
+            &self.save_options,
             &self.lsp_settings,
             &self.runtimes,
         );

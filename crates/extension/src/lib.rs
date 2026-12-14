@@ -39,6 +39,7 @@ mod info;
 mod profilers;
 mod registry;
 mod runtimes;
+mod save_actions;
 mod servers;
 mod tooling;
 mod tree_walk;
@@ -57,6 +58,7 @@ pub use info::ExtensionInfo;
 pub use profilers::{ProfileEvent, ProfileRequest, ProfilerContribution, ProfilerHandle, ProfilerInstall};
 pub use registry::{RegisterError, Registry};
 pub use runtimes::{RuntimeContribution, RuntimeHandle, RuntimeInstall};
+pub use save_actions::{SaveActionContribution, SaveEdit, apply_save_edits};
 pub use servers::{ArchiveKind, CompanionFile, LatestVersionSource, ServerInstall, ServerInstallHandle};
 pub use tree_walk::{Walk, walk_tree};
 pub use tooling::{
@@ -432,6 +434,8 @@ pub struct Contributions {
     /// `WorkspaceEdit` for the client to apply (what jdtls sends for
     /// "Organize imports" in place of a `CodeAction` with an `edit`).
     pub workspace_edit_commands: Vec<String>,
+    /// Changes offered on save, each a setting (`Extension::save_action_edits`).
+    pub save_actions: Vec<SaveActionContribution>,
 }
 
 /// Where a language's files embed other languages, as a tree-sitter query over
@@ -860,6 +864,20 @@ pub trait Extension: Send + Sync {
     /// Every install of runtime `runtime_id` on this machine. Blocking (it
     /// spawns a process per candidate), so called off the UI thread.
     fn discover_runtimes(&self, _runtime_id: &str) -> Vec<RuntimeInstall> {
+        Vec::new()
+    }
+
+    /// The edits save action `action_id` (one of this extension's
+    /// `Contributions::save_actions`) makes to a `language_id` file whose text
+    /// is `source` and whose tree is `tree`, before it is written. Empty when
+    /// there is nothing to change, and for actions this extension does not own.
+    fn save_action_edits(
+        &self,
+        _action_id: &str,
+        _language_id: &str,
+        _tree: &tree_sitter::Tree,
+        _source: &str,
+    ) -> Vec<SaveEdit> {
         Vec::new()
     }
 

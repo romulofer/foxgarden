@@ -1574,3 +1574,30 @@ fn a_profiler_needs_process_exec_and_a_duplicate_id_is_refused() {
     );
     assert_eq!(registry.profilers().len(), 1);
 }
+
+fn semicolons_action() -> Contributions {
+    Contributions {
+        save_actions: vec![crate::SaveActionContribution {
+            id: "elvish.semicolons".to_string(),
+            language_ids: vec!["elvish".to_string()],
+            label: Vec::new(),
+            enabled_by_default: false,
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn save_actions_are_listed_and_a_duplicate_id_is_refused() {
+    let mut registry = Registry::new();
+    registry.register(Box::new(FakeExtension::new("first", semicolons_action))).unwrap();
+    assert_eq!(
+        registry.register(Box::new(FakeExtension::new("second", semicolons_action))),
+        Err(RegisterError::DuplicateSaveAction {
+            action_id: "elvish.semicolons".to_string(),
+            extension_id: "second".to_string()
+        })
+    );
+    let ids: Vec<&str> = registry.save_actions().iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["elvish.semicolons"]);
+}
