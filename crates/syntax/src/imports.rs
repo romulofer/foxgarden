@@ -8,7 +8,7 @@
 //! tree the caller already parsed, first extension that answers wins.
 
 use fg_core::Language;
-use fg_extension::{DocStub, ImportCandidate, ImportEdit};
+use fg_extension::{DocStub, ImportCandidate, ImportEdit, ModulePathSite};
 use tree_sitter::Tree;
 
 use crate::providers::providers;
@@ -40,6 +40,15 @@ pub fn doc_stub(tree: &Tree, source: &str, language: Language, byte: usize) -> O
         .extensions
         .iter()
         .find_map(|extension| extension.doc_stub(language.id(), tree, source, byte))
+}
+
+/// The file-naming path string (an import's specifier) the caret at `byte`
+/// is inside. `None` anywhere else.
+pub fn module_path_site(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<ModulePathSite> {
+    providers()
+        .extensions
+        .iter()
+        .find_map(|extension| extension.module_path_site(language.id(), tree, source, byte))
 }
 
 #[cfg(test)]

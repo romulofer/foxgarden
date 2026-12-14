@@ -52,7 +52,7 @@ pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
     CodeGeneration, MemberKind, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
 };
-pub use editing::Snippet;
+pub use editing::{ModulePathSite, Snippet};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
 pub use info::ExtensionInfo;
 pub use profilers::{ProfileEvent, ProfileRequest, ProfilerContribution, ProfilerHandle, ProfilerInstall};
@@ -893,6 +893,19 @@ pub trait Extension: Send + Sync {
         _source: &str,
         _byte: usize,
     ) -> Option<DocStub> {
+        None
+    }
+
+    /// The path string the caret at `byte` is inside, when that string names
+    /// another file (an import's specifier). `None` anywhere else, and for
+    /// languages this extension does not own.
+    fn module_path_site(
+        &self,
+        _language_id: &str,
+        _tree: &tree_sitter::Tree,
+        _source: &str,
+        _byte: usize,
+    ) -> Option<ModulePathSite> {
         None
     }
 

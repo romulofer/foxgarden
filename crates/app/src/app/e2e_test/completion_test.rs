@@ -115,3 +115,24 @@ fn a_long_list_near_the_bottom_opens_above_the_typed_line_instead_of_over_it() {
         "30 matches must not all be laid out at once: {popup:?}"
     );
 }
+
+#[test]
+fn an_import_path_lists_the_folder_it_points_to_and_a_folder_opens_onto_its_files() {
+    let source = "import { Task } from ''\n";
+    let mut app = E2e::launch(&[("app.ts", source), ("main.ts", ""), ("models/task.ts", "")]);
+    app.click_tree("app.ts");
+
+    app.type_into_active_tab("import { Task } from '".len(), ".");
+    assert!(app.completion_popup_rect().is_none(), "no path before the `/`");
+    app.type_text("/");
+    assert!(app.completion_popup_rect().is_some(), "a `/` lists the folder");
+    assert!(app.shows_containing("models/"));
+
+    app.type_text("mo");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert_eq!(app.active_tab_text(), "import { Task } from './models/'\n");
+    assert!(app.completion_popup_rect().is_some(), "accepting a folder lists what is inside it");
+
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert_eq!(app.active_tab_text(), "import { Task } from './models/task'\n");
+}

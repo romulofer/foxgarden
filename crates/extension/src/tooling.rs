@@ -697,6 +697,17 @@ impl ExtensionHandle {
         self.extension.doc_stub(language_id, tree, source, byte)
     }
 
+    /// The file-naming path string the caret at `byte` is inside.
+    pub fn module_path_site(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        byte: usize,
+    ) -> Option<crate::ModulePathSite> {
+        self.extension.module_path_site(language_id, tree, source, byte)
+    }
+
     /// Every configuration key this extension can offer for `project_root`.
     /// Resolving these can be slow (it may resolve a classpath), so callers
     /// run it off the UI thread.

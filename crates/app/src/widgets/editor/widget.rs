@@ -40,6 +40,7 @@ use super::counterpart_gutter;
 use super::run_gutter;
 use super::import_completion;
 use super::config_completion;
+use super::path_completion;
 use super::templates::{self, UserTemplates, expand, find_expansion, word_before_cursor};
 use super::text_area::{self, Caret, HighlightSpan};
 use super::text_offset::{byte_to_char, char_to_byte};
@@ -712,7 +713,18 @@ pub fn show(
     // candidate showing unfiltered.
     if !multi_cursor_active_at_start && !doc.read_only && completion.is_none() {
         let ctrl_space_pressed = ui.input(|i| i.key_pressed(Key::Space) && i.modifiers.command);
-        if ctrl_space_pressed && let Some(cursor_char) = text_area::peek_caret(ui.ctx(), widget_id).map(|c| c.primary) {
+        let ctrl_space_caret = ctrl_space_pressed
+            .then(|| text_area::peek_caret(ui.ctx(), widget_id).map(|c| c.primary))
+            .flatten();
+        // Inside an import's path string the folder's entries are what
+        // makes sense, not the buffer's words.
+        let path_popup = ctrl_space_caret.and_then(|cursor_char| {
+            let tree = parser.as_ref().and_then(|p| p.tree())?;
+            path_completion::popup_at(doc.language?, tree, &old_text, char_to_byte(&old_text, cursor_char), &doc.path)
+        });
+        if let Some(popup) = path_popup {
+            *completion = popup;
+        } else if let Some(cursor_char) = ctrl_space_caret {
             let word_range = word_before_cursor(&old_text, cursor_char);
             let anchor_byte = char_to_byte(&old_text, word_range.start);
             let current_run = &old_text[anchor_byte..char_to_byte(&old_text, word_range.end)];
@@ -799,6 +811,7 @@ pub fn show(
                 });
 
                 if let Some(key) = accept_key {
+                    let mut reopened = None;
                     let anchor_byte = state.anchor_byte();
                     let selected_item = state
                         .visible(&old_text, cursor_byte)
@@ -871,12 +884,28 @@ pub fn show(
                             apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &new_text);
                             manual_caret = Some(Caret::at(new_cursor_char));
                             old_text = new_text;
+                            // A folder accepted in a path string goes on to
+                            // list what is inside it.
+                            if item.kind == CompletionKind::Folder {
+                                reopened = parser.as_ref().and_then(|p| p.tree()).zip(doc.language).and_then(
+                                    |(tree, language)| {
+                                        path_completion::popup_at(
+                                            language,
+                                            tree,
+                                            &old_text,
+                                            char_to_byte(&old_text, new_cursor_char),
+                                            &doc.path,
+                                        )
+                                        .flatten()
+                                    },
+                                );
+                            }
                         }
                     }
                     // Either way — accepted, or nothing left to accept
                     // (the filtered list emptied out since the last
                     // frame's paint) — Enter/Tab is done with the popup.
-                    *completion = None;
+                    *completion = reopened;
                 }
             }
         }
@@ -1737,11 +1766,40 @@ pub fn show(
     // real character to react to here regardless.
     let is_config_file_language = matches!(doc.language, Some(Language::Properties) | Some(Language::Yaml));
 
+    // Path completion inside an import's string (`from '../'`): a `/` lists
+    // the folder it ends, replacing whatever popup was open; any other
+    // character typed there with no popup open lists it again, filtered by
+    // the segment being typed. Inside such a string the word and dot
+    // triggers below stay quiet: a path is neither.
+    let mut in_module_path = false;
+    if !multi_cursor_active_at_start && !doc.read_only && text_changed_this_frame {
+        let typed = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                Event::Text(s) if s.chars().count() == 1 => s.chars().next().filter(|c| !c.is_whitespace()),
+                _ => None,
+            })
+        });
+        if let Some(typed) = typed
+            && (typed == '/' || completion.is_none())
+            && let Some(cursor_char) = shell_out.caret.map(|c| c.primary)
+            && let Some(language) = doc.language
+            && let Some(tree) = parser.as_ref().and_then(|p| p.tree())
+            && let Some(popup) =
+                path_completion::popup_at(language, tree, &old_text, char_to_byte(&old_text, cursor_char), &doc.path)
+        {
+            in_module_path = true;
+            if popup.is_some() || typed == '/' {
+                *completion = popup;
+            }
+        }
+    }
+
     if !multi_cursor_active_at_start
         && !doc.read_only
         && completion.is_none()
         && text_changed_this_frame
         && !is_config_file_language
+        && !in_module_path
     {
         let typed_identifier_char = ui.input(|i| {
             i.events.iter().any(|e| {
@@ -1884,7 +1942,12 @@ pub fn show(
     // `Ready`, non-Java/Kotlin, *and* no local candidates) does the popup
     // stay closed, same "degrade gracefully" fallback to word-completion's
     // own trigger above already documents.
-    if !multi_cursor_active_at_start && !doc.read_only && completion.is_none() && text_changed_this_frame {
+    if !multi_cursor_active_at_start
+        && !doc.read_only
+        && completion.is_none()
+        && text_changed_this_frame
+        && !in_module_path
+    {
         let typed_dot = ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if s == ".")));
         if typed_dot
             && let Some(cursor_char) = shell_out.caret.map(|c| c.primary)

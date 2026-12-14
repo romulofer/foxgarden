@@ -25,6 +25,7 @@ mod folding;
 mod hover;
 mod multi_cursor;
 mod painting;
+mod path_completion;
 mod peek;
 mod references;
 mod rename;

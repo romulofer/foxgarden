@@ -23,3 +23,16 @@ fn import_edit_comes_from_the_extension_that_owns_the_language() {
 
     assert!(import_edit(&tree, source, Language::Yaml, "a.B").is_none());
 }
+
+#[test]
+fn module_path_site_comes_from_the_extension_that_owns_the_language() {
+    let source = "import { Task } from '../models'\n";
+    let tree = parsed(Language::new("typescript"), source);
+    let caret = source.find("models").unwrap();
+    let site = module_path_site(&tree, source, Language::new("typescript"), caret).expect("a path site");
+    assert_eq!(&source[site.content], "../models");
+
+    let java = "import a.B;\n";
+    let tree = parsed(Language::Java, java);
+    assert!(module_path_site(&tree, java, Language::Java, 8).is_none());
+}

@@ -33,7 +33,7 @@ pub use grammars::{GrammarError, install as install_grammars};
 mod injection;
 pub use highlight::{Scope, highlight_spans, highlight_spans_in};
 pub use http_routes::http_routes;
-pub use imports::{annotation_candidates, doc_stub, import_edit};
+pub use imports::{annotation_candidates, doc_stub, import_edit, module_path_site};
 pub use providers::install as install_extension_providers;
 pub use save_actions::apply_save_actions;
 pub use run_targets::{RunMarker, file_test_marker, main_entries};

@@ -21,3 +21,20 @@ impl Snippet {
         }
     }
 }
+
+/// A string that names another file by its path, with the caret inside it:
+/// the `'../models'` of `import { Task } from '../models'`, or a stylesheet's
+/// `@import "./base.css"`. Completion lists the folder the typed part points
+/// to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModulePathSite {
+    /// The byte range of the string's text, without its quotes.
+    pub content: std::ops::Range<usize>,
+    /// File extensions such a path leaves out (`.ts`, so `task.ts` is
+    /// offered as `task`). Longer ones first: `.d.ts` before `.ts`.
+    pub implied_extensions: Vec<String>,
+    /// Whether a path that starts with neither `./` nor `../` names a
+    /// package rather than a file (JavaScript's `'react'`), so only those
+    /// two are completed. A stylesheet's `"base.css"` is relative to it.
+    pub bare_names_are_packages: bool,
+}

@@ -30,6 +30,11 @@ pub enum CompletionKind {
     /// accepting one also inserts a matching `import`, unlike every other
     /// kind here (see `widget.rs`'s accept handler).
     Annotation,
+    /// A file named in a path string (`import ... from './task'`).
+    File,
+    /// A folder named in a path string, offered as `name/`. Accepting one
+    /// lists what is inside it.
+    Folder,
 }
 
 /// One candidate in the popup's list.
