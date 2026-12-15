@@ -1088,6 +1088,108 @@ fn java_lombok_generated_members_resolve_against_a_real_server() {
     }
 }
 
+/// A Spring MVC test is written with static methods (`get`, `status`,
+/// `containsString`) that live in classes the file never names, so jdt.ls
+/// offers them, with their `import static`, only for the classes the spring
+/// extension lists (`java.completion.favoriteStaticMembers`).
+///
+/// `#[ignore]`d like the other real-server tests; also needs
+/// `spring-boot-starter-webmvc-test` 4.2.0 and what it brings in
+/// `~/.m2/repository`.
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21 and spring-boot-starter-webmvc-test 4.2.0 in ~/.m2; run with --ignored"]
+fn java_test_completions_against_a_real_server_carry_their_static_imports() {
+    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+    let dir = test_support::tempdir();
+    let root = dir.path();
+    test_support::write_file(
+        root,
+        "pom.xml",
+        concat!(
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n",
+            "  <modelVersion>4.0.0</modelVersion>\n",
+            "  <parent>\n",
+            "    <groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId>\n",
+            "    <version>4.2.0</version><relativePath/>\n",
+            "  </parent>\n",
+            "  <groupId>com.example</groupId>\n",
+            "  <artifactId>mvc-fixture</artifactId>\n",
+            "  <version>1.0.0</version>\n",
+            "  <properties><java.version>21</java.version></properties>\n",
+            "  <dependencies><dependency>\n",
+            "    <groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-webmvc-test</artifactId>\n",
+            "    <scope>test</scope>\n",
+            "  </dependency></dependencies>\n",
+            "</project>\n",
+        ),
+    );
+    let test_dir = root.join("src/test/java/com/example");
+    std::fs::create_dir_all(&test_dir).expect("create the fixture's source tree");
+    let path = test_support::write_file(&test_dir, "HomeTest.java", "package com.example;\n\nclass HomeTest {\n}\n");
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    let mut settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("jdtls", &binary.display().to_string());
+    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+    let mut state = LspState::default();
+    sync_until_java_ready(&mut state, &settings, root, &mut doc, test_support::languages());
+
+    let in_class = |body: &str| format!("package com.example;\n\nclass HomeTest {{\n    {body}\n}}\n");
+    let in_method = |body: &str| {
+        in_class(&format!(
+            "org.springframework.test.web.servlet.MockMvc mvc;\n    void home() throws Exception {{\n        {body}\n    }}"
+        ))
+    };
+    let cases = [
+        ("package com.example;\n\n@WebMvcT|\nclass HomeTest {\n}\n".to_string(), "org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest"),
+        (in_class("MockMv|"), "org.springframework.test.web.servlet.MockMvc"),
+        (in_method("mvc.perform(get|)"), "static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get"),
+        (in_method("mvc.perform(null).andExpect(stat|)"), "static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status"),
+        (in_method("mvc.perform(null).andExpect(vie|)"), "static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view"),
+        (in_method("mvc.perform(null).andExpect(cont|)"), "static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content"),
+        (in_method("Object o = containsStr|"), "static org.hamcrest.Matchers.containsString"),
+        (in_method("assertTh|"), "static org.assertj.core.api.Assertions.assertThat"),
+        (in_method("assertEq|"), "static org.junit.jupiter.api.Assertions.assertEquals"),
+        (in_method("whe|"), "static org.mockito.Mockito.when"),
+    ];
+    // Early answers come before the Maven import has finished, so each case
+    // is retried until the one shared deadline.
+    let deadline = Instant::now() + Duration::from_secs(240);
+    let mut missing: Vec<String> = Vec::new();
+    for (marked, import) in &cases {
+        let cursor = marked.find('|').expect("a caret marker");
+        doc.buffer.replace(ropey::Rope::from_str(&marked.replacen('|', "", 1)));
+        doc.lsp_version += 1;
+        doc.lsp_sync_pending = true;
+        let wanted = format!("import {import};");
+        let patience = if missing.is_empty() { deadline } else { Instant::now() + Duration::from_secs(10) };
+        loop {
+            let value = state
+                .request_completion(&mut doc, cursor, crate::lsp_state::CompletionTrigger::Typing)
+                .expect("a Ready Java session should accept the request")
+                .recv_timeout(Duration::from_secs(60))
+                .expect("the server answers the completion request")
+                .expect("the server replied successfully");
+            let items = match serde_json::from_value(value).expect("a completion reply") {
+                Some(lsp_types::CompletionResponse::Array(items)) => items,
+                Some(lsp_types::CompletionResponse::List(list)) => list.items,
+                None => Vec::new(),
+            };
+            if items.iter().flat_map(|item| item.additional_text_edits.iter().flatten()).any(|edit| edit.new_text.contains(&wanted)) {
+                break;
+            }
+            if Instant::now() >= patience {
+                missing.push(format!("{wanted} among {:?}", items.iter().map(|item| &item.label).take(8).collect::<Vec<_>>()));
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+    assert!(missing.is_empty(), "completions without their import:\n{}", missing.join("\n"));
+}
+
 /// `PLAN.md` Track 23 Phase 1's own checkpoint: launching a real Java
 /// program under the debugger successfully attaches. Drives the real
 /// chain end to end — a real `mvn compile`, a real jdt.ls session with

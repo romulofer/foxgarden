@@ -743,3 +743,53 @@ fn accepting_a_server_type_completion_also_inserts_its_import() {
         "package com.example;\n\nimport java.util.ArrayList;\n\nclass Foo {\n    void run() {\n        ArrayList\n    }\n}\n"
     );
 }
+
+/// The item as jdt.ls 1.60 sends it for a method of one of its favorite
+/// static classes: the import replaces the blank lines after `package`.
+#[test]
+fn accepting_a_static_method_inserts_its_call_and_its_static_import() {
+    let before = "package com.example;\n\nclass HomeTest {\n    void home() {\n        mvc.perform(ge";
+    let source = format!("{before});\n    }}\n}}\n");
+    let (_dir, mut doc) = open_fixture(&source, "HomeTest.java");
+    let mut parser = parsed(Language::Java, &source);
+
+    let mut state = CompletionState::open(before.len() - "ge".len(), Vec::new());
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.set_pending_lsp(rx, before.len());
+    tx.send(Ok(serde_json::json!([{
+        "label": "get(String uriTemplate, Object... uriVariables) : MockHttpServletRequestBuilder",
+        "kind": 2,
+        "detail": "org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get(String uriTemplate, Object... uriVariables) : MockHttpServletRequestBuilder",
+        "insertText": "get",
+        "textEdit": {
+            "range": { "start": { "line": 4, "character": 20 }, "end": { "line": 4, "character": 22 } },
+            "newText": "get"
+        },
+        "additionalTextEdits": [{
+            "range": { "start": { "line": 0, "character": 20 }, "end": { "line": 2, "character": 0 } },
+            "newText": "\n\nimport static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;\n\n"
+        }]
+    }])))
+    .unwrap();
+    state.poll_lsp();
+
+    // The character typed next shows where the caret was left.
+    typing_session(
+        &mut doc,
+        &mut parser,
+        None,
+        &mut Some(state),
+        &mut crate::panels::config_properties::ConfigPropertiesState::default(),
+        &mut crate::lsp_state::LspState::default(),
+        &mut FindReferencesState::default(),
+        &mut RenameBox::default(),
+        &mut CodeActionGutter::default(),
+        before.len(),
+        vec![vec![key_event(egui::Key::Enter)], vec![egui::Event::Text("1".to_string())]],
+    );
+
+    assert_eq!(
+        doc.buffer.to_string(),
+        "package com.example;\n\nimport static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;\n\nclass HomeTest {\n    void home() {\n        mvc.perform(get(1));\n    }\n}\n"
+    );
+}
