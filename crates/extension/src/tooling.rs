@@ -708,6 +708,28 @@ impl ExtensionHandle {
         self.extension.module_path_site(language_id, tree, source, byte)
     }
 
+    /// How completion works at `byte`, where the plain word rule does not fit.
+    pub fn completion_site(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        byte: usize,
+    ) -> Option<crate::CompletionSite> {
+        self.extension.completion_site(language_id, tree, source, byte)
+    }
+
+    /// What closes the tag the caret at `byte` just left open.
+    pub fn closing_tag(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        byte: usize,
+    ) -> Option<crate::TagClose> {
+        self.extension.closing_tag(language_id, tree, source, byte)
+    }
+
     /// Every configuration key this extension can offer for `project_root`.
     /// Resolving these can be slow (it may resolve a classpath), so callers
     /// run it off the UI thread.

@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use ropey::Rope;
 
 use super::templates::CURSOR_MARKER;
+use super::server_insertion::{self, ServerInsertion};
 use super::text_area::TextAreaOutput;
 use super::text_offset::{byte_to_char, char_to_byte};
 use crate::lsp_client::ResponseError;
@@ -80,6 +81,11 @@ pub struct CompletionState {
     /// once a frame by `poll_lsp`, same non-blocking `try_recv` shape every
     /// other background op in this app already uses.
     pending_lsp: Option<Receiver<Result<serde_json::Value, ResponseError>>>,
+    /// Where the caret was when `pending_lsp` was sent.
+    pending_at: usize,
+    /// Where the caret was when the request `lsp` answers was sent: the
+    /// ranges in its items are counted from the text as it was then.
+    lsp_asked_at: usize,
 }
 
 /// One item from a server's completion reply: the popup row, plus the
@@ -90,6 +96,12 @@ pub struct CompletionState {
 pub(super) struct LspCandidate {
     pub(super) item: CompletionItem,
     pub(super) additional_edits: Vec<lsp_types::TextEdit>,
+    /// The text the server wants in place of the typed word, when the row's
+    /// label alone does not say it.
+    pub(super) insertion: Option<ServerInsertion>,
+    /// Whether accepting it should list what comes next: the values of the
+    /// attribute or property just inserted.
+    pub(super) asks_again: bool,
 }
 
 /// A decoded `textDocument/completion` reply.
@@ -152,13 +164,21 @@ impl CompletionState {
             lsp_incomplete: false,
             selected: 0,
             pending_lsp: None,
+            pending_at: anchor_byte,
+            lsp_asked_at: anchor_byte,
         }
     }
 
-    /// Attaches an in-flight `textDocument/completion` request — its
-    /// result gets merged into `candidates` once `poll_lsp` sees it land.
-    pub(super) fn set_pending_lsp(&mut self, rx: Receiver<Result<serde_json::Value, ResponseError>>) {
+    /// Attaches an in-flight `textDocument/completion` request sent with the
+    /// caret at `asked_at` — its result gets merged into `candidates` once
+    /// `poll_lsp` sees it land.
+    pub(super) fn set_pending_lsp(
+        &mut self,
+        rx: Receiver<Result<serde_json::Value, ResponseError>>,
+        asked_at: usize,
+    ) {
         self.pending_lsp = Some(rx);
+        self.pending_at = asked_at;
     }
 
     /// Non-blocking poll of `pending_lsp`, called once a frame. A real
@@ -175,6 +195,7 @@ impl CompletionState {
             Ok(Ok(value)) => {
                 let reply = from_lsp_response(value);
                 self.lsp_incomplete = reply.incomplete;
+                self.lsp_asked_at = self.pending_at;
                 self.merge_candidates(reply.items);
                 self.pending_lsp = None;
             }
@@ -221,13 +242,37 @@ impl CompletionState {
             .collect();
     }
 
-    /// The server's extra edits for `item` (its `import`, say), empty for
-    /// a local candidate or a server item that needs none.
-    pub(super) fn additional_edits_for(&self, item: &CompletionItem) -> &[lsp_types::TextEdit] {
+    /// The server's candidate behind the row `item`, `None` for a local one.
+    fn server_candidate(&self, item: &CompletionItem) -> Option<&LspCandidate> {
         self.lsp
             .iter()
             .find(|c| c.item.label == item.label && c.item.detail == item.detail)
-            .map_or(&[], |c| c.additional_edits.as_slice())
+    }
+
+    /// Whether accepting `item` should open the popup again at the new caret.
+    pub(super) fn asks_again(&self, item: &CompletionItem) -> bool {
+        self.server_candidate(item).is_some_and(|c| c.asks_again)
+    }
+
+    /// `text` with `item` accepted in place of what is typed from the anchor
+    /// to `cursor_byte`, and the caret (in characters) after it. A server's
+    /// item goes in as the server spelled it, with its edits elsewhere in
+    /// the file (the `import` its type needs).
+    pub(super) fn accept(&self, text: &str, cursor_byte: usize, item: &CompletionItem) -> (String, usize) {
+        let candidate = self.server_candidate(item);
+        let (start, (completed, cursor)) = candidate
+            .and_then(|c| c.insertion.as_ref())
+            .and_then(|insertion| {
+                let range = insertion.replaced_range(text, self.anchor_byte, self.lsp_asked_at, cursor_byte)?;
+                Some((range.start, insertion.apply(text, range)))
+            })
+            .unwrap_or_else(|| {
+                let anchor_char = byte_to_char(text, self.anchor_byte);
+                let cursor_char = byte_to_char(text, cursor_byte);
+                (self.anchor_byte, insert_completion(text, anchor_char, cursor_char, item))
+            });
+        let edits = candidate.map_or(&[][..], |c| c.additional_edits.as_slice());
+        apply_additional_edits(completed, start, cursor, edits)
     }
 
     pub(super) fn anchor_byte(&self) -> usize {
@@ -436,9 +481,11 @@ fn from_lsp_response(value: serde_json::Value) -> LspReply {
     LspReply {
         items: items
             .into_iter()
-            .map(|mut item| LspCandidate {
-                additional_edits: item.additional_text_edits.take().unwrap_or_default(),
-                item: completion_item_from_lsp(item),
+            .map(|mut item| {
+                let additional_edits = item.additional_text_edits.take().unwrap_or_default();
+                let asks_again = item.command.as_ref().is_some_and(|c| c.command == server_insertion::SUGGEST_COMMAND);
+                let (item, insertion) = completion_item_from_lsp(item);
+                LspCandidate { item, additional_edits, insertion, asks_again }
             })
             .collect(),
         incomplete,
@@ -476,13 +523,19 @@ pub(super) fn apply_additional_edits(
     }
 }
 
-fn completion_item_from_lsp(item: lsp_types::CompletionItem) -> CompletionItem {
+/// The popup's row for a server's item, and the server's own text for it.
+/// A method or function keeps going in as `name()` (see
+/// `bare_label_and_has_params`), unless its name is not an identifier
+/// (CSS's `linear-gradient`, `::before`), where that would cut it short.
+fn completion_item_from_lsp(item: lsp_types::CompletionItem) -> (CompletionItem, Option<ServerInsertion>) {
+    let (name, has_params) = bare_label_and_has_params(&item.label);
+    let is_identifier = !name.is_empty() && !item.label[name.len()..].starts_with('-');
     let kind = match item.kind {
         Some(
             lsp_types::CompletionItemKind::METHOD
             | lsp_types::CompletionItemKind::FUNCTION
             | lsp_types::CompletionItemKind::CONSTRUCTOR,
-        ) => CompletionKind::Method,
+        ) if is_identifier => CompletionKind::Method,
         Some(
             lsp_types::CompletionItemKind::FIELD
             | lsp_types::CompletionItemKind::PROPERTY
@@ -493,13 +546,20 @@ fn completion_item_from_lsp(item: lsp_types::CompletionItem) -> CompletionItem {
         Some(lsp_types::CompletionItemKind::KEYWORD) => CompletionKind::Keyword,
         _ => CompletionKind::Word,
     };
-    let (label, has_params) = bare_label_and_has_params(&item.label);
-    CompletionItem {
+    let insertion = (kind != CompletionKind::Method).then(|| ServerInsertion::from_item(&item)).flatten();
+    let label = match &insertion {
+        Some(insertion) => insertion.row_label(&item.label).unwrap_or(&name).to_string(),
+        // Nothing but a label: it is what goes in, unless it is decorated.
+        None if !item.label.contains([' ', '(', '<', ':']) => item.label.clone(),
+        None => name,
+    };
+    let item = CompletionItem {
         label,
         kind,
         detail: item.detail,
         has_params,
-    }
+    };
+    (item, insertion)
 }
 
 /// Extracts a bare, insertable identifier from a raw LSP `label` — real

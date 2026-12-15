@@ -38,3 +38,28 @@ pub struct ModulePathSite {
     /// two are completed. A stylesheet's `"base.css"` is relative to it.
     pub bare_names_are_packages: bool,
 }
+
+/// Where the caret is, for a language whose completion the plain word rule
+/// does not fit: markup, where one character is enough to complete a tag or
+/// an attribute, and names spelled with `-`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompletionSite {
+    /// The byte the name being typed starts at: the caret itself when
+    /// nothing is typed yet.
+    pub word_start: usize,
+    /// Whether only the language server's answer makes sense here (a tag,
+    /// an attribute or its value), asked for from the first character. When
+    /// false the usual rule applies, with the buffer's words.
+    pub server_only: bool,
+}
+
+/// What closes a tag once the character before the caret is typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagClose {
+    /// The bytes replaced: empty at the caret for a plain insertion, wider
+    /// when what was typed repeats an end tag already there.
+    pub range: std::ops::Range<usize>,
+    pub text: String,
+    /// The byte the caret goes to, in the edited text.
+    pub caret: usize,
+}

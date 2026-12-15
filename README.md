@@ -63,6 +63,7 @@ all wired into one fast UI. 🚀
 - Comment toggle (`Ctrl+/`), join lines (`Ctrl+J`), move/duplicate lines (`Alt+↑/↓`)
 - Sort / unique / case-conversion, expand-selection by syntax node (`Ctrl+W`)
 - Code completion (word, keyword, dot, live templates), code folding
+- HTML tags, attributes and their values completed from the first character, and tags that close themselves
 - Occurrence & bracket-pair highlighting, auto-save
 
 **Navigation & project**
@@ -254,6 +255,7 @@ git e análise estática, tudo em uma UI rápida. 🚀
 - Alternar comentário (`Ctrl+/`), juntar linhas (`Ctrl+J`), mover/duplicar linhas (`Alt+↑/↓`)
 - Ordenar / únicas / conversão de caixa, expandir seleção por nó de sintaxe (`Ctrl+W`)
 - Completar código (palavra, keyword, ponto, live templates), dobramento de código
+- Tags, atributos e valores de HTML completados desde o primeiro caractere, e tags que se fecham sozinhas
 - Destaque de ocorrências e de pares de parênteses, salvamento automático
 
 **Navegação & projeto**

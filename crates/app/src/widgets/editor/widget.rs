@@ -19,7 +19,7 @@ use super::codegen::{
     self, AccessorKind, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, OverrideMethodDialog,
     generate_accessors, insert_at_class_end,
 };
-use super::completion::{self, CompletionItem, CompletionKind, CompletionState, insert_completion};
+use super::completion::{CompletionItem, CompletionKind, CompletionState, insert_completion};
 use super::context_menu;
 #[cfg(test)]
 use super::context_menu::synthetic_shortcut;
@@ -725,16 +725,23 @@ pub fn show(
         if let Some(popup) = path_popup {
             *completion = popup;
         } else if let Some(cursor_char) = ctrl_space_caret {
-            let word_range = word_before_cursor(&old_text, cursor_char);
-            let anchor_byte = char_to_byte(&old_text, word_range.start);
-            let current_run = &old_text[anchor_byte..char_to_byte(&old_text, word_range.end)];
-            let candidates = word_completion_candidates(&old_text, current_run, doc.language, custom_templates);
-            let mut state = CompletionState::open(anchor_byte, candidates);
             let cursor_byte = char_to_byte(&old_text, cursor_char);
-            if let Some(rx) = lsp.request_completion(doc, cursor_byte, crate::lsp_state::CompletionTrigger::Typing) {
-                state.set_pending_lsp(rx);
-            }
-            *completion = Some(state);
+            let site = completion_site_at(doc.language, parser, &old_text, cursor_byte);
+            *completion = site
+                .filter(|site| site.server_only)
+                .and_then(|site| server_popup(doc, lsp, site.word_start, cursor_byte))
+                .or_else(|| {
+                    let anchor_byte = completion_word_start(site, &old_text, cursor_char);
+                    let current_run = &old_text[anchor_byte..cursor_byte];
+                    let candidates = word_completion_candidates(&old_text, current_run, doc.language, custom_templates);
+                    let mut state = CompletionState::open(anchor_byte, candidates);
+                    if let Some(rx) =
+                        lsp.request_completion(doc, cursor_byte, crate::lsp_state::CompletionTrigger::Typing)
+                    {
+                        state.set_pending_lsp(rx, cursor_byte);
+                    }
+                    Some(state)
+                });
         }
     }
 
@@ -868,17 +875,9 @@ pub fn show(
                                 _ => Some((completed_text, cursor_after_label)),
                             }
                         } else {
-                            // A server item may carry edits elsewhere in the
-                            // file, the `import` its type needs.
-                            let (completed_text, cursor_after) =
-                                insert_completion(&old_text, anchor_char, cursor_char, &item);
-                            Some(completion::apply_additional_edits(
-                                completed_text,
-                                anchor_byte,
-                                cursor_after,
-                                state.additional_edits_for(&item),
-                            ))
+                            Some(state.accept(&old_text, cursor_byte, &item))
                         };
+                        let asks_again = state.asks_again(&item);
 
                         if let Some((new_text, new_cursor_char)) = expansion {
                             apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &new_text);
@@ -899,6 +898,13 @@ pub fn show(
                                         .flatten()
                                     },
                                 );
+                            } else if asks_again {
+                                // An attribute or a property just inserted:
+                                // go on to its values.
+                                let cursor_byte = char_to_byte(&old_text, new_cursor_char);
+                                let word_start = completion_site_at(doc.language, parser, &old_text, cursor_byte)
+                                    .map_or(cursor_byte, |site| site.word_start);
+                                reopened = server_popup(doc, lsp, word_start, cursor_byte);
                             }
                         }
                     }
@@ -1724,6 +1730,24 @@ pub fn show(
 
         write_edit(doc, parser, &old_text, &corrected);
         old_text = corrected;
+
+        // A `>` or `</` just typed closes its tag, in a language that has
+        // them. An edit of its own, so one undo takes back only the end tag.
+        if typed
+            && !multi_cursor_active_at_start
+            && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if s == ">" || s == "/")))
+            && let Some(cursor_char) = cursor_char
+            && let Some(language) = doc.language
+            && let Some(tree) = parser.as_ref().and_then(|p| p.tree())
+            && let byte = char_to_byte(&old_text, cursor_char)
+            && let Some(close) = syntax::closing_tag(tree, &old_text, language, byte)
+        {
+            let mut closed = old_text.clone();
+            closed.replace_range(close.range, &close.text);
+            apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &closed);
+            manual_caret = Some(Caret::at(byte_to_char(&closed, close.caret)));
+            old_text = closed;
+        }
     }
 
     // Close a completion popup whose filtered list has just gone empty,
@@ -1794,6 +1818,28 @@ pub fn show(
         }
     }
 
+    // A tag, an attribute or its value: the server alone knows what fits, and
+    // one character is enough to ask. A `<`, `=`, quote or `/` starts another
+    // name, replacing whatever popup was open. With no server running the
+    // word trigger below takes over.
+    if !multi_cursor_active_at_start && !doc.read_only && text_changed_this_frame && !in_module_path {
+        let typed = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                Event::Text(s) if s.chars().count() == 1 => s.chars().next().filter(|c| !c.is_whitespace()),
+                _ => None,
+            })
+        });
+        if let Some(typed) = typed
+            && (completion.is_none() || matches!(typed, '<' | '=' | '"' | '\'' | '/'))
+            && let Some(cursor_byte) = shell_out.caret.map(|c| char_to_byte(&old_text, c.primary))
+            && let Some(site) = completion_site_at(doc.language, parser, &old_text, cursor_byte)
+            && site.server_only
+            && let Some(popup) = server_popup(doc, lsp, site.word_start, cursor_byte)
+        {
+            *completion = Some(popup);
+        }
+    }
+
     if !multi_cursor_active_at_start
         && !doc.read_only
         && completion.is_none()
@@ -1809,19 +1855,19 @@ pub fn show(
         });
 
         if typed_identifier_char && let Some(cursor_char) = shell_out.caret.map(|c| c.primary) {
-            let word_range = word_before_cursor(&old_text, cursor_char);
-            if word_range.len() >= 2 {
-                let anchor_byte = char_to_byte(&old_text, word_range.start);
-                let current_run = &old_text[anchor_byte..char_to_byte(&old_text, word_range.end)];
+            let cursor_byte = char_to_byte(&old_text, cursor_char);
+            let site = completion_site_at(doc.language, parser, &old_text, cursor_byte);
+            let anchor_byte = completion_word_start(site, &old_text, cursor_char);
+            let current_run = &old_text[anchor_byte..cursor_byte];
+            if current_run.chars().count() >= 2 {
                 let candidates = word_completion_candidates(&old_text, current_run, doc.language, custom_templates);
                 let mut state = CompletionState::open(anchor_byte, candidates);
                 // The server knows what the buffer does not: types and
                 // members from other files and libraries, each with the
                 // `import` it needs. `None` for a language with no running
                 // server, which leaves the local candidates alone.
-                let cursor_byte = char_to_byte(&old_text, cursor_char);
                 if let Some(rx) = lsp.request_completion(doc, cursor_byte, crate::lsp_state::CompletionTrigger::Typing) {
-                    state.set_pending_lsp(rx);
+                    state.set_pending_lsp(rx, cursor_byte);
                 }
                 *completion = Some(state);
             }
@@ -1848,7 +1894,7 @@ pub fn show(
             if let Some(rx) =
                 lsp.request_completion(doc, cursor_byte, crate::lsp_state::CompletionTrigger::MoreOfIncompleteList)
             {
-                state.set_pending_lsp(rx);
+                state.set_pending_lsp(rx, cursor_byte);
             }
         }
     }
@@ -1969,7 +2015,7 @@ pub fn show(
                 if local_candidates.is_some() || lsp_rx.is_some() {
                     let mut state = CompletionState::open(anchor_byte, local_candidates.unwrap_or_default());
                     if let Some(rx) = lsp_rx {
-                        state.set_pending_lsp(rx);
+                        state.set_pending_lsp(rx, anchor_byte);
                     }
                     *completion = Some(state);
                 }
@@ -2985,6 +3031,40 @@ fn word_completion_candidates(
     }));
 
     candidates
+}
+
+/// How the language's extension wants completion to work at `byte`, if the
+/// plain word rule does not fit there.
+fn completion_site_at(
+    language: Option<Language>,
+    parser: &Option<IncrementalParser>,
+    text: &str,
+    byte: usize,
+) -> Option<fg_extension::CompletionSite> {
+    syntax::completion_site(parser.as_ref()?.tree()?, text, language?, byte)
+}
+
+/// The byte the word being typed at `cursor_char` starts at: the extension's
+/// answer, else the run of identifier characters before it.
+fn completion_word_start(site: Option<fg_extension::CompletionSite>, text: &str, cursor_char: usize) -> usize {
+    match site {
+        Some(site) => site.word_start,
+        None => char_to_byte(text, word_before_cursor(text, cursor_char).start),
+    }
+}
+
+/// A popup holding only the language server's answer, empty until it lands.
+/// `None` when no server is running for the document.
+fn server_popup(
+    doc: &mut Document,
+    lsp: &mut crate::lsp_state::LspState,
+    anchor_byte: usize,
+    cursor_byte: usize,
+) -> Option<CompletionState> {
+    let rx = lsp.request_completion(doc, cursor_byte, crate::lsp_state::CompletionTrigger::Typing)?;
+    let mut state = CompletionState::open(anchor_byte, Vec::new());
+    state.set_pending_lsp(rx, cursor_byte);
+    Some(state)
 }
 
 /// Dot-completion's candidates — the one entry point the trigger above

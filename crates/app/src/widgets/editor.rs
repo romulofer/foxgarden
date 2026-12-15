@@ -35,6 +35,7 @@ mod save_follow;
 mod import_completion;
 mod config_completion;
 mod templates;
+mod server_insertion;
 mod text_area;
 mod text_offset;
 mod widget;

@@ -136,3 +136,15 @@ fn an_import_path_lists_the_folder_it_points_to_and_a_folder_opens_onto_its_file
     app.press(egui::Modifiers::NONE, egui::Key::Enter);
     assert_eq!(app.active_tab_text(), "import { Task } from './models/task'\n");
 }
+
+/// The tag and attribute lists come from a language server, so they are
+/// covered by the widget's real-server tests (`markup_test.rs`).
+#[test]
+fn typing_an_html_start_tag_writes_its_end_tag_and_typing_that_goes_past_it() {
+    let mut app = E2e::launch(&[("index.html", "<ul></ul>\n")]);
+    app.click_tree("index.html");
+
+    app.type_into_active_tab("<ul>".len(), "<li>one</");
+
+    assert_eq!(app.active_tab_text(), "<ul><li>one</li></ul>\n");
+}

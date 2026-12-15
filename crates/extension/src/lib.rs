@@ -52,7 +52,7 @@ pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
     CodeGeneration, MemberKind, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
 };
-pub use editing::{ModulePathSite, Snippet};
+pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
 pub use info::ExtensionInfo;
 pub use profilers::{ProfileEvent, ProfileRequest, ProfilerContribution, ProfilerHandle, ProfilerInstall};
@@ -906,6 +906,32 @@ pub trait Extension: Send + Sync {
         _source: &str,
         _byte: usize,
     ) -> Option<ModulePathSite> {
+        None
+    }
+
+    /// How completion works at `byte`. `None` where the plain word rule
+    /// fits, and for languages this extension does not own. Asked on a
+    /// keystroke, so it must not read the whole file.
+    fn completion_site(
+        &self,
+        _language_id: &str,
+        _tree: &tree_sitter::Tree,
+        _source: &str,
+        _byte: usize,
+    ) -> Option<CompletionSite> {
+        None
+    }
+
+    /// The edit that closes a tag when a `>` or `/` was just typed before
+    /// `byte`: `</div>` after `<div>`, `div>` after `</`. `None` when nothing
+    /// is left open, and for languages this extension does not own.
+    fn closing_tag(
+        &self,
+        _language_id: &str,
+        _tree: &tree_sitter::Tree,
+        _source: &str,
+        _byte: usize,
+    ) -> Option<TagClose> {
         None
     }
 

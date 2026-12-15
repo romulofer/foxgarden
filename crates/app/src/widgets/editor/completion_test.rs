@@ -287,6 +287,8 @@ fn lsp_item(label: &str, detail: Option<&str>) -> LspCandidate {
             has_params: false,
         },
         additional_edits: Vec::new(),
+        insertion: None,
+        asks_again: false,
     }
 }
 
@@ -330,13 +332,13 @@ fn a_later_reply_replaces_the_earlier_one_and_keeps_local_templates() {
 fn an_incomplete_reply_asks_for_a_refresh_until_one_is_in_flight() {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut state = CompletionState::open(0, Vec::new());
-    state.set_pending_lsp(rx);
+    state.set_pending_lsp(rx, 0);
     tx.send(Ok(serde_json::json!({ "isIncomplete": true, "items": [{ "label": "ArrayList" }] })))
         .unwrap();
     state.poll_lsp();
     assert!(state.wants_lsp_refresh());
     let (_tx2, rx2) = std::sync::mpsc::channel();
-    state.set_pending_lsp(rx2);
+    state.set_pending_lsp(rx2, 0);
     assert!(!state.wants_lsp_refresh(), "one request at a time");
 }
 
@@ -344,7 +346,7 @@ fn an_incomplete_reply_asks_for_a_refresh_until_one_is_in_flight() {
 fn additional_edits_come_back_for_the_accepted_server_item_only() {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut state = CompletionState::open(0, vec![item("local")]);
-    state.set_pending_lsp(rx);
+    state.set_pending_lsp(rx, 0);
     tx.send(Ok(serde_json::json!([{
         "label": "ArrayList - java.util",
         "detail": "java.util.ArrayList",
@@ -356,8 +358,67 @@ fn additional_edits_come_back_for_the_accepted_server_item_only() {
     .unwrap();
     state.poll_lsp();
     let array_list = state.candidates.iter().find(|c| c.label == "ArrayList").cloned().unwrap();
-    assert_eq!(state.additional_edits_for(&array_list)[0].new_text, "import java.util.ArrayList;\n");
-    assert!(state.additional_edits_for(&item("local")).is_empty());
+    assert_eq!(state.accept("Arr", 3, &array_list).0, "import java.util.ArrayList;\nArrayList");
+    assert_eq!(state.accept("lo", 2, &item("local")).0, "local");
+}
+
+/// A popup anchored at `anchor`, holding the server's `items`, asked for with
+/// the caret at `asked_at`.
+fn answered(anchor: usize, asked_at: usize, items: serde_json::Value) -> CompletionState {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut state = CompletionState::open(anchor, Vec::new());
+    state.set_pending_lsp(rx, asked_at);
+    tx.send(Ok(items)).unwrap();
+    state.poll_lsp();
+    state
+}
+
+#[test]
+fn an_attribute_goes_in_with_its_quotes_and_asks_for_its_values() {
+    let state = answered(
+        7,
+        8,
+        serde_json::json!([{
+            "label": "type",
+            "kind": 12,
+            "insertTextFormat": 2,
+            "textEdit": {
+                "range": { "start": { "line": 0, "character": 7 }, "end": { "line": 0, "character": 8 } },
+                "newText": "type=\"$1\""
+            },
+            "command": { "title": "Suggest", "command": "editor.action.triggerSuggest" }
+        }]),
+    );
+    let text = "<input ty>";
+    let row = state.visible(text, 9)[0].clone();
+    assert_eq!(state.accept(text, 9, &row), ("<input type=\"\">".to_string(), 13));
+    assert!(state.asks_again(&row));
+}
+
+#[test]
+fn names_that_are_not_identifiers_are_listed_whole() {
+    let state = answered(
+        0,
+        0,
+        serde_json::json!([
+            { "label": "font-size", "kind": 10, "insertText": "font-size: $0;", "insertTextFormat": 2 },
+            { "label": "!DOCTYPE", "kind": 10, "insertText": "!DOCTYPE html>" },
+            { "label": "linear-gradient", "kind": 3, "insertText": "linear-gradient($0)", "insertTextFormat": 2 },
+            { "label": "::before", "kind": 3, "insertText": "::before" },
+            { "label": "List<E> - java.util", "kind": 8, "insertText": "List" },
+            { "label": "add(E e) : boolean", "kind": 2, "insertText": "add($0)", "insertTextFormat": 2 },
+            { "label": "aria-label" }
+        ]),
+    );
+    let labels: Vec<&str> = state.candidates.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, ["font-size", "!DOCTYPE", "linear-gradient", "::before", "List", "add", "aria-label"]);
+    let accepted: Vec<(String, usize)> = state.candidates.iter().map(|c| state.accept("", 0, c)).collect();
+    assert_eq!(accepted[0], ("font-size: ;".to_string(), 11));
+    assert_eq!(accepted[1].0, "!DOCTYPE html>");
+    assert_eq!(accepted[2], ("linear-gradient()".to_string(), 16));
+    assert_eq!(accepted[3].0, "::before");
+    assert_eq!(accepted[4].0, "List");
+    assert_eq!(accepted[5], ("add()".to_string(), 4));
 }
 
 fn insert_at(line: u32, character: u32, text: &str) -> lsp_types::TextEdit {
@@ -394,7 +455,7 @@ fn apply_additional_edits_skips_edits_reaching_past_the_typed_word() {
 fn poll_lsp_merges_a_successful_response_and_clears_the_pending_request() {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut state = CompletionState::open(0, vec![item("add")]);
-    state.set_pending_lsp(rx);
+    state.set_pending_lsp(rx, 0);
     tx.send(Ok(serde_json::json!([{ "label": "size", "kind": 2 }])))
         .unwrap();
     state.poll_lsp();
@@ -408,7 +469,7 @@ fn poll_lsp_a_disconnected_channel_clears_pending_without_panicking() {
     let mut state = CompletionState::open(0, vec![item("add")]);
     let (tx, rx) = std::sync::mpsc::channel();
     drop(tx);
-    state.set_pending_lsp(rx);
+    state.set_pending_lsp(rx, 0);
     state.poll_lsp();
     assert!(state.pending_lsp.is_none());
     assert_eq!(state.candidates.len(), 1);
@@ -426,7 +487,7 @@ fn has_pending_lsp_is_true_until_a_response_is_polled() {
     let mut state = CompletionState::open(0, Vec::new());
     assert!(!state.has_pending_lsp());
     let (tx, rx) = std::sync::mpsc::channel();
-    state.set_pending_lsp(rx);
+    state.set_pending_lsp(rx, 0);
     assert!(state.has_pending_lsp());
     // Still nothing sent — still pending after a poll.
     state.poll_lsp();

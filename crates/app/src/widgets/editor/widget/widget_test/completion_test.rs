@@ -706,7 +706,7 @@ fn accepting_a_server_type_completion_also_inserts_its_import() {
     let anchor = before.len() - "Arr".len();
     let mut state = CompletionState::open(anchor, Vec::new());
     let (tx, rx) = std::sync::mpsc::channel();
-    state.set_pending_lsp(rx);
+    state.set_pending_lsp(rx, before.len());
     tx.send(Ok(serde_json::json!({
         "isIncomplete": false,
         "items": [{
