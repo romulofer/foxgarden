@@ -397,42 +397,84 @@ fn duplicate_line_preserves_the_cursors_column() {
 }
 
 #[test]
-fn move_line_up_swaps_with_the_previous_line() {
-    let (text, cursor) = move_line_up("aaa\nbbb\nccc", 4).unwrap(); // cursor at column 0 of "bbb"
+fn move_lines_up_swaps_with_the_previous_line() {
+    let (text, anchor, primary) = move_lines_up("aaa\nbbb\nccc", 4, 4).unwrap(); // cursor at column 0 of "bbb"
     assert_eq!(text, "bbb\naaa\nccc");
-    assert_eq!(&text[cursor..cursor + 3], "bbb");
+    assert_eq!((anchor, primary), (0, 0));
 }
 
 #[test]
-fn move_line_up_on_the_first_line_is_none() {
-    assert_eq!(move_line_up("aaa\nbbb", 1), None);
+fn move_lines_up_on_the_first_line_is_none() {
+    assert_eq!(move_lines_up("aaa\nbbb", 1, 1), None);
+    // A selection reaching the first line cannot go up either.
+    assert_eq!(move_lines_up("aaa\nbbb\nccc", 1, 6), None);
 }
 
 #[test]
-fn move_line_up_keeps_the_cursors_column() {
-    let (_, cursor) = move_line_up("aaa\nbbb", 5).unwrap(); // column 1 of "bbb"
-    assert_eq!(cursor, 1); // column 1 of "bbb", which now starts at 0
+fn move_lines_up_keeps_the_cursors_column() {
+    let (_, anchor, primary) = move_lines_up("aaa\nbbb", 5, 5).unwrap(); // column 1 of "bbb"
+    assert_eq!((anchor, primary), (1, 1)); // column 1 of "bbb", which now starts at 0
 }
 
 #[test]
-fn move_line_down_swaps_with_the_next_line() {
-    let (text, cursor) = move_line_down("aaa\nbbb\nccc", 0).unwrap(); // cursor at column 0 of "aaa"
+fn move_lines_down_swaps_with_the_next_line() {
+    let (text, anchor, primary) = move_lines_down("aaa\nbbb\nccc", 0, 0).unwrap(); // cursor at column 0 of "aaa"
     assert_eq!(text, "bbb\naaa\nccc");
-    assert_eq!(&text[cursor..cursor + 3], "aaa");
+    assert_eq!((anchor, primary), (4, 4));
 }
 
 #[test]
-fn move_line_down_on_the_last_line_is_none() {
-    assert_eq!(move_line_down("aaa\nbbb", 5), None);
+fn move_lines_down_on_the_last_line_is_none() {
+    assert_eq!(move_lines_down("aaa\nbbb", 5, 5), None);
+    assert_eq!(move_lines_down("aaa\nbbb\nccc", 5, 9), None);
 }
 
 #[test]
-fn move_line_up_then_down_is_the_identity() {
+fn move_lines_up_then_down_is_the_identity() {
     let original = "one\ntwo\nthree\nfour";
     let cursor = original.find("three").unwrap();
-    let (moved, new_cursor) = move_line_up(original, cursor).unwrap();
-    let (restored, _) = move_line_down(&moved, new_cursor).unwrap();
+    let (moved, anchor, primary) = move_lines_up(original, cursor, cursor).unwrap();
+    let (restored, ..) = move_lines_down(&moved, anchor, primary).unwrap();
     assert_eq!(restored, original);
+}
+
+#[test]
+fn move_lines_moves_every_line_the_selection_touches() {
+    // From the middle of "two" to the middle of "three".
+    let (text, anchor, primary) = move_lines_up("one\ntwo\nthree\nfour", 5, 10).unwrap();
+    assert_eq!(text, "two\nthree\none\nfour");
+    assert_eq!((anchor, primary), (1, 6));
+
+    let (text, anchor, primary) = move_lines_down("one\ntwo\nthree\nfour", 5, 10).unwrap();
+    assert_eq!(text, "one\nfour\ntwo\nthree");
+    assert_eq!((anchor, primary), (10, 15));
+}
+
+#[test]
+fn move_lines_keeps_a_backward_selections_direction() {
+    let (text, anchor, primary) = move_lines_up("one\ntwo\nthree", 10, 5).unwrap();
+    assert_eq!(text, "two\nthree\none");
+    assert_eq!((anchor, primary), (6, 1));
+}
+
+#[test]
+fn move_lines_leaves_a_line_the_selection_only_reaches_at_column_0() {
+    // "one\ntwo\n" selected, as two Shift+Down from the top leave it.
+    let (text, anchor, primary) = move_lines_down("one\ntwo\nthree\nfour", 0, 8).unwrap();
+    assert_eq!(text, "three\none\ntwo\nfour");
+    assert_eq!((anchor, primary), (6, 14));
+
+    // Nothing is left after the block to end the selection on.
+    let (text, anchor, primary) = move_lines_down("one\ntwo", 0, 4).unwrap();
+    assert_eq!(text, "two\none");
+    assert_eq!((anchor, primary), (4, 7));
+}
+
+#[test]
+fn move_lines_counts_chars_not_bytes() {
+    let (text, anchor, primary) = move_lines_up("é\nção\nõ", 2, 7).unwrap();
+    assert_eq!(text, "ção\nõ\né");
+    assert_eq!((anchor, primary), (0, 5));
 }
 
 fn slashes() -> fg_extension::CommentTokens {

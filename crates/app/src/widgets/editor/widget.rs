@@ -10,7 +10,7 @@ use syntax::{IncrementalParser, MemberKind, MemberView, Scope, Tree, TypeMember}
 
 use super::auto_edit::{
     CaseConversion, apply_auto_indent, apply_auto_pair, apply_auto_pair_delete, convert_selection_case,
-    current_line_range, duplicate_line, indent_selected_lines, is_pairable, join_lines, move_line_down, move_line_up,
+    current_line_range, duplicate_line, indent_selected_lines, is_pairable, join_lines, move_lines_down, move_lines_up,
     smart_home_target, sort_lines, toggle_line_comments, unique_lines, wrap_selection,
 };
 use super::breakpoint_gutter;
@@ -1141,10 +1141,10 @@ pub fn show(
         }
     }
 
-    // Alt+ArrowUp/Down move the current line up/down; Alt+Shift+ArrowUp/
-    // Down duplicate it (inserted below, cursor landing on the original
-    // for Up or the duplicate for Down — matching a widely-used editor
-    // convention). Pre-apply, same interception shape as Tab above: egui's
+    // Alt+ArrowUp/Down move the selected lines (the current one, when nothing
+    // is selected) up/down; Alt+Shift+ArrowUp/Down duplicate the current line
+    // (inserted below, cursor landing on the original for Up or the duplicate
+    // for Down — matching a widely-used editor convention). Pre-apply, same interception shape as Tab above: egui's
     // own `TextEdit` would otherwise also move/extend-select the cursor
     // via its native arrow-key handling this same frame, competing with
     // this transform.
@@ -1161,34 +1161,32 @@ pub fn show(
             })
         });
 
-        if let Some((key, shift)) = alt_arrow {
-            let prior_cursor = text_area::peek_caret(ui.ctx(), widget_id).map(|c| c.primary);
+        if let Some((key, shift)) = alt_arrow
+            && let Some(Caret { primary, anchor }) = text_area::peek_caret(ui.ctx(), widget_id)
+        {
+            let removed = take_event(
+                ui,
+                |e| matches!(e, Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && modifiers.alt && modifiers.shift == shift),
+            );
 
-            if let Some(cursor_char) = prior_cursor {
-                let removed = take_event(
-                    ui,
-                    |e| matches!(e, Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && modifiers.alt && modifiers.shift == shift),
-                );
-
-                if removed.is_some() {
-                    let outcome = match (key, shift) {
-                        (Key::ArrowUp, false) => move_line_up(&old_text, cursor_char),
-                        (Key::ArrowDown, false) => move_line_down(&old_text, cursor_char),
-                        (Key::ArrowUp, true) => {
-                            let (duplicated, _) = duplicate_line(&old_text, cursor_char);
-                            Some((duplicated, cursor_char))
-                        }
-                        (Key::ArrowDown, true) => {
-                            let (duplicated, cursor_on_duplicate) = duplicate_line(&old_text, cursor_char);
-                            Some((duplicated, cursor_on_duplicate))
-                        }
-                        _ => None,
-                    };
-                    if let Some((new_full_text, new_cursor)) = outcome {
-                        apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &new_full_text);
-                        manual_caret = Some(Caret::at(new_cursor));
-                        old_text = new_full_text;
+            if removed.is_some() {
+                let outcome = match (key, shift) {
+                    (Key::ArrowUp, false) => move_lines_up(&old_text, anchor, primary),
+                    (Key::ArrowDown, false) => move_lines_down(&old_text, anchor, primary),
+                    (Key::ArrowUp, true) => {
+                        let (duplicated, _) = duplicate_line(&old_text, primary);
+                        Some((duplicated, primary, primary))
                     }
+                    (Key::ArrowDown, true) => {
+                        let (duplicated, cursor_on_duplicate) = duplicate_line(&old_text, primary);
+                        Some((duplicated, cursor_on_duplicate, cursor_on_duplicate))
+                    }
+                    _ => None,
+                };
+                if let Some((new_full_text, anchor, primary)) = outcome {
+                    apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &new_full_text);
+                    manual_caret = Some(Caret { primary, anchor });
+                    old_text = new_full_text;
                 }
             }
         }

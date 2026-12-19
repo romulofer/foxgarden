@@ -60,7 +60,7 @@ all wired into one fast UI. 🚀
 - Multi-cursor (`Ctrl+D`), `Alt+Click` extra cursors, rectangular (block) selection & paste
 - Find and replace in file (`Ctrl+F`, `Ctrl+H`, Tools > Find… / Replace…): match case, whole word, regular expressions (`$1` groups in the replacement), `Enter`/`Shift+Enter` or `F3`/`Shift+F3` to step through matches, replace one at a time or all at once (one undo step)
 - Auto-indent, auto-closing pairs, wrap-selection, smart Home; indentation (tabs or 2/4 spaces) detected per file
-- Comment toggle (`Ctrl+/`), join lines (`Ctrl+J`), move/duplicate lines (`Alt+↑/↓`)
+- Comment toggle (`Ctrl+/`), join lines (`Ctrl+J`), move the selected lines (`Alt+↑/↓`), duplicate a line (`Alt+Shift+↑/↓`)
 - Sort / unique / case-conversion, expand-selection by syntax node (`Ctrl+W`)
 - Code completion (word, keyword, dot, live templates), code folding
 - HTML tags, attributes and their values completed from the first character, and tags that close themselves
@@ -252,7 +252,7 @@ git e análise estática, tudo em uma UI rápida. 🚀
 - Multi-cursor (`Ctrl+D`), cursores extras com `Alt+Click`, seleção/colagem retangular (bloco)
 - Localizar e substituir no arquivo (`Ctrl+F`, `Ctrl+H`, Ferramentas > Localizar… / Substituir…): diferenciar maiúsculas, palavra inteira, expressões regulares (grupos `$1` na substituição), `Enter`/`Shift+Enter` ou `F3`/`Shift+F3` para percorrer as ocorrências, substituir uma a uma ou todas de uma vez (um só passo de desfazer)
 - Auto-indentação, fechamento automático de pares, envolver seleção, Home inteligente; indentação (tabs ou 2/4 espaços) detectada por arquivo
-- Alternar comentário (`Ctrl+/`), juntar linhas (`Ctrl+J`), mover/duplicar linhas (`Alt+↑/↓`)
+- Alternar comentário (`Ctrl+/`), juntar linhas (`Ctrl+J`), mover as linhas selecionadas (`Alt+↑/↓`), duplicar uma linha (`Alt+Shift+↑/↓`)
 - Ordenar / únicas / conversão de caixa, expandir seleção por nó de sintaxe (`Ctrl+W`)
 - Completar código (palavra, keyword, ponto, live templates), dobramento de código
 - Tags, atributos e valores de HTML completados desde o primeiro caractere, e tags que se fecham sozinhas

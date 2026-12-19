@@ -239,6 +239,24 @@ fn alt_arrow_down_moves_the_current_line_down() {
 }
 
 #[test]
+fn alt_arrows_move_every_selected_line_and_keep_them_selected() {
+    for (key, expected, selected) in [
+        (egui::Key::ArrowUp, "bbb\nccc\naaa\nddd", 1..6),
+        (egui::Key::ArrowDown, "aaa\nddd\nbbb\nccc", 9..14),
+    ] {
+        let (_dir, mut doc) = open_fixture("aaa\nbbb\nccc\nddd", "notes.txt");
+        let mut parser: Option<IncrementalParser> = None;
+
+        // From inside "bbb" to inside "ccc".
+        let caret =
+            focused_frame_with_selection_returning_cursor(&mut doc, &mut parser, 5..10, vec![alt_key_event(key)]);
+
+        assert_eq!(doc.buffer.to_string(), expected);
+        assert_eq!(caret.range(), selected);
+    }
+}
+
+#[test]
 fn alt_arrow_up_on_the_first_line_is_a_no_op() {
     let (_dir, mut doc) = open_fixture("aaa\nbbb", "notes.txt");
     let mut parser: Option<IncrementalParser> = None;

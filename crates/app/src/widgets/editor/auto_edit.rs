@@ -262,7 +262,7 @@ pub(super) fn indent_selected_lines(
 
 /// The `start..end` char range of the line containing `cursor_char`
 /// (`end` excludes the line's own trailing `\n`, if any) — shared by
-/// `duplicate_line`/`move_line_up`/`move_line_down` to find "the current
+/// `duplicate_line`/`move_lines_up`/`move_lines_down` to find "the current
 /// line" the same way each time, and by `widget.rs`'s triple-click
 /// select-current-line interception (the same "current line" concept, not
 /// a text transform, but no reason to re-derive line boundaries a second
@@ -328,58 +328,63 @@ pub(super) fn duplicate_line(text: &str, cursor_char: usize) -> (String, usize) 
     (result.into_iter().collect(), cursor_on_duplicate)
 }
 
-/// Swaps the line containing `cursor_char` with the line above it —
-/// `Alt+ArrowUp`. Returns `None` if the cursor is already on the first
-/// line (nothing above to swap with). The cursor follows its line, at the
-/// same column.
-pub(super) fn move_line_up(text: &str, cursor_char: usize) -> Option<(String, usize)> {
-    let chars: Vec<char> = text.chars().collect();
-    let (line_start, line_end) = current_line_range(&chars, cursor_char);
-    if line_start == 0 {
-        return None;
-    }
-    let column = cursor_char.min(chars.len()) - line_start;
-    let prev_line_start = chars[..line_start - 1]
-        .iter()
-        .rposition(|&c| c == '\n')
-        .map_or(0, |i| i + 1);
-
-    let mut result: Vec<char> = Vec::with_capacity(chars.len());
-    result.extend_from_slice(&chars[..prev_line_start]);
-    result.extend_from_slice(&chars[line_start..line_end]);
-    result.push('\n');
-    result.extend_from_slice(&chars[prev_line_start..line_start - 1]);
-    result.extend_from_slice(&chars[line_end..]);
-
-    Some((result.into_iter().collect(), prev_line_start + column))
+/// The `start..end` char range of the whole lines a selection touches (`end`
+/// excludes the last line's own `\n`). A selection that ends at column 0 of a
+/// line, as Shift+Down leaves it, does not touch that line: nothing on it is
+/// shown as selected.
+fn selected_lines_range(chars: &[char], anchor: usize, primary: usize) -> (usize, usize) {
+    let (first, last) = (anchor.min(primary), anchor.max(primary).min(chars.len()));
+    let last = if last > first && chars[last - 1] == '\n' { last - 1 } else { last };
+    (current_line_range(chars, first).0, current_line_range(chars, last).1)
 }
 
-/// Swaps the line containing `cursor_char` with the line below it —
-/// `Alt+ArrowDown`. Returns `None` if the cursor is already on the last
-/// line (nothing below to swap with). The cursor follows its line, at the
-/// same column.
-pub(super) fn move_line_down(text: &str, cursor_char: usize) -> Option<(String, usize)> {
+/// Moves the lines the selection `anchor..primary` touches (just the caret's
+/// line, when nothing is selected) above the line before them —
+/// `Alt+ArrowUp`. Returns `None` if they already include the first line. The
+/// new text comes with the new anchor and primary positions: the selection
+/// follows its lines and keeps its direction.
+pub(super) fn move_lines_up(text: &str, anchor: usize, primary: usize) -> Option<(String, usize, usize)> {
     let chars: Vec<char> = text.chars().collect();
-    let (line_start, line_end) = current_line_range(&chars, cursor_char);
-    if line_end == chars.len() {
+    let (block_start, block_end) = selected_lines_range(&chars, anchor, primary);
+    if block_start == 0 {
         return None;
     }
-    let column = cursor_char.min(chars.len()) - line_start;
-    let next_line_start = line_end + 1;
-    let next_line_end = chars[next_line_start..]
-        .iter()
-        .position(|&c| c == '\n')
-        .map_or(chars.len(), |off| next_line_start + off);
+    let (prev_start, prev_end) = current_line_range(&chars, block_start - 1);
 
     let mut result: Vec<char> = Vec::with_capacity(chars.len());
-    result.extend_from_slice(&chars[..line_start]);
-    result.extend_from_slice(&chars[next_line_start..next_line_end]);
+    result.extend_from_slice(&chars[..prev_start]);
+    result.extend_from_slice(&chars[block_start..block_end]);
     result.push('\n');
-    result.extend_from_slice(&chars[line_start..line_end]);
-    result.extend_from_slice(&chars[next_line_end..]);
+    result.extend_from_slice(&chars[prev_start..prev_end]);
+    result.extend_from_slice(&chars[block_end..]);
 
-    let new_line_start = line_start + (next_line_end - next_line_start) + 1;
-    Some((result.into_iter().collect(), new_line_start + column))
+    let moved = |pos: usize| pos.min(chars.len()) - (block_start - prev_start);
+    Some((result.into_iter().collect(), moved(anchor), moved(primary)))
+}
+
+/// Moves the lines the selection `anchor..primary` touches below the line
+/// after them — `Alt+ArrowDown`. Returns `None` if they already include the
+/// last line. Otherwise as `move_lines_up`.
+pub(super) fn move_lines_down(text: &str, anchor: usize, primary: usize) -> Option<(String, usize, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    let (block_start, block_end) = selected_lines_range(&chars, anchor, primary);
+    if block_end == chars.len() {
+        return None;
+    }
+    let (next_start, next_end) = current_line_range(&chars, block_end + 1);
+
+    let mut result: Vec<char> = Vec::with_capacity(chars.len());
+    result.extend_from_slice(&chars[..block_start]);
+    result.extend_from_slice(&chars[next_start..next_end]);
+    result.push('\n');
+    result.extend_from_slice(&chars[block_start..block_end]);
+    result.extend_from_slice(&chars[next_end..]);
+
+    // A selection ending at column 0 of the line after the block has no such
+    // line left to end on once the block is last in a file without a final
+    // newline, hence the clamp.
+    let moved = |pos: usize| (pos + (next_end - next_start) + 1).min(chars.len());
+    Some((result.into_iter().collect(), moved(anchor), moved(primary)))
 }
 
 /// Toggles comments on every line the selection `start_char..end_char`
