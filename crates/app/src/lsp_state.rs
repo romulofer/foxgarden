@@ -20,15 +20,19 @@ use lsp_types::notification::Notification as _;
 use lsp_types::notification::{DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, PublishDiagnostics};
 use lsp_types::request::Request as _;
 use lsp_types::request::{
-    CodeActionRequest, Completion, ExecuteCommand, GotoDefinition, HoverRequest, References, Rename,
+    CodeActionRequest, Completion, ExecuteCommand, ResolveCompletionItem, GotoDefinition, HoverRequest, References, Rename,
 };
 use lsp_types::{
     DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, InitializeParams,
     TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem, Uri, WorkspaceFolder,
 };
 
+use crate::completion_resolve::{PendingResolve, ResolvedEdit, take_resolved};
 use crate::lsp_client::{LspSession, ResponseError, Waker};
 use crate::lsp_settings::LspSettings;
+
+mod pull_diagnostics;
+use pull_diagnostics::PullDiagnostics;
 
 fn slot_display_name(slot: &Slot) -> &str {
     match slot {
@@ -93,6 +97,10 @@ enum Slot {
         /// `didChange`s — sending it ranges it never agreed to parse would
         /// silently corrupt its copy of the file.
         sync_kind: lsp_types::TextDocumentSyncKind,
+        /// Whether the server answers `completionItem/resolve`.
+        resolves_completions: bool,
+        /// For a server that gives diagnostics only when asked.
+        pull_diagnostics: Option<Box<PullDiagnostics>>,
         /// The most recent `language/status` message jdt.ls sent since its
         /// `initialize` response landed, if any — `None` once a
         /// `"ServiceReady"` status arrives (the project import this
@@ -139,6 +147,8 @@ pub struct LspState {
     lang_to_server: HashMap<String, String>,
     /// URI scheme → the server that serves it, rebuilt each `sync` call.
     virtual_documents: HashMap<String, VirtualDocumentRoute>,
+    /// The last accepted completion item whose import is still to come.
+    pending_resolve: Option<PendingResolve>,
 }
 
 /// Why a `textDocument/completion` request is sent (its `CompletionContext`).
@@ -225,6 +235,9 @@ impl LspState {
             reconcile_slot(slot, config, &server.id, server.display_name.as_str(), &mut self.retiring, &mut errors, wake);
             sync_documents(slot, &server.language_ids, server.display_name.as_str(), documents, &mut errors);
             apply_server_messages(slot, server.display_name.as_str(), project_root, documents, &mut errors);
+            if let Slot::Ready { session, open_documents, pull_diagnostics: Some(pull), .. } = slot {
+                pull.poll(session, project_root, documents, |path| open_documents.contains_key(path));
+            }
         }
         errors
     }
@@ -353,6 +366,35 @@ impl LspState {
         session
             .send_request(Completion::METHOD, serde_json::to_value(params).ok()?)
             .ok()
+    }
+
+    /// Asks `doc`'s server for the rest of `item`, a completion item accepted
+    /// in place of the word that follows `before_word` in the buffer: the
+    /// import it did not send with the list. `take_resolved_completion` hands
+    /// over the reply. Nothing is flushed first, since `item` belongs to the
+    /// text the server already has. One import is waited for at a time: an
+    /// item accepted before the last one's reply takes its place.
+    pub fn resolve_completion(&mut self, doc: &Document, item: &lsp_types::CompletionItem, before_word: &str) {
+        let server = doc.language.and_then(|lang| self.lang_to_server.get(lang.id()));
+        let Some(Slot::Ready { session, resolves_completions: true, .. }) = server.and_then(|id| self.servers.get_mut(id)) else {
+            return;
+        };
+        let Ok(params) = serde_json::to_value(item) else { return };
+        if let Ok(rx) = session.send_request(ResolveCompletionItem::METHOD, params) {
+            self.pending_resolve = Some(PendingResolve::new(&doc.path, before_word, rx));
+        }
+    }
+
+    /// Stands in for a sent `resolve_completion`, for widget tests.
+    #[cfg(test)]
+    pub fn set_pending_resolve(&mut self, pending: PendingResolve) {
+        self.pending_resolve = Some(pending);
+    }
+
+    /// The edits of the item last sent to `resolve_completion`, once they
+    /// have arrived, applied to `text` (the buffer of the file at `path`).
+    pub fn take_resolved_completion(&mut self, path: &Path, text: &str) -> Option<ResolvedEdit> {
+        take_resolved(&mut self.pending_resolve, path, text)
     }
 
     /// Sends a `textDocument/hover` request at `byte_offset` in `doc` — same
@@ -795,6 +837,8 @@ fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
         Slot::Starting(running) => match running.initialize_rx.try_recv() {
             Ok(Ok(result)) => {
                 let sync_kind = advertised_sync_kind(&result);
+                let resolves_completions = resolves_completions(&result);
+                let pull_diagnostics = PullDiagnostics::offered_by(&result).map(Box::new);
                 if let Err(error) = running.session.initialized() {
                     let config = running.config.clone();
                     let message = format!("failed to finish {} initialization: {error}", config.display_name);
@@ -810,6 +854,8 @@ fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
                         session: running.session,
                         open_documents: HashMap::new(),
                         sync_kind,
+                        resolves_completions,
+                        pull_diagnostics,
                         status_message: None,
                     };
                 }
@@ -1058,6 +1104,11 @@ fn advertised_sync_kind(initialize_result: &serde_json::Value) -> lsp_types::Tex
     }
 }
 
+/// Whether `initialize`'s reply offers `completionItem/resolve`.
+fn resolves_completions(initialize_result: &serde_json::Value) -> bool {
+    initialize_result.pointer("/capabilities/completionProvider/resolveProvider") == Some(&serde_json::Value::Bool(true))
+}
+
 /// The one `TextDocumentContentChangeEvent` that turns `old` into `new`:
 /// the shared prefix and suffix are skipped, and only what's between them
 /// is sent, as a range into `old`.
@@ -1164,6 +1215,27 @@ fn with_server_fields(mut diagnostic: lsp_types::Diagnostic, server: &fg_core::S
     diagnostic
 }
 
+/// Takes `diagnostics`, counted from `doc`'s current text, as everything its
+/// language server has to say about it.
+fn set_server_diagnostics(doc: &mut Document, project_root: Option<&Path>, diagnostics: Vec<lsp_types::Diagnostic>) {
+    let text = doc.buffer.to_string();
+    doc.lsp_diagnostics = diagnostics
+        .into_iter()
+        .filter(|diagnostic| !is_spurious(project_root, &doc.path, diagnostic))
+        .filter_map(|diagnostic| {
+            utf16_range_to_bytes(&text, diagnostic.range).map(|range| Diagnostic {
+                range,
+                severity: match diagnostic.severity {
+                    Some(lsp_types::DiagnosticSeverity::ERROR) => Severity::Error,
+                    _ => Severity::Warning,
+                },
+                server: Some(server_fields(&diagnostic)),
+                message: diagnostic.message,
+            })
+        })
+        .collect();
+}
+
 fn apply_server_messages(
     slot: &mut Slot,
     display_name: &str,
@@ -1195,24 +1267,7 @@ fn apply_server_messages(
                 if published.version.is_some_and(|version| version < doc.lsp_version) {
                     continue;
                 }
-                let text = doc.buffer.to_string();
-                let path = doc.path.clone();
-                doc.lsp_diagnostics = published
-                    .diagnostics
-                    .into_iter()
-                    .filter(|diagnostic| !is_spurious(project_root, &path, diagnostic))
-                    .filter_map(|diagnostic| {
-                        utf16_range_to_bytes(&text, diagnostic.range).map(|range| Diagnostic {
-                            range,
-                            severity: match diagnostic.severity {
-                                Some(lsp_types::DiagnosticSeverity::ERROR) => Severity::Error,
-                                _ => Severity::Warning,
-                            },
-                            server: Some(server_fields(&diagnostic)),
-                            message: diagnostic.message,
-                        })
-                    })
-                    .collect();
+                set_server_diagnostics(doc, project_root, published.diagnostics);
             }
             "language/status" => {
                 let Ok(status) = serde_json::from_value::<LanguageStatusParams>(params) else {
@@ -1386,6 +1441,12 @@ fn initialize_params(display_name: &str, config: &SessionConfig) -> Result<Initi
         // snippet; declaring this lets a compliant server send `PlainText`-
         // formatted items itself rather than relying solely on this
         // client's own defensive label-parsing to undo a `Snippet` one.
+        //
+        // `resolve_support` is left out although `resolve_completion` reads
+        // `additionalTextEdits`: naming them makes jdt.ls hold back the
+        // imports it otherwise sends with the list, so each would come a
+        // round trip late. Servers that only ever give them on resolve
+        // (typescript-language-server) do so without being told.
         //
         // `hover.content_format` is `[PlainText, Markdown]` — the order is
         // the client's own stated *preference*, per the protocol, and this

@@ -287,6 +287,7 @@ fn lsp_item(label: &str, detail: Option<&str>) -> LspCandidate {
             has_params: false,
         },
         additional_edits: Vec::new(),
+        unresolved: None,
         insertion: None,
         asks_again: false,
     }

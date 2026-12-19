@@ -96,6 +96,9 @@ pub struct CompletionState {
 pub(super) struct LspCandidate {
     pub(super) item: CompletionItem,
     pub(super) additional_edits: Vec<lsp_types::TextEdit>,
+    /// The item as the server sent it, when it came without such edits but
+    /// may have them once resolved (`LspState::resolve_completion`).
+    pub(super) unresolved: Option<Box<lsp_types::CompletionItem>>,
     /// The text the server wants in place of the typed word, when the row's
     /// label alone does not say it.
     pub(super) insertion: Option<ServerInsertion>,
@@ -252,6 +255,12 @@ impl CompletionState {
     /// Whether accepting `item` should open the popup again at the new caret.
     pub(super) fn asks_again(&self, item: &CompletionItem) -> bool {
         self.server_candidate(item).is_some_and(|c| c.asks_again)
+    }
+
+    /// The server's own item behind `item`, when its import is still to be
+    /// asked for.
+    pub(super) fn unresolved(&self, item: &CompletionItem) -> Option<&lsp_types::CompletionItem> {
+        self.server_candidate(item)?.unresolved.as_deref()
     }
 
     /// `text` with `item` accepted in place of what is typed from the anchor
@@ -482,10 +491,12 @@ fn from_lsp_response(value: serde_json::Value) -> LspReply {
         items: items
             .into_iter()
             .map(|mut item| {
+                // `data` is what a server finds the item by when asked again.
+                let unresolved = (item.additional_text_edits.is_none() && item.data.is_some()).then(|| Box::new(item.clone()));
                 let additional_edits = item.additional_text_edits.take().unwrap_or_default();
                 let asks_again = item.command.as_ref().is_some_and(|c| c.command == server_insertion::SUGGEST_COMMAND);
                 let (item, insertion) = completion_item_from_lsp(item);
-                LspCandidate { item, additional_edits, insertion, asks_again }
+                LspCandidate { item, additional_edits, unresolved, insertion, asks_again }
             })
             .collect(),
         incomplete,

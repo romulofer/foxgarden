@@ -1,5 +1,6 @@
 mod app;
 mod auto_save;
+mod completion_resolve;
 mod dap_client;
 mod debug_state;
 mod errors;

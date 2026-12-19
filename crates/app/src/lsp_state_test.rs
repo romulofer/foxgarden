@@ -536,6 +536,8 @@ sys.stdin.buffer.read()
                 session,
                 open_documents: HashMap::new(),
                 sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+                resolves_completions: false,
+                pull_diagnostics: None,
                 status_message: None,
             },
         )]),
@@ -544,6 +546,7 @@ sys.stdin.buffer.read()
         runtime_release: RuntimeReleaseCache::default(),
         server_root: ServerRootCache::default(),
         virtual_documents: HashMap::new(),
+        pending_resolve: None,
     };
 
     let rx = state
@@ -653,6 +656,8 @@ fn a_document_outside_the_servers_root_is_never_opened_on_it() {
         session: fake_server_sending("{}"),
         open_documents: HashMap::new(),
         sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+        resolves_completions: false,
+        pull_diagnostics: None,
         status_message: None,
     };
     let mut documents = [
@@ -674,6 +679,8 @@ fn ready_slot_around(session: LspSession) -> Slot {
         session,
         open_documents: HashMap::new(),
         sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+        resolves_completions: false,
+        pull_diagnostics: None,
         status_message: None,
     }
 }
@@ -1632,6 +1639,97 @@ fn typescript_completion_against_a_real_server_returns_the_receivers_own_members
     );
     for member in ["hello", "goodbye"] {
         assert!(labels.iter().any(|l| l == member), "no `{member}` among {labels:?}");
+    }
+}
+
+/// A name exported by another file: the list says where it comes from, and
+/// only resolving the accepted item gives its `import`.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an npm install of the web language servers; set FOXGARDEN_NODE_MODULES and run with --ignored"]
+fn a_typescript_auto_import_against_a_real_server_comes_from_resolving_the_item() {
+    let dir = project_with_node_modules();
+    let root = dir.path();
+    test_support::write_file(root, "tsconfig.json", "{}");
+    test_support::write_file(root, "api.ts", "export function getTasksFromApi() { return []; }\n");
+    let source = "const a = 1;\n\ngetTasksFr";
+    let path = test_support::write_file(root, "main.ts", source);
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    let settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    };
+    let mut state = LspState::default();
+    sync_until_ready(&mut state, "typescript-language-server", &settings, root, &mut doc, test_support::languages());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let item = loop {
+        let value = state
+            .request_completion(&mut doc, source.len(), crate::lsp_state::CompletionTrigger::Typing)
+            .expect("a Ready session accepts the request")
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the server answers")
+            .expect("the server replies");
+        let items = match serde_json::from_value(value).expect("a completion reply") {
+            Some(lsp_types::CompletionResponse::Array(items)) => items,
+            Some(lsp_types::CompletionResponse::List(list)) => list.items,
+            None => Vec::new(),
+        };
+        if let Some(item) = items.into_iter().find(|item| item.label == "getTasksFromApi") {
+            break item;
+        }
+        assert!(Instant::now() < deadline, "the exported function is never offered");
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    assert!(item.additional_text_edits.is_none(), "the list itself carries no import");
+
+    let before_word = &source[..source.len() - "getTasksFr".len()];
+    state.resolve_completion(&doc, &item, before_word);
+    let accepted = format!("{before_word}getTasksFromApi()");
+    let resolved = loop {
+        if let Some(resolved) = state.take_resolved_completion(&doc.path, &accepted) {
+            break resolved;
+        }
+        assert!(Instant::now() < deadline, "the import never arrives");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(resolved.new_text.starts_with("import { getTasksFromApi } from "), "{}", resolved.new_text);
+    assert!(resolved.new_text.ends_with(&accepted), "{}", resolved.new_text);
+}
+
+/// `PLAN.md`, "Found while testing 0.3.0": a repeated import, constant and
+/// function are errors only the server knows about.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an npm install of the web language servers; set FOXGARDEN_NODE_MODULES and run with --ignored"]
+fn typescript_duplicate_declarations_against_a_real_server_are_errors() {
+    let dir = project_with_node_modules();
+    let root = dir.path();
+    test_support::write_file(root, "api.ts", "export const x = 1;\n");
+    let source = "import { x } from './api';\nimport { x } from './api';\nconst API_URL = 1;\nconst API_URL = 2;\nfunction getTasks() {}\nfunction getTasks() {}\n";
+    let path = test_support::write_file(root, "main.ts", source);
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    let settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    };
+    let mut state = LspState::default();
+    sync_until_ready(&mut state, "typescript-language-server", &settings, root, &mut doc, test_support::languages());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        state.sync(&settings, Some(root), std::slice::from_mut(&mut doc), test_support::languages(), &noop_waker());
+        let mut lines: Vec<usize> = doc
+            .lsp_diagnostics
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| source[..d.range.start].matches('\n').count())
+            .collect();
+        lines.sort_unstable();
+        lines.dedup();
+        if lines == [0, 1, 2, 3, 4, 5] {
+            break;
+        }
+        assert!(Instant::now() < deadline, "errors only on lines {lines:?}");
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

@@ -98,6 +98,30 @@ pub(super) fn typing_session(
     initial_caret: usize,
     frames_events: Vec<Vec<egui::Event>>,
 ) {
+    typing_session_with(doc, parser, project, completion, config_properties, lsp, find_references, rename_box, code_action_gutter, initial_caret, frames_events, |_| {});
+}
+
+/// `typing_session` that calls `before_frame` with the index of each of
+/// `frames_events` right ahead of its frame, for something that happens
+/// while the user types (a server's reply landing).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors `show`'s own parameter list, which carries the same allowance for the same reason — a test driver that bundled them would stop matching the call it exists to exercise"
+)]
+pub(super) fn typing_session_with(
+    doc: &mut Document,
+    parser: &mut Option<IncrementalParser>,
+    project: Option<&fg_core::Project>,
+    completion: &mut Option<CompletionState>,
+    config_properties: &mut crate::panels::config_properties::ConfigPropertiesState,
+    lsp: &mut crate::lsp_state::LspState,
+    find_references: &mut FindReferencesState,
+    rename_box: &mut RenameBox,
+    code_action_gutter: &mut CodeActionGutter,
+    initial_caret: usize,
+    frames_events: Vec<Vec<egui::Event>>,
+    mut before_frame: impl FnMut(usize),
+) {
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let id = egui::Id::new(doc.path.to_string_lossy().into_owned());
@@ -146,7 +170,8 @@ pub(super) fn typing_session(
     run_frame(&ctx, egui::RawInput::default());
     text_area::set_caret(&ctx, id, Caret::at(initial_caret));
 
-    for events in frames_events {
+    for (index, events) in frames_events.into_iter().enumerate() {
+        before_frame(index);
         let modifiers = events
             .iter()
             .find_map(|e| match e {

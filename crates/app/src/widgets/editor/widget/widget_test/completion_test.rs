@@ -793,3 +793,42 @@ fn accepting_a_static_method_inserts_its_call_and_its_static_import() {
         "package com.example;\n\nimport static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;\n\nclass HomeTest {\n    void home() {\n        mvc.perform(get(1));\n    }\n}\n"
     );
 }
+
+/// The reply lands while the user is still typing: the import goes in above
+/// and the next character lands after the last one, not where it used to be.
+#[test]
+fn an_import_resolved_after_accepting_goes_in_without_moving_the_caret_off_its_text() {
+    let before = "const a = 1;\n\n";
+    let source = format!("{before}getTasks(1);\n");
+    let (_dir, mut doc) = open_fixture(&source, "main.ts");
+    let mut parser: Option<IncrementalParser> = None;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut lsp = crate::lsp_state::LspState::default();
+    lsp.set_pending_resolve(crate::completion_resolve::PendingResolve::new(&doc.path, before, rx));
+    let start = serde_json::json!({ "line": 0, "character": 0 });
+    let mut reply = Some(serde_json::json!({
+        "label": "getTasks",
+        "additionalTextEdits": [{ "range": { "start": start, "end": start }, "newText": "import { getTasks } from './api';\n" }]
+    }));
+
+    typing_session_with(
+        &mut doc,
+        &mut parser,
+        None,
+        &mut None,
+        &mut crate::panels::config_properties::ConfigPropertiesState::default(),
+        &mut lsp,
+        &mut FindReferencesState::default(),
+        &mut RenameBox::default(),
+        &mut CodeActionGutter::default(),
+        source.find("1)").unwrap() + 1,
+        ["0", "2", "3"].map(|typed| vec![egui::Event::Text(typed.to_string())]).to_vec(),
+        |frame| {
+            if frame == 1 {
+                tx.send(Ok(reply.take().unwrap())).unwrap();
+            }
+        },
+    );
+
+    assert_eq!(doc.buffer.to_string(), format!("import {{ getTasks }} from './api';\n{before}getTasks(1023);\n"));
+}

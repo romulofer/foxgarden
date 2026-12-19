@@ -704,6 +704,25 @@ pub fn show(
     // to force.
     let mut manual_caret: Option<Caret> = None;
 
+    // The import of a completion item accepted a moment ago, when its server
+    // only gives it on request. Applied ahead of everything else this frame,
+    // with every caret moved along, so typing goes on where it was.
+    if !doc.read_only
+        && let Some(resolved) = lsp.take_resolved_completion(&doc.path, &old_text)
+    {
+        apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &resolved.new_text);
+        for pane in 0..2 {
+            text_area::map_caret(ui.ctx(), editor_id(&doc.path, pane), |offset| resolved.map_offset(offset));
+        }
+        for selection in &mut doc.extra_selections {
+            *selection = resolved.map_offset(selection.start)..resolved.map_offset(selection.end);
+        }
+        // A popup opened since counts from the old text; the next character
+        // typed opens it again.
+        *completion = None;
+        old_text = resolved.new_text;
+    }
+
     // `Ctrl+Space` force-opens word-completion regardless of how many
     // identifier characters are already typed — for
     // suggestions after just one character, or after moving the cursor back
@@ -875,6 +894,9 @@ pub fn show(
                                 _ => Some((completed_text, cursor_after_label)),
                             }
                         } else {
+                            if let Some(unresolved) = state.unresolved(&item) {
+                                lsp.resolve_completion(doc, unresolved, &old_text[..anchor_byte]);
+                            }
                             Some(state.accept(&old_text, cursor_byte, &item))
                         };
                         let asks_again = state.asks_again(&item);
