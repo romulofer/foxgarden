@@ -2724,12 +2724,15 @@ pub fn show(
     // cursor-blink frames included), and a `Diagnostic` owns its message
     // `String`, so cloning meant allocating one string per diagnostic per
     // frame purely to hand the painter something it only ever reads.
-    let all_diagnostics: Vec<&Diagnostic> = doc
+    let mut all_diagnostics: Vec<&Diagnostic> = doc
         .diagnostics
         .iter()
         .chain(doc.analyzer_diagnostics.values().flatten())
         .chain(doc.lsp_diagnostics.iter())
         .collect();
+    // What is painted last covers the rest, so an error must come after any
+    // warning on the same text.
+    all_diagnostics.sort_by_key(|diagnostic| diagnostic.severity == fg_core::Severity::Error);
     // F8 / Shift+F8 walk this file's diagnostics, in file order, wrapping
     // at the ends. Before this, reaching a problem meant scrolling until a
     // squiggle appeared — which is only possible for someone who already

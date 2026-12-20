@@ -607,3 +607,49 @@ fn realistic_paste_reparses_and_highlights_correctly() {
     let full_spans = syntax::highlight_spans(full_parser.tree().unwrap(), &new_text, Language::Java);
     assert_eq!(spans, full_spans);
 }
+
+/// A server may report an error and an "is never read" hint on the same
+/// name, the hint last; whatever is painted last is the color seen.
+#[test]
+fn an_error_is_painted_over_a_warning_on_the_same_text() {
+    let (_dir, mut doc) = open_fixture("const API_URL = 1;\n", "notes.txt");
+    let diagnostic = |severity| Diagnostic {
+        range: 6..13,
+        severity,
+        message: "reported".to_string(),
+        server: None,
+    };
+    doc.lsp_diagnostics = vec![
+        diagnostic(fg_core::Severity::Error),
+        diagnostic(fg_core::Severity::Warning),
+    ];
+
+    let ctx = egui::Context::default();
+    let mut colors = None;
+    let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let visuals = ui.visuals();
+        colors = Some((
+            crate::style::theme::error_squiggle(visuals.dark_mode),
+            visuals.warn_fg_color,
+        ));
+        show_with_defaults(ui, &mut doc, &mut None);
+    });
+    let (error, warning) = colors.expect("the frame ran");
+
+    let (mut squiggles, mut ruler_marks) = (Vec::new(), Vec::new());
+    for clipped in &output.shapes {
+        match &clipped.shape {
+            egui::Shape::Path(path) => {
+                if let egui::epaint::ColorMode::Solid(color) = path.stroke.color {
+                    squiggles.push(color);
+                }
+            }
+            egui::Shape::Rect(rect) => ruler_marks.push(rect.fill),
+            _ => {}
+        }
+    }
+    for painted in [&mut squiggles, &mut ruler_marks] {
+        painted.retain(|color| [error, warning].contains(color));
+        assert_eq!(*painted, vec![warning, error], "the error must be painted last");
+    }
+}
