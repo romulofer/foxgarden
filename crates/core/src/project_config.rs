@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,11 @@ pub struct ProjectConfig {
     /// (`TECHNICAL_DEBT.md` #30). Read it through `language_server_root`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language_server_root: Option<String>,
+    /// Settings > Project Settings: the settings an extension declares for a
+    /// project, by id. One left at its default has no entry. The extension
+    /// reads them from the file itself, under this key.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, String>,
 }
 
 impl ProjectConfig {

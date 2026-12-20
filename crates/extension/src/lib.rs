@@ -37,6 +37,7 @@ mod editing;
 mod imports;
 mod info;
 mod profilers;
+mod project_settings;
 mod registry;
 mod runtimes;
 mod save_actions;
@@ -56,6 +57,9 @@ pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
 pub use info::ExtensionInfo;
 pub use profilers::{ProfileEvent, ProfileRequest, ProfilerContribution, ProfilerHandle, ProfilerInstall};
+pub use project_settings::{
+    PROJECT_CONFIG_FILE, PROJECT_SETTINGS_KEY, ProjectSettingContribution, ProjectSettingKind, ProjectSettingOption,
+};
 pub use registry::{RegisterError, Registry};
 pub use runtimes::{RuntimeContribution, RuntimeHandle, RuntimeInstall};
 pub use save_actions::{SaveActionContribution, SaveEdit, apply_save_edits};
@@ -436,6 +440,8 @@ pub struct Contributions {
     pub workspace_edit_commands: Vec<String>,
     /// Changes offered on save, each a setting (`Extension::save_action_edits`).
     pub save_actions: Vec<SaveActionContribution>,
+    /// Settings of one project, edited in Settings > Project Settings.
+    pub project_settings: Vec<ProjectSettingContribution>,
 }
 
 /// Where a language's files embed other languages, as a tree-sitter query over
@@ -482,6 +488,7 @@ pub struct DebugLaunch {
     /// The run configuration's own name.
     pub name: String,
     pub project_name: String,
+    pub project_root: PathBuf,
     pub run: RunSpec,
     /// Where the debuggee runs: the run configuration's directory, else the
     /// project root.

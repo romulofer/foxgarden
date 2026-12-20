@@ -642,6 +642,23 @@ msg! {
 }
 
 msg! {
+    /// Saving Settings > Project Settings to `.foxgarden/project.json`.
+    project_settings_unsaved(err: &str) {
+        pt: "não foi possível salvar as configurações do projeto: {err}",
+        en: "couldn't save the project settings: {err}",
+    }
+}
+
+msg! {
+    /// Under a runtime field when none is registered to pick from; `kind` is
+    /// the Settings entry that lists them ("JDKs").
+    no_runtimes_to_pick(kind: &str) {
+        pt: "Registre um em Configurações > {kind}… para escolhê-lo aqui.",
+        en: "Register one in Settings > {kind}… to pick it here.",
+    }
+}
+
+msg! {
     /// Saving the language-server root to `.foxgarden/project.json`.
     server_root_unsaved(err: &str) {
         pt: "não foi possível salvar a raiz dos servidores de linguagem: {err}",

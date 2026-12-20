@@ -1208,6 +1208,7 @@ fn the_first_registered_debug_adapter_starts_sessions_and_its_owner_writes_the_l
     let launch = DebugLaunch {
         name: "run".to_string(),
         project_name: "p".to_string(),
+        project_root: std::path::PathBuf::from("/project"),
         run: RunSpec { entry_point: "main".to_string(), ..Default::default() },
         working_dir: PathBuf::from("/p"),
         classpath: Vec::new(),
@@ -1600,4 +1601,48 @@ fn save_actions_are_listed_and_a_duplicate_id_is_refused() {
     );
     let ids: Vec<&str> = registry.save_actions().iter().map(|a| a.id.as_str()).collect();
     assert_eq!(ids, ["elvish.semicolons"]);
+}
+
+fn runtime_setting() -> Contributions {
+    Contributions {
+        build_tools: vec![BuildToolContribution {
+            id: "elvish-make".to_string(),
+            display_name: "Elvish Make".to_string(),
+            marker_files: vec!["elvish.build".to_string()],
+        }],
+        project_settings: vec![crate::ProjectSettingContribution {
+            id: "elvish.level".to_string(),
+            build_tool_ids: vec!["elvish-make".to_string()],
+            label: Vec::new(),
+            hint: Vec::new(),
+            kind: crate::ProjectSettingKind::Text,
+        }],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_project_setting_is_offered_only_where_its_build_tool_builds() {
+    let mut registry = Registry::new();
+    registry.register(Box::new(FakeExtension::new("first", runtime_setting))).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    assert!(registry.project_settings(dir.path()).is_empty());
+
+    std::fs::write(dir.path().join("elvish.build"), "").unwrap();
+    let settings = registry.project_settings(dir.path());
+    assert_eq!(settings.iter().map(|s| s.label("en-US")).collect::<Vec<_>>(), ["elvish.level"]);
+}
+
+#[test]
+fn a_duplicate_project_setting_id_is_refused() {
+    let setting_only = || Contributions { build_tools: Vec::new(), ..runtime_setting() };
+    let mut registry = Registry::new();
+    registry.register(Box::new(FakeExtension::new("first", runtime_setting))).unwrap();
+    assert_eq!(
+        registry.register(Box::new(FakeExtension::new("second", setting_only))),
+        Err(RegisterError::DuplicateProjectSetting {
+            setting_id: "elvish.level".to_string(),
+            extension_id: "second".to_string()
+        })
+    );
 }

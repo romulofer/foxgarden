@@ -19,6 +19,7 @@ pub mod menu_bar;
 pub mod new_project;
 pub mod profiler_panel;
 pub mod quick_switcher;
+pub mod project_settings;
 pub mod run_configs;
 pub mod runtimes;
 pub mod side_panel;

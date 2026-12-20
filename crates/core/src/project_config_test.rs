@@ -5,6 +5,7 @@ fn sample() -> ProjectConfig {
         runtime_release: Some(17),
         runtime_home: Some(PathBuf::from("/opt/jdk17")),
         language_server_root: Some("services/billing".to_string()),
+        settings: [("java.language_level".to_string(), "17".to_string())].into(),
     }
 }
 
@@ -126,4 +127,13 @@ fn a_folder_is_stored_relative_to_the_project_with_forward_slashes() {
     );
     assert_eq!(relative_language_server_root(project, project), None);
     assert_eq!(relative_language_server_root(project, Path::new("/work/other")), None);
+}
+
+#[test]
+fn settings_round_trip_and_stay_out_of_a_file_that_has_none() {
+    let mut config = ProjectConfig::default();
+    assert!(!serialize_project_config(&config).contains("settings"));
+
+    config.settings.insert("java.language_level".to_owned(), "21".to_owned());
+    assert_eq!(parse_project_config(&serialize_project_config(&config)), config);
 }

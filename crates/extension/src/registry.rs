@@ -112,6 +112,12 @@ pub enum RegisterError {
         action_id: String,
         extension_id: String,
     },
+    /// Two extensions claim the same project setting id, which is also the
+    /// key its value is stored under.
+    DuplicateProjectSetting {
+        setting_id: String,
+        extension_id: String,
+    },
     /// A scaffold names a build tool nobody registered. Like
     /// `UnknownLanguage`, not necessarily the contributor's fault — the tool
     /// may live in an extension that is absent — so both sides are named.
@@ -210,6 +216,10 @@ impl std::fmt::Display for RegisterError {
                 f,
                 "extension {extension_id} declares save action {action_id}, which is already registered"
             ),
+            Self::DuplicateProjectSetting { setting_id, extension_id } => write!(
+                f,
+                "extension {extension_id} declares project setting {setting_id}, which is already registered"
+            ),
             Self::UnknownBuildTool { tool_id, extension_id } => write!(
                 f,
                 "extension {extension_id} scaffolds for build tool {tool_id}, which no registered extension contributes"
@@ -305,6 +315,9 @@ pub struct Registry {
     workspace_edit_commands: Vec<String>,
     /// Save actions in registration order, the order Settings lists them in.
     save_actions: Vec<crate::SaveActionContribution>,
+    /// Project settings in registration order, the order the dialog lists
+    /// them in.
+    project_settings: Vec<crate::ProjectSettingContribution>,
     index: LanguageIndex,
 }
 
@@ -494,6 +507,19 @@ impl Registry {
             save_actions_seen.push(&action.id);
         }
 
+        let mut project_settings_seen: Vec<&str> = Vec::new();
+        for setting in &contributions.project_settings {
+            if self.project_settings.iter().any(|s| s.id == setting.id)
+                || project_settings_seen.contains(&setting.id.as_str())
+            {
+                return Err(RegisterError::DuplicateProjectSetting {
+                    setting_id: setting.id.clone(),
+                    extension_id: manifest.id.clone(),
+                });
+            }
+            project_settings_seen.push(&setting.id);
+        }
+
         let mut runtimes_seen: Vec<&str> = Vec::new();
         for runtime in &contributions.runtimes {
             if self.runtimes.iter().any(|(r, _)| r.id == runtime.id) || runtimes_seen.contains(&runtime.id.as_str()) {
@@ -609,6 +635,7 @@ impl Registry {
             }
         }
         self.save_actions.extend(contributions.save_actions);
+        self.project_settings.extend(contributions.project_settings);
         for command in contributions.workspace_edit_commands {
             if !self.workspace_edit_commands.contains(&command) {
                 self.workspace_edit_commands.push(command);
@@ -717,6 +744,22 @@ impl Registry {
     /// Every save action, in registration order: what Settings lists.
     pub fn save_actions(&self) -> &[crate::SaveActionContribution] {
         &self.save_actions
+    }
+
+    /// The settings the project at `project_root` offers: those meant for a
+    /// build tool it has a marker file of. Reads the file system, so ask when
+    /// the dialog opens, not per frame.
+    pub fn project_settings(&self, project_root: &Path) -> Vec<&crate::ProjectSettingContribution> {
+        let built_by: Vec<&str> = self
+            .build_tools
+            .iter()
+            .filter(|(tool, ..)| tool.marker_files.iter().any(|name| project_root.join(name).is_file()))
+            .map(|(tool, ..)| tool.id.as_str())
+            .collect();
+        self.project_settings
+            .iter()
+            .filter(|setting| setting.build_tool_ids.iter().any(|id| built_by.contains(&id.as_str())))
+            .collect()
     }
 
     /// Command names whose first argument is a `WorkspaceEdit` the client

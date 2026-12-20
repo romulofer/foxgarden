@@ -58,6 +58,8 @@ pub struct MenuBarOutcome {
     pub sort_lines_request: bool,
     pub unique_lines_request: bool,
     pub open_run_configs_request: bool,
+    /// Settings > Project Settings… — opens `panels::project_settings`.
+    pub open_project_settings_request: bool,
     pub fold_all_request: bool,
     pub expand_all_request: bool,
     /// Settings > <runtime kind>…: the index, into the runtime kinds the menu
@@ -381,6 +383,13 @@ pub fn show(
             }
             if ui.button(t().menu.language_servers).clicked() {
                 outcome.open_lsp_servers_settings_request = true;
+                ui.close();
+            }
+            if ui
+                .add_enabled(state.project.is_some(), egui::Button::new(t().menu.project_settings))
+                .clicked()
+            {
+                outcome.open_project_settings_request = true;
                 ui.close();
             }
             for (index, name) in runtime_names.iter().enumerate() {

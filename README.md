@@ -75,7 +75,7 @@ all wired into one fast UI. 🚀
 
 **JVM tooling**
 - LSP (jdt.ls / kotlin-language-server), Maven/Gradle awareness, DAP debugger
-- Build / run / test, run a single test or test class from the gutter, code-coverage overlay, Docker run, JDK registry
+- Build / run / test, run a single test or test class from the gutter, code-coverage overlay, Docker run, JDK registry, per-project JDK, Java language level and annotation processing (Settings ▸ Project Settings…)
 - New-project scaffolding (Maven or Gradle, **Java or Kotlin**)
 - Code generation: getters/setters, constructor, `toString`, `equals`/`hashCode`, `@Override`, **Javadoc / KDoc skeletons**
 
@@ -267,7 +267,7 @@ git e análise estática, tudo em uma UI rápida. 🚀
 
 **Ferramental JVM**
 - LSP (jdt.ls / kotlin-language-server), consciência Maven/Gradle, depurador DAP
-- Compilar / executar / testar, executar um único teste ou classe de teste pelo gutter, cobertura de código, execução Docker, registro de JDKs
+- Compilar / executar / testar, executar um único teste ou classe de teste pelo gutter, cobertura de código, execução Docker, registro de JDKs, e JDK, nível da linguagem Java e processamento de anotações por projeto (Configurações ▸ Configurações do Projeto…)
 - Scaffolding de novo projeto (Maven ou Gradle, **Java ou Kotlin**)
 - Geração de código: getters/setters, construtor, `toString`, `equals`/`hashCode`, `@Override`, **esqueletos de Javadoc / KDoc**
 

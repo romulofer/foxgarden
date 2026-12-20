@@ -280,6 +280,7 @@ impl DebugState {
                 .and_then(|name| name.to_str())
                 .unwrap_or("FoxGarden project")
                 .to_string(),
+            project_root: project_root.to_path_buf(),
             run: run_config.to_run_spec(),
             working_dir: run_config
                 .working_dir

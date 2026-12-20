@@ -36,6 +36,7 @@ pub struct Strings {
     pub common: Common,
     pub debug: Debug,
     pub runtimes: Runtimes,
+    pub project_settings: ProjectSettings,
     pub dock: Dock,
     pub extensions: Extensions,
 }
@@ -144,6 +145,7 @@ pub struct Menu {
 
     pub run: &'static str,
     pub edit_configurations: &'static str,
+    pub project_settings: &'static str,
     pub build: &'static str,
     pub run_project: &'static str,
     pub run_tests: &'static str,
@@ -327,6 +329,17 @@ pub struct Lsp {
 pub struct Runtimes {
     pub none_registered: &'static str,
     pub auto_detect: &'static str,
+}
+
+/// Settings > Project Settings…, one field per setting an extension declares.
+pub struct ProjectSettings {
+    pub heading: &'static str,
+    /// A project whose build tool has no settings of its own.
+    pub none: &'static str,
+    /// What an unset choice shows: the build file's own answer stands.
+    pub from_build_file: &'static str,
+    /// Beside a runtime whose folder is not on this machine.
+    pub runtime_missing: &'static str,
 }
 
 /// Settings > External Tools…, one section per contributed analyzer.
@@ -640,6 +653,7 @@ pub const PT_BR: Strings = Strings {
 
         run: "Executar",
         edit_configurations: "Editar Configurações…",
+        project_settings: "Configurações do Projeto…",
         build: "Compilar",
         run_project: "Executar Projeto",
         run_tests: "Executar Testes",
@@ -970,6 +984,12 @@ pub const PT_BR: Strings = Strings {
         none_registered: "Nenhum registrado ainda.",
         auto_detect: "Detectar automaticamente",
     },
+    project_settings: ProjectSettings {
+        heading: "Configurações do Projeto",
+        none: "Nenhuma extensão oferece configurações para este projeto.",
+        from_build_file: "Definido pelo projeto",
+        runtime_missing: "Esta pasta não existe nesta máquina; a configuração é ignorada.",
+    },
     dock: Dock {
         terminal: "Terminal",
         build: "Compilação",
@@ -1058,6 +1078,7 @@ pub const EN_US: Strings = Strings {
 
         run: "Run",
         edit_configurations: "Edit Configurations…",
+        project_settings: "Project Settings…",
         build: "Build",
         run_project: "Run Project",
         run_tests: "Run Tests",
@@ -1387,6 +1408,12 @@ pub const EN_US: Strings = Strings {
     runtimes: Runtimes {
         none_registered: "None registered yet.",
         auto_detect: "Auto-detect",
+    },
+    project_settings: ProjectSettings {
+        heading: "Project Settings",
+        none: "No extension offers settings for this project.",
+        from_build_file: "Set by the project",
+        runtime_missing: "This folder is not on this machine; the setting is ignored.",
     },
     dock: Dock {
         terminal: "Terminal",

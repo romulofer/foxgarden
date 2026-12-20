@@ -300,6 +300,15 @@ impl E2e {
         self.settle();
     }
 
+    /// Opens the combo box labelled `label`, for a dialog where several show
+    /// the same selection.
+    pub(super) fn open_combo_labelled(&mut self, label: &str) {
+        self.harness
+            .get_by_role_and_label(egui::accesskit::Role::ComboBox, label)
+            .click();
+        self.settle();
+    }
+
     /// Whether a combo box currently shows `value` as its selection.
     pub(super) fn combo_shows(&self, value: &str) -> bool {
         self.harness.query_by_value(value).is_some()

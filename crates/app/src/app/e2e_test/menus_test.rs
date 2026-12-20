@@ -640,3 +640,44 @@ fn a_file_outside_any_source_set_says_there_are_no_tests_to_run() {
     assert!(app.shows(t().palettes.no_source_set_tests));
     assert!(!app.app().bottom_dock.shows(BottomTab::Build));
 }
+
+/// The spring extension's own words for the setting, in the app's language.
+fn language_level_label() -> &'static str {
+    match fg_i18n::lang() {
+        fg_i18n::Lang::PtBr => "Nível da linguagem Java",
+        _ => "Java language level",
+    }
+}
+
+#[test]
+fn a_language_level_picked_in_project_settings_is_saved_with_the_project() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA), ("pom.xml", "<project/>")]);
+    app.menu(t().menu.settings, t().menu.project_settings);
+    assert!(app.shows(t().project_settings.heading));
+
+    app.open_combo_labelled(language_level_label());
+    app.click("11");
+    app.click(t().common.save);
+
+    assert!(!app.shows(t().project_settings.heading), "saving closes the dialog");
+    let saved = fg_core::load_project_config(&app.path(""));
+    assert_eq!(saved.settings, [("java.language_level".to_owned(), "11".to_owned())].into());
+}
+
+#[test]
+fn cancelling_project_settings_writes_nothing() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA), ("pom.xml", "<project/>")]);
+    app.menu(t().menu.settings, t().menu.project_settings);
+    app.open_combo_labelled(language_level_label());
+    app.click("11");
+    app.click(t().common.cancel);
+
+    assert!(!app.path(".foxgarden/project.json").exists());
+}
+
+#[test]
+fn project_settings_of_a_project_no_build_tool_claims_are_empty() {
+    let mut app = E2e::launch(&[("notes.txt", "hello")]);
+    app.menu(t().menu.settings, t().menu.project_settings);
+    assert!(app.shows(t().project_settings.none));
+}

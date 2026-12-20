@@ -29,6 +29,7 @@ use crate::panels::lsp_servers::{self, LspServersState};
 use crate::panels::menu_bar::{self, MenuBarState};
 use crate::panels::new_project::{self, NewProjectWizardState};
 use crate::panels::quick_switcher::{self, QuickSwitcherState};
+use crate::panels::project_settings::{self as project_settings_ui, ProjectSettingsState};
 use crate::panels::run_configs::{self, RunConfigsDialogState};
 use crate::panels::side_panel::{self, SidePanelState};
 use crate::panels::config_properties::ConfigPropertiesState;
@@ -327,6 +328,8 @@ pub struct FoxGardenApp {
     http_routes: HttpRoutesState,
     /// Run > Edit Configurations… — see `panels::run_configs`.
     run_configs_dialog: RunConfigsDialogState,
+    /// Settings > Project Settings… — see `panels::project_settings`.
+    project_settings_ui: ProjectSettingsState,
     editor_font: EditorFont,
     /// The editor's code-font point size, adjustable via Settings > Font
     /// Size. Independent of `editor_font` (the family) — both feed into
@@ -1474,6 +1477,7 @@ impl FoxGardenApp {
             counterparts: Default::default(),
             http_routes: HttpRoutesState::default(),
             run_configs_dialog: RunConfigsDialogState::default(),
+            project_settings_ui: ProjectSettingsState::default(),
             editor_font,
             font_size,
             wheel_font_zoom: Default::default(),
@@ -2570,6 +2574,12 @@ impl eframe::App for FoxGardenApp {
             crate::errors::report(&mut self.last_error, msg::run_configs_unreadable(&err));
         }
 
+        if menu_outcome.open_project_settings_request
+            && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
+        {
+            self.project_settings_ui.open(&root, &self.state.languages);
+        }
+
         if menu_outcome.build_request
             && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
         {
@@ -3223,6 +3233,16 @@ impl eframe::App for FoxGardenApp {
         }
         if let Some(root) = self.state.project.as_ref().map(|p| p.root.clone()) {
             run_configs::show(ui, &root, &mut self.run_configs_dialog, &mut self.last_error);
+            let saved = project_settings_ui::show(
+                ui,
+                &root,
+                &mut self.project_settings_ui,
+                &self.state.languages.runtimes(),
+                &self.runtimes,
+            );
+            if let Some(Err(err)) = saved {
+                crate::errors::report(&mut self.last_error, msg::project_settings_unsaved(&err.to_string()));
+            }
         }
         static_analysis::show_settings(
             ui,

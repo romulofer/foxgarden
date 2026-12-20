@@ -2014,3 +2014,64 @@ fn java_unused_import_against_a_real_server_is_tagged_unnecessary() {
         std::thread::sleep(Duration::from_millis(200));
     }
 }
+
+/// Settings > Project Settings reach jdt.ls: the POM says Java 21, the project
+/// settings Java 17, so a Java 21 construct is an error until the setting is
+/// taken back, which restarts the server.
+#[test]
+#[ignore = "needs a real jdtls install and a JDK 21; run with --ignored"]
+fn java_language_level_of_the_project_settings_reaches_a_real_server() {
+    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+    let dir = test_support::tempdir();
+    test_support::write_file(
+        dir.path(),
+        "pom.xml",
+        concat!(
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n",
+            "  <modelVersion>4.0.0</modelVersion>\n",
+            "  <groupId>com.example</groupId>\n",
+            "  <artifactId>project-settings-fixture</artifactId>\n",
+            "  <version>1.0.0</version>\n",
+            "  <properties><maven.compiler.release>21</maven.compiler.release></properties>\n",
+            "</project>\n",
+        ),
+    );
+    let src = dir.path().join("src/main/java/com/example");
+    std::fs::create_dir_all(&src).expect("create the fixture's source tree");
+    let source = concat!(
+        "package com.example;\n\npublic class Sample {\n    static String name(Object value) {\n",
+        "        return switch (value) { case Integer i -> \"int\"; default -> \"other\"; };\n    }\n}\n",
+    );
+    let path = test_support::write_file(&src, "Sample.java", source);
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    let mut settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("jdtls", &binary.display().to_string());
+    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+    let mut project = fg_core::ProjectConfig::default();
+    project.settings.insert("java.language_level".to_owned(), "17".to_owned());
+    fg_core::save_project_config(dir.path(), &project).expect("save the project settings");
+
+    let mut state = LspState::default();
+    let mut sync_until = |doc: &mut Document, what: &str, done: &dyn Fn(&Document) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(240);
+        loop {
+            let errors =
+                state.sync(&settings, Some(dir.path()), std::slice::from_mut(doc), test_support::languages(), &noop_waker());
+            assert!(errors.is_empty(), "language server lifecycle errors: {errors:?}");
+            if done(doc) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{what}: {:?}", doc.lsp_diagnostics);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    let refused = |doc: &Document| doc.lsp_diagnostics.iter().any(|d| d.message.contains("source level 21"));
+    sync_until(&mut doc, "jdtls never compiled at the project's level", &refused);
+
+    project.settings.clear();
+    fg_core::save_project_config(dir.path(), &project).expect("save the project settings");
+    sync_until(&mut doc, "jdtls never went back to the level of the POM", &|doc| !refused(doc));
+}
