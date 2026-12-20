@@ -171,7 +171,7 @@ fn process_file_events_marks_an_externally_deleted_tab() {
 }
 
 #[test]
-fn process_file_events_ignores_paths_with_no_open_tab() {
+fn process_file_events_only_lists_paths_with_no_open_tab() {
     let dir = tempfile::tempdir().unwrap();
     let unrelated = dir.path().join("Unrelated.java");
     std::fs::write(&unrelated, "class Unrelated {}\n").unwrap();
@@ -179,12 +179,13 @@ fn process_file_events_ignores_paths_with_no_open_tab() {
     let mut parsers = Vec::new();
 
     let (tx, rx) = std::sync::mpsc::channel();
-    tx.send(modify_event(unrelated)).unwrap();
+    tx.send(modify_event(unrelated.clone())).unwrap();
+    tx.send(modify_event(unrelated.clone())).unwrap();
 
     let mut conflicts = HashSet::new();
     let mut deleted = HashSet::new();
     // Must not panic despite there being no open tabs at all.
-    process_file_events(
+    let events = process_file_events(
         &rx,
         &mut state,
         &mut parsers,
@@ -196,6 +197,8 @@ fn process_file_events_ignores_paths_with_no_open_tab() {
 
     assert!(conflicts.is_empty());
     assert!(deleted.is_empty());
+    assert!(!events.tree_changed);
+    assert_eq!(events.changed, file_watch::ChangedFiles::from([(unrelated, false)]));
 }
 
 #[test]

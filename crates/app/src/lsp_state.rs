@@ -17,16 +17,20 @@ use fg_core::{Diagnostic, Document, Severity};
 use fg_extension::{Registry, ServerStartContext};
 use serde_json::{self, json};
 use lsp_types::notification::Notification as _;
-use lsp_types::notification::{DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, PublishDiagnostics};
+use lsp_types::notification::{
+    DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument, PublishDiagnostics,
+};
 use lsp_types::request::Request as _;
 use lsp_types::request::{
     CodeActionRequest, Completion, ExecuteCommand, ResolveCompletionItem, GotoDefinition, HoverRequest, References, Rename,
+    WorkspaceDiagnosticRefresh,
 };
 use lsp_types::{
     DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, InitializeParams,
     TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem, Uri, WorkspaceFolder,
 };
 
+use crate::file_watch::ChangedFiles;
 use crate::completion_resolve::{PendingResolve, ResolvedEdit, take_resolved};
 use crate::lsp_client::{LspSession, ResponseError, Waker};
 use crate::lsp_settings::LspSettings;
@@ -240,6 +244,41 @@ impl LspState {
             }
         }
         errors
+    }
+
+    /// Tells the servers that only give diagnostics when asked which files
+    /// changed on disk. They read the files no tab has open once and keep
+    /// them, so without this an error fixed or caused by one shows only at the
+    /// next edit; the server answers with `workspace/diagnostic/refresh`.
+    /// Documents the server was sent are left out: their text is the editor's.
+    pub fn files_changed_on_disk(&mut self, changed: &ChangedFiles) {
+        if changed.is_empty() {
+            return;
+        }
+        for slot in self.servers.values_mut() {
+            let Slot::Ready { config, session, open_documents, pull_diagnostics: Some(_), .. } = slot else {
+                continue;
+            };
+            let changes: Vec<lsp_types::FileEvent> = changed
+                .iter()
+                .filter(|(path, _)| serves_path(config, path) && !open_documents.contains_key(*path))
+                .filter_map(|(path, created)| {
+                    let typ = match (path.exists(), created) {
+                        (false, _) => lsp_types::FileChangeType::DELETED,
+                        (true, true) => lsp_types::FileChangeType::CREATED,
+                        (true, false) => lsp_types::FileChangeType::CHANGED,
+                    };
+                    Some(lsp_types::FileEvent::new(changed_file_uri(path)?, typ))
+                })
+                .collect();
+            if changes.is_empty() {
+                continue;
+            }
+            let params = serde_json::to_value(lsp_types::DidChangeWatchedFilesParams { changes })
+                .expect("DidChangeWatchedFilesParams always serializes");
+            // A server that has exited is reported where its slot is synced.
+            let _ = session.send_notification(DidChangeWatchedFiles::METHOD, params);
+        }
     }
 
     /// The folder servers are scoped to when it is not the project root
@@ -1246,6 +1285,7 @@ fn apply_server_messages(
     let Slot::Ready {
         session,
         status_message,
+        pull_diagnostics,
         ..
     } = slot
     else {
@@ -1268,6 +1308,11 @@ fn apply_server_messages(
                     continue;
                 }
                 set_server_diagnostics(doc, project_root, published.diagnostics);
+            }
+            m if m == WorkspaceDiagnosticRefresh::METHOD => {
+                if let Some(pull) = pull_diagnostics {
+                    pull.refresh();
+                }
             }
             "language/status" => {
                 let Ok(status) = serde_json::from_value::<LanguageStatusParams>(params) else {
@@ -1538,10 +1583,22 @@ fn file_uri(path: &Path) -> Result<Uri, String> {
     Ok(uri)
 }
 
+/// The URI of a file that may be gone by now: its folder is resolved as
+/// `file_uri` would, its own name is taken as it is. Not memoized, so a large
+/// checkout does not push the open documents out of `FILE_URI_CACHE`.
+fn changed_file_uri(path: &Path) -> Option<Uri> {
+    let folder = path.parent()?.canonicalize().ok()?;
+    encode_file_uri(&folder.join(path.file_name()?)).ok()
+}
+
 fn resolve_file_uri(path: &Path) -> Result<Uri, String> {
     let path = path
         .canonicalize()
         .map_err(|error| format!("cannot resolve LSP project root {}: {error}", path.display()))?;
+    encode_file_uri(&path)
+}
+
+fn encode_file_uri(path: &Path) -> Result<Uri, String> {
     let text = path
         .to_str()
         .ok_or_else(|| format!("LSP project root is not UTF-8: {}", path.display()))?;

@@ -101,6 +101,16 @@ fn classify(value: Value) -> IncomingMessage {
     IncomingMessage::Unroutable
 }
 
+/// `params` as sent, plus the one capability `lsp_types` 0.97 cannot spell: it
+/// writes `workspace.diagnostic` where the protocol (and TypeScript 7's server,
+/// which sends no `workspace/diagnostic/refresh` without it) reads
+/// `workspace.diagnostics`.
+fn initialize_request(params: lsp_types::InitializeParams) -> Value {
+    let mut params = serde_json::to_value(params).expect("InitializeParams always serializes");
+    params["capabilities"]["workspace"]["diagnostics"] = serde_json::json!({ "refreshSupport": true });
+    params
+}
+
 /// The `result` value to auto-reply a server-to-client *request* with —
 /// this client has no real semantics for any of these yet (no settings UI
 /// to answer `workspace/configuration` from, no dynamic-capability
@@ -395,8 +405,7 @@ impl LspSession {
         &mut self,
         params: lsp_types::InitializeParams,
     ) -> std::io::Result<Receiver<Result<Value, ResponseError>>> {
-        let params = serde_json::to_value(params).expect("InitializeParams always serializes");
-        self.send_request(lsp_types::request::Initialize::METHOD, params)
+        self.send_request(lsp_types::request::Initialize::METHOD, initialize_request(params))
     }
 
     /// The `initialized` notification — sent once, right after the

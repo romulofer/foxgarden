@@ -757,12 +757,21 @@ fn sync_watched_dirs(
     *watched_dirs = needed;
 }
 
+/// What `process_file_events` found beyond the open tabs it reconciled.
+#[derive(Default)]
+struct FileEvents {
+    /// A file or folder appeared or went away.
+    tree_changed: bool,
+    /// Every file reported, open in a tab or not.
+    changed: file_watch::ChangedFiles,
+}
+
 /// Drains every filesystem event `file_watcher` has queued since the last
 /// frame, reconciling each one that touches an open tab
 /// (`file_watch::reconcile`) — `try_recv` never blocks, so a frame with no
 /// pending events costs one empty channel check. Paths outside any open
-/// tab (most events, for a directory holding more than one file) are
-/// silently ignored; `find_tab` is the same "does this path have an open
+/// tab (most events, for a directory holding more than one file) are only
+/// listed in the result; `find_tab` is the same "does this path have an open
 /// tab" lookup every other path-driven outcome in this app already uses.
 fn process_file_events(
     rx: &std::sync::mpsc::Receiver<notify::Result<notify::Event>>,
@@ -772,8 +781,8 @@ fn process_file_events(
     externally_deleted: &mut HashSet<PathBuf>,
     diff: &mut DiffState,
     diff_root: Option<&Path>,
-) -> bool {
-    let mut tree_changed = false;
+) -> FileEvents {
+    let mut events = FileEvents::default();
     while let Ok(event_result) = rx.try_recv() {
         let Ok(event) = event_result else { continue };
         if !matches!(
@@ -787,9 +796,11 @@ fn process_file_events(
         // which is the common case (a file appearing in a folder nobody
         // has opened yet). A plain content modification never does.
         if matches!(event.kind, notify::EventKind::Create(_) | notify::EventKind::Remove(_)) {
-            tree_changed = true;
+            events.tree_changed = true;
         }
+        let created = matches!(event.kind, notify::EventKind::Create(_));
         for path in &event.paths {
+            *events.changed.entry(path.clone()).or_default() |= created;
             let Some(index) = state.find_tab(path) else {
                 continue;
             };
@@ -824,7 +835,7 @@ fn process_file_events(
             }
         }
     }
-    tree_changed
+    events
 }
 
 /// Draws the "changed on disk" / "deleted on disk" banner for the active
@@ -2048,7 +2059,7 @@ impl eframe::App for FoxGardenApp {
         }
 
         sync_watched_dirs(&mut self.file_watcher, &mut self.watched_dirs, &self.state);
-        let tree_changed_on_disk = process_file_events(
+        let file_events = process_file_events(
             &self.file_event_rx,
             &mut self.state,
             &mut self.parsers,
@@ -2057,11 +2068,12 @@ impl eframe::App for FoxGardenApp {
             &mut self.diff,
             diff_root.as_deref(),
         );
+        self.lsp.files_changed_on_disk(&file_events.changed);
         // Rebuilding the tree is a full directory walk, and a single
         // external action (a `git checkout`, an unzip) arrives as a burst
         // of individual create/delete events — so the rebuild is deferred
         // until the burst goes quiet rather than run once per event.
-        if tree_changed_on_disk {
+        if file_events.tree_changed {
             self.tree_refresh_due = Some(now + TREE_REFRESH_DEBOUNCE_SECONDS);
         }
         if let Some(due) = self.tree_refresh_due

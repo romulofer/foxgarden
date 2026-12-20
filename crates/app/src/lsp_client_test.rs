@@ -371,6 +371,13 @@ fn initialize_sends_the_real_initialize_method_name() {
     assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the fake server's response arrives").is_ok());
 }
 
+/// `lsp_types` writes `workspace.diagnostic`, which no server reads.
+#[test]
+fn initialize_declares_diagnostic_refreshes_under_the_protocols_own_key() {
+    let params = initialize_request(lsp_types::InitializeParams::default());
+    assert_eq!(params["capabilities"]["workspace"]["diagnostics"], serde_json::json!({ "refreshSupport": true }));
+}
+
 /// A server whose stdout is gone will never answer. The waiting receiver
 /// must then report `Disconnected` (which `lsp_state` turns into "exited
 /// before initialization completed") rather than `Empty` forever.

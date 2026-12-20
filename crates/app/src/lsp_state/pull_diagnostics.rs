@@ -54,6 +54,12 @@ impl PullDiagnostics {
         })
     }
 
+    /// The server says its answers are out of date (a file that is not open
+    /// changed on disk): the next `poll` asks about every document again.
+    pub(super) fn refresh(&mut self) {
+        self.answered.clear();
+    }
+
     /// Takes the answer in flight, if it has landed, and asks the next
     /// question, if any document still needs one. Call it once the server has
     /// been sent every edit; `is_open` says whether it has a document at all.
@@ -91,6 +97,12 @@ impl PullDiagnostics {
         if let Ok(rx) = session.send_request(DocumentDiagnosticRequest::METHOD, params) {
             self.in_flight = Some(InFlight { path, asked, rx });
         }
+    }
+
+    /// Whether some question was asked and none is waiting for its answer.
+    #[cfg(test)]
+    pub(super) fn has_answered_everything(&self) -> bool {
+        self.in_flight.is_none() && !self.answered.is_empty()
     }
 
     /// An edited document first, then those an edit elsewhere may have

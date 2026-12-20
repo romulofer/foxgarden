@@ -98,6 +98,18 @@ fn an_edit_is_asked_about_again_in_the_files_that_may_depend_on_it() {
 }
 
 #[test]
+fn a_refresh_asks_about_every_document_again() {
+    let dir = test_support::tempdir();
+    let mut docs = documents(dir.path());
+    let (mut pull, mut session) = (offered(false), session());
+    settle(&mut pull, &mut session, &mut docs);
+
+    pull.refresh();
+    settle(&mut pull, &mut session, &mut docs);
+    assert_eq!(messages(&docs), ["3 a.ts typescript", "4 b.ts typescript"]);
+}
+
+#[test]
 fn an_answer_about_older_text_is_not_shown() {
     let dir = test_support::tempdir();
     let mut docs = documents(dir.path());

@@ -673,6 +673,67 @@ fn a_document_outside_the_servers_root_is_never_opened_on_it() {
     assert_eq!(open_documents.keys().collect::<Vec<_>>(), [&inside]);
 }
 
+/// Answers `workspace/didChangeWatchedFiles` by listing what it was told, as
+/// an error message, and asking for the diagnostics to be pulled again.
+const WATCHING_SERVER: &str = r#"
+import json, sys
+def send(message):
+    body = json.dumps({"jsonrpc": "2.0", **message}).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    sys.stdout.buffer.flush()
+while True:
+    length = 0
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line: sys.exit()
+        if not line.strip(): break
+        if line.lower().startswith(b"content-length"): length = int(line.split(b":")[1])
+    message = json.loads(sys.stdin.buffer.read(length))
+    if message.get("method") != "workspace/didChangeWatchedFiles": continue
+    told = ["%s %d" % (c["uri"].rsplit("/", 1)[1], c["type"]) for c in message["params"]["changes"]]
+    send({"id": "r1", "method": "workspace/diagnostic/refresh"})
+    send({"method": "window/showMessage", "params": {"type": 1, "message": ", ".join(told)}})
+"#;
+
+#[test]
+fn a_server_asked_for_diagnostics_is_told_which_unopened_files_changed_on_disk() {
+    let dir = test_support::tempdir();
+    let root = dir.path().join("app");
+    let open = test_support::write_file(&root, "Open.java", "");
+    let changed = test_support::write_file(&root, "Changed.java", "");
+    let created = test_support::write_file(&root, "Created file.java", "");
+    let outside = test_support::write_file(&dir.path().join("other"), "Out.java", "");
+    let files = ChangedFiles::from([
+        (open.clone(), false),
+        (changed, false),
+        (created, true),
+        (root.join("Gone.java"), false),
+        (outside, false),
+    ]);
+    let slot = |pull_diagnostics| Slot::Ready {
+        config: test_config(&root),
+        session: LspSession::spawn(Path::new("python3"), &["-c".to_string(), WATCHING_SERVER.to_string()], None, noop_waker())
+            .expect("python3 is always available"),
+        open_documents: HashMap::from([(open.clone(), String::new())]),
+        sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+        resolves_completions: false,
+        pull_diagnostics,
+        status_message: None,
+    };
+    let mut state = LspState::default();
+    state.servers.insert("pulls".to_string(), slot(Some(Box::default())));
+    state.files_changed_on_disk(&files);
+
+    let mut errors = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while errors.is_empty() {
+        assert!(Instant::now() < deadline, "the server was told nothing");
+        apply_server_messages(state.servers.get_mut("pulls").unwrap(), "Pulls", None, &mut [], &mut errors);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(errors, ["Pulls: Changed.java 2, Created%20file.java 1, Gone.java 3"]);
+}
+
 fn ready_slot_around(session: LspSession) -> Slot {
     Slot::Ready {
         config: test_config(Path::new(".")),
@@ -1731,6 +1792,44 @@ fn typescript_duplicate_declarations_against_a_real_server_are_errors() {
         assert!(Instant::now() < deadline, "errors only on lines {lines:?}");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Only a server that is asked for diagnostics needs telling, so this one is
+/// for TypeScript 7 (`typescript-language-server` watches the disk itself).
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an npm install of TypeScript 7; set FOXGARDEN_NODE_MODULES and run with --ignored"]
+fn typescript_errors_from_a_file_changed_on_disk_against_a_real_server_show_without_an_edit() {
+    let dir = project_with_node_modules();
+    let root = dir.path();
+    test_support::write_file(root, "tsconfig.json", r#"{"compilerOptions":{"strict":true},"include":["*.ts"]}"#);
+    let util = test_support::write_file(root, "util.ts", "export const x: number = 1;\n");
+    let path = test_support::write_file(root, "main.ts", "import { x } from './util';\nexport const y: number = x;\n");
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    let settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    };
+    let mut state = LspState::default();
+    sync_until_ready(&mut state, "typescript-language-server", &settings, root, &mut doc, test_support::languages());
+    let sync_until = |doc: &mut Document, state: &mut LspState, done: &dyn Fn(&LspState, &Document) -> bool, what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !done(state, doc) {
+            assert!(Instant::now() < deadline, "{what}: {:?}", doc.lsp_diagnostics);
+            state.sync(&settings, Some(root), std::slice::from_mut(doc), test_support::languages(), &noop_waker());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let answered = |state: &LspState, _: &Document| {
+        matches!(&state.servers["typescript-language-server"],
+            Slot::Ready { pull_diagnostics: Some(pull), .. } if pull.has_answered_everything())
+    };
+    sync_until(&mut doc, &mut state, &answered, "the first answer never came");
+    assert!(doc.lsp_diagnostics.is_empty(), "{:?}", doc.lsp_diagnostics);
+
+    std::fs::write(&util, "export const x: string = 'a';\n").unwrap();
+    state.files_changed_on_disk(&ChangedFiles::from([(util, false)]));
+    sync_until(&mut doc, &mut state, &|_, doc| !doc.lsp_diagnostics.is_empty(), "the new error never showed");
 }
 
 #[cfg(unix)]

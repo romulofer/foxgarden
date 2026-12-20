@@ -1,5 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+
+/// The files the watcher reported since the last frame, each once however many
+/// events one write raised, and whether any of those was a creation.
+pub type ChangedFiles = BTreeMap<PathBuf, bool>;
 
 /// What should happen to an open tab after `path` changed on disk — a
 /// `notify` filesystem event, already narrowed by the caller to *an
