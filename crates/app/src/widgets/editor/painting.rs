@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::ops::Range;
 
 use egui::text::CCursor;
@@ -9,30 +8,6 @@ use ropey::Rope;
 use super::text_area::TextAreaOutput;
 use crate::style::indent::IndentSettings;
 use crate::style::theme;
-
-/// Maps every byte offset in `queries` (assumed sorted, deduped, and each a
-/// valid char boundary of `text` — `paint_diagnostics` guarantees this
-/// before calling in) to its char offset, in one forward pass over `text`
-/// rather than restarting a `text[..b].chars().count()` scan from byte 0
-/// per offset. `text.len()` is a valid query (the "end of the last
-/// diagnostic touches end of file" case) even though it's one past the
-/// last real char, so it's queried via a synthetic trailing entry rather
-/// than `char_indices()`, which never yields it.
-fn char_offsets_for(text: &str, queries: &[usize]) -> HashMap<usize, usize> {
-    let mut result = HashMap::with_capacity(queries.len());
-    let mut qi = 0;
-    for (char_count, (byte_idx, _)) in text
-        .char_indices()
-        .chain(std::iter::once((text.len(), '\0')))
-        .enumerate()
-    {
-        while qi < queries.len() && queries[qi] == byte_idx {
-            result.insert(byte_idx, char_count);
-            qi += 1;
-        }
-    }
-    result
-}
 
 /// A diagnostic's start/end char offset resolves to `None` exactly when
 /// that offset's line isn't among this frame's shaped rows (`TextAreaOutput::
@@ -51,27 +26,18 @@ pub(super) fn paint_diagnostics(
         return;
     }
 
-    let spans: Vec<(usize, usize, usize)> = diagnostics
-        .iter()
-        .enumerate()
-        .filter_map(|(i, diag)| {
-            let start = diag.range.start.min(text.len());
-            let end = diag.range.end.min(text.len()).max(start);
-            (text.is_char_boundary(start) && text.is_char_boundary(end)).then_some((i, start, end))
-        })
-        .collect();
-
-    let mut queries: Vec<usize> = spans.iter().flat_map(|&(_, start, end)| [start, end]).collect();
-    queries.sort_unstable();
-    queries.dedup();
-    let char_offset_for = char_offsets_for(text, &queries);
-
     let painter = ui.painter();
     let fade = ui.visuals().panel_fill.gamma_multiply(UNNECESSARY_FADE);
-    for (i, start, end) in spans {
-        let diag = diagnostics[i];
-        let char_start = char_offset_for[&start];
-        let char_end = char_offset_for[&end].max(char_start + 1);
+    for diag in diagnostics {
+        let start = diag.range.start.min(text.len());
+        let end = diag.range.end.min(text.len()).max(start);
+        if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+            continue;
+        }
+        // The rope's own lookup, O(log n): this runs on every frame, so it
+        // must not pass over the text.
+        let char_start = buffer.byte_to_char(start.min(buffer.len_bytes()));
+        let char_end = buffer.byte_to_char(end.min(buffer.len_bytes())).max(char_start + 1);
 
         let Some(start_rect) = out.char_rect(buffer, char_start) else {
             continue;
@@ -372,10 +338,18 @@ pub(super) fn paint_occurrence_highlights(
     buffer: &Rope,
     occurrences: &[Range<usize>],
 ) {
+    let (Some((first, _)), Some((last, _))) = (out.row_galleys.first(), out.row_galleys.last()) else {
+        return;
+    };
     let painter = ui.painter();
     let fill = theme::occurrence_highlight(ui.visuals().dark_mode);
 
-    for range in occurrences {
+    // Only the ones on the rows shaped this frame: this runs on every frame,
+    // and a common word has thousands of occurrences in a large file.
+    let line_start = |line: usize| buffer.line_to_char(line.min(buffer.len_lines()));
+    let (from, to) = (line_start(*first), line_start(*last + 1));
+    let above = occurrences.partition_point(|range| range.end < from);
+    for range in occurrences[above..].iter().take_while(|range| range.start <= to) {
         let (Some(start_rect), Some(end_rect)) = (out.char_rect(buffer, range.start), out.char_rect(buffer, range.end))
         else {
             continue;

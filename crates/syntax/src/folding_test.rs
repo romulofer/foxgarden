@@ -307,3 +307,19 @@ fn a_file_nested_far_deeper_than_the_stack_allows_still_folds() {
     assert_eq!(ranges.first().map(|r| r.marker_line), Some(0));
     assert!(ranges.len() > depth / 2, "the inner arrays fold too ({} folds)", ranges.len());
 }
+
+#[test]
+fn a_multi_line_body_folds_next_to_one_line_ones() {
+    let source = "\
+class Foo { int a; void one() { step(); } void two() {
+        step();
+    }
+    void three() { step(); }
+    void four() {
+        step();
+    }
+}
+";
+    let ranges = foldable_ranges(&parsed(source), source, Language::Java);
+    assert_eq!(ranges.iter().map(|r| r.marker_line).collect::<Vec<_>>(), vec![0, 4]);
+}

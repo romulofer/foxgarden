@@ -200,3 +200,19 @@ fn apply_multi_edit_still_edits_adjacent_selections_separately() {
     assert_eq!(text, "xx");
     assert_eq!(positions, vec![1, 2]);
 }
+
+#[test]
+fn word_range_at_counts_characters_not_bytes() {
+    assert_eq!(word_range_at("é ação, x", 3), 2..6);
+    assert_eq!(word_range_at("é ação", 99), 2..6);
+}
+
+#[test]
+fn find_all_occurrences_counts_characters_not_bytes() {
+    let text = "ação é ação 🦊 ação";
+    assert_eq!(find_all_occurrences(text, "ação", true), vec![0..4, 7..11, 14..18]);
+    assert_eq!(
+        find_all_occurrences(text, "ação", true),
+        find_all_occurrences(text, "AÇÃO", false)
+    );
+}

@@ -289,10 +289,12 @@ impl LineIndex {
     pub(super) fn build(text: &str) -> Self {
         let mut starts = vec![(0usize, 0usize)];
         let mut total_chars = 0;
-        for (char_idx, (byte_idx, c)) in text.char_indices().enumerate() {
-            total_chars = char_idx + 1;
-            if c == '\n' {
-                starts.push((total_chars, byte_idx + 1));
+        let mut total_bytes = 0;
+        for line in text.split_inclusive('\n') {
+            total_chars += line.chars().count();
+            total_bytes += line.len();
+            if line.ends_with('\n') {
+                starts.push((total_chars, total_bytes));
             }
         }
         Self { starts, total_chars }

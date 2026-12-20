@@ -66,24 +66,25 @@ impl IncrementalParser {
 /// Converts a byte offset in `text` into a tree-sitter `Point` (row/column),
 /// for building `InputEdit`s from a plain byte-offset edit description.
 pub fn byte_to_point(text: &str, byte: usize) -> Point {
-    let mut row = 0;
-    let mut last_newline_end = 0;
-    for (i, b) in text.as_bytes()[..byte].iter().enumerate() {
-        if *b == b'\n' {
-            row += 1;
-            last_newline_end = i + 1;
-        }
-    }
+    let before = &text.as_bytes()[..byte];
+    let line_start = before.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
     Point {
-        row,
-        column: byte - last_newline_end,
+        row: before.iter().filter(|&&b| b == b'\n').count(),
+        column: byte - line_start,
     }
 }
+
+/// How many bytes the prefix/suffix scans compare at a time before looking
+/// for the exact byte that differs.
+const BLOCK: usize = 128;
 
 fn common_prefix_len(a: &str, b: &str) -> usize {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let max = a.len().min(b.len());
     let mut i = 0;
+    while i + BLOCK <= max && a[i..i + BLOCK] == b[i..i + BLOCK] {
+        i += BLOCK;
+    }
     while i < max && a[i] == b[i] {
         i += 1;
     }
@@ -94,6 +95,9 @@ fn common_suffix_len(a: &str, b: &str, prefix_len: usize) -> usize {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     let max = (a.len() - prefix_len).min(b.len() - prefix_len);
     let mut i = 0;
+    while i + BLOCK <= max && a[a.len() - i - BLOCK..a.len() - i] == b[b.len() - i - BLOCK..b.len() - i] {
+        i += BLOCK;
+    }
     while i < max && a[a.len() - 1 - i] == b[b.len() - 1 - i] {
         i += 1;
     }

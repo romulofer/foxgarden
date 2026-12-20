@@ -197,22 +197,27 @@ fn own_spans(tree: &Tree, source: &str, language: Language, byte_range: Range<us
     cursor.set_byte_range(byte_range);
     let mut captures = cursor.captures(query, tree.root_node(), source.as_bytes());
 
-    let mut by_range: std::collections::HashMap<Range<usize>, Scope> = std::collections::HashMap::new();
+    let mut spans: Vec<(Range<usize>, Scope)> = Vec::new();
     while let Some((query_match, capture_index)) = captures.next() {
         let capture = query_match.captures[*capture_index];
         let name = capture_names[capture.index as usize];
         if let Some(scope) = scope_for_capture(name) {
-            by_range.insert(capture.node.byte_range(), scope);
+            spans.push((capture.node.byte_range(), scope));
         }
     }
 
     // Ordered by start, then by end: the renderer gives each byte to the
     // first span that reaches it, so of two captures starting at the same
     // byte the narrower (more specific) one wins its bytes and the wider
-    // one colors the rest. Sorting by start alone left that tie to the
-    // map's random iteration order, so the color could change from one
-    // recompute to the next.
-    let mut spans: Vec<(Range<usize>, Scope)> = by_range.into_iter().collect();
+    // one colors the rest. The sort is stable, so captures of one range stay
+    // in the order they came and the last of them is the one to keep.
     spans.sort_by_key(|(range, _)| (range.start, range.end));
+    spans.dedup_by(|next, kept| {
+        let same_range = next.0 == kept.0;
+        if same_range {
+            kept.1 = next.1;
+        }
+        same_range
+    });
     spans
 }

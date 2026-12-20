@@ -71,8 +71,12 @@ fn collect_ranges(tree: &Tree, source: &str, language: Language, depth: usize, r
 
 fn collect(root: Node, source: &str, kinds: &[&str], out: &mut Vec<FoldRange>) {
     walk_tree(root, |node, _| {
+        // Nothing inside a one-line node can span several lines. Most of a
+        // tree is such nodes, and this runs on every edit.
+        if node.start_position().row == node.end_position().row {
+            return Walk::Skip;
+        }
         if kinds.contains(&node.kind())
-            && node.start_position().row != node.end_position().row
             && let Some(range) = fold_range_for(node, source)
         {
             out.push(range);

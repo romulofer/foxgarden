@@ -19,7 +19,18 @@ pub(super) fn char_to_byte(text: &str, char_idx: usize) -> usize {
     // completion paths that hand it whole-document text.
     let bytes = text.as_bytes();
     let mut seen = 0;
-    for (index, &byte) in bytes.iter().enumerate() {
+    // Whole blocks first: counting a block's lead bytes vectorizes, looking
+    // for one of them does not.
+    let mut skipped = 0;
+    for block in bytes.as_chunks::<BLOCK>().0 {
+        let leads = block.iter().filter(|&&b| is_char_boundary_byte(b)).count();
+        if seen + leads > char_idx {
+            break;
+        }
+        seen += leads;
+        skipped += BLOCK;
+    }
+    for (index, &byte) in bytes.iter().enumerate().skip(skipped) {
         if is_char_boundary_byte(byte) {
             if seen == char_idx {
                 return index;
@@ -28,6 +39,16 @@ pub(super) fn char_to_byte(text: &str, char_idx: usize) -> usize {
         }
     }
     text.len()
+}
+
+/// How many bytes `char_to_byte` counts at a time.
+const BLOCK: usize = 128;
+
+/// `char_idx` limited to the length of `text`, and the byte it starts at.
+pub(super) fn clamped_char_to_byte(text: &str, char_idx: usize) -> (usize, usize) {
+    let byte = char_to_byte(text, char_idx);
+    let char_idx = if byte == text.len() { byte_to_char(text, byte) } else { char_idx };
+    (char_idx, byte)
 }
 
 /// Whether `byte` starts a UTF-8 character (i.e. isn't a `10xxxxxx`

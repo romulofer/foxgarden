@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use super::text_offset::char_to_byte;
+use super::text_offset::{char_to_byte, clamped_char_to_byte};
 
 /// Marks where the cursor should land after a template expands. Not a
 /// literal character sequence a user would type, so a plain substring
@@ -74,13 +74,9 @@ pub fn global_templates() -> Vec<Template> {
 /// completing. Empty (an empty range at `cursor_char`) if the cursor isn't
 /// right after such a run, e.g. after whitespace or punctuation.
 pub fn word_before_cursor(text: &str, cursor_char: usize) -> Range<usize> {
-    let chars: Vec<char> = text.chars().collect();
-    let end = cursor_char.min(chars.len());
-    let mut start = end;
-    while start > 0 && (chars[start - 1].is_alphanumeric() || chars[start - 1] == '_') {
-        start -= 1;
-    }
-    start..end
+    let (end, byte) = clamped_char_to_byte(text, cursor_char);
+    let word = text[..byte].chars().rev().take_while(|c| c.is_alphanumeric() || *c == '_');
+    end - word.count()..end
 }
 
 /// Looks up `word` among `templates` by exact match — triggers are short,

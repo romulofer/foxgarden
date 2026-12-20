@@ -749,6 +749,10 @@ pub(super) fn is_pairable(c: char) -> bool {
 /// pure text diffing, from appending a new `)` at the end. Only the real
 /// cursor position disambiguates it.
 pub(super) fn apply_auto_pair(old_text: &str, text: &str, cursor_char: Option<usize>) -> String {
+    // Same O(1) way out as `apply_auto_indent`'s, before counting anything.
+    if !(1..=4).contains(&(text.len() as isize - old_text.len() as isize)) {
+        return text.to_string();
+    }
     let old_chars = old_text.chars().count();
     let new_chars = text.chars().count();
     if new_chars != old_chars + 1 {
@@ -800,6 +804,10 @@ pub(super) fn apply_auto_pair(old_text: &str, text: &str, cursor_char: Option<us
 /// the same reason: text-diffing alone can't disambiguate this from an
 /// unrelated single-char deletion elsewhere in the buffer.
 pub(super) fn apply_auto_pair_delete(old_text: &str, text: &str, cursor_char: Option<usize>) -> String {
+    // One deleted character is 1-4 bytes less.
+    if !(1..=4).contains(&(old_text.len() as isize - text.len() as isize)) {
+        return text.to_string();
+    }
     let old_chars = old_text.chars().count();
     let new_chars = text.chars().count();
     if new_chars + 1 != old_chars {

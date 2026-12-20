@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use super::text_offset::clamped_char_to_byte;
+
 /// The editing operations that can be applied uniformly across every active
 /// cursor while multi-cursor mode is active. Enter is just `Insert("\n")` —
 /// auto-indent is deliberately skipped while multiple cursors are active, so
@@ -24,30 +26,12 @@ fn chars_eq(a: char, b: char, case_sensitive: bool) -> bool {
 /// count as touching it. Returns an empty range at `char_idx` if no word
 /// touches that position.
 pub(super) fn word_range_at(text: &str, char_idx: usize) -> Range<usize> {
-    let chars: Vec<char> = text.chars().collect();
-    let n = chars.len();
-    let idx = char_idx.min(n);
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-
-    if idx < n && is_word(chars[idx]) {
-        let mut start = idx;
-        let mut end = idx;
-        while start > 0 && is_word(chars[start - 1]) {
-            start -= 1;
-        }
-        while end < n && is_word(chars[end]) {
-            end += 1;
-        }
-        start..end
-    } else if idx > 0 && is_word(chars[idx - 1]) {
-        let mut start = idx;
-        while start > 0 && is_word(chars[start - 1]) {
-            start -= 1;
-        }
-        start..idx
-    } else {
-        idx..idx
-    }
+    // Runs every frame: only the word itself is decoded, never the whole text.
+    let (idx, byte) = clamped_char_to_byte(text, char_idx);
+    let is_word = |c: &char| c.is_alphanumeric() || *c == '_';
+    let before = text[..byte].chars().rev().take_while(is_word).count();
+    let after = text[byte..].chars().take_while(is_word).count();
+    idx - before..idx + after
 }
 
 /// Finds the next occurrence of `needle` at or after `after_char`, wrapping
@@ -114,6 +98,21 @@ pub(super) fn find_next_unclaimed_occurrence(
 /// the complete set at once rather than `find_next_occurrence`'s single
 /// forward/wrapping search from a cursor.
 pub(super) fn find_all_occurrences(text: &str, needle: &str, case_sensitive: bool) -> Vec<Range<usize>> {
+    if case_sensitive && !needle.is_empty() {
+        let needle_chars = needle.chars().count();
+        let (mut chars, mut byte) = (0, 0);
+        return text
+            .match_indices(needle)
+            .map(|(start, _)| {
+                chars += text[byte..start].chars().count();
+                let found = chars..chars + needle_chars;
+                chars = found.end;
+                byte = start + needle.len();
+                found
+            })
+            .collect();
+    }
+
     let haystack: Vec<char> = text.chars().collect();
     let needle_chars: Vec<char> = needle.chars().collect();
     let hn = haystack.len();
