@@ -258,6 +258,25 @@ fn ctrl_d_adds_a_cursor_at_the_next_occurrence_and_types_into_both() {
 }
 
 #[test]
+fn each_alt_click_adds_a_cursor_and_a_plain_click_outside_the_editor_drops_them() {
+    let mut app = E2e::launch(&[("Notes.java", "a\nb\nc\n"), ("Other.java", "")]);
+    app.click_tree("Notes.java");
+
+    app.type_into_active_tab(0, "");
+    let first_line = app.caret_rect();
+    for line in [1.0, 2.0] {
+        app.click_at(first_line.center() + egui::vec2(0.0, line * first_line.height()), egui::Modifiers::ALT);
+    }
+    app.type_text("x");
+    assert_eq!(app.active_tab_text(), "xa\nxb\nxc\n");
+
+    app.click_tree("Other.java");
+    app.click_tree("Notes.java");
+    app.type_into_active_tab(0, "y");
+    assert_eq!(app.active_tab_text(), "yxa\nxb\nxc\n", "only the one cursor is left");
+}
+
+#[test]
 fn tab_at_the_start_of_a_line_indents_by_the_configured_width() {
     let mut app = E2e::launch(&[("Body.java", "class Body {\nint a = 1;\n}\n")]);
     app.click_tree("Body.java");

@@ -430,6 +430,24 @@ impl E2e {
         self.settle();
     }
 
+    /// Presses and releases the primary button at `pos` with `modifiers`
+    /// held, with a frame between the two as a real click has. For a place in
+    /// the text, which no label names.
+    pub(super) fn click_at(&mut self, pos: egui::Pos2, modifiers: egui::Modifiers) {
+        self.harness.event(egui::Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers,
+            };
+            self.harness.event_modifiers(button, modifiers);
+            self.harness.step();
+        }
+        self.settle();
+    }
+
     /// Turns the mouse wheel `lines` notches (positive is away from the user)
     /// with `modifiers` held, then lets egui's wheel smoothing play out.
     pub(super) fn wheel(&mut self, modifiers: egui::Modifiers, lines: f32) {

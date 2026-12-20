@@ -2,7 +2,7 @@ use super::text_offset::{byte_to_char, char_to_byte};
 use crate::widgets::modal::show_modal;
 use fg_core::{FileKind, FileNode, Language};
 use fg_i18n::t;
-use syntax::{CodeGeneration, TypeFields, TypeMember};
+use syntax::{CodeGeneration, DocStub, TypeFields, TypeMember};
 
 /// Which accessors to generate — driven by the Tools menu's separate
 /// "Generate Getters"/"Generate Setters" items and `Ctrl+Shift+G` (which
@@ -76,6 +76,35 @@ pub fn insert_generated(text: &str, cursor_char: usize, generated: &str) -> (Str
 pub fn insert_at_class_end(text: &str, insertion_byte: usize, generated: &str) -> (String, usize) {
     let insertion_char = byte_to_char(text, insertion_byte);
     insert_generated(text, insertion_char, &format!("\n{generated}"))
+}
+
+/// Splices every documentation comment of `stubs` into `text`, one per
+/// declaration even when several name the same one. Returns the new text and,
+/// for each entry of `stubs` in its own order, the char offset of that
+/// comment's empty summary line.
+pub fn insert_doc_stubs(text: &str, stubs: &[DocStub]) -> (String, Vec<usize>) {
+    let mut sites: Vec<&DocStub> = stubs.iter().collect();
+    sites.sort_by_key(|stub| stub.byte);
+    sites.dedup_by_key(|stub| stub.byte);
+
+    let mut new_text = String::with_capacity(text.len() + sites.iter().map(|stub| stub.text.len()).sum::<usize>());
+    let mut copied = 0;
+    let mut summaries = Vec::with_capacity(sites.len());
+    for stub in &sites {
+        new_text.push_str(&text[copied..stub.byte]);
+        copied = stub.byte;
+        let summary = new_text.len() + stub.text.find("* ").map_or(0, |i| i + 2);
+        new_text.push_str(&stub.text);
+        summaries.push((stub.byte, byte_to_char(&new_text, summary)));
+    }
+    new_text.push_str(&text[copied..]);
+
+    let carets = stubs
+        .iter()
+        .filter_map(|stub| summaries.iter().find(|(byte, _)| *byte == stub.byte))
+        .map(|(_, caret)| *caret)
+        .collect();
+    (new_text, carets)
 }
 
 /// Which whole-method-body template to generate — driven by the Tools

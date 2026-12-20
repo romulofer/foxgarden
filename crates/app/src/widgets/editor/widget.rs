@@ -17,7 +17,7 @@ use super::breakpoint_gutter;
 use super::code_action::{self, CodeActionGutter};
 use super::codegen::{
     self, AccessorKind, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, OverrideMethodDialog,
-    generate_accessors, insert_at_class_end,
+    generate_accessors, insert_at_class_end, insert_doc_stubs,
 };
 use super::completion::{CompletionItem, CompletionKind, CompletionState, insert_completion};
 use super::context_menu;
@@ -693,6 +693,27 @@ pub fn show(
     // the two panes don't share one caret/scroll/undo history.
     let id_salt = editor_id_salt(&doc.path, pane);
     let widget_id = egui::Id::new(&id_salt);
+
+    // A click outside the editor ends multi-cursor mode only once it is over
+    // and left no menu open (see where the flag is set below): a menu command
+    // must still see the carets it was chosen for. Generate Doc Comment is the
+    // one that acts on all of them; the others act on the primary alone.
+    let collapse_after_click = widget_id.with("collapse_after_click");
+    if ui.data(|d| d.get_temp::<bool>(collapse_after_click)).is_some() {
+        let click_is_over = !egui::Popup::is_any_open(ui.ctx()) && !ui.input(|i| i.pointer.any_down());
+        let single_cursor_command = generate_request.is_some()
+            || generate_method_request.is_some()
+            || override_method_request
+            || case_conversion_request.is_some()
+            || sort_lines_request
+            || unique_lines_request;
+        if !doc_comment_request && (click_is_over || single_cursor_command) {
+            doc.extra_selections.clear();
+        }
+        if doc_comment_request || doc.extra_selections.is_empty() {
+            ui.data_mut(|d| d.remove::<bool>(collapse_after_click));
+        }
+    }
 
     let multi_cursor_active_at_start = !doc.extra_selections.is_empty();
 
@@ -1394,26 +1415,34 @@ pub fn show(
     }
 
     // A Tools menu click (`doc_comment_request`) inserts the extension's doc
-    // comment skeleton above the declaration at the caret. Same pre-apply,
+    // comment skeleton above the declaration at each caret. Same pre-apply,
     // persisted-caret-reading shape as sort/unique lines above; nothing to
     // insert (no declaration, already documented, a language no extension
     // documents) is reported rather than silently ignored.
-    if doc_comment_request && !multi_cursor_active_at_start {
-        let stub = doc.language.zip(parser.as_ref().and_then(|p| p.tree())).and_then(|(language, tree)| {
-            let caret = text_area::peek_caret(ui.ctx(), widget_id)?;
-            syntax::doc_stub(tree, &old_text, language, char_to_byte(&old_text, caret.primary))
-        });
-        match stub {
-            Some(stub) => {
-                let mut transformed = old_text.clone();
-                transformed.insert_str(stub.byte, &stub.text);
-                apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &transformed);
-                // The caret lands on the empty summary line of the new comment.
-                let summary_byte = stub.byte + stub.text.find("* ").map_or(0, |i| i + 2);
-                manual_caret = Some(Caret::at(byte_to_char(&transformed, summary_byte)));
-                old_text = transformed;
-            }
-            None => crate::errors::report(last_error, t().errors.no_doc_target.to_string()),
+    let mut take_focus = false;
+    if doc_comment_request {
+        let mut stubs = Vec::new();
+        if let Some((language, tree)) = doc.language.zip(parser.as_ref().and_then(|p| p.tree())) {
+            let primary = text_area::peek_caret(ui.ctx(), widget_id).map(|caret| caret.primary);
+            let carets = primary.into_iter().chain(doc.extra_selections.iter().map(|range| range.end));
+            stubs.extend(
+                carets.filter_map(|caret| syntax::doc_stub(tree, &old_text, language, char_to_byte(&old_text, caret))),
+            );
+        }
+        let (transformed, summaries) = insert_doc_stubs(&old_text, &stubs);
+        if let Some((&first, rest)) = summaries.split_first() {
+            apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &transformed);
+            old_text = transformed;
+            // One caret on the empty summary line of each new comment, ready
+            // to type into.
+            manual_caret = Some(Caret::at(first));
+            let mut extras: Vec<usize> = rest.iter().copied().filter(|&caret| caret != first).collect();
+            extras.sort_unstable();
+            extras.dedup();
+            doc.extra_selections = extras.into_iter().map(|caret| caret..caret).collect();
+            take_focus = true;
+        } else {
+            crate::errors::report(last_error, t().errors.no_doc_target.to_string());
         }
     }
 
@@ -2099,13 +2128,9 @@ pub fn show(
         }
         manual_caret = Some(prior_primary);
 
-        // Must be removed from the queue, not just acted on: the
-        // multi-cursor collapse check further below
-        // (`is_multi_cursor_collapse_event`) treats *any* primary-button
-        // click as "user clicked somewhere, drop back to single-cursor
-        // mode" — if this frame's click event were left in the queue, that
-        // check would immediately wipe the very extra selection just
-        // pushed above, in this same frame.
+        // The multi-cursor collapse check further below leaves a press with
+        // Alt held alone (`multi_cursor_ending_press`). It is still removed
+        // from the queue so nothing else this frame acts on it.
         take_event(ui, |e| {
             matches!(
                 e,
@@ -2453,9 +2478,14 @@ pub fn show(
     );
 
     if !doc.extra_selections.is_empty() && !ctrl_d_pressed {
-        let should_collapse = ui.input(|i| i.events.iter().any(is_multi_cursor_collapse_event));
-        if should_collapse {
+        let presses: Vec<egui::Pos2> = ui.input(|i| i.events.iter().filter_map(multi_cursor_ending_press).collect());
+        let pressed_here = presses
+            .iter()
+            .any(|&pos| editor_rect.contains(pos) && ui.ctx().layer_id_at(pos) == Some(ui.layer_id()));
+        if pressed_here || ui.input(|i| i.events.iter().any(is_multi_cursor_collapse_key)) {
             doc.extra_selections.clear();
+        } else if !presses.is_empty() {
+            ui.data_mut(|d| d.insert_temp(collapse_after_click, true));
         }
     }
 
@@ -2935,6 +2965,11 @@ pub fn show(
     // manually. The multi-cursor paths above reuse the same mechanism to
     // land the primary cursor after a multi-edit or a Ctrl+D word/
     // occurrence jump.
+    // Last, because a click on a menu takes the focus away from the text area
+    // when it is drawn.
+    if take_focus {
+        ui.memory_mut(|mem| mem.request_focus(widget_id));
+    }
     if let Some(caret) = manual_caret {
         text_area::set_caret(ui.ctx(), widget_id, caret);
     }
@@ -3292,7 +3327,21 @@ fn multi_edit_op_from_events(events: &[Event]) -> MultiEditOp {
     MultiEditOp::Insert(inserted)
 }
 
-fn is_multi_cursor_collapse_event(event: &Event) -> bool {
+/// Where `event` presses the primary button, unless Alt is held: that press
+/// starts an Alt+Click, which adds a caret to the ones there are.
+fn multi_cursor_ending_press(event: &Event) -> Option<egui::Pos2> {
+    match event {
+        Event::PointerButton {
+            pos,
+            pressed: true,
+            button: egui::PointerButton::Primary,
+            modifiers,
+        } if !modifiers.alt => Some(*pos),
+        _ => None,
+    }
+}
+
+fn is_multi_cursor_collapse_key(event: &Event) -> bool {
     matches!(
         event,
         Event::Key {
@@ -3306,10 +3355,6 @@ fn is_multi_cursor_collapse_event(event: &Event) -> bool {
                 | Key::PageDown
                 | Key::Escape,
             pressed: true,
-            ..
-        } | Event::PointerButton {
-            pressed: true,
-            button: egui::PointerButton::Primary,
             ..
         }
     )

@@ -312,3 +312,18 @@ fn apply_override_dialog_is_none_when_nothing_is_checked() {
 
     assert_eq!(apply_override_dialog(&dialog, text, "    "), None);
 }
+
+#[test]
+fn doc_stubs_are_spliced_once_per_declaration_with_a_caret_for_each_request() {
+    let stub = |byte, text: &str| DocStub {
+        byte,
+        text: text.to_string(),
+    };
+    let (text, carets) = insert_doc_stubs(
+        "é\na\nb\n",
+        &[stub(5, "/**\n * \n */\n"), stub(3, "/**\n * \n */\n"), stub(5, "/**\n * \n */\n")],
+    );
+
+    assert_eq!(text, "é\n/**\n * \n */\na\n/**\n * \n */\nb\n");
+    assert_eq!(carets, vec![23, 9, 23], "in the order asked, counted in characters");
+}

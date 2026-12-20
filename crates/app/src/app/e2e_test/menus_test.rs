@@ -474,6 +474,35 @@ fn tools_generate_doc_comment_documents_the_method_at_the_caret() {
 }
 
 #[test]
+fn tools_generate_doc_comment_documents_the_method_at_every_cursor_and_types_into_all() {
+    let source = "class Calc {\n    void a() {\n        run();\n    }\n    void b() {\n        run();\n    }\n}\n";
+    let mut app = E2e::launch(&[("Calc.java", source)]);
+    app.click_tree("Calc.java");
+
+    app.select_in_active_tab(source.find("run").unwrap(), 3);
+    app.press(egui::Modifiers::COMMAND, egui::Key::D);
+    app.menu(t().menu.tools, t().menu.generate_doc_comment);
+    app.type_text("X");
+
+    assert_eq!(
+        app.active_tab_text(),
+        "class Calc {\n    /**\n     * X\n     */\n    void a() {\n        run();\n    }\n    /**\n     * X\n     */\n    void b() {\n        run();\n    }\n}\n"
+    );
+}
+
+#[test]
+fn a_menu_command_for_one_cursor_still_ends_multi_cursor_mode() {
+    let mut app = E2e::launch(&[("Notes.java", "// b\n// a\n// b\n")]);
+    app.click_tree("Notes.java");
+
+    app.select_in_active_tab(0, "// b\n// a".chars().count());
+    app.click_at(app.caret_rect().center() + egui::vec2(0.0, app.caret_rect().height()), egui::Modifiers::ALT);
+    app.menu(t().menu.tools, t().menu.sort_lines);
+
+    assert_eq!(app.active_tab_text(), "// a\n// b\n// b\n");
+}
+
+#[test]
 fn tools_generate_doc_comment_says_so_when_the_declaration_is_already_documented() {
     let source = "class Calc {\n    /** Adds. */\n    int add(int a) {\n        return a;\n    }\n}\n";
     let mut app = E2e::launch(&[("Calc.java", source)]);
