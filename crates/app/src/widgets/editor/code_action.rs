@@ -27,11 +27,15 @@
 //! offer needs no further network round-trip (the edit was already
 //! resolved by the initial reply), so there's no app.rs-level polling
 //! state of its own the way `rename::RenameState` needs.
+//!
+//! An extension's own fixes (`syntax::project_fixes`: a missing dependency
+//! added to the build file) are listed first, before the server has answered.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use fg_core::Document;
+use fg_extension::LocalizedText;
 
 use super::completion::popup_position;
 use super::text_area::TextAreaOutput;
@@ -44,13 +48,20 @@ use crate::style::theme;
 /// appearing and disappearing never moves the text.
 pub(super) const GUTTER_WIDTH: f32 = 14.0;
 
-/// One resolved offer: a title to show in the picker, and the edit it
-/// applies if picked. Only ever built from a `CodeAction` whose own `edit`
+/// One resolved offer: a title to show in the picker, and what it applies if
+/// picked. A server's is only ever built from a `CodeAction` whose own `edit`
 /// field was `Some` — see this module's own doc comment for why a bare
 /// `Command` is filtered out rather than attempted.
 struct Offer {
     title: String,
-    edit: lsp_types::WorkspaceEdit,
+    fix: QuickFix,
+}
+
+/// What a picked offer changes, for `app.rs` to apply.
+#[derive(Clone)]
+pub enum QuickFix {
+    Edit(lsp_types::WorkspaceEdit),
+    Project(syntax::ProjectFix),
 }
 
 struct Tracked {
@@ -75,7 +86,7 @@ pub struct CodeActionGutter {
     tracked: Option<Tracked>,
     /// Set once a popup title is picked; taken by `take_confirmed` —
     /// `app.rs`'s own poll-once-a-frame handoff to `workspace_edit::apply`.
-    confirmed: Option<lsp_types::WorkspaceEdit>,
+    confirmed: Option<QuickFix>,
 }
 
 impl CodeActionGutter {
@@ -87,7 +98,7 @@ impl CodeActionGutter {
 
     /// Takes whatever offer was just picked (if any) — `app.rs` polls this
     /// once a frame, right after this widget's own `paint`.
-    pub fn take_confirmed(&mut self) -> Option<lsp_types::WorkspaceEdit> {
+    pub fn take_confirmed(&mut self) -> Option<QuickFix> {
         self.confirmed.take()
     }
 
@@ -129,13 +140,14 @@ impl CodeActionGutter {
             .as_ref()
             .is_some_and(|t| t.doc_path == doc.path && t.line == caret_line && t.version == doc.lsp_version);
         if !stays {
+            let offers = project_offers(doc, &diagnostic);
             let pending = lsp.request_code_action(doc, &diagnostic);
             self.tracked = Some(Tracked {
                 doc_path: doc.path.clone(),
                 line: caret_line,
                 version: doc.lsp_version,
                 pending,
-                offers: Vec::new(),
+                offers,
                 open: false,
             });
         }
@@ -143,7 +155,7 @@ impl CodeActionGutter {
         if let Some(rx) = &tracked.pending {
             match rx.try_recv() {
                 Ok(Ok(value)) => {
-                    tracked.offers = offers_from_response(value);
+                    tracked.offers.extend(offers_from_response(value));
                     tracked.pending = None;
                 }
                 // A rejected request or a server that exited mid-request
@@ -188,7 +200,7 @@ impl CodeActionGutter {
             tracked.open = !tracked.open;
         }
 
-        let mut picked_edit = None;
+        let mut picked_fix = None;
         if tracked.open {
             if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
                 tracked.open = false;
@@ -219,15 +231,15 @@ impl CodeActionGutter {
                         .pointer_interact_pos()
                         .is_some_and(|pos| !area_response.response.rect.contains(pos) && !rect.contains(pos));
                 if let Some(i) = picked_index {
-                    picked_edit = Some(tracked.offers[i].edit.clone());
+                    picked_fix = Some(tracked.offers[i].fix.clone());
                     tracked.open = false;
                 } else if clicked_outside {
                     tracked.open = false;
                 }
             }
         }
-        if picked_edit.is_some() {
-            self.confirmed = picked_edit;
+        if picked_fix.is_some() {
+            self.confirmed = picked_fix;
         }
     }
 }
@@ -243,6 +255,27 @@ fn diagnostic_on_line(doc: &Document, line: usize) -> Option<fg_core::Diagnostic
         .iter()
         .find(|d| doc.buffer.byte_to_line(d.range.start.min(len)) == line)
         .cloned()
+}
+
+/// What the installed extensions would change in the project's own files for
+/// `diagnostic` to go away. Errors only: a warning's import resolves.
+fn project_offers(doc: &Document, diagnostic: &fg_core::Diagnostic) -> Vec<Offer> {
+    let (Some(language), Some(root)) = (doc.language, doc.project_root.as_deref()) else {
+        return Vec::new();
+    };
+    if diagnostic.severity != fg_core::Severity::Error {
+        return Vec::new();
+    }
+    syntax::project_fixes(language, root, &doc.path, &doc.buffer.to_string(), diagnostic.range.start)
+        .into_iter()
+        .filter_map(|fix| {
+            let title = LocalizedText::pick(&fix.title, fg_i18n::lang().tag())?.to_string();
+            Some(Offer {
+                title,
+                fix: QuickFix::Project(fix),
+            })
+        })
+        .collect()
 }
 
 /// Decodes a raw `textDocument/codeAction` reply into the `Offer`s worth
@@ -277,7 +310,7 @@ fn offer_from_item(item: lsp_types::CodeActionOrCommand) -> Option<Offer> {
     match item {
         lsp_types::CodeActionOrCommand::CodeAction(action) => action.edit.map(|edit| Offer {
             title: action.title,
-            edit,
+            fix: QuickFix::Edit(edit),
         }),
         lsp_types::CodeActionOrCommand::Command(command) if syntax::is_workspace_edit_command(&command.command) => {
             let edit = command
@@ -287,7 +320,7 @@ fn offer_from_item(item: lsp_types::CodeActionOrCommand) -> Option<Offer> {
                 .and_then(|arg| serde_json::from_value(arg).ok())?;
             Some(Offer {
                 title: command.title,
-                edit,
+                fix: QuickFix::Edit(edit),
             })
         }
         lsp_types::CodeActionOrCommand::Command(_) => None,

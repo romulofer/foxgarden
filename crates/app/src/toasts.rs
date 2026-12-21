@@ -24,6 +24,8 @@ const MAX_VISIBLE: usize = 4;
 #[derive(Default)]
 pub struct Toasts {
     messages: Vec<String>,
+    /// Those of `messages` that report something done, not a failure.
+    done: std::collections::HashSet<String>,
 }
 
 impl Toasts {
@@ -35,6 +37,12 @@ impl Toasts {
             return;
         }
         self.messages.push(message);
+    }
+
+    /// Adds a message saying something was done, shown without the error icon.
+    pub fn push_done(&mut self, message: String) {
+        self.done.insert(message.clone());
+        self.push(message);
     }
 
     /// Draws the stack over the bottom-right of `ui`'s own area. Called
@@ -58,7 +66,11 @@ impl Toasts {
                         egui::Frame::popup(ui.style()).show(ui, |ui| {
                             ui.set_max_width(420.0);
                             ui.horizontal(|ui| {
-                                ui.colored_label(ui.visuals().error_fg_color, icons::ERROR.to_string());
+                                if self.done.contains(message) {
+                                    ui.label(icons::CHECK.to_string());
+                                } else {
+                                    ui.colored_label(ui.visuals().error_fg_color, icons::ERROR.to_string());
+                                }
                                 // A label in a horizontal row never wraps on its
                                 // own; without this a long message ignores the
                                 // max width and runs off the window's left edge.

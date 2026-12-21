@@ -67,7 +67,7 @@ pub use servers::{ArchiveKind, CompanionFile, LatestVersionSource, ServerInstall
 pub use tree_walk::{Walk, walk_tree};
 pub use tooling::{
     AnalyzerHandle, BuildProblem, BuildTask, BuildToolContribution, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty,
-    CoverageReport, Counterpart, ExtensionHandle, FileDiagnostic, HttpRoute, ProjectTask, ProjectTaskHandle, TaskTestResult, ProjectRelease, LocalizedText, RunKind, RunTarget, ScaffoldContribution, ScaffoldSpec,
+    CoverageReport, Counterpart, ExtensionHandle, FileDiagnostic, HttpRoute, ProjectFix, ProjectTask, ProjectTaskHandle, TaskTestResult, ProjectRelease, LocalizedText, RunKind, RunTarget, ScaffoldContribution, ScaffoldSpec,
     CoverageStatus, LineCoverage, ProblemSeverity, RunSpec, TestCase, TestFailureLocation, TestOutcome, TestSummary,
     summarize,
 };
@@ -718,6 +718,29 @@ pub trait Extension: Send + Sync {
     /// explicit request, never a frame.
     fn definitions(&self, _project_root: &Path, _file: &Path, _source: &str, _byte: usize) -> Vec<Counterpart> {
         Vec::new()
+    }
+
+    /// Changes to the project's own files that would make the error at `byte`
+    /// in `file` (whose text is `source`) go away: adding the dependency an
+    /// unresolved `import` comes from. Empty — the default — when there are
+    /// none. Asked once each time the caret reaches a line with an error, so
+    /// it may read a build file but must not run anything.
+    fn project_fixes(
+        &self,
+        _language_id: &str,
+        _project_root: &Path,
+        _file: &Path,
+        _source: &str,
+        _byte: usize,
+    ) -> Vec<ProjectFix> {
+        Vec::new()
+    }
+
+    /// `text`, the current text of `fix.file`, with one of this extension's
+    /// own `project_fixes` applied. `None` when it no longer applies, and for
+    /// another extension's fix.
+    fn apply_project_fix(&self, _fix: &ProjectFix, _text: &str) -> Option<String> {
+        None
     }
 
     /// Whether a language server's diagnostic on `file` is wrong because the

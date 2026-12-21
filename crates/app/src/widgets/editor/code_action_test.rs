@@ -69,7 +69,7 @@ fn tracked_with_offers(offers: Vec<Offer>) -> CodeActionGutter {
 fn dummy_offer() -> Offer {
     Offer {
         title: "Organize imports".to_string(),
-        edit: lsp_types::WorkspaceEdit::default(),
+        fix: QuickFix::Edit(lsp_types::WorkspaceEdit::default()),
     }
 }
 
@@ -118,4 +118,51 @@ fn offers_from_response_reads_jdtls_own_java_apply_workspace_edit_command() {
     let offers = offers_from_response(value);
     assert_eq!(offers.len(), 1);
     assert_eq!(offers[0].title, "Organize imports");
+}
+
+/// A Maven project without Lombok, and a tab importing it whose one
+/// diagnostic, of `severity`, is the unresolved import.
+fn document_missing_lombok(severity: fg_core::Severity) -> (tempfile::TempDir, Document) {
+    test_support::install_grammars();
+    let dir = test_support::tempdir();
+    test_support::write_file(dir.path(), "pom.xml", "<project>\n  <artifactId>app</artifactId>\n</project>\n");
+    let source = "import lombok.Data;\n@Data\nclass Task {}\n";
+    let path = test_support::write_file(dir.path(), "Task.java", source);
+    let mut doc = Document::open(path, test_support::languages()).unwrap();
+    doc.project_root = Some(dir.path().to_path_buf());
+    doc.lsp_diagnostics = vec![fg_core::Diagnostic {
+        range: 7..13,
+        severity,
+        message: "The import lombok cannot be resolved".to_string(),
+        server: None,
+    }];
+    (dir, doc)
+}
+
+#[test]
+fn an_unresolved_import_offers_to_add_its_dependency_before_the_server_answers() {
+    let (dir, mut doc) = document_missing_lombok(fg_core::Severity::Error);
+    let mut gutter = CodeActionGutter::default();
+    gutter.update(&mut doc, 0, &mut LspState::default());
+
+    let tracked = gutter.tracked.as_mut().unwrap();
+    assert_eq!(tracked.offers.len(), 1);
+    assert!(tracked.offers[0].title.contains("lombok"), "{}", tracked.offers[0].title);
+    assert!(matches!(&tracked.offers[0].fix, QuickFix::Project(fix) if fix.file == dir.path().join("pom.xml")));
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    tracked.pending = Some(rx);
+    tx.send(Ok(serde_json::json!([{ "title": "Remove import", "edit": { "changes": {} } }]))).unwrap();
+    gutter.update(&mut doc, 0, &mut LspState::default());
+    let titles: Vec<&str> = gutter.tracked.as_ref().unwrap().offers.iter().map(|offer| offer.title.as_str()).collect();
+    assert_eq!(titles.len(), 2, "the server's offers join it: {titles:?}");
+    assert_eq!(titles[1], "Remove import");
+}
+
+#[test]
+fn a_warning_on_an_import_offers_no_dependency() {
+    let (_dir, mut doc) = document_missing_lombok(fg_core::Severity::Warning);
+    let mut gutter = CodeActionGutter::default();
+    gutter.update(&mut doc, 0, &mut LspState::default());
+    assert!(gutter.tracked.unwrap().offers.is_empty());
 }

@@ -402,6 +402,18 @@ pub struct Counterpart {
     pub label: String,
 }
 
+/// A change to one of the project's own files (its build file, say) that would
+/// put right a problem reported in another: a dependency an `import` needs.
+/// Offered beside the language server's quick fixes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectFix {
+    /// Tells the extension's fixes apart; only the extension reads it.
+    pub id: String,
+    pub title: Vec<LocalizedText>,
+    /// The file `Extension::apply_project_fix` rewrites.
+    pub file: PathBuf,
+}
+
 /// A named job an extension offers for the open project beyond the build
 /// tool's standard compile, test and run: one Gradle task per Kotlin
 /// Multiplatform target, say. Plain data like [`CommandSpec`], so the editor
@@ -560,6 +572,16 @@ impl ExtensionHandle {
     /// Declarations the identifier at `byte` in `file` may refer to.
     pub fn definitions(&self, project_root: &Path, file: &Path, source: &str, byte: usize) -> Vec<Counterpart> {
         self.extension.definitions(project_root, file, source, byte)
+    }
+
+    /// Project files to change for the error at `byte` in `file` to go away.
+    pub fn project_fixes(&self, language_id: &str, project_root: &Path, file: &Path, source: &str, byte: usize) -> Vec<ProjectFix> {
+        self.extension.project_fixes(language_id, project_root, file, source, byte)
+    }
+
+    /// `text`, the current text of `fix.file`, with `fix` applied.
+    pub fn apply_project_fix(&self, fix: &ProjectFix, text: &str) -> Option<String> {
+        self.extension.apply_project_fix(fix, text)
     }
 
     /// Whether a language server's diagnostic is known to be wrong for `file`.

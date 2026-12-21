@@ -185,6 +185,22 @@ msg! {
 }
 
 msg! {
+    /// A quick fix changed `file`, one of the project's own.
+    file_updated(file: &str) {
+        pt: "{file} atualizado",
+        en: "{file} updated",
+    }
+}
+
+msg! {
+    /// The same for a tab that already held unsaved edits.
+    file_updated_unsaved(file: &str) {
+        pt: "{file} atualizado: salve-o para aplicar a mudança",
+        en: "{file} updated: save it for the change to take effect",
+    }
+}
+
+msg! {
     /// `failures` is an already-joined, newline-separated list.
     failed_to_paste(failures: &str) {
         pt: "falha ao colar:\n{failures}",

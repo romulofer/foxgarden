@@ -1182,6 +1182,184 @@ fn java_sees_an_unopened_file_changed_on_disk_against_a_real_server() {
     }
 }
 
+/// A dependency added to `pom.xml` while the project is open must reach
+/// jdt.ls's classpath by itself, told only that the file changed: the "Add
+/// ... to pom.xml" quick fix counts on it.
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21 and slf4j-api 2.0.17 in ~/.m2; run with --ignored"]
+fn java_sees_a_dependency_added_to_the_pom_against_a_real_server() {
+    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+    let dir = test_support::tempdir();
+    let root = dir.path();
+    let pom = |dependencies: &str| {
+        format!(
+            concat!(
+                "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n",
+                "  <modelVersion>4.0.0</modelVersion>\n",
+                "  <groupId>com.example</groupId>\n",
+                "  <artifactId>added-dependency-fixture</artifactId>\n",
+                "  <version>1.0.0</version>\n",
+                "  <properties><maven.compiler.release>21</maven.compiler.release></properties>\n",
+                "{}</project>\n",
+            ),
+            dependencies
+        )
+    };
+    let pom_path = test_support::write_file(root, "pom.xml", &pom(""));
+    let main_dir = root.join("src/main/java/com/example");
+    std::fs::create_dir_all(&main_dir).expect("create the fixture's source tree");
+    let source = test_support::write_file(
+        &main_dir,
+        "Logging.java",
+        "package com.example;\nimport org.slf4j.Logger;\npublic class Logging {\n    Logger logger;\n    int sentinel = \"not a number\";\n}\n",
+    );
+    let mut doc = Document::open(source, test_support::languages()).expect("open the fixture");
+    let mut settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("jdtls", &binary.display().to_string());
+    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+    let mut state = LspState::default();
+    sync_until_java_ready(&mut state, &settings, root, &mut doc, test_support::languages());
+
+    let sync = |state: &mut LspState, doc: &mut Document| {
+        let _ = state.sync(&settings, Some(root), std::slice::from_mut(doc), test_support::languages(), &noop_waker());
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let messages = |doc: &Document| doc.lsp_diagnostics.iter().map(|d| d.message.clone()).collect::<Vec<_>>();
+    let watches_the_pom = |state: &LspState| {
+        matches!(state.servers.get("jdtls"), Some(Slot::Ready { file_watchers, .. })
+            if file_watchers.wants(&pom_path, lsp_types::FileChangeType::CHANGED))
+    };
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while !messages(&doc).iter().any(|m| m == "The import org.slf4j cannot be resolved") || !watches_the_pom(&state) {
+        sync(&mut state, &mut doc);
+        assert!(Instant::now() < deadline, "jdtls never reported the missing import: {:?}", messages(&doc));
+    }
+
+    std::fs::write(
+        &pom_path,
+        pom(concat!(
+            "  <dependencies><dependency>\n",
+            "    <groupId>org.slf4j</groupId><artifactId>slf4j-api</artifactId><version>2.0.17</version>\n",
+            "  </dependency></dependencies>\n",
+        )),
+    )
+    .unwrap();
+    state.files_changed_on_disk(&ChangedFiles::from([(pom_path.clone(), false)]));
+    // The sentinel alone: the list is also empty for a moment while jdt.ls
+    // rebuilds.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        sync(&mut state, &mut doc);
+        let left = messages(&doc);
+        if left.len() == 1 && left[0].contains("cannot convert from String to int") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "jdtls never read the pom again: {left:?}");
+    }
+}
+
+/// The whole of the "Add lombok to pom.xml" quick fix: the diagnostic jdt.ls
+/// really sends is answered with it, and the changed `pom.xml` makes every
+/// error go away, accessors Lombok generates included.
+///
+/// The Spring Boot parent matters: its POM takes jdt.ls long enough to read
+/// again that the restart for Lombok's agent catches it half-way, and the
+/// workspace it leaves behind never sees the dependency
+/// (`jdtls_workspace_args` in the spring extension).
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, Spring Boot 4.2.0 and its lombok in ~/.m2; run with --ignored"]
+fn java_missing_lombok_is_put_right_by_its_quick_fix_against_a_real_server() {
+    test_support::install_grammars();
+    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+    let dir = test_support::tempdir();
+    let root = dir.path();
+    let pom = test_support::write_file(
+        root,
+        "pom.xml",
+        concat!(
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n",
+            "  <modelVersion>4.0.0</modelVersion>\n",
+            "  <parent>\n",
+            "    <groupId>org.springframework.boot</groupId>\n",
+            "    <artifactId>spring-boot-starter-parent</artifactId>\n",
+            "    <version>4.2.0</version>\n",
+            "  </parent>\n",
+            "  <groupId>com.example</groupId>\n",
+            "  <artifactId>missing-lombok-fixture</artifactId>\n",
+            "  <version>1.0.0</version>\n",
+            "  <properties><java.version>21</java.version></properties>\n",
+            "</project>\n",
+        ),
+    );
+    let main_dir = root.join("src/main/java/com/example");
+    std::fs::create_dir_all(&main_dir).expect("create the fixture's source tree");
+    let source = test_support::write_file(
+        &main_dir,
+        "Task.java",
+        concat!(
+            "package com.example;\n",
+            "import lombok.Data;\n",
+            "@Data\n",
+            "public class Task {\n",
+            "    private String title;\n",
+            "    static String titleOf(Task task) { return task.getTitle(); }\n",
+            "    int sentinel = \"not a number\";\n",
+            "}\n",
+        ),
+    );
+    let mut doc = Document::open(source, test_support::languages()).expect("open the fixture");
+    let mut settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("jdtls", &binary.display().to_string());
+    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+    let mut state = LspState::default();
+    sync_until_java_ready(&mut state, &settings, root, &mut doc, test_support::languages());
+
+    let sync = |state: &mut LspState, doc: &mut Document| {
+        let _ = state.sync(&settings, Some(root), std::slice::from_mut(doc), test_support::languages(), &noop_waker());
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let messages = |doc: &Document| doc.lsp_diagnostics.iter().map(|d| d.message.clone()).collect::<Vec<_>>();
+    let fixes_of = |doc: &Document, message: &str| {
+        let diagnostic = doc.lsp_diagnostics.iter().find(|d| d.message == message)?;
+        assert_eq!(diagnostic.severity, Severity::Error);
+        let source = doc.buffer.to_string();
+        Some(syntax::project_fixes(doc.language?, root, &doc.path, &source, diagnostic.range.start))
+    };
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let fixes = loop {
+        sync(&mut state, &mut doc);
+        assert!(Instant::now() < deadline, "jdtls never reported the missing import: {:?}", messages(&doc));
+        let on_import = fixes_of(&doc, "The import lombok cannot be resolved");
+        let on_use = fixes_of(&doc, "Data cannot be resolved to a type");
+        if let (Some(on_import), Some(on_use)) = (on_import, on_use) {
+            assert_eq!(on_import, on_use);
+            break on_import;
+        }
+    };
+    assert_eq!(fixes.len(), 1);
+
+    let fixed = syntax::apply_project_fix(&fixes[0], &std::fs::read_to_string(&pom).unwrap()).expect("the fix applies");
+    std::fs::write(&pom, fixed).unwrap();
+    state.files_changed_on_disk(&ChangedFiles::from([(pom, false)]));
+    // The sentinel alone: an empty list could be the restarted server not
+    // having looked yet.
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        sync(&mut state, &mut doc);
+        let left = messages(&doc);
+        if left.len() == 1 && left[0].contains("cannot convert from String to int") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "errors left after the fix: {left:?}");
+    }
+}
+
 /// Completing a type the file does not import yet (`ArrayLis`) must come
 /// back with the `import` as an additional edit: the popup applies it on
 /// accept, and jdt.ls only sends it up front when the client does not ask

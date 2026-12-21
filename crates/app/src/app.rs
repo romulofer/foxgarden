@@ -46,9 +46,10 @@ use crate::style::theme;
 use crate::style::view::ViewSettings;
 use crate::widgets::editor::{
     CodeActionGutter, CompletionState, FindMode, FindReferencesState, GenerateAccessorsDialog, GenerateMethodDialog, HoverState,
-    OverrideMethodDialog, PeekState, RenameBox, UserTemplates, jump_to,
+    OverrideMethodDialog, PeekState, QuickFix, RenameBox, UserTemplates, jump_to,
 };
 use crate::widgets::modal::show_modal;
+use crate::workspace_edit::ProjectFixOutcome;
 
 const LAST_PROJECT_KEY: &str = "last_project";
 /// Newline-joined roots of previously opened projects, most recent first —
@@ -1762,6 +1763,27 @@ impl FoxGardenApp {
         ctx.request_repaint();
     }
 
+    /// Applies a quick fix that changes one of the project's own files, and
+    /// says so: that file is often not the one on screen.
+    fn apply_project_fix(&mut self, ctx: &egui::Context, fix: &syntax::ProjectFix) -> Result<(), String> {
+        let applied = crate::workspace_edit::apply_project_fix(
+            ctx,
+            fix,
+            &mut self.state,
+            &mut self.parsers,
+            &mut self.last_error,
+            &self.save_options,
+        )?;
+        let name = fix.file.file_name().unwrap_or_default().to_string_lossy();
+        match applied {
+            ProjectFixOutcome::Unchanged => return Ok(()),
+            ProjectFixOutcome::Saved => self.toasts.push_done(msg::file_updated(&name)),
+            ProjectFixOutcome::LeftUnsaved => self.toasts.push_done(msg::file_updated_unsaved(&name)),
+        }
+        ctx.request_repaint();
+        Ok(())
+    }
+
     /// Ctrl+Shift+F: the Search tab, its field taking the keyboard and the
     /// editor's one-line selection as the query.
     fn open_find_in_files(&mut self, ctx: &egui::Context) {
@@ -3231,9 +3253,15 @@ impl eframe::App for FoxGardenApp {
         // directly — unlike rename, no further request is needed here,
         // just the same shared `workspace_edit::apply` primitive
         // `rename.rs`'s own `apply_reply` uses.
-        if let Some(edit) = self.code_action_gutter.take_confirmed()
-            && let Err(err) = crate::workspace_edit::apply(ui.ctx(), edit, &mut self.state, &mut self.parsers)
-        {
+        // An extension's fix rewrites a project file instead.
+        let applied = match self.code_action_gutter.take_confirmed() {
+            Some(QuickFix::Edit(edit)) => {
+                crate::workspace_edit::apply(ui.ctx(), edit, &mut self.state, &mut self.parsers).map(|_| ())
+            }
+            Some(QuickFix::Project(fix)) => self.apply_project_fix(ui.ctx(), &fix),
+            None => Ok(()),
+        };
+        if let Err(err) = applied {
             crate::errors::report(&mut self.last_error, msg::failed_to_apply_code_action(&err));
         }
 

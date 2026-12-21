@@ -41,7 +41,7 @@ mod text_offset;
 mod widget;
 
 pub use auto_edit::CaseConversion;
-pub use code_action::CodeActionGutter;
+pub use code_action::{CodeActionGutter, QuickFix};
 pub use find::{show_bar as find_bar, single_line_selection, unescape_replacement, FindMode};
 pub use codegen::{
     AccessorKind, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, OverrideMethodDialog,

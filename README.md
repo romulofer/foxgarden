@@ -41,7 +41,7 @@ all wired into one fast UI. 🚀
 
 | | |
 |---|---|
-| 🧠 **Language intelligence** | Diagnostics, hover, go-to-definition, find-references, rename, **quick-fix (Alt+Enter)** and peek — via jdt.ls & kotlin-language-server, plus Jedi (Python), `typescript-language-server` / TypeScript 7's native `tsc` (JS/TS) and the VS Code HTML and CSS servers |
+| 🧠 **Language intelligence** | Diagnostics, hover, go-to-definition, find-references, rename, **quick-fix (Alt+Enter)**, which also adds a missing Lombok or Spring Boot starter to `pom.xml`/`build.gradle`, and peek — via jdt.ls & kotlin-language-server, plus Jedi (Python), `typescript-language-server` / TypeScript 7's native `tsc` (JS/TS) and the VS Code HTML and CSS servers |
 | ▶ **Run markers** | A ▶ beside a `main` runs it; beside a test class or a single `@Test` method it runs just that, through Maven or Gradle. A Python file with a main guard runs with the project's virtual environment, and a pytest test or test class runs through it, ending with a pass/fail summary. A JavaScript or TypeScript file with a `require.main === module` or `import.meta.main` guard runs with `node` (`bun` in a Bun project), a Jest, Vitest, Bun or `node:test` test or group runs on its own from its ▶ and ends with a pass/fail summary, and each `package.json` script is a palette task run through npm, pnpm, Yarn or Bun |
 | 📦 **Build-tool aware** | Maven & Gradle classpath resolution and project Java-version detection; build / run / test from the Run menu |
 | 🐞 **Debugger** | Breakpoints, call stack, variables and stepping over the Debug Adapter Protocol |
@@ -236,7 +236,7 @@ git e análise estática, tudo em uma UI rápida. 🚀
 
 | | |
 |---|---|
-| 🧠 **Inteligência de linguagem** | Diagnósticos, hover, ir-para-definição, referências, renomear, **correção rápida (Alt+Enter)** e espiar — via jdt.ls & kotlin-language-server, mais Jedi (Python), `typescript-language-server` / o `tsc` nativo do TypeScript 7 (JS/TS) e os servidores HTML e CSS do VS Code |
+| 🧠 **Inteligência de linguagem** | Diagnósticos, hover, ir-para-definição, referências, renomear, **correção rápida (Alt+Enter)**, que também adiciona o Lombok ou um starter do Spring Boot que falte ao `pom.xml`/`build.gradle`, e espiar — via jdt.ls & kotlin-language-server, mais Jedi (Python), `typescript-language-server` / o `tsc` nativo do TypeScript 7 (JS/TS) e os servidores HTML e CSS do VS Code |
 | ▶ **Marcadores de execução** | Um ▶ ao lado de um `main` o executa; ao lado de uma classe de teste ou de um único método `@Test`, executa só aquele, via Maven ou Gradle. Um arquivo Python com guarda `__main__` roda com o ambiente virtual do projeto, e um teste ou classe de teste pytest roda por ele |
 | 📦 **Consciente do build** | Resolução de classpath Maven & Gradle e detecção da versão de Java do projeto; compilar / executar / testar pelo menu Executar |
 | 🐞 **Depurador** | Breakpoints, pilha de chamadas, variáveis e stepping via Debug Adapter Protocol |

@@ -12,6 +12,7 @@ mod imports;
 mod markup;
 mod run_targets;
 mod node_kinds;
+mod project_fixes;
 mod providers;
 mod save_actions;
 mod selection;
@@ -28,7 +29,7 @@ pub use diagnostics::syntax_errors;
 pub use document_parser::{IncrementalParser, byte_to_point, diff_edit};
 pub use folding::{FoldRange, foldable_ranges};
 pub use fg_extension::{
-    CodeGeneration, Counterpart, DocStub, FileDiagnostic, ProblemSeverity, HttpRoute, ImportCandidate, ImportEdit, MemberKind, MemberView, ReceiverType, RunKind, RunTarget, Snippet, TypeDeclaration, TypeFields, TypeMember,
+    CodeGeneration, Counterpart, DocStub, FileDiagnostic, ProblemSeverity, HttpRoute, ImportCandidate, ImportEdit, MemberKind, MemberView, ProjectFix, ReceiverType, RunKind, RunTarget, Snippet, TypeDeclaration, TypeFields, TypeMember,
 };
 pub use grammars::{GrammarError, install as install_grammars};
 mod injection;
@@ -36,6 +37,7 @@ pub use highlight::{Scope, highlight_spans, highlight_spans_in};
 pub use http_routes::http_routes;
 pub use imports::{annotation_candidates, doc_stub, import_edit, module_path_site};
 pub use markup::{closing_tag, completion_site};
+pub use project_fixes::{apply_project_fix, project_fixes};
 pub use providers::install as install_extension_providers;
 pub use save_actions::apply_save_actions;
 pub use run_targets::{RunMarker, file_test_marker, main_entries};

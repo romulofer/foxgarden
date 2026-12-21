@@ -133,6 +133,49 @@ pub(crate) fn rewrite_file(
     Ok(true)
 }
 
+/// What `apply_project_fix` did to the project's file.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ProjectFixOutcome {
+    /// It no longer needed the fix.
+    Unchanged,
+    Saved,
+    /// Changed in a tab that already held unsaved edits, which are the
+    /// user's to save.
+    LeftUnsaved,
+}
+
+/// Applies an extension's quick fix to the project file it names (a
+/// dependency added to `pom.xml`). The build and the servers read that file
+/// from disk, so an open tab without other edits is saved as well.
+pub(crate) fn apply_project_fix(
+    ctx: &egui::Context,
+    fix: &syntax::ProjectFix,
+    state: &mut EditorState,
+    parsers: &mut [Option<IncrementalParser>],
+    last_error: &mut Option<String>,
+    save_options: &fg_core::SaveOptions,
+) -> Result<ProjectFixOutcome, String> {
+    let open = state.find_tab(&fix.file);
+    let had_edits = open.is_some_and(|index| state.open_tabs[index].is_dirty());
+    let changed = rewrite_file(ctx, &fix.file, state, parsers, |text| {
+        Ok(syntax::apply_project_fix(fix, text).unwrap_or_else(|| text.to_string()))
+    })?;
+    if !changed {
+        return Ok(ProjectFixOutcome::Unchanged);
+    }
+    let Some(index) = open else {
+        return Ok(ProjectFixOutcome::Saved);
+    };
+    if !had_edits {
+        tabs::save_document(ctx, &mut state.open_tabs[index], &mut parsers[index], last_error, save_options);
+    }
+    Ok(if state.open_tabs[index].is_dirty() {
+        ProjectFixOutcome::LeftUnsaved
+    } else {
+        ProjectFixOutcome::Saved
+    })
+}
+
 /// Applies every edit in `edits` to `text`, returning the result. Converts
 /// each `TextEdit`'s own UTF-16 `Range` to a byte range against `text`
 /// first, then applies furthest-in-the-file-first (`sort_by` descending on
