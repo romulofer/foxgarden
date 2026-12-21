@@ -6,6 +6,7 @@ mod debug_state;
 mod errors;
 mod file_watch;
 mod folder_picker;
+mod glob;
 mod goto_definition;
 mod lsp_client;
 mod lsp_manager;

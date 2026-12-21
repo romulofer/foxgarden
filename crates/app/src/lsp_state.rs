@@ -35,7 +35,9 @@ use crate::completion_resolve::{PendingResolve, ResolvedEdit, take_resolved};
 use crate::lsp_client::{LspSession, ResponseError, Waker};
 use crate::lsp_settings::LspSettings;
 
+mod file_watchers;
 mod pull_diagnostics;
+use file_watchers::FileWatchers;
 use pull_diagnostics::PullDiagnostics;
 
 fn slot_display_name(slot: &Slot) -> &str {
@@ -105,6 +107,9 @@ enum Slot {
         resolves_completions: bool,
         /// For a server that gives diagnostics only when asked.
         pull_diagnostics: Option<Box<PullDiagnostics>>,
+        /// The files the server asked to be told about when they change on
+        /// disk (`files_changed_on_disk`).
+        file_watchers: FileWatchers,
         /// The most recent `language/status` message jdt.ls sent since its
         /// `initialize` response landed, if any — `None` once a
         /// `"ServiceReady"` status arrives (the project import this
@@ -238,30 +243,41 @@ impl LspState {
         errors
     }
 
-    /// Tells the servers that only give diagnostics when asked which files
-    /// changed on disk. They read the files no tab has open once and keep
-    /// them, so without this an error fixed or caused by one shows only at the
-    /// next edit; the server answers with `workspace/diagnostic/refresh`.
-    /// Documents the server was sent are left out: their text is the editor's.
+    /// Tells each server which files changed on disk: those its watchers
+    /// match (`client/registerCapability`, jdt.ls's sources and build files),
+    /// and every one to a server that gives diagnostics only when asked. Such
+    /// a server reads the files no tab has open once and keeps them, so
+    /// without this an error fixed or caused by one shows only at the next
+    /// edit; it answers with `workspace/diagnostic/refresh`. Documents the
+    /// server was sent are left out: their text is the editor's.
     pub fn files_changed_on_disk(&mut self, changed: &ChangedFiles) {
         if changed.is_empty() {
             return;
         }
+        // Whether each path still exists, asked once for every server.
+        let kinds: Vec<(&PathBuf, lsp_types::FileChangeType)> = changed
+            .iter()
+            .map(|(path, created)| {
+                let typ = match (path.exists(), created) {
+                    (false, _) => lsp_types::FileChangeType::DELETED,
+                    (true, true) => lsp_types::FileChangeType::CREATED,
+                    (true, false) => lsp_types::FileChangeType::CHANGED,
+                };
+                (path, typ)
+            })
+            .collect();
         for slot in self.servers.values_mut() {
-            let Slot::Ready { config, session, open_documents, pull_diagnostics: Some(_), .. } = slot else {
+            let Slot::Ready { config, session, open_documents, pull_diagnostics, file_watchers, .. } = slot else {
                 continue;
             };
-            let changes: Vec<lsp_types::FileEvent> = changed
+            let changes: Vec<lsp_types::FileEvent> = kinds
                 .iter()
-                .filter(|(path, _)| serves_path(config, path) && !open_documents.contains_key(*path))
-                .filter_map(|(path, created)| {
-                    let typ = match (path.exists(), created) {
-                        (false, _) => lsp_types::FileChangeType::DELETED,
-                        (true, true) => lsp_types::FileChangeType::CREATED,
-                        (true, false) => lsp_types::FileChangeType::CHANGED,
-                    };
-                    Some(lsp_types::FileEvent::new(changed_file_uri(path)?, typ))
+                .filter(|(path, typ)| {
+                    serves_path(config, path)
+                        && !open_documents.contains_key(*path)
+                        && (pull_diagnostics.is_some() || file_watchers.wants(path, *typ))
                 })
+                .filter_map(|(path, typ)| Some(lsp_types::FileEvent::new(changed_file_uri(path)?, *typ)))
                 .collect();
             if changes.is_empty() {
                 continue;
@@ -972,6 +988,7 @@ fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
                         sync_kind,
                         resolves_completions,
                         pull_diagnostics,
+                        file_watchers: FileWatchers::default(),
                         status_message: None,
                     };
                 }
@@ -1363,6 +1380,7 @@ fn apply_server_messages(
         session,
         status_message,
         pull_diagnostics,
+        file_watchers,
         ..
     } = slot
     else {
@@ -1391,6 +1409,10 @@ fn apply_server_messages(
                     pull.refresh();
                 }
             }
+            // Already answered by the reader thread; what is kept here is
+            // which files the server wants to hear about.
+            "client/registerCapability" => file_watchers.register(&params),
+            "client/unregisterCapability" => file_watchers.unregister(&params),
             "language/status" => {
                 let Ok(status) = serde_json::from_value::<LanguageStatusParams>(params) else {
                     continue;
@@ -1611,6 +1633,16 @@ fn initialize_params(display_name: &str, config: &SessionConfig) -> Result<Initi
                         value_set: vec![lsp_types::DiagnosticTag::UNNECESSARY],
                     }),
                     ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            // Servers register the files they want to hear about when they
+            // change on disk (`files_changed_on_disk`); jdt.ls registers
+            // none without this.
+            workspace: Some(lsp_types::WorkspaceClientCapabilities {
+                did_change_watched_files: Some(lsp_types::DidChangeWatchedFilesClientCapabilities {
+                    dynamic_registration: Some(true),
+                    relative_pattern_support: Some(true),
                 }),
                 ..Default::default()
             }),

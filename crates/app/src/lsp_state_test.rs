@@ -538,6 +538,7 @@ sys.stdin.buffer.read()
                 sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
                 resolves_completions: false,
                 pull_diagnostics: None,
+                file_watchers: Default::default(),
                 status_message: None,
             },
         )]),
@@ -723,6 +724,7 @@ fn a_document_outside_the_servers_root_is_never_opened_on_it() {
         sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
         resolves_completions: false,
         pull_diagnostics: None,
+        file_watchers: Default::default(),
         status_message: None,
     };
     let mut documents = [
@@ -783,6 +785,7 @@ fn a_server_asked_for_diagnostics_is_told_which_unopened_files_changed_on_disk()
         sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
         resolves_completions: false,
         pull_diagnostics,
+        file_watchers: Default::default(),
         status_message: None,
     };
     let mut state = LspState::default();
@@ -799,6 +802,55 @@ fn a_server_asked_for_diagnostics_is_told_which_unopened_files_changed_on_disk()
     assert_eq!(errors, ["Pulls: Changed.java 2, Created%20file.java 1, Gone.java 3"]);
 }
 
+#[test]
+fn a_server_is_told_of_the_changed_files_its_watchers_registered() {
+    let dir = test_support::tempdir();
+    let root = dir.path().join("app");
+    let source = test_support::write_file(&root, "Source.java", "");
+    let notes = test_support::write_file(&root, "notes.md", "");
+    // `WATCHING_SERVER`, registering a watcher for Java sources first.
+    let script = WATCHING_SERVER.replace(
+        "while True:\n    length = 0",
+        "send({\"id\": \"reg\", \"method\": \"client/registerCapability\", \"params\": {\"registrations\": [\
+         {\"id\": \"w\", \"method\": \"workspace/didChangeWatchedFiles\", \
+         \"registerOptions\": {\"watchers\": [{\"globPattern\": \"**/*.java\"}]}}]}})\nwhile True:\n    length = 0",
+    );
+    let mut state = LspState::default();
+    state.servers.insert(
+        "watches".to_string(),
+        Slot::Ready {
+            config: test_config(&root),
+            session: LspSession::spawn(Path::new("python3"), &["-c".to_string(), script], None, noop_waker())
+                .expect("python3 is always available"),
+            open_documents: HashMap::new(),
+            sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+            resolves_completions: false,
+            pull_diagnostics: None,
+            file_watchers: Default::default(),
+            status_message: None,
+        },
+    );
+    let mut errors = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        apply_server_messages(state.servers.get_mut("watches").unwrap(), "Watches", None, &mut [], &mut errors);
+        let Some(Slot::Ready { file_watchers, .. }) = state.servers.get("watches") else { unreachable!() };
+        if file_watchers.wants(&source, lsp_types::FileChangeType::CHANGED) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the registration never arrived");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    state.files_changed_on_disk(&ChangedFiles::from([(source, false), (notes, false)]));
+    while errors.is_empty() {
+        assert!(Instant::now() < deadline, "the server was told nothing");
+        apply_server_messages(state.servers.get_mut("watches").unwrap(), "Watches", None, &mut [], &mut errors);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(errors, ["Watches: Source.java 2"], "only what its watchers match");
+}
+
 fn ready_slot_around(session: LspSession) -> Slot {
     Slot::Ready {
         config: test_config(Path::new(".")),
@@ -807,6 +859,7 @@ fn ready_slot_around(session: LspSession) -> Slot {
         sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
         resolves_completions: false,
         pull_diagnostics: None,
+        file_watchers: Default::default(),
         status_message: None,
     }
 }
@@ -1069,6 +1122,64 @@ fn java_hover_against_a_real_server_documents_a_project_owned_symbol() {
         content.contains("Returns the answer to everything"),
         "hover resolved the symbol but dropped its Javadoc: {content}"
     );
+}
+
+/// A file no tab has open, changed on disk (a `git pull`, a branch
+/// switch), reaches jdt.ls through the watchers it registers: the open file
+/// calling the method the change removed gets the error. Without the
+/// registration (`workspace.didChangeWatchedFiles.dynamicRegistration`)
+/// jdt.ls kept compiling against the old file.
+#[test]
+#[ignore = "needs a real jdtls install and a JDK 21; run with --ignored"]
+fn java_sees_an_unopened_file_changed_on_disk_against_a_real_server() {
+    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+    let dir = test_support::tempdir();
+    let caller = test_support::write_file(
+        dir.path(),
+        "Caller.java",
+        "public class Caller {\n    int run() {\n        return new Callee().answer();\n    }\n}\n",
+    );
+    let callee = dir.path().join("Callee.java");
+    let mut doc = Document::open(caller, test_support::languages()).expect("open the fixture");
+    let mut settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("jdtls", &binary.display().to_string());
+    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+    let mut state = LspState::default();
+    sync_until_java_ready(&mut state, &settings, dir.path(), &mut doc, test_support::languages());
+
+    let sync = |state: &mut LspState, doc: &mut Document| {
+        let _ = state.sync(&settings, Some(dir.path()), std::slice::from_mut(doc), test_support::languages(), &noop_waker());
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let unresolved = |doc: &Document| doc.lsp_diagnostics.iter().any(|d| d.message.contains("Callee"));
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !unresolved(&doc) {
+        sync(&mut state, &mut doc);
+        assert!(Instant::now() < deadline, "jdtls never reported the missing class");
+    }
+    let registered = |state: &LspState| {
+        matches!(state.servers.get("jdtls"), Some(Slot::Ready { file_watchers, .. })
+            if file_watchers.wants(&callee, lsp_types::FileChangeType::CREATED))
+    };
+    while !registered(&state) {
+        sync(&mut state, &mut doc);
+        assert!(Instant::now() < deadline, "jdtls registered no watcher for Java sources");
+    }
+
+    std::fs::write(&callee, "public class Callee {\n    int answer() {\n        return 42;\n    }\n}\n").unwrap();
+    state.files_changed_on_disk(&ChangedFiles::from([(callee.clone(), true)]));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while unresolved(&doc) {
+        sync(&mut state, &mut doc);
+        assert!(
+            Instant::now() < deadline,
+            "jdtls never saw Callee.java appear: {:?}",
+            doc.lsp_diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+    }
 }
 
 /// Completing a type the file does not import yet (`ArrayLis`) must come
