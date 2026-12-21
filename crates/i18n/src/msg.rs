@@ -667,6 +667,15 @@ msg! {
 }
 
 msg! {
+    /// Hovering a project-tree folder some language servers are rooted at;
+    /// `names` lists them.
+    server_root_of(names: &str) {
+        pt: "Raiz de: {names}",
+        en: "Language server root of: {names}",
+    }
+}
+
+msg! {
     scaffold_failed(err: &str) {
         pt: "falha ao gerar o projeto: {err}",
         en: "failed to scaffold the project: {err}",

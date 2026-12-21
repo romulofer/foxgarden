@@ -571,19 +571,38 @@ fn fake_server_sending(body: &str) -> LspSession {
     LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, noop_waker()).expect("sh is always available")
 }
 
-/// Syncs once with a `fake` server whose binary cannot start, so the slot
-/// ends `Failed` holding the config it tried, or `Empty` if none was wanted.
-fn scoped_sync(project: &Path, file: &Path) -> (LspState, Vec<String>) {
-    let registry = test_registry("fake", "fakelang");
+/// Syncs once with servers whose binaries cannot start, so each slot ends
+/// `Failed` holding the config it tried, or `Empty` if none was wanted.
+fn sync_unstartable(project: &Path, files: &[&Path], registry: &Registry) -> (LspState, Vec<String>) {
     let settings = LspSettings {
         enabled: true,
         ..Default::default()
     }
-    .with_binary("fake", "foxgarden-no-such-server");
-    let mut doc = Document::open(file.to_path_buf(), &registry).unwrap();
+    .with_binary("fake", "foxgarden-no-such-server")
+    .with_binary("other", "foxgarden-no-such-server");
+    let mut docs: Vec<Document> = files.iter().map(|file| Document::open(file.to_path_buf(), registry).unwrap()).collect();
     let mut state = LspState::default();
-    let errors = state.sync(&settings, Some(project), std::slice::from_mut(&mut doc), &registry, &noop_waker());
+    let errors = state.sync(&settings, Some(project), &mut docs, registry, &noop_waker());
     (state, errors)
+}
+
+/// `fake` serves `.fakelang`, `other` serves `.otherlang`.
+fn two_server_registry() -> Registry {
+    let mut registry = test_registry("fake", "fakelang");
+    registry
+        .register(Box::new(AlwaysOkExtension {
+            server_id: "other".to_string(),
+            language_id: "otherlang".to_string(),
+        }))
+        .unwrap();
+    registry
+}
+
+fn failed_root(state: &LspState, server: &str) -> PathBuf {
+    let Some(Slot::Failed { config }) = state.servers.get(server) else {
+        panic!("{server} was not wanted");
+    };
+    config.root.clone()
 }
 
 #[test]
@@ -591,15 +610,15 @@ fn servers_start_on_the_chosen_root_folder() {
     let dir = test_support::tempdir();
     let billing = dir.path().join("services").join("billing");
     let file = test_support::write_file(&billing, "Main.fakelang", "");
-    LspState::default().set_server_root(dir.path(), Some(&billing)).unwrap();
+    let registry = test_registry("fake", "fakelang");
+    LspState::default().set_server_root(dir.path(), &ServerRootChange::All(billing.clone())).unwrap();
 
-    let (mut state, errors) = scoped_sync(dir.path(), &file);
+    let (mut state, errors) = sync_unstartable(dir.path(), &[&file], &registry);
     assert_eq!(errors.len(), 1, "the unstartable server reports once: {errors:?}");
-    let Some(Slot::Failed { config }) = state.servers.get("fake") else {
-        panic!("a server was wanted for a file under the root");
-    };
-    assert_eq!(config.root, billing);
-    assert_eq!(state.scoped_server_root(dir.path()), Some(billing));
+    assert_eq!(failed_root(&state, "fake"), billing);
+    let roots = state.server_roots(dir.path(), &registry);
+    assert_eq!(roots.shared, Some(billing.clone()));
+    assert!(roots.all_at(&billing));
 }
 
 #[test]
@@ -608,9 +627,9 @@ fn a_file_outside_the_chosen_root_starts_no_server() {
     let billing = dir.path().join("services").join("billing");
     std::fs::create_dir_all(&billing).unwrap();
     let file = test_support::write_file(&dir.path().join("services").join("orders"), "Main.fakelang", "");
-    LspState::default().set_server_root(dir.path(), Some(&billing)).unwrap();
+    LspState::default().set_server_root(dir.path(), &ServerRootChange::All(billing)).unwrap();
 
-    let (state, errors) = scoped_sync(dir.path(), &file);
+    let (state, errors) = sync_unstartable(dir.path(), &[&file], &test_registry("fake", "fakelang"));
     assert!(errors.is_empty(), "{errors:?}");
     assert!(matches!(state.servers.get("fake"), Some(Slot::Empty)));
 }
@@ -620,13 +639,59 @@ fn resetting_the_root_scopes_servers_to_the_project_again() {
     let dir = test_support::tempdir();
     let billing = dir.path().join("services").join("billing");
     std::fs::create_dir_all(&billing).unwrap();
+    let registry = test_registry("fake", "fakelang");
     let mut state = LspState::default();
-    state.set_server_root(dir.path(), Some(&billing)).unwrap();
-    assert_eq!(state.scoped_server_root(dir.path()), Some(billing));
+    state.set_server_root(dir.path(), &ServerRootChange::All(billing.clone())).unwrap();
+    assert!(state.server_roots(dir.path(), &registry).is_root(&billing));
 
-    state.set_server_root(dir.path(), None).unwrap();
-    assert_eq!(state.scoped_server_root(dir.path()), None);
+    state.set_server_root(dir.path(), &ServerRootChange::Reset(billing.clone())).unwrap();
+    assert!(!state.server_roots(dir.path(), &registry).is_root(&billing));
     assert_eq!(fg_core::load_project_config(dir.path()).language_server_root, None);
+}
+
+#[test]
+fn one_server_gets_a_root_of_its_own_and_the_others_keep_the_shared_one() {
+    let dir = test_support::tempdir();
+    let backend = dir.path().join("backend");
+    let web = dir.path().join("web");
+    let java = test_support::write_file(&backend, "Main.fakelang", "");
+    let script = test_support::write_file(&web, "main.otherlang", "");
+    let registry = two_server_registry();
+    let mut state = LspState::default();
+    state.set_server_root(dir.path(), &ServerRootChange::All(backend.clone())).unwrap();
+    state
+        .set_server_root(dir.path(), &ServerRootChange::One { server: "other".to_string(), folder: web.clone() })
+        .unwrap();
+
+    let (mut state, errors) = sync_unstartable(dir.path(), &[&java, &script], &registry);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert_eq!(failed_root(&state, "fake"), backend);
+    assert_eq!(failed_root(&state, "other"), web, "outside the shared root, yet inside its own");
+    let roots = state.server_roots(dir.path(), &registry);
+    assert_eq!(roots.servers_at(&web).collect::<Vec<_>>(), ["other server"]);
+    assert_eq!(roots.servers_at(&backend).collect::<Vec<_>>(), ["fake server"]);
+    assert!(!roots.all_at(&backend));
+
+    // Reset on the server's own root sends it back to the shared one.
+    state.set_server_root(dir.path(), &ServerRootChange::Reset(web.clone())).unwrap();
+    assert!(fg_core::load_project_config(dir.path()).language_server_roots.is_empty());
+    assert!(state.server_roots(dir.path(), &registry).all_at(&backend));
+}
+
+#[test]
+fn a_file_outside_one_servers_own_root_starts_only_the_others() {
+    let dir = test_support::tempdir();
+    let web = dir.path().join("web");
+    std::fs::create_dir_all(&web).unwrap();
+    let java = test_support::write_file(dir.path(), "Main.fakelang", "");
+    let script = test_support::write_file(dir.path(), "tool.otherlang", "");
+    LspState::default()
+        .set_server_root(dir.path(), &ServerRootChange::One { server: "other".to_string(), folder: web })
+        .unwrap();
+
+    let (state, _) = sync_unstartable(dir.path(), &[&java, &script], &two_server_registry());
+    assert_eq!(failed_root(&state, "fake"), dir.path(), "the server without a root of its own sees the project");
+    assert!(matches!(state.servers.get("other"), Some(Slot::Empty)));
 }
 
 #[cfg(unix)]

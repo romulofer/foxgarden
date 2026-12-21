@@ -234,6 +234,7 @@ pub struct SidePanel {
     pub no_folder_open: &'static str,
     pub use_as_server_root: &'static str,
     pub reset_server_root: &'static str,
+    pub use_as_root_of_one: &'static str,
     pub server_root_hint: &'static str,
 }
 
@@ -749,6 +750,7 @@ pub const PT_BR: Strings = Strings {
         no_folder_open: "Nenhuma pasta aberta",
         use_as_server_root: "Usar como Raiz dos Servidores de Linguagem",
         reset_server_root: "Voltar Servidores de Linguagem à Raiz do Projeto",
+        use_as_root_of_one: "Usar como Raiz de Um Servidor de Linguagem",
         server_root_hint: "Servidores de linguagem só veem esta pasta",
     },
     welcome: Welcome {
@@ -1174,6 +1176,7 @@ pub const EN_US: Strings = Strings {
         no_folder_open: "No folder open",
         use_as_server_root: "Use as Language Server Root",
         reset_server_root: "Reset Language Servers to Project Root",
+        use_as_root_of_one: "Use as Root of One Language Server",
         server_root_hint: "Language servers only see this folder",
     },
     welcome: Welcome {

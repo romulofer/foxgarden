@@ -184,8 +184,10 @@ it; a project on 7 only needs `typescript` installed.
 project tree and pick *Use as Language Server Root*: every language server then
 works on that folder alone (marked with a dot), which keeps its indexing time
 and memory to that module. Files outside it get no server features until you
-pick *Reset Language Servers to Project Root*. The choice is saved in the
-project's `.foxgarden/project.json`.
+pick *Reset Language Servers to Project Root*. *Use as Root of One Language
+Server* scopes a single server instead, so a backend's server and a frontend's
+can each work on their own folder. The choice is saved in the project's
+`.foxgarden/project.json`.
 
 ### 🗂️ Project layout
 

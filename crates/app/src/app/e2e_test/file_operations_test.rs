@@ -219,6 +219,30 @@ fn a_folder_chosen_as_the_language_server_root_is_saved_marked_and_resettable() 
     assert!(!app.shows_containing("\u{2022}"), "no row is marked once reset");
 }
 
+#[test]
+fn a_folder_chosen_as_one_language_servers_root_is_saved_for_that_server_alone() {
+    let mut app = E2e::launch(&[
+        ("Main.java", MAIN_JAVA),
+        ("web/Placeholder.java", "class Placeholder {}\n"),
+    ]);
+    let server = app.app().state.languages.language_servers()[0].clone();
+
+    app.click_secondary_containing("web");
+    app.click_containing(t().side_panel.use_as_root_of_one);
+    app.click(&server.display_name);
+
+    let saved = fg_core::load_project_config(&app.path(""));
+    assert_eq!(saved.language_server_roots.get(&server.id).map(String::as_str), Some("web"));
+    assert_eq!(saved.language_server_root, None, "the other servers keep the project root");
+    assert!(app.shows_containing("web \u{2022}"), "the chosen folder's row is marked");
+
+    app.click_secondary_containing("web");
+    app.click(t().side_panel.reset_server_root);
+
+    assert!(fg_core::load_project_config(&app.path("")).language_server_roots.is_empty());
+    assert!(!app.shows_containing("\u{2022}"), "no row is marked once reset");
+}
+
 /// `TECHNICAL_DEBT.md` #33: the New File row (and the inline rename field)
 /// was wider than a default-width panel, so the panel grew to fit it and
 /// kept the grown width (it is persisted every frame). Both now fit the

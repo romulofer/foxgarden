@@ -37,6 +37,12 @@ pub struct ProjectConfig {
     /// (`TECHNICAL_DEBT.md` #30). Read it through `language_server_root`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language_server_root: Option<String>,
+    /// One server's own root, by server id, in the same form as
+    /// `language_server_root`, which it overrides for that server: a Kotlin
+    /// backend and a TypeScript frontend each get their own module. Read it
+    /// through `language_server_root_for`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub language_server_roots: BTreeMap<String, String>,
     /// Settings > Project Settings: the settings an extension declares for a
     /// project, by id. One left at its default has no entry. The extension
     /// reads them from the file itself, under this key.
@@ -54,6 +60,16 @@ impl ProjectConfig {
             .as_deref()
             .and_then(|relative| inside_project(project_root, relative))
             .unwrap_or_else(|| project_root.to_path_buf())
+    }
+
+    /// The folder the server `server_id` should be rooted at: its own entry
+    /// in `language_server_roots` when that names an existing folder inside
+    /// the project, `language_server_root` otherwise.
+    pub fn language_server_root_for(&self, project_root: &Path, server_id: &str) -> PathBuf {
+        self.language_server_roots
+            .get(server_id)
+            .and_then(|relative| inside_project(project_root, relative))
+            .unwrap_or_else(|| self.language_server_root(project_root))
     }
 }
 

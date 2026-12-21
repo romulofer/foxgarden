@@ -5,6 +5,7 @@ fn sample() -> ProjectConfig {
         runtime_release: Some(17),
         runtime_home: Some(PathBuf::from("/opt/jdk17")),
         language_server_root: Some("services/billing".to_string()),
+        language_server_roots: [("kotlin".to_string(), "services/orders".to_string())].into(),
         settings: [("java.language_level".to_string(), "17".to_string())].into(),
     }
 }
@@ -86,7 +87,7 @@ fn no_language_server_root_is_left_out_of_the_file() {
         language_server_root: None,
         ..sample()
     };
-    assert!(!serialize_project_config(&config).contains("language_server_root"));
+    assert!(!serialize_project_config(&config).contains("\"language_server_root\""));
 }
 
 #[test]
@@ -116,6 +117,34 @@ fn a_language_server_root_that_is_missing_or_escapes_falls_back_to_the_project_r
         assert_eq!(config.language_server_root(dir.path()), dir.path(), "{root:?}");
     }
     assert_eq!(ProjectConfig::default().language_server_root(dir.path()), dir.path());
+}
+
+#[test]
+fn a_server_of_its_own_root_overrides_the_shared_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let billing = dir.path().join("services").join("billing");
+    let web = dir.path().join("web");
+    std::fs::create_dir_all(&billing).unwrap();
+    std::fs::create_dir_all(&web).unwrap();
+    let config = ProjectConfig {
+        language_server_root: Some("services/billing".to_string()),
+        language_server_roots: [
+            ("typescript".to_string(), "web".to_string()),
+            ("lua".to_string(), "../elsewhere".to_string()),
+        ]
+        .into(),
+        ..ProjectConfig::default()
+    };
+    assert_eq!(config.language_server_root_for(dir.path(), "typescript"), web);
+    assert_eq!(config.language_server_root_for(dir.path(), "jdtls"), billing, "no entry: the shared root");
+    assert_eq!(config.language_server_root_for(dir.path(), "lua"), billing, "an entry escaping the project is ignored");
+
+    let only_one = ProjectConfig {
+        language_server_roots: [("typescript".to_string(), "web".to_string())].into(),
+        ..ProjectConfig::default()
+    };
+    assert_eq!(only_one.language_server_root_for(dir.path(), "jdtls"), dir.path());
+    assert!(!serialize_project_config(&ProjectConfig::default()).contains("language_server_roots"));
 }
 
 #[test]

@@ -2361,14 +2361,14 @@ impl eframe::App for FoxGardenApp {
                 .show(ui, |ui| status_bar::show(ui, &activities, document_status.as_ref()));
 
             if self.side_panel_visible {
-                let server_root = self
-                    .state
-                    .project
-                    .as_ref()
-                    .and_then(|project| self.lsp.scoped_server_root(&project.root));
+                let no_roots = crate::lsp_state::ServerRoots::default();
+                let server_roots = match self.state.project.as_ref() {
+                    Some(project) => self.lsp.server_roots(&project.root, &self.state.languages),
+                    None => &no_roots,
+                };
                 let panel_response = egui::Panel::left("project_panel")
                     .default_size(self.side_panel_width)
-                    .show(ui, |ui| side_panel::show(ui, &mut self.state, &mut self.side_panel, server_root.as_deref()));
+                    .show(ui, |ui| side_panel::show(ui, &mut self.state, &mut self.side_panel, server_roots));
                 // Tracks a live drag, not just the size at the frame the
                 // resize handle is released — so `self.side_panel_width`
                 // (what `save()` persists) always reflects exactly what's on
@@ -2558,9 +2558,9 @@ impl eframe::App for FoxGardenApp {
         if let Some(err) = outcome.error {
             crate::errors::report(&mut self.last_error, err);
         }
-        if let Some(folder) = outcome.server_root
+        if let Some(change) = outcome.server_root
             && let Some(root) = self.state.project.as_ref().map(|project| project.root.clone())
-            && let Err(err) = self.lsp.set_server_root(&root, folder.as_deref())
+            && let Err(err) = self.lsp.set_server_root(&root, &change)
         {
             crate::errors::report(&mut self.last_error, msg::server_root_unsaved(&err.to_string()));
         }

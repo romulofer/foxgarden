@@ -4,6 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use fg_core::{EditorState, FileKind, FileNode};
 
+use crate::lsp_state::{ServerRootChange, ServerRoots};
 use crate::style::icons;
 use crate::terminal;
 use crate::widgets::modal::show_modal;
@@ -116,10 +117,9 @@ pub struct SidePanelOutcome {
     /// `FoxGardenApp`'s own `tree_refresh_due`) — doing it inline as well
     /// would mean paying for the same walk twice, on the UI thread.
     pub tree_changed: bool,
-    /// The user scoped language servers to a folder (`Some(dir)`) or back
-    /// to the project root (`None`), for the caller to save and apply
-    /// (`LspState::set_server_root`, `TECHNICAL_DEBT.md` #30).
-    pub server_root: Option<Option<PathBuf>>,
+    /// The user moved language servers' roots, for the caller to save and
+    /// apply (`LspState::set_server_root`, `TECHNICAL_DEBT.md` #30).
+    pub server_root: Option<ServerRootChange>,
 }
 
 /// What `path` is right now on disk — the tree distinguishes the two, and
@@ -152,8 +152,8 @@ struct TreeActions {
     /// walked (a Shift+Click's range can extend either direction, so it
     /// can't be resolved mid-walk before every node's position is known).
     select_click: Option<(PathBuf, egui::Modifiers)>,
-    /// "Use as Language Server Root" (`Some(dir)`) or its reset (`None`).
-    server_root: Option<Option<PathBuf>>,
+    /// "Use as Language Server Root", one server's, or the reset.
+    server_root: Option<ServerRootChange>,
     /// Not an action but its input: the file row to scroll into view
     /// (`SidePanelState::scroll_target`), and whether it was drawn fully in
     /// view this frame.
@@ -161,13 +161,13 @@ struct TreeActions {
     scrolled_into_view: bool,
 }
 
-/// `server_root` is the folder language servers are scoped to, when not the
-/// project root; its row is marked and its menu offers the reset.
+/// `server_roots` says where language servers are rooted: a folder some are
+/// rooted at is marked and its menu offers the reset.
 pub fn show(
     ui: &mut egui::Ui,
     state: &mut EditorState,
     panel: &mut SidePanelState,
-    server_root: Option<&Path>,
+    server_roots: &ServerRoots,
 ) -> SidePanelOutcome {
     let mut outcome = SidePanelOutcome::default();
     if let Some(path) = panel.reveal_request.take() {
@@ -262,7 +262,7 @@ pub fn show(
                 should_focus_rename,
                 &panel.clipboard,
                 &panel.selected,
-                server_root,
+                server_roots,
                 &errors,
                 &mut visible_order,
                 &mut actions,
@@ -1008,7 +1008,7 @@ fn render_node(
     should_focus_rename: bool,
     clipboard: &Option<(Vec<PathBuf>, ClipboardOp)>,
     selected: &HashSet<PathBuf>,
-    server_root: Option<&Path>,
+    server_roots: &ServerRoots,
     errors: &HashSet<PathBuf>,
     visible_order: &mut Vec<PathBuf>,
     actions: &mut TreeActions,
@@ -1068,12 +1068,17 @@ fn render_node(
             } else {
                 icons::FOLDER
             };
-            let is_server_root = server_root == Some(terminal.path.as_path());
+            let is_server_root = server_roots.is_root(&terminal.path);
             let header = collapsing.show_header(ui, |ui| {
                 if is_server_root {
                     let label = format!("{} \u{2022}", collapsed.label);
-                    row_label(ui, is_selected, folder_icon, &label, None, has_error)
-                        .on_hover_text(t().side_panel.server_root_hint)
+                    let hint = if server_roots.all_at(&terminal.path) {
+                        t().side_panel.server_root_hint.to_owned()
+                    } else {
+                        let names: Vec<&str> = server_roots.servers_at(&terminal.path).collect();
+                        msg::server_root_of(&names.join(", "))
+                    };
+                    row_label(ui, is_selected, folder_icon, &label, None, has_error).on_hover_text(hint)
                 } else {
                     row_label(ui, is_selected, folder_icon, &collapsed.label, None, has_error)
                 }
@@ -1088,7 +1093,7 @@ fn render_node(
                         should_focus_rename,
                         clipboard,
                         selected,
-                        server_root,
+                        server_roots,
                         errors,
                         visible_order,
                         actions,
@@ -1156,18 +1161,34 @@ fn render_node(
                     ui.close();
                 }
                 ui.separator();
-                if is_server_root {
-                    if ui.button(t().side_panel.reset_server_root).clicked() {
-                        actions.server_root = Some(None);
-                        ui.close();
-                    }
-                } else if ui
-                    .add_enabled(single_target, egui::Button::new(t().side_panel.use_as_server_root))
-                    .clicked()
-                {
-                    actions.server_root = Some(Some(terminal.path.clone()));
+                if is_server_root && ui.button(t().side_panel.reset_server_root).clicked() {
+                    actions.server_root = Some(ServerRootChange::Reset(terminal.path.clone()));
                     ui.close();
                 }
+                if server_roots.shared.as_deref() != Some(terminal.path.as_path())
+                    && ui
+                        .add_enabled(single_target, egui::Button::new(t().side_panel.use_as_server_root))
+                        .clicked()
+                {
+                    actions.server_root = Some(ServerRootChange::All(terminal.path.clone()));
+                    ui.close();
+                }
+                // One server's own root: a backend's and a frontend's server
+                // each scoped to their own module.
+                ui.add_enabled_ui(single_target && !server_roots.servers.is_empty(), |ui| {
+                    ui.menu_button(t().side_panel.use_as_root_of_one, |ui| {
+                        for server in &server_roots.servers {
+                            let here = server.root.as_deref() == Some(terminal.path.as_path());
+                            if ui.add_enabled(!here, egui::Button::new(&server.name)).clicked() {
+                                actions.server_root = Some(ServerRootChange::One {
+                                    server: server.id.clone(),
+                                    folder: terminal.path.clone(),
+                                });
+                                ui.close();
+                            }
+                        }
+                    });
+                });
             });
         }
         None => {

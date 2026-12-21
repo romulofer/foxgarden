@@ -201,24 +201,19 @@ impl LspState {
             }
         }
 
-        let server_root = project_root.map(|root| self.server_root.for_project(root).to_path_buf());
-        let canonical_server_root = project_root.map(|root| self.server_root.canonical_for_project(root).to_path_buf());
-        let open_language_ids: HashSet<&str> = documents
-            .iter()
-            // A document outside the servers' root is none of theirs, so it
-            // does not start one either.
-            .filter(|doc| match (&server_root, &canonical_server_root) {
-                (Some(root), Some(canonical)) => doc.path.starts_with(root) || doc.path.starts_with(canonical),
-                _ => true,
-            })
-            .filter_map(|doc| doc.language)
-            .map(|lang| lang.id())
-            .collect();
-
+        if let Some(root) = project_root {
+            self.server_root.refresh(root, registry);
+        }
         let installed_runtimes = registry.installed_runtimes();
 
         for server in registry.language_servers() {
-            let needed = server.language_ids.iter().any(|id| open_language_ids.contains(id.as_str()));
+            let root = project_root.and_then(|_| self.server_root.roots.get(&server.id));
+            // A document outside the server's root is none of its business,
+            // so it does not start it either.
+            let needed = documents.iter().any(|doc| {
+                doc.language.is_some_and(|lang| server.language_ids.iter().any(|id| id == lang.id()))
+                    && root.is_none_or(|(root, canonical)| doc.path.starts_with(root) || doc.path.starts_with(canonical))
+            });
             let runtime_release = project_root.and_then(|root| self.runtime_release.release_for(root, registry));
             let ctx = ServerStartContext {
                 configured_binary: settings.binary_for(&server.id).to_string(),
@@ -227,14 +222,11 @@ impl LspState {
                 installed_runtimes: installed_runtimes.clone(),
                 project_root: project_root.map(Path::to_path_buf),
             };
-            let config = desired_config(server, settings, server_root.as_deref(), needed, registry, ctx).map(|config| {
-                SessionConfig {
-                    canonical_root: project_root
-                        .map(|root| self.server_root.canonical_for_project(root).to_path_buf())
-                        .unwrap_or_else(|| config.root.clone()),
+            let config = desired_config(server, settings, root.map(|(root, _)| root.as_path()), needed, registry, ctx)
+                .map(|config| SessionConfig {
+                    canonical_root: root.map_or_else(|| config.root.clone(), |(_, canonical)| canonical.clone()),
                     ..config
-                }
-            });
+                });
             let slot = self.servers.entry(server.id.clone()).or_default();
             reconcile_slot(slot, config, &server.id, server.display_name.as_str(), &mut self.retiring, &mut errors, wake);
             sync_documents(slot, &server.language_ids, server.display_name.as_str(), documents, &mut errors);
@@ -281,20 +273,45 @@ impl LspState {
         }
     }
 
-    /// The folder servers are scoped to when it is not the project root
-    /// itself, for the UI to show (`TECHNICAL_DEBT.md` #30).
-    pub fn scoped_server_root(&mut self, project_root: &Path) -> Option<PathBuf> {
-        let root = self.server_root.for_project(project_root);
-        (root != project_root).then(|| root.to_path_buf())
+    /// Where each server is rooted, for the project tree to mark and offer
+    /// (`TECHNICAL_DEBT.md` #30).
+    pub fn server_roots(&mut self, project_root: &Path, registry: &Registry) -> &ServerRoots {
+        self.server_root.refresh(project_root, registry);
+        &self.server_root.view
     }
 
-    /// Scopes every language server to `folder` (`None`: the project root
-    /// again), saved in the project's `.foxgarden/project.json`. The next
-    /// `sync` restarts the servers on the new root, since it is part of
-    /// their configuration.
-    pub fn set_server_root(&mut self, project_root: &Path, folder: Option<&Path>) -> std::io::Result<()> {
+    /// Applies `change` to the servers' roots, saved in the project's
+    /// `.foxgarden/project.json`. The next `sync` restarts every server whose
+    /// root moved, since the root is part of its configuration.
+    pub fn set_server_root(&mut self, project_root: &Path, change: &ServerRootChange) -> std::io::Result<()> {
         let mut config = fg_core::load_project_config(project_root);
-        config.language_server_root = folder.and_then(|folder| fg_core::relative_language_server_root(project_root, folder));
+        match change {
+            ServerRootChange::All(folder) => {
+                config.language_server_root = fg_core::relative_language_server_root(project_root, folder);
+            }
+            ServerRootChange::One { server, folder } => match fg_core::relative_language_server_root(project_root, folder) {
+                Some(relative) => {
+                    config.language_server_roots.insert(server.clone(), relative);
+                }
+                None => {
+                    config.language_server_roots.remove(server);
+                }
+            },
+            ServerRootChange::Reset(folder) => {
+                if config.language_server_root(project_root) == *folder {
+                    config.language_server_root = None;
+                }
+                let rooted_there: Vec<String> = config
+                    .language_server_roots
+                    .keys()
+                    .filter(|id| config.language_server_root_for(project_root, id) == *folder)
+                    .cloned()
+                    .collect();
+                for id in rooted_there {
+                    config.language_server_roots.remove(&id);
+                }
+            }
+        }
         fg_core::save_project_config(project_root, &config)?;
         self.server_root.forget();
         Ok(())
@@ -757,32 +774,92 @@ impl RuntimeReleaseCache {
     }
 }
 
-/// The servers' root for the open project, read from its
+/// A change the project tree asks for (`LspState::set_server_root`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerRootChange {
+    /// Every server without a root of its own to this folder.
+    All(PathBuf),
+    /// The server with this id to this folder, whatever the others use.
+    One { server: String, folder: PathBuf },
+    /// Every server rooted at this folder back to where the others are: the
+    /// shared root if this was not it, else the project root.
+    Reset(PathBuf),
+}
+
+/// Where the registered servers are rooted, for the project tree.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerRoots {
+    /// The root shared by every server without one of its own, when not the
+    /// project root.
+    pub shared: Option<PathBuf>,
+    /// Every registered server, by display name.
+    pub servers: Vec<ServerRoot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerRoot {
+    pub id: String,
+    pub name: String,
+    /// The folder it is rooted at, when not the project root.
+    pub root: Option<PathBuf>,
+}
+
+impl ServerRoots {
+    /// The names of the servers rooted at `folder`.
+    pub fn servers_at<'a>(&'a self, folder: &'a Path) -> impl Iterator<Item = &'a str> + 'a {
+        self.servers
+            .iter()
+            .filter(move |server| server.root.as_deref() == Some(folder))
+            .map(|server| server.name.as_str())
+    }
+
+    /// Whether some server is rooted at `folder`, or every server without a
+    /// root of its own would be.
+    pub fn is_root(&self, folder: &Path) -> bool {
+        self.shared.as_deref() == Some(folder) || self.servers_at(folder).next().is_some()
+    }
+
+    /// Whether every server is rooted at `folder`.
+    pub fn all_at(&self, folder: &Path) -> bool {
+        !self.servers.is_empty() && self.servers.iter().all(|server| server.root.as_deref() == Some(folder))
+    }
+}
+
+/// Each server's root for the open project, read from its
 /// `.foxgarden/project.json` once per project rather than every frame.
 #[derive(Default)]
 struct ServerRootCache {
     project: Option<PathBuf>,
-    root: PathBuf,
-    canonical_root: PathBuf,
+    /// By server id: the root, and the root with symlinks resolved.
+    roots: HashMap<String, (PathBuf, PathBuf)>,
+    view: ServerRoots,
 }
 
 impl ServerRootCache {
-    fn for_project(&mut self, project_root: &Path) -> &Path {
-        self.refresh(project_root);
-        &self.root
-    }
-
-    fn canonical_for_project(&mut self, project_root: &Path) -> &Path {
-        self.refresh(project_root);
-        &self.canonical_root
-    }
-
-    fn refresh(&mut self, project_root: &Path) {
-        if self.project.as_deref() != Some(project_root) {
-            self.root = fg_core::load_project_config(project_root).language_server_root(project_root);
-            self.canonical_root = self.root.canonicalize().unwrap_or_else(|_| self.root.clone());
-            self.project = Some(project_root.to_path_buf());
+    fn refresh(&mut self, project_root: &Path, registry: &Registry) {
+        if self.project.as_deref() == Some(project_root) {
+            return;
         }
+        let config = fg_core::load_project_config(project_root);
+        self.roots.clear();
+        let mut servers = Vec::new();
+        for server in registry.language_servers() {
+            let root = config.language_server_root_for(project_root, &server.id);
+            let canonical = root.canonicalize().unwrap_or_else(|_| root.clone());
+            servers.push(ServerRoot {
+                id: server.id.clone(),
+                name: server.display_name.clone(),
+                root: (root != project_root).then(|| root.clone()),
+            });
+            self.roots.insert(server.id.clone(), (root, canonical));
+        }
+        servers.sort_by(|a, b| a.name.cmp(&b.name));
+        let shared = config.language_server_root(project_root);
+        self.view = ServerRoots {
+            shared: (shared != project_root).then_some(shared),
+            servers,
+        };
+        self.project = Some(project_root.to_path_buf());
     }
 
     fn forget(&mut self) {
