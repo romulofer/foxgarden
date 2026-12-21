@@ -11,26 +11,96 @@
 //! process, and servers are started from short-lived threads. So every tied
 //! child is forked by one spawner thread that lives as long as the process.
 //!
+//! A child's own children matter too: `mvn spring-boot:run` forks the
+//! application's `java`, `npm run dev` a shell and then `vite`. Killing only
+//! the direct child left those running, holding their port. So each tied
+//! child starts a process tree that `TiedChild::kill_tree` ends as a whole:
+//! on Unix the child leads its own process group, on Windows it is put in a
+//! Job Object of its own. The job is created with `KILL_ON_JOB_CLOSE`, so on
+//! Windows the whole tree also dies when FoxGarden does, however it goes. On
+//! Linux, after a SIGKILL of FoxGarden only the direct child dies; its own
+//! children are left. macOS has no way to tie a child to FoxGarden's death.
+//!
 //! Terminal shells need none of this: each leads its own session on a pty
 //! whose master only FoxGarden holds, so the kernel hangs it up when that
-//! closes. Other platforms spawn plainly for now (a Windows Job Object with
-//! `KILL_ON_JOB_CLOSE` is the equivalent there).
+//! closes.
 
 use std::io;
+use std::ops::{Deref, DerefMut};
 use std::process::{Child, Command};
 
-/// Spawns `command` so that, on Linux, the child is killed when FoxGarden
-/// exits for any reason. Elsewhere it is a plain `Command::spawn`.
-pub fn spawn_tied(command: Command) -> io::Result<Child> {
+/// A child started by `spawn_tied`. It is used as a `Child`; `kill_tree`
+/// ends the processes it started as well.
+#[derive(Debug)]
+pub struct TiedChild {
+    child: Child,
+    /// The job holding the child's tree; `None` if the child could not be
+    /// put in one, so only the child itself is killed.
+    #[cfg(windows)]
+    job: Option<windows::Job>,
+}
+
+impl TiedChild {
+    /// Kills the child and every process it started that is still in its
+    /// tree (Unix: its process group; Windows: its job). A child that already
+    /// exited is not an error: its tree may outlive it, and is still ended.
+    pub fn kill_tree(&mut self) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            // The group's id is the child's pid. That pid is not given to
+            // another process while any member of the group is alive, so
+            // this never reaches an unrelated process unless the whole group
+            // is gone and the pid has been reused for a new group leader.
+            let group = self.child.id() as libc::pid_t;
+            // SAFETY: a plain syscall; a group that no longer exists gives
+            // ESRCH, which is ignored.
+            unsafe {
+                libc::kill(-group, libc::SIGKILL);
+            }
+        }
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.terminate();
+        }
+        self.child.kill()
+    }
+}
+
+impl Deref for TiedChild {
+    type Target = Child;
+
+    fn deref(&self) -> &Child {
+        &self.child
+    }
+}
+
+impl DerefMut for TiedChild {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.child
+    }
+}
+
+/// Spawns `command` so that the child is killed when FoxGarden exits for any
+/// reason (Linux and Windows), and so that `TiedChild::kill_tree` ends what it
+/// starts (Unix and Windows). Elsewhere it is a plain `Command::spawn`.
+pub fn spawn_tied(mut command: Command) -> io::Result<TiedChild> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     #[cfg(target_os = "linux")]
-    {
-        linux::spawn(command)
-    }
+    let child = linux::spawn(command)?;
     #[cfg(not(target_os = "linux"))]
+    let child = command.spawn()?;
+
+    #[cfg(windows)]
     {
-        let mut command = command;
-        command.spawn()
+        let job = windows::Job::holding(&child);
+        Ok(TiedChild { child, job })
     }
+    #[cfg(not(windows))]
+    Ok(TiedChild { child })
 }
 
 #[cfg(target_os = "linux")]
@@ -92,6 +162,74 @@ mod linux {
             })
             .ok()?;
         Some(tx)
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        TerminateJobObject,
+    };
+
+    /// An unnamed Job Object that kills its processes when its last handle
+    /// closes: when this is dropped, or when FoxGarden exits.
+    #[derive(Debug)]
+    pub struct Job(HANDLE);
+
+    // SAFETY: a job handle is a kernel object handle, usable from any thread.
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+
+    impl Job {
+        /// A job holding `child`, whose own children then join it as they
+        /// start. A child that starts one before this assigns it leaves that
+        /// one out; FoxGarden's children do not start any that early. `None`
+        /// when the system refuses the job (the child then runs untied).
+        pub fn holding(child: &Child) -> Option<Self> {
+            // SAFETY: plain Win32 calls on a handle owned by `job` and the
+            // child's process handle, which `child` keeps open.
+            unsafe {
+                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if handle.is_null() {
+                    return None;
+                }
+                let job = Job(handle);
+                let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let set = SetInformationJobObject(
+                    job.0,
+                    JobObjectExtendedLimitInformation,
+                    (&raw const limits).cast(),
+                    size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                if set == 0 || AssignProcessToJobObject(job.0, child.as_raw_handle() as HANDLE) == 0 {
+                    return None;
+                }
+                Some(job)
+            }
+        }
+
+        pub fn terminate(&self) {
+            // SAFETY: `self.0` is a live job handle.
+            unsafe {
+                TerminateJobObject(self.0, 1);
+            }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a live job handle, closed once.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
     }
 }
 

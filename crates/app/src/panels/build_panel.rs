@@ -29,14 +29,14 @@
 //! continuous, scrollable log. `Stop` (Phase 2's own checkpoint) needs a
 //! live handle to whichever child is *currently* running to kill it, which
 //! `start_build`'s original single-shot design didn't keep around at all —
-//! `child` is now an `Arc<Mutex<Option<Child>>>` shared with the
+//! `child` is now an `Arc<Mutex<Option<TiedChild>>>` shared with the
 //! completion-waiting thread (which locks it to call `wait()` rather than
-//! owning the `Child` outright), so `stop()` can reach in and kill it from
+//! owning the child outright), so `stop()` can reach in and kill it from
 //! the UI thread at any time, mid-compile or mid-run alike.
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -44,6 +44,8 @@ use std::thread::JoinHandle;
 use fg_core::{BuildProblem, BuildToolHandle, EditorState, LineCoverage, ProblemSeverity, RunConfig};
 use fg_extension::ProjectTaskHandle;
 use fg_i18n::t;
+
+use crate::tied_child::TiedChild;
 
 /// One line of accumulated output, with the `BuildProblem` it parsed to (if
 /// any) already computed once, when the line arrived, rather than
@@ -158,7 +160,7 @@ type CoverageResult = Result<Vec<(PathBuf, Vec<LineCoverage>)>, String>;
 pub struct BuildState {
     rows: Vec<BuildRow>,
     rx: Option<Receiver<BuildEvent>>,
-    child: Arc<Mutex<Option<Child>>>,
+    child: Arc<Mutex<Option<TiedChild>>>,
     stage: Option<Stage>,
     last_success: Option<bool>,
     /// Set once by `poll`'s own `Coverage` `Finished` handling, drained by
@@ -376,14 +378,15 @@ impl BuildState {
     }
 
     /// Kills whichever process is currently in flight (the compile, or the
-    /// launched `java` run) — real termination via `Child::kill`, not just
+    /// launched `java` run) and what it started (`TiedChild::kill_tree`:
+    /// `mvn spring-boot:run`'s forked `java`) — real termination, not just
     /// dropping our own handle to it (which would leave it running,
     /// detached). A no-op if nothing is running.
     pub fn stop(&mut self) {
         if let Ok(mut guard) = self.child.lock()
             && let Some(child) = guard.as_mut()
         {
-            let _ = child.kill();
+            let _ = child.kill_tree();
         }
         // Killing the local `docker` client above doesn't stop the
         // container/stack it launched (Track 14 Phase 2) — that runs on the
@@ -411,7 +414,7 @@ impl BuildState {
         if let Ok(mut guard) = self.child.lock()
             && let Some(child) = guard.as_mut()
         {
-            let _ = child.kill();
+            let _ = child.kill_tree();
         }
         if let Some(teardown) = self.docker_teardown.take() {
             let mut command = teardown.command();
@@ -699,7 +702,7 @@ impl BuildState {
 /// `stop`, `shutdown` and the per-frame `run_pid` all lock the same slot on
 /// the UI thread — so a program that closed its output but kept running
 /// (a daemonizing server) froze the editor, and Stop could never kill it.
-fn wait_without_holding_the_lock(slot: &Mutex<Option<Child>>) -> bool {
+fn wait_without_holding_the_lock(slot: &Mutex<Option<TiedChild>>) -> bool {
     loop {
         let status = match slot.lock() {
             Ok(mut guard) => match guard.as_mut() {

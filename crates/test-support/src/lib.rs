@@ -118,6 +118,44 @@ pub fn placeholder_java_file(dir: &Path, name: &str) -> PathBuf {
     write_file(dir, name, &format!("class {name} {{}}"))
 }
 
+/// Whether process `pid` is alive: present and not a zombie (dead, waiting
+/// to be reaped).
+#[cfg(target_os = "linux")]
+pub fn process_is_alive(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    // The state follows the parenthesized command name, which may hold spaces.
+    let state = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next());
+    !matches!(state, Some("Z" | "X"))
+}
+
+/// Waits up to 5 s for process `pid` to die; false if it is still alive.
+#[cfg(target_os = "linux")]
+pub fn process_dies(pid: u32) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while process_is_alive(pid) {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    true
+}
+
+/// Waits up to 5 s for `path` to hold a process id, as a test's shell
+/// writes it with `echo $! > path`.
+pub fn read_pid_file(path: &Path) -> u32 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Some(pid) = std::fs::read_to_string(path).ok().and_then(|text| text.trim().parse().ok()) {
+            return pid;
+        }
+        assert!(std::time::Instant::now() < deadline, "no pid was written to {}", path.display());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[cfg(test)]
 #[path = "lib_test.rs"]
 mod lib_test;

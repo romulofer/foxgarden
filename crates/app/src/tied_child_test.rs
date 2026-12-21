@@ -44,7 +44,6 @@ fn tied_child_helper_parent() {
 fn a_tied_child_dies_when_its_parent_is_killed() {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
-    use std::time::{Duration, Instant};
 
     let mut parent = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "tied_child::tied_child_test::tied_child_helper_parent"])
@@ -59,26 +58,48 @@ fn a_tied_child_dies_when_its_parent_is_killed() {
         .map_while(Result::ok)
         .find_map(|line| line.split_once("TIED_CHILD_PID ").map(|(_, pid)| pid.trim().parse().unwrap()))
         .expect("the helper printed its child's pid");
-    assert!(is_alive(pid), "the tied child runs while its parent does");
+    assert!(test_support::process_is_alive(pid), "the tied child runs while its parent does");
 
     // SIGKILL: no destructor of the parent runs.
     parent.kill().unwrap();
     parent.wait().unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while is_alive(pid) {
-        assert!(Instant::now() < deadline, "the tied child {pid} outlived its killed parent");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    assert!(test_support::process_dies(pid), "the tied child {pid} outlived its killed parent");
 }
 
-/// Alive means present and not a zombie (dead, waiting to be reaped).
+/// `mvn spring-boot:run` forks the application's `java`; killing only `mvn`
+/// left the application running, holding its port.
 #[cfg(target_os = "linux")]
-fn is_alive(pid: u32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
-    // The state follows the parenthesized command name, which may hold spaces.
-    let state = stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next());
-    !matches!(state, Some("Z" | "X"))
+#[test]
+fn kill_tree_ends_what_the_child_started() {
+    let dir = test_support::tempdir();
+    let pid_file = dir.path().join("grandchild.pid");
+    let mut command = Command::new("sh");
+    command.arg("-c").arg(format!("sleep 60 & echo $! > '{}'; wait", pid_file.display()));
+    let mut child = spawn_tied(command).unwrap();
+    let grandchild = test_support::read_pid_file(&pid_file);
+    assert!(test_support::process_is_alive(grandchild));
+
+    child.kill_tree().unwrap();
+    child.wait().unwrap();
+
+    assert!(test_support::process_dies(grandchild), "the grandchild {grandchild} outlived kill_tree");
+}
+
+/// A child that exited still has its tree ended: what it started in the
+/// background is still in its group.
+#[cfg(target_os = "linux")]
+#[test]
+fn kill_tree_ends_the_tree_of_a_child_that_already_exited() {
+    let dir = test_support::tempdir();
+    let pid_file = dir.path().join("grandchild.pid");
+    let mut command = Command::new("sh");
+    command.arg("-c").arg(format!("sleep 60 > /dev/null 2>&1 & echo $! > '{}'", pid_file.display()));
+    let mut child = spawn_tied(command).unwrap();
+    let grandchild = test_support::read_pid_file(&pid_file);
+    assert!(child.wait().unwrap().success());
+
+    child.kill_tree().unwrap();
+
+    assert!(test_support::process_dies(grandchild), "the grandchild {grandchild} outlived kill_tree");
 }

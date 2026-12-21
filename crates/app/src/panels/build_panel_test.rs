@@ -79,6 +79,24 @@ fn stop_is_immediate_for_a_program_that_closed_its_output_but_keeps_running() {
     );
 }
 
+/// Stop ends what the run started too (`mvn spring-boot:run`'s forked
+/// application), not only the process FoxGarden launched.
+#[cfg(target_os = "linux")]
+#[test]
+fn stop_ends_the_processes_the_run_started() {
+    let dir = test_support::tempdir();
+    let pid_file = dir.path().join("app.pid");
+    let mut state = BuildState::default();
+    let mut command = std::process::Command::new("sh");
+    command.arg("-c").arg(format!("sleep 60 & echo $! > '{}'; wait", pid_file.display()));
+    state.spawn_process(command).expect("sh is always available");
+    let app = test_support::read_pid_file(&pid_file);
+
+    state.stop();
+
+    assert!(test_support::process_dies(app), "the started process {app} outlived Stop");
+}
+
 /// A multiplatform test task that fails one test: when the process ends the
 /// extension's reports are summarized, and the failing row jumps to the test.
 #[cfg(unix)]

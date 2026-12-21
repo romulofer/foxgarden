@@ -24,7 +24,9 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
+
+use crate::tied_child::TiedChild;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -233,7 +235,7 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 /// (a `Response`) or to `server_messages_rx` (a notification/request the
 /// server originated).
 pub struct LspSession {
-    child: Child,
+    child: TiedChild,
     writer_tx: Sender<Value>,
     next_id: i64,
     pending: PendingResponses,
@@ -484,7 +486,9 @@ impl Drop for LspSession {
     /// after a `kill()`, so this stays effectively non-blocking in
     /// practice.
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        // The whole tree: a server's own helpers (tsserver under
+        // typescript-language-server) would otherwise outlive it.
+        let _ = self.child.kill_tree();
         let _ = self.child.wait();
     }
 }

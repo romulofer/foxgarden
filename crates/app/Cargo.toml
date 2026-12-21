@@ -38,10 +38,15 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 [target.'cfg(unix)'.dependencies]
 signal-hook = { version = "0.4.4", default-features = false, features = ["iterator"] }
 
-# `PR_SET_PDEATHSIG`, so children die with the editor (`tied_child.rs`).
-# Already in the tree through signal-hook.
-[target.'cfg(target_os = "linux")'.dependencies]
+# `PR_SET_PDEATHSIG`, so children die with the editor, and process-group
+# kills, so a child's own children stop with it (`tied_child.rs`). Already in
+# the tree through signal-hook.
 libc = "0.2.189"
+
+# A Job Object per long-lived child, so its whole tree stops with it and with
+# the editor (`tied_child.rs`). Already in the tree through winit and others.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 accesskit = "0.24.1"
