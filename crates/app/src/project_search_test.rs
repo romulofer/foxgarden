@@ -125,6 +125,50 @@ fn replacing_with_no_match_leaves_the_text_alone() {
     assert_eq!(matcher(query("absent")).replace_in("text\r\n", "x"), ("text\r\n".to_string(), 0));
 }
 
+#[test]
+fn replacing_one_match_rewrites_only_the_one_listed_there() {
+    let text = "naïve total\ntotal subtotal total\n";
+    let m = matcher(query("total"));
+    let found = m.matches_in(text);
+    assert_eq!(positions(&found), [(0, 6), (1, 0), (1, 9), (1, 15)]);
+    assert_eq!(
+        m.replace_one_in(text, "sum", 1, 15),
+        ("naïve total\ntotal subtotal sum\n".to_string(), 1)
+    );
+    assert_eq!(
+        m.replace_one_in(text, "sum", 0, 6),
+        ("naïve sum\ntotal subtotal total\n".to_string(), 1),
+        "the column counts characters, not bytes"
+    );
+    let regex = SearchQuery {
+        regex: true,
+        ..query(r"(\w+)tal")
+    };
+    assert_eq!(
+        matcher(regex).replace_one_in(text, "${1}tals", 1, 6),
+        ("naïve total\ntotal subtotals total\n".to_string(), 1),
+        "a regex replacement uses its groups"
+    );
+}
+
+#[test]
+fn a_match_no_longer_where_it_was_listed_is_left_alone() {
+    let text = "total\nsub\n";
+    let m = matcher(query("total"));
+    for (line, column) in [(0, 1), (1, 0), (0, 9), (5, 0)] {
+        assert_eq!(m.replace_one_in(text, "sum", line, column), (text.to_string(), 0), "{line}:{column}");
+    }
+    let whole = SearchQuery {
+        whole_word: true,
+        ..query("total")
+    };
+    assert_eq!(
+        matcher(whole).replace_one_in("subtotal\n", "sum", 0, 3),
+        ("subtotal\n".to_string(), 0),
+        "a match the query would not list is not replaced either"
+    );
+}
+
 fn collect(handle: &SearchHandle) -> (Vec<FileMatches>, bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut files = Vec::new();

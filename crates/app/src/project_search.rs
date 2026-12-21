@@ -89,12 +89,28 @@ impl Matcher {
     /// `MAX_MATCHES` cap), and how many were. With a regex query
     /// `replacement` may use its groups; otherwise it is taken as typed.
     pub fn replace_in(&self, text: &str, replacement: &str) -> (String, usize) {
+        self.replace_where(text, replacement, |_| true)
+    }
+
+    /// `text` with only the match listed at `line` and `column` (0-based, a
+    /// character column, as `LineMatch` gives them) replaced, and 1; or the
+    /// text as it was and 0 when no match starts there any more (the file
+    /// changed since the search listed it).
+    pub fn replace_one_in(&self, text: &str, replacement: &str, line: usize, column: usize) -> (String, usize) {
+        match byte_offset(text, line, column) {
+            Some(at) => self.replace_where(text, replacement, |start| start == at),
+            None => (text.to_string(), 0),
+        }
+    }
+
+    /// `replace_in` for the matches whose start byte `keep` accepts.
+    fn replace_where(&self, text: &str, replacement: &str, keep: impl Fn(usize) -> bool) -> (String, usize) {
         let mut out = String::with_capacity(text.len());
         let mut last = 0;
         let mut count = 0;
         for captures in self.regex.captures_iter(text) {
             let m = captures.get_match();
-            if !self.accepts(text, &m) {
+            if !keep(m.start()) || !self.accepts(text, &m) {
                 continue;
             }
             out.push_str(&text[last..m.start()]);
@@ -146,6 +162,17 @@ impl Matcher {
         }
         found
     }
+}
+
+/// The byte where 0-based `line`'s character `column` is, if the line is
+/// that long.
+fn byte_offset(text: &str, line: usize, column: usize) -> Option<usize> {
+    let line_start = match line {
+        0 => 0,
+        _ => text.match_indices('\n').nth(line - 1)?.0 + 1,
+    };
+    let (at, _) = text[line_start..].char_indices().nth(column)?;
+    (!text[line_start..line_start + at].contains('\n')).then_some(line_start + at)
 }
 
 fn is_word(c: char) -> bool {

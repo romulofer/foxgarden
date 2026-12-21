@@ -106,3 +106,41 @@ fn the_include_field_narrows_the_search_to_its_files() {
 
     assert!(app.wait_for_containing(t().dock.search_one_result), "only notes/other.txt is searched");
 }
+
+#[test]
+fn a_match_rows_button_replaces_that_match_alone_without_asking() {
+    let mut app = E2e::launch(&[("calc.txt", CALC), ("notes/other.txt", "see the total here\n")]);
+    ready_to_replace(&mut app);
+
+    // `total` on line 2, column 16: the one after `subtotal`'s.
+    app.click(&format!("{} 2:16", t().dock.search_replace_match));
+
+    assert!(app.wait_for_containing(&msg::replaced_in_files(t().dock.search_one_result)));
+    assert_eq!(app.on_disk("calc.txt"), "let total = 1;\nlet subtotal = sum + 2;\nreturn total;\n");
+    assert_eq!(app.on_disk("notes/other.txt"), "see the total here\n");
+    assert!(app.wait_for_containing(&msg::search_summary(4, 2)), "searched again");
+}
+
+#[test]
+fn a_file_rows_button_replaces_in_that_file_alone() {
+    let mut app = E2e::launch(&[("calc.txt", CALC), ("notes/other.txt", "see the total here\n")]);
+    ready_to_replace(&mut app);
+
+    app.click(&format!("{} notes/other.txt", t().dock.search_replace_file));
+
+    assert!(app.wait_for_containing(&msg::replaced_in_files(t().dock.search_one_result)));
+    assert_eq!(app.on_disk("notes/other.txt"), "see the sum here\n");
+    assert_eq!(app.on_disk("calc.txt"), CALC);
+    assert!(app.wait_for_containing(&msg::search_summary_one_file(4)), "searched again");
+}
+
+#[test]
+fn result_rows_have_no_replace_button_while_the_replace_row_is_hidden() {
+    let mut app = E2e::launch(&[("calc.txt", CALC)]);
+    app.press(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::F);
+    app.type_text("total");
+    assert!(app.wait_for_containing(&msg::search_summary_one_file(4)));
+
+    assert!(!app.shows_containing(t().dock.search_replace_file));
+    assert!(!app.shows(&format!("{} 1:5", t().dock.search_replace_match)));
+}

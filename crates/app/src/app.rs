@@ -1725,11 +1725,10 @@ impl FoxGardenApp {
         }
     }
 
-    /// Ctrl+Shift+F: the Search tab, its field taking the keyboard and the
-    /// editor's one-line selection as the query.
-    /// Find in files' Replace All, confirmed: each listed file rewritten
-    /// through `workspace_edit::rewrite_file` (an open tab in its buffer, as
-    /// an undo step; any other on disk). A read-only tab is left alone.
+    /// Find in files' Replace All, confirmed, or a result's own button: each
+    /// listed file rewritten through `workspace_edit::rewrite_file` (an open
+    /// tab in its buffer, as an undo step; any other on disk), every match or
+    /// the one the request names. A read-only tab is left alone.
     fn replace_in_files(&mut self, ctx: &egui::Context, request: &crate::panels::search_panel::ReplaceRequest) {
         let mut replaced = 0;
         let mut files = 0;
@@ -1740,7 +1739,10 @@ impl FoxGardenApp {
             }
             let mut count = 0;
             let result = crate::workspace_edit::rewrite_file(ctx, path, &mut self.state, &mut self.parsers, |text| {
-                let (new_text, n) = request.matcher.replace_in(text, &request.replacement);
+                let (new_text, n) = match request.only {
+                    Some((line, column)) => request.matcher.replace_one_in(text, &request.replacement, line, column),
+                    None => request.matcher.replace_in(text, &request.replacement),
+                };
                 count = n;
                 Ok(new_text)
             });
@@ -1760,6 +1762,8 @@ impl FoxGardenApp {
         ctx.request_repaint();
     }
 
+    /// Ctrl+Shift+F: the Search tab, its field taking the keyboard and the
+    /// editor's one-line selection as the query.
     fn open_find_in_files(&mut self, ctx: &egui::Context) {
         let selection = self
             .state

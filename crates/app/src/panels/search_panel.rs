@@ -6,6 +6,8 @@
 //! The chevron shows a replace row. Replace All asks first, then hands the
 //! app a `ReplaceRequest` for the files listed; each is rewritten with the
 //! same query, read afresh (`Matcher::replace_in`), and the search runs again.
+//! With the row showing, each result also has a button of its own: a file's
+//! replaces in that file, a match's that match alone; neither asks first.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -36,12 +38,16 @@ pub enum SearchAction {
     Replace(ReplaceRequest),
 }
 
-/// Replace All, confirmed: every match of `matcher` in `files` becomes
-/// `replacement` (its `\n`/`\t` already read for a regex query).
+/// Replace All, confirmed, or a result's own button: every match of
+/// `matcher` in `files` becomes `replacement` (its `\n`/`\t` already read
+/// for a regex query).
 pub struct ReplaceRequest {
     pub files: Vec<PathBuf>,
     pub matcher: Matcher,
     pub replacement: String,
+    /// Only the match at this 0-based line and character column, in the one
+    /// file listed (`Matcher::replace_one_in`).
+    pub only: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +174,12 @@ impl SearchPanelState {
         self.handle.is_none() && self.edited_at.is_none() && self.invalid.is_none() && self.total > 0 && !self.capped
     }
 
-    fn replace_request(&self) -> Option<ReplaceRequest> {
+    /// Replace All's request: every listed file.
+    fn replace_all_request(&self) -> Option<ReplaceRequest> {
+        self.replace_request(self.files.iter().map(|file| file.path.clone()).collect(), None)
+    }
+
+    fn replace_request(&self, files: Vec<PathBuf>, only: Option<(usize, usize)>) -> Option<ReplaceRequest> {
         let matcher = Matcher::new(&self.query)?;
         let replacement = if self.query.regex {
             crate::widgets::editor::unescape_replacement(&self.replacement)
@@ -176,9 +187,10 @@ impl SearchPanelState {
             self.replacement.clone()
         };
         Some(ReplaceRequest {
-            files: self.files.iter().map(|file| file.path.clone()).collect(),
+            files,
             matcher,
             replacement,
+            only,
         })
     }
 
@@ -293,7 +305,11 @@ pub fn show(ui: &mut egui::Ui, panel: &mut SearchPanelState, state: &EditorState
         if let Some(summary) = panel.summary().filter(|_| !nothing_left) {
             ui.label(summary);
         }
-        if let Some(notice) = &panel.notice {
+        // Beside Replace All when that row shows: past the summary, a
+        // narrow dock cut it off.
+        if !panel.replace_open
+            && let Some(notice) = &panel.notice
+        {
             ui.weak(notice);
         }
     });
@@ -318,6 +334,9 @@ pub fn show(ui: &mut egui::Ui, panel: &mut SearchPanelState, state: &EditorState
             };
             if response.clicked() {
                 panel.confirming = true;
+            }
+            if let Some(notice) = &panel.notice {
+                ui.weak(notice);
             }
         });
     }
@@ -360,34 +379,65 @@ pub fn show(ui: &mut egui::Ui, panel: &mut SearchPanelState, state: &EditorState
     ui.separator();
 
     let mut clicked = None;
+    // A result's own replace button: the file's index, and the match's line
+    // and column for one match.
+    let mut replace_one: Option<(usize, Option<(usize, usize)>)> = None;
+    let row_buttons = panel.replace_open && panel.can_replace();
     let row_height = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show_rows(ui, row_height, panel.rows.len(), |ui, range| {
             for row in &panel.rows[range] {
                 match *row {
-                    Row::File(file) => {
-                        let file = &panel.files[file];
+                    Row::File(index) => {
+                        let file = &panel.files[index];
                         let label = format!(
                             "{} {}  ({})",
                             icons::for_file(&file.path),
                             relative(&project.root, &file.path),
                             file.matches.len()
                         );
-                        let response = ui.add(egui::Label::new(egui::RichText::new(label).strong()).sense(egui::Sense::click()));
+                        let response = ui
+                            .horizontal(|ui| {
+                                if row_buttons
+                                    && row_button(
+                                        ui,
+                                        icons::REPLACE_ALL,
+                                        t().dock.search_replace_file,
+                                        &relative(&project.root, &file.path),
+                                    )
+                                {
+                                    replace_one = Some((index, None));
+                                }
+                                ui.add(egui::Label::new(egui::RichText::new(label).strong()).sense(egui::Sense::click()))
+                            })
+                            .inner;
                         if response.clicked()
                             && let Some(first) = file.matches.first()
                         {
                             clicked = Some((file.path.clone(), first.line, first.column, first.length));
                         }
                     }
-                    Row::Match(file, index) => {
-                        let file = &panel.files[file];
+                    Row::Match(file_index, index) => {
+                        let file = &panel.files[file_index];
                         let found = &file.matches[index];
                         let job = match_row(ui, found);
                         let response = ui
-                            .add(egui::Label::new(job).sense(egui::Sense::click()).truncate())
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            .horizontal(|ui| {
+                                if row_buttons
+                                    && row_button(
+                                        ui,
+                                        icons::REPLACE,
+                                        t().dock.search_replace_match,
+                                        &format!("{}:{}", found.line + 1, found.column + 1),
+                                    )
+                                {
+                                    replace_one = Some((file_index, Some((found.line, found.column))));
+                                }
+                                ui.add(egui::Label::new(job).sense(egui::Sense::click()).truncate())
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            })
+                            .inner;
                         if response.clicked() {
                             clicked = Some((file.path.clone(), found.line, found.column, found.length));
                         }
@@ -398,7 +448,22 @@ pub fn show(ui: &mut egui::Ui, panel: &mut SearchPanelState, state: &EditorState
     if let Some(click) = clicked {
         action = Some(SearchAction::Open(click));
     }
+    if let Some((file, only)) = replace_one
+        && let Some(request) = panel.replace_request(vec![panel.files[file].path.clone()], only)
+    {
+        action = Some(SearchAction::Replace(request));
+    }
     action
+}
+
+/// A result row's small replace button, true when clicked. `what` (the
+/// file, or the match's `line:column`) tells the buttons apart to a screen
+/// reader.
+fn row_button(ui: &mut egui::Ui, icon: char, hint: &str, what: &str) -> bool {
+    let response = ui.add(egui::Button::new(icon.to_string()).small()).on_hover_text(hint);
+    let label = format!("{hint} {what}");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+    response.clicked()
 }
 
 /// Replace All's confirmation, while it is showing: the request once
@@ -431,7 +496,7 @@ fn confirm_replace(ui: &egui::Ui, panel: &mut SearchPanelState) -> Option<Replac
         return None;
     }
     panel.confirming = false;
-    panel.replace_request()
+    panel.replace_all_request()
 }
 
 /// `path` relative to the project root, `/`-separated.

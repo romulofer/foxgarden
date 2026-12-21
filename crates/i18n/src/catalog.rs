@@ -95,6 +95,10 @@ pub struct Dock {
     pub search_replace_hint: &'static str,
     pub search_replace_capped: &'static str,
     pub search_replace_note: &'static str,
+    /// A result row's button: replace that match, or every match in that
+    /// file.
+    pub search_replace_match: &'static str,
+    pub search_replace_file: &'static str,
     /// The `…` toggle that shows the files to include and exclude.
     pub search_toggle_filters: &'static str,
     pub search_include_hint: &'static str,
@@ -1024,6 +1028,8 @@ pub const PT_BR: Strings = Strings {
         search_toggle_replace: "Alternar Substituição",
         search_replace_hint: "Substituir por",
         search_replace_capped: "Resultados demais para substituir: refine a pesquisa",
+        search_replace_match: "Substituir",
+        search_replace_file: "Substituir Neste Arquivo",
         search_replace_note: "Arquivos que não estão abertos em uma aba são gravados na hora, sem como desfazer.",
         search_toggle_filters: "Arquivos a incluir e excluir",
         search_include_hint: "Incluir (ex.: *.java, src/main)",
@@ -1464,6 +1470,8 @@ pub const EN_US: Strings = Strings {
         search_toggle_replace: "Toggle Replace",
         search_replace_hint: "Replace with",
         search_replace_capped: "Too many matches to replace: narrow the search",
+        search_replace_match: "Replace",
+        search_replace_file: "Replace in This File",
         search_replace_note: "Files not open in a tab are written at once and cannot be undone.",
         search_toggle_filters: "Files to include and exclude",
         search_include_hint: "Include (e.g. *.java, src/main)",

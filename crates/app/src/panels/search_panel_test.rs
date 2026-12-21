@@ -137,14 +137,14 @@ fn the_replace_request_names_the_listed_files_and_reads_escapes_only_for_a_regex
         ..SearchPanelState::default()
     };
     search(&mut panel, &state, "one");
-    let request = panel.replace_request().expect("a valid query");
+    let request = panel.replace_all_request().expect("a valid query");
     let mut files = request.files.clone();
     files.sort();
     assert_eq!(files, [dir.path().join("a.txt"), dir.path().join("b.txt")]);
     assert_eq!(request.replacement, r"1\n", "a literal query takes the replacement as typed");
 
     panel.query.regex = true;
-    assert_eq!(panel.replace_request().unwrap().replacement, "1\n");
+    assert_eq!(panel.replace_all_request().unwrap().replacement, "1\n");
 }
 
 #[test]
