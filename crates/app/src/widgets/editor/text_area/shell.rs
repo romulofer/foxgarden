@@ -548,10 +548,15 @@ pub fn show(
                 ),
                 egui::vec2(1.0, final_out.row_height),
             );
+            // A jump from elsewhere (find in files, a build error, go to
+            // definition) to a line out of view centers it, as other
+            // editors do: scrolled only into view it lands on the edge,
+            // easy to miss. A caret moved by the keyboard scrolls the least.
+            let align = (externally_moved && !ui.clip_rect().contains_rect(rect)).then_some(egui::Align::Center);
             // An instant jump, not egui's own default eased-over-a-few-
             // frames scroll: every real editor snaps the viewport straight
             // to a keyboard-moved caret rather than animating toward it.
-            ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
+            ui.scroll_to_rect_animation(rect, align, egui::style::ScrollAnimation::none());
         }
     }
 

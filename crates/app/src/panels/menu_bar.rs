@@ -55,6 +55,8 @@ pub struct MenuBarOutcome {
     pub case_conversion_request: Option<CaseConversion>,
     /// Tools > Find… / Replace….
     pub find_request: Option<FindMode>,
+    /// Edit > Find in Files… (Ctrl+Shift+F).
+    pub find_in_files_request: bool,
     pub sort_lines_request: bool,
     pub unique_lines_request: bool,
     pub open_run_configs_request: bool,
@@ -433,6 +435,16 @@ pub fn show(
                     outcome.find_request = Some(mode);
                     ui.close();
                 }
+            }
+            if ui
+                .add_enabled(
+                    state.project.is_some(),
+                    egui::Button::new(t().menu.find_in_files).shortcut_text("Ctrl+Shift+F"),
+                )
+                .clicked()
+            {
+                outcome.find_in_files_request = true;
+                ui.close();
             }
             ui.separator();
             if ui

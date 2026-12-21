@@ -170,6 +170,29 @@ fn an_external_set_caret_jump_scrolls_the_caret_into_view() {
     );
 }
 
+/// A jump from elsewhere (find in files, a build error) to a line out of
+/// view centers it, rather than leaving it on the viewport's edge.
+#[test]
+fn an_external_jump_out_of_view_centers_its_line() {
+    let ctx = egui::Context::default();
+    let id = egui::Id::new("jump_centers");
+    let lines: Vec<String> = (0..100).map(|i| format!("line{i}")).collect();
+    let buffer = Rope::from_str(&lines.join("\n"));
+    let _ = frame(&ctx, id, &buffer, vec![], false);
+
+    set_caret(&ctx, id, Caret::at(buffer.line_to_char(60)));
+    for _ in 0..3 {
+        let _ = frame(&ctx, id, &buffer, vec![], false);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let out = frame(&ctx, id, &buffer, vec![], false);
+    let shown: Vec<usize> = out.base.row_galleys.iter().map(|(line, _)| *line).collect();
+    assert!(
+        shown.contains(&55) && shown.contains(&65),
+        "lines on both sides of line 60 are in view: {shown:?}"
+    );
+}
+
 #[test]
 fn typing_inserts_text_and_advances_the_caret() {
     let ctx = egui::Context::default();

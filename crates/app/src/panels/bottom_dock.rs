@@ -32,13 +32,15 @@ pub enum BottomTab {
     Terminal,
     Build,
     Profiler,
+    /// Find in files (Ctrl+Shift+F, `search_panel`).
+    Search,
 }
 
 impl BottomTab {
     /// Left-to-right strip order. Terminal first for the same reason it's
     /// the default; Profiler last, since it's the only one that can't be
     /// reached from the keyboard at all.
-    pub const ALL: [Self; 3] = [Self::Terminal, Self::Build, Self::Profiler];
+    pub const ALL: [Self; 4] = [Self::Terminal, Self::Build, Self::Search, Self::Profiler];
 
     /// The tab's own strip label (localized — see `fg_i18n::catalog::Dock`).
     pub fn label(self) -> &'static str {
@@ -46,6 +48,7 @@ impl BottomTab {
             Self::Terminal => t().dock.terminal,
             Self::Build => t().dock.build,
             Self::Profiler => t().dock.profiler,
+            Self::Search => t().dock.search,
         }
     }
 
@@ -58,6 +61,7 @@ impl BottomTab {
             Self::Terminal => "terminal",
             Self::Build => "build",
             Self::Profiler => "profiler",
+            Self::Search => "search",
         }
     }
 

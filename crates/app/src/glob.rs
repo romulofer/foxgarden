@@ -1,5 +1,6 @@
-//! Globs as regexes, for the files LSP servers ask to watch
-//! (`lsp_state/file_watchers.rs`).
+//! Globs as regexes: the one converter behind LSP file watchers
+//! (`lsp_state/file_watchers.rs`) and find in files' include/exclude fields
+//! (`PathFilter`).
 
 use regex::Regex;
 
@@ -58,6 +59,64 @@ pub(crate) fn glob_regex(glob: &str) -> Option<Regex> {
         .case_insensitive(cfg!(windows))
         .build()
         .ok()
+}
+
+/// A find-in-files include or exclude field: comma-separated globs over a
+/// path relative to the project root, `/`-separated. A glob with no `/`
+/// matches at any depth (`*.java`, `target`), and a glob naming a folder
+/// takes in everything below it (`src/main`, `node_modules`).
+#[derive(Clone, Debug)]
+pub struct PathFilter {
+    globs: Vec<Regex>,
+}
+
+impl PathFilter {
+    /// `Ok(None)` for a field with no globs; `Err` with the first glob that
+    /// does not compile.
+    pub fn parse(field: &str) -> Result<Option<Self>, String> {
+        let mut globs = Vec::new();
+        for glob in split_outside_braces(field) {
+            let glob = glob.trim().trim_start_matches("./").trim_end_matches('/');
+            if glob.is_empty() {
+                continue;
+            }
+            let glob = if glob.contains('/') {
+                glob.trim_start_matches('/').to_string()
+            } else {
+                format!("**/{glob}")
+            };
+            let whole = glob_regex(&glob).ok_or_else(|| glob.clone())?;
+            let below = glob_regex(&format!("{glob}/**")).ok_or_else(|| glob.clone())?;
+            globs.push(whole);
+            globs.push(below);
+        }
+        Ok((!globs.is_empty()).then_some(Self { globs }))
+    }
+
+    /// Whether `relative` (`src/main/A.java`) is one of the field's paths.
+    pub fn matches(&self, relative: &str) -> bool {
+        self.globs.iter().any(|glob| glob.is_match(relative))
+    }
+}
+
+/// `a, {b,c}` as `a` and `{b,c}`: a comma inside braces is the glob's own.
+fn split_outside_braces(field: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (at, c) in field.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&field[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&field[start..]);
+    parts
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ mod panels;
 mod pinned_download;
 mod profiler_manager;
 mod profiler_state;
+mod project_search;
 mod pty_session;
 mod quit_signal;
 mod rename;

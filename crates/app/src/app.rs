@@ -264,6 +264,9 @@ pub struct FoxGardenApp {
     /// next time `resolve_pending_navigation` runs, once `open_path` has
     /// made that path's document the active tab.
     pending_navigation: Option<(PathBuf, usize)>,
+    /// How many characters to select from where `pending_navigation` lands:
+    /// a find-in-files result's match.
+    pending_selection: Option<(PathBuf, usize)>,
     /// An open document picked in the tree this frame, whose editor takes
     /// the keyboard next frame, ahead of `tabs::show`: egui drops focus from
     /// a widget not drawn in the frame, and the tab switch lands after this
@@ -321,6 +324,7 @@ pub struct FoxGardenApp {
     quick_switcher: QuickSwitcherState,
     /// `Ctrl+P`'s fuzzy-file-open popup.
     go_to_file: GoToFileState,
+    search_panel: crate::panels::search_panel::SearchPanelState,
     /// The picker for a declaration with several `expect`/`actual`
     /// counterparts (`Command::GoToCounterpart`).
     counterparts: crate::panels::counterparts::CounterpartsState,
@@ -1456,6 +1460,7 @@ impl FoxGardenApp {
             pending_editor_input: Vec::new(),
             cached_clipboard_text: None,
             pending_navigation: None,
+            pending_selection: None,
             pending_focus: None,
             side_panel: SidePanelState::default(),
             side_panel_width,
@@ -1474,6 +1479,7 @@ impl FoxGardenApp {
             menu_bar: MenuBarState::default(),
             quick_switcher: QuickSwitcherState::default(),
             go_to_file: GoToFileState::default(),
+            search_panel: Default::default(),
             counterparts: Default::default(),
             http_routes: HttpRoutesState::default(),
             run_configs_dialog: RunConfigsDialogState::default(),
@@ -1719,6 +1725,51 @@ impl FoxGardenApp {
         }
     }
 
+    /// Ctrl+Shift+F: the Search tab, its field taking the keyboard and the
+    /// editor's one-line selection as the query.
+    /// Find in files' Replace All, confirmed: each listed file rewritten
+    /// through `workspace_edit::rewrite_file` (an open tab in its buffer, as
+    /// an undo step; any other on disk). A read-only tab is left alone.
+    fn replace_in_files(&mut self, ctx: &egui::Context, request: &crate::panels::search_panel::ReplaceRequest) {
+        let mut replaced = 0;
+        let mut files = 0;
+        let mut failures = Vec::new();
+        for path in &request.files {
+            if self.state.find_tab(path).is_some_and(|index| self.state.open_tabs[index].read_only) {
+                continue;
+            }
+            let mut count = 0;
+            let result = crate::workspace_edit::rewrite_file(ctx, path, &mut self.state, &mut self.parsers, |text| {
+                let (new_text, n) = request.matcher.replace_in(text, &request.replacement);
+                count = n;
+                Ok(new_text)
+            });
+            match result {
+                Ok(true) => {
+                    replaced += count;
+                    files += 1;
+                }
+                Ok(false) => {}
+                Err(err) => failures.push(format!("{}: {err}", path.display())),
+            }
+        }
+        if !failures.is_empty() {
+            self.last_error = Some(fg_i18n::msg::replace_in_files_failed(&failures.join("\n")));
+        }
+        self.search_panel.replaced(replaced, files);
+        ctx.request_repaint();
+    }
+
+    fn open_find_in_files(&mut self, ctx: &egui::Context) {
+        let selection = self
+            .state
+            .active_tab
+            .and_then(|active| self.state.open_tabs.get(active))
+            .and_then(|doc| crate::widgets::editor::single_line_selection(ctx, doc));
+        self.search_panel.open(selection);
+        self.bottom_dock.open_tab(BottomTab::Search);
+    }
+
     fn open_counterpart(&mut self, root: PathBuf, path: PathBuf, byte: usize) {
         open_path(
             &mut self.state,
@@ -1799,6 +1850,7 @@ impl FoxGardenApp {
             Command::ExpandAll => menu_outcome.expand_all_request = true,
             Command::Find => menu_outcome.find_request = Some(FindMode::Find),
             Command::Replace => menu_outcome.find_request = Some(FindMode::Replace),
+            Command::FindInFiles => menu_outcome.find_in_files_request = true,
             Command::SortLines => menu_outcome.sort_lines_request = true,
             Command::UniqueLines => menu_outcome.unique_lines_request = true,
         }
@@ -1982,6 +2034,9 @@ impl eframe::App for FoxGardenApp {
         }
         if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::P) && i.modifiers.command && i.modifiers.shift) {
             self.command_palette.toggle();
+        }
+        if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::F) && i.modifiers.command && i.modifiers.shift) {
+            self.open_find_in_files(ui.ctx());
         }
         if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::E) && i.modifiers.command && i.modifiers.shift) {
             self.http_routes
@@ -2179,7 +2234,14 @@ impl eframe::App for FoxGardenApp {
         // what actually sets `pending_navigation` — see its own call site).
         let jump_target = resolve_pending_navigation(&self.state, &mut self.pending_navigation);
         if let Some((path, char_offset)) = &jump_target {
-            jump_to(ui.ctx(), path, *char_offset);
+            match self.pending_selection.take().filter(|(selected, _)| selected == path) {
+                Some((_, length)) => {
+                    let len_chars = self.state.find_tab(path).map_or(0, |i| self.state.open_tabs[i].buffer.len_chars());
+                    let end = (char_offset + length).min(len_chars);
+                    crate::widgets::editor::select_range(ui.ctx(), path, *char_offset, end);
+                }
+                None => jump_to(ui.ctx(), path, *char_offset),
+            }
         }
         if let Some(path) = self.pending_focus.take() {
             crate::widgets::editor::focus(ui.ctx(), &path);
@@ -2201,6 +2263,7 @@ impl eframe::App for FoxGardenApp {
         // (`debug_state::StackFrameSummary::line`) instead of a compiler's
         // 1-based one, so no `line_col_to_byte` column argument is needed.
         let mut debug_click: Option<(PathBuf, usize)> = None;
+        let mut search_action: Option<crate::panels::search_panel::SearchAction> = None;
         // Compared against `self.source_control_visible` after `menu_bar::
         // show` runs (which mutates it directly, same "one flag, two
         // triggers" shape every other View checkbox here already uses) to
@@ -2406,6 +2469,9 @@ impl eframe::App for FoxGardenApp {
                         BottomTab::Profiler => {
                             crate::panels::profiler_panel::show(ui, &self.profiler_state, &mut self.flame_graph);
                         }
+                        BottomTab::Search => {
+                            search_action = crate::panels::search_panel::show(ui, &mut self.search_panel, &self.state);
+                        }
                     });
             }
 
@@ -2509,6 +2575,33 @@ impl eframe::App for FoxGardenApp {
         // separate on-disk read, and correct even if the buffer's content
         // differs slightly from what was just compiled (an unsaved edit
         // since the build started).
+        // A find-in-files row: a 0-based line and character column.
+        let (search_click, search_replace) = match search_action {
+            Some(crate::panels::search_panel::SearchAction::Open(click)) => (Some(click), None),
+            Some(crate::panels::search_panel::SearchAction::Replace(request)) => (None, Some(request)),
+            None => (None, None),
+        };
+        if let Some(request) = search_replace {
+            self.replace_in_files(ui.ctx(), &request);
+        }
+        if let Some((path, line, column, length)) = search_click {
+            open_path(
+                &mut self.state,
+                &mut self.parsers,
+                &mut self.last_error,
+                &mut self.diff,
+                diff_root.clone(),
+                path.clone(),
+            );
+            if let Some(doc) = self.state.open_tabs.iter().find(|d| d.path() == path.as_path()) {
+                let byte = fg_core::line_col_to_byte(&doc.buffer, line + 1, Some(column + 1));
+                self.pending_selection = Some((path.clone(), length));
+                self.pending_navigation = Some((path, byte));
+            }
+        }
+        if menu_outcome.find_in_files_request {
+            self.open_find_in_files(ui.ctx());
+        }
         if let Some((path, line, column)) = build_click {
             open_path(
                 &mut self.state,

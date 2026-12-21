@@ -82,6 +82,23 @@ pub struct Dock {
     pub terminal: &'static str,
     pub build: &'static str,
     pub profiler: &'static str,
+    /// Find in files (Ctrl+Shift+F): the tab and its field.
+    pub search: &'static str,
+    pub search_hint: &'static str,
+    pub searching: &'static str,
+    pub search_no_results: &'static str,
+    pub search_one_result: &'static str,
+    pub search_no_project: &'static str,
+    /// Replace in files: the chevron that shows the replace row, the
+    /// field, why Replace All is off, and the confirmation's warning.
+    pub search_toggle_replace: &'static str,
+    pub search_replace_hint: &'static str,
+    pub search_replace_capped: &'static str,
+    pub search_replace_note: &'static str,
+    /// The `…` toggle that shows the files to include and exclude.
+    pub search_toggle_filters: &'static str,
+    pub search_include_hint: &'static str,
+    pub search_exclude_hint: &'static str,
     /// The strip's right-edge button, which closes the dock entirely
     /// (whichever tab is showing) rather than switching tabs.
     pub hide: &'static str,
@@ -140,6 +157,7 @@ pub struct Menu {
     /// replace row.
     pub find: &'static str,
     pub replace: &'static str,
+    pub find_in_files: &'static str,
     pub sort_lines: &'static str,
     pub unique_lines: &'static str,
 
@@ -649,6 +667,7 @@ pub const PT_BR: Strings = Strings {
         convert_to_title_case: "Converter para Iniciais Maiúsculas",
         find: "Localizar…",
         replace: "Substituir…",
+        find_in_files: "Localizar nos Arquivos…",
         sort_lines: "Ordenar Linhas",
         unique_lines: "Remover Linhas Duplicadas",
 
@@ -996,6 +1015,19 @@ pub const PT_BR: Strings = Strings {
         terminal: "Terminal",
         build: "Compilação",
         profiler: "Perfil",
+        search: "Pesquisa",
+        search_hint: "Localizar nos arquivos",
+        searching: "Pesquisando…",
+        search_no_results: "Nenhum resultado",
+        search_one_result: "1 resultado",
+        search_no_project: "Abra uma pasta para pesquisar nos arquivos.",
+        search_toggle_replace: "Alternar Substituição",
+        search_replace_hint: "Substituir por",
+        search_replace_capped: "Resultados demais para substituir: refine a pesquisa",
+        search_replace_note: "Arquivos que não estão abertos em uma aba são gravados na hora, sem como desfazer.",
+        search_toggle_filters: "Arquivos a incluir e excluir",
+        search_include_hint: "Incluir (ex.: *.java, src/main)",
+        search_exclude_hint: "Excluir (ex.: target, *.min.js)",
         hide: "Ocultar painel",
     },
     extensions: Extensions {
@@ -1075,6 +1107,7 @@ pub const EN_US: Strings = Strings {
         convert_to_title_case: "Convert to Title Case",
         find: "Find…",
         replace: "Replace…",
+        find_in_files: "Find in Files…",
         sort_lines: "Sort Lines",
         unique_lines: "Unique Lines",
 
@@ -1422,6 +1455,19 @@ pub const EN_US: Strings = Strings {
         terminal: "Terminal",
         build: "Build",
         profiler: "Profiler",
+        search: "Search",
+        search_hint: "Find in files",
+        searching: "Searching…",
+        search_no_results: "No results",
+        search_one_result: "1 match",
+        search_no_project: "Open a folder to search its files.",
+        search_toggle_replace: "Toggle Replace",
+        search_replace_hint: "Replace with",
+        search_replace_capped: "Too many matches to replace: narrow the search",
+        search_replace_note: "Files not open in a tab are written at once and cannot be undone.",
+        search_toggle_filters: "Files to include and exclude",
+        search_include_hint: "Include (e.g. *.java, src/main)",
+        search_exclude_hint: "Exclude (e.g. target, *.min.js)",
         hide: "Hide panel",
     },
     extensions: Extensions {

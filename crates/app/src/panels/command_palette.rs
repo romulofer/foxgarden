@@ -43,6 +43,7 @@ pub enum Command {
     ExpandAll,
     Find,
     Replace,
+    FindInFiles,
     SortLines,
     UniqueLines,
 }
@@ -51,7 +52,7 @@ impl Command {
     /// Every command, in the order the palette lists them with an empty
     /// query: the file/editing ones first, then panels, then the
     /// build/analysis actions.
-    pub const ALL: [Command; 27] = [
+    pub const ALL: [Command; 28] = [
         Command::Save,
         Command::SaveAll,
         Command::CloseTab,
@@ -62,6 +63,7 @@ impl Command {
         Command::GoToCounterpart,
         Command::Find,
         Command::Replace,
+        Command::FindInFiles,
         Command::NewFile,
         Command::OpenFolder,
         Command::NewProject,
@@ -112,6 +114,7 @@ impl Command {
             Command::ExpandAll => strings.menu.expand_all,
             Command::Find => strings.menu.find,
             Command::Replace => strings.menu.replace,
+            Command::FindInFiles => strings.menu.find_in_files,
             Command::SortLines => strings.menu.sort_lines,
             Command::UniqueLines => strings.menu.unique_lines,
         }
@@ -131,6 +134,7 @@ impl Command {
             Command::GoToCounterpart => "Ctrl+Alt+B",
             Command::Find => "Ctrl+F",
             Command::Replace => "Ctrl+H",
+            Command::FindInFiles => "Ctrl+Shift+F",
             Command::NewFile => "Ctrl+N",
             Command::ToggleSidePanel => "Ctrl+B",
             Command::ToggleTerminal => "Ctrl+`",

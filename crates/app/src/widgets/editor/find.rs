@@ -249,7 +249,7 @@ fn to_byte_ranges(text: &str, ranges: &[Range<usize>]) -> Vec<Range<usize>> {
 
 /// `\n`, `\t` and `\\` in a regex-mode replacement, as other editors read
 /// them; any other backslash stays as typed.
-fn unescape(replacement: &str) -> String {
+pub fn unescape_replacement(replacement: &str) -> String {
     let mut out = String::with_capacity(replacement.len());
     let mut chars = replacement.chars();
     while let Some(c) = chars.next() {
@@ -298,7 +298,7 @@ pub(super) fn replace_matches(
     replacement: &str,
 ) -> (String, Vec<Range<usize>>) {
     let (regex, replacement) = if options.regex {
-        (build_regex(query, options.case_sensitive), unescape(replacement))
+        (build_regex(query, options.case_sensitive), unescape_replacement(replacement))
     } else {
         (None, replacement.to_owned())
     };
@@ -353,6 +353,16 @@ pub(super) fn target(matches: &[Range<usize>], selection: Range<usize>, step: St
 pub(super) fn current_index(matches: &[Range<usize>], selection: &Range<usize>) -> Option<usize> {
     let index = matches.partition_point(|m| m.start < selection.start);
     matches.get(index).filter(|m| *m == selection).map(|_| index)
+}
+
+/// The text selected in `doc`'s editor (the focused pane's, else the
+/// first's) when it lies on one line: what find in files starts from.
+pub fn single_line_selection(ctx: &egui::Context, doc: &Document) -> Option<String> {
+    let focused = (0..2).find(|&pane| ctx.memory(|m| m.has_focus(super::widget::editor_id(&doc.path, pane))));
+    let caret = text_area::peek_caret(ctx, super::widget::editor_id(&doc.path, focused.unwrap_or(0)))?;
+    let selection = caret.range();
+    (!selection.is_empty() && doc.buffer.char_to_line(selection.start) == doc.buffer.char_to_line(selection.end))
+        .then(|| doc.buffer.slice(selection).to_string())
 }
 
 /// Removes a press of `key` with exactly `modifiers` from this frame's

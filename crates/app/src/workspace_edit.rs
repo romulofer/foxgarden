@@ -94,14 +94,29 @@ fn apply_file_edits(
     state: &mut EditorState,
     parsers: &mut [Option<IncrementalParser>],
 ) -> Result<(), String> {
+    rewrite_file(ctx, path, state, parsers, |text| apply_text_edits(text, edits)).map(|_| ())
+}
+
+/// Rewrites `path` with what `change` makes of its current text: its open
+/// tab's buffer (an undo step, left dirty) if it has one, else the file on
+/// disk. `Ok(false)` when `change` left the text as it was. Find in files'
+/// replace goes through here too.
+pub(crate) fn rewrite_file(
+    ctx: &egui::Context,
+    path: &Path,
+    state: &mut EditorState,
+    parsers: &mut [Option<IncrementalParser>],
+    change: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<bool, String> {
     if let Some(index) = state.find_tab(path) {
         let text = state.open_tabs[index].buffer.to_string();
-        let new_text = apply_text_edits(&text, edits)?;
+        let new_text = change(&text)?;
+        if new_text == text {
+            return Ok(false);
+        }
         // An undo step, like any edit the user makes: Ctrl+Z after a
         // rename or a quick fix puts this file's text back.
-        if new_text != text {
-            crate::widgets::editor::record_undo_step(ctx, path, &text);
-        }
+        crate::widgets::editor::record_undo_step(ctx, path, &text);
         let doc = &mut state.open_tabs[index];
         doc.buffer.replace(Rope::from_str(&new_text));
         doc.lsp_version += 1;
@@ -109,10 +124,13 @@ fn apply_file_edits(
         parsers[index] = tabs::open_parser_for(doc);
     } else {
         let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
-        let new_text = apply_text_edits(&text, edits)?;
+        let new_text = change(&text)?;
+        if new_text == text {
+            return Ok(false);
+        }
         std::fs::write(path, new_text).map_err(|err| err.to_string())?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Applies every edit in `edits` to `text`, returning the result. Converts

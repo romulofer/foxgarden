@@ -49,7 +49,7 @@ impl GoToFileState {
 /// `project.tree`'s own `SKIPPED_DIR_NAMES` filtering (`.git`, `target`,
 /// `node_modules`, ...) already happened when the tree was built, so
 /// nothing further needs excluding here.
-fn all_files(node: &FileNode, out: &mut Vec<PathBuf>) {
+pub(crate) fn all_files(node: &FileNode, out: &mut Vec<PathBuf>) {
     match node.kind {
         FileKind::File => out.push(node.path.clone()),
         FileKind::Dir => {

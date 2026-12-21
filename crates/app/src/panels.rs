@@ -21,6 +21,7 @@ pub mod profiler_panel;
 pub mod quick_switcher;
 pub mod project_settings;
 pub mod run_configs;
+pub mod search_panel;
 pub mod runtimes;
 pub mod side_panel;
 pub mod config_properties;

@@ -42,7 +42,7 @@ mod widget;
 
 pub use auto_edit::CaseConversion;
 pub use code_action::CodeActionGutter;
-pub use find::{show_bar as find_bar, FindMode};
+pub use find::{show_bar as find_bar, single_line_selection, unescape_replacement, FindMode};
 pub use codegen::{
     AccessorKind, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, OverrideMethodDialog,
 };
@@ -60,4 +60,4 @@ pub use templates::{
 /// which reports a position the widget (not the document) owns.
 pub use text_area::peek_caret;
 pub use save_follow::follow_save;
-pub use widget::{EditorRequests, focus, jump_to, record_undo_step, show};
+pub use widget::{EditorRequests, focus, jump_to, record_undo_step, select_range, show};

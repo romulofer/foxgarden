@@ -3002,6 +3002,14 @@ pub fn jump_to(ctx: &egui::Context, path: &std::path::Path, char_offset: usize) 
     ctx.memory_mut(|m| m.request_focus(widget_id));
 }
 
+/// `jump_to`, with `start..end` (chars) selected and the caret at `end`: a
+/// find-in-files result arrives with its match selected.
+pub fn select_range(ctx: &egui::Context, path: &std::path::Path, start: usize, end: usize) {
+    jump_to(ctx, path, end);
+    let widget_id = egui::Id::new(path.to_string_lossy().into_owned());
+    text_area::set_caret(ctx, widget_id, Caret { primary: end, anchor: start });
+}
+
 /// Records `before` as an undo step in every editor pane showing `path`, for
 /// an edit made to an open document from outside the editor widget (a
 /// language server's rename or quick fix, a version restored from local
