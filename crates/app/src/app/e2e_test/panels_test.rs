@@ -145,3 +145,32 @@ fn an_ordinary_module_shows_no_source_set() {
     assert!(app.shows_containing("Kotlin"), "the file is open");
     assert!(!app.shows("commonMain"));
 }
+
+#[test]
+fn the_problems_tab_lists_an_open_files_errors_and_a_click_goes_there() {
+    let mut app = E2e::launch(&[("Broken.java", "class Broken {\n    int x = ;\n}\n"), ("Main.java", MAIN_JAVA)]);
+    app.press(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::M);
+    assert!(app.app().bottom_dock.shows(BottomTab::Problems));
+    assert!(app.shows(t().dock.problems_none), "nothing is open yet");
+
+    app.click_tree("Broken.java");
+    app.click_tree("Main.java");
+    assert_eq!(app.active_tab_name().as_deref(), Some("Main.java"));
+    assert!(!app.shows(t().dock.problems_none));
+    let message = app.app().state.open_tabs[0].diagnostics[0].message.clone();
+    app.click(message.lines().next().unwrap());
+    assert_eq!(app.active_tab_name().as_deref(), Some("Broken.java"));
+    let error = app.app().state.open_tabs[0].diagnostics[0].range.start;
+    assert_eq!(app.active_selection(), error..error, "the caret is at the error");
+
+    app.press(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::M);
+    assert!(!app.app().bottom_dock.is_open());
+}
+
+#[test]
+fn the_status_bars_error_counts_open_the_problems_tab() {
+    let mut app = E2e::launch(&[("Broken.java", "class Broken {\n")]);
+    app.click_tree("Broken.java");
+    app.click_containing(&format!("{} 1  {} 0", crate::style::icons::ERROR, crate::style::icons::WARNING));
+    assert!(app.app().bottom_dock.shows(BottomTab::Problems));
+}

@@ -103,6 +103,12 @@ pub struct Dock {
     pub search_toggle_filters: &'static str,
     pub search_include_hint: &'static str,
     pub search_exclude_hint: &'static str,
+    /// The Problems tab (Ctrl+Shift+M), also its View menu item, and its
+    /// filters.
+    pub problems: &'static str,
+    pub problems_errors: &'static str,
+    pub problems_warnings: &'static str,
+    pub problems_none: &'static str,
     /// The strip's right-edge button, which closes the dock entirely
     /// (whichever tab is showing) rather than switching tabs.
     pub hide: &'static str,
@@ -932,7 +938,7 @@ pub const PT_BR: Strings = Strings {
     },
     status_bar: StatusBar {
         plain_text: "Texto",
-        diagnostics_hint: "Erros e avisos neste arquivo",
+        diagnostics_hint: "Erros e avisos neste arquivo. Clique para listar os do projeto",
         source_set_hint: "Conjunto de fontes. O servidor de linguagem analisa todos como um só módulo: a análise é parcial, e os falsos erros de expect/actual são filtrados.",
         ready: "Pronto",
         detecting_runtime: "Procurando um runtime…",
@@ -1034,6 +1040,10 @@ pub const PT_BR: Strings = Strings {
         search_toggle_filters: "Arquivos a incluir e excluir",
         search_include_hint: "Incluir (ex.: *.java, src/main)",
         search_exclude_hint: "Excluir (ex.: target, *.min.js)",
+        problems: "Problemas",
+        problems_errors: "Erros",
+        problems_warnings: "Avisos",
+        problems_none: "Nenhum problema encontrado.",
         hide: "Ocultar painel",
     },
     extensions: Extensions {
@@ -1374,7 +1384,7 @@ pub const EN_US: Strings = Strings {
     },
     status_bar: StatusBar {
         plain_text: "Plain Text",
-        diagnostics_hint: "Errors and warnings in this file",
+        diagnostics_hint: "Errors and warnings in this file. Click to list the project's",
         source_set_hint: "Source set. The language server reads all of them as one module, so analysis is partial and its false expect/actual errors are filtered out.",
         ready: "Ready",
         detecting_runtime: "Looking for a runtime…",
@@ -1476,6 +1486,10 @@ pub const EN_US: Strings = Strings {
         search_toggle_filters: "Files to include and exclude",
         search_include_hint: "Include (e.g. *.java, src/main)",
         search_exclude_hint: "Exclude (e.g. target, *.min.js)",
+        problems: "Problems",
+        problems_errors: "Errors",
+        problems_warnings: "Warnings",
+        problems_none: "No problems found.",
         hide: "Hide panel",
     },
     extensions: Extensions {

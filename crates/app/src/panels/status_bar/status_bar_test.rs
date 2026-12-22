@@ -160,7 +160,9 @@ fn activity_text_stays_inside_the_bar_while_a_file_is_open() {
     let width = 800.0;
     let harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(width, 40.0))
-        .build_ui(|ui| show(ui, &[], Some(&document)));
+        .build_ui(|ui| {
+            show(ui, &[], Some(&document));
+        });
 
     let ready = harness.get_by_label(t().status_bar.ready).rect();
     assert!(ready.max.x <= width, "\"ready\" laid out at {ready:?}, past the bar's right edge");

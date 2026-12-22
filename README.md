@@ -68,7 +68,8 @@ all wired into one fast UI. 🚀
 - Occurrence & bracket-pair highlighting, auto-save
 
 **Navigation & project**
-- Project tree with create/rename/delete, cut/copy/paste, **multi-select**, a target button that selects the open file, and open files with errors (and their folders) marked in red
+- Project tree with create/rename/delete, cut/copy/paste, **multi-select**, a target button that selects the open file, and files with errors (and their folders) marked in red
+- Problems tab (`Ctrl+Shift+M`, or a click on the status bar's counts): the errors and warnings of every open file, and those the language server finds in the rest of the project; a click goes there
 - Fuzzy Go-to-File (`Ctrl+P`), recent files (`Ctrl+E`), command palette (`Ctrl+Shift+P`)
 - Tabs with dirty tracking, reopen-closed (`Ctrl+Shift+T`), read-only toggle
 - Session persistence, transparent external-change reload with conflict banner
@@ -263,7 +264,8 @@ git e análise estática, tudo em uma UI rápida. 🚀
 - Destaque de ocorrências e de pares de parênteses, salvamento automático
 
 **Navegação & projeto**
-- Árvore do projeto com criar/renomear/excluir, recortar/copiar/colar, **multisseleção**, um botão de alvo que seleciona o arquivo aberto, e arquivos abertos com erro (e suas pastas) marcados em vermelho
+- Árvore do projeto com criar/renomear/excluir, recortar/copiar/colar, **multisseleção**, um botão de alvo que seleciona o arquivo aberto, e arquivos com erro (e suas pastas) marcados em vermelho
+- Aba Problemas (`Ctrl+Shift+M`, ou um clique nas contagens da barra de status): os erros e avisos de cada arquivo aberto, e os que o servidor de linguagem encontra no resto do projeto; um clique leva até lá
 - Ir-para-arquivo fuzzy (`Ctrl+P`), arquivos recentes (`Ctrl+E`), paleta de comandos (`Ctrl+Shift+P`)
 - Abas com controle de alterações, reabrir fechada (`Ctrl+Shift+T`), alternar somente-leitura
 - Persistência de sessão, recarga transparente de alteração externa com banner de conflito

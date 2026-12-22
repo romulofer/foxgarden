@@ -63,6 +63,9 @@ pub struct Document {
     /// Set only by a real buffer mutation; the app consumes it to send a
     /// `didChange` without rescanning full document contents every frame.
     pub lsp_sync_pending: bool,
+    /// The file on disk was brought in line with the buffer (a save, a
+    /// reload); the app consumes it to send a `didSave`.
+    pub lsp_save_pending: bool,
     /// Per-line added/removed/modified marks from an externally-run `git
     /// diff` (`fg_core::git_diff_hunks`, `PLAN.md` Track 9 Phase 1) — a
     /// batch result refreshed wholesale on open/save/reload, the same
@@ -184,6 +187,7 @@ impl Document {
             lsp_diagnostics: Vec::new(),
             lsp_version: 0,
             lsp_sync_pending: false,
+            lsp_save_pending: false,
             diff_hunks: Vec::new(),
             blame: Vec::new(),
             extra_selections: Vec::new(),
@@ -246,6 +250,7 @@ impl Document {
             let _ = crate::file_history::write_snapshot(project_root, &self.path, &trimmed);
         }
         self.saved_buffer = self.buffer.rope().clone();
+        self.lsp_save_pending = true;
         Ok(())
     }
 

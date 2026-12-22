@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 
 use fg_core::{EditorState, FileKind, FileNode};
 
-use crate::lsp_state::{ServerRootChange, ServerRoots};
+use crate::lsp_state::{ProjectProblems, ServerRootChange, ServerRoots};
 use crate::style::icons;
 use crate::terminal;
 use crate::widgets::modal::show_modal;
@@ -67,6 +67,7 @@ pub struct SidePanelState {
     /// tab" concept: a file's tab being open and its tree node being
     /// selected are unrelated states.
     selected: HashSet<PathBuf>,
+    closed_errors: ClosedErrors,
     /// The anchor a Shift+Click extends a range from — set by the last
     /// plain or Cmd/Ctrl+Click, left untouched by a Shift+Click itself so
     /// repeated Shift+Clicks from the same starting point keep recomputing
@@ -168,6 +169,7 @@ pub fn show(
     state: &mut EditorState,
     panel: &mut SidePanelState,
     server_roots: &ServerRoots,
+    problems: &ProjectProblems,
 ) -> SidePanelOutcome {
     let mut outcome = SidePanelOutcome::default();
     if let Some(path) = panel.reveal_request.take() {
@@ -252,7 +254,11 @@ pub fn show(
         // recursion is enough — no need for `render_node` to reach back
         // into `panel` itself for it).
         let should_focus_rename = std::mem::take(&mut panel.focus_rename);
-        let errors = error_paths(&state.open_tabs, &project.root);
+        panel.closed_errors.refresh(problems, &state.open_tabs, &project.root);
+        let errors = ErrorMarks {
+            open: error_paths(&state.open_tabs, &project.root),
+            closed: &panel.closed_errors.paths,
+        };
         egui::ScrollArea::vertical().show(ui, |ui| {
             render_node(
                 ui,
@@ -410,11 +416,67 @@ fn reveal(ctx: &egui::Context, panel: &mut SidePanelState, path: &Path) {
     panel.scroll_target = Some((path.to_path_buf(), 30));
 }
 
-/// Every path the tree marks as having an error: each open file with an
-/// error-severity diagnostic (its own syntax errors, an analyzer's or a
-/// language server's), and every folder from it up to `root`. Only open
-/// files hold diagnostics, so only they (and their folders) can be marked.
-/// Built once per frame before the tree walk; it scans open documents, never
+/// Every path the tree marks as having an error.
+struct ErrorMarks<'a> {
+    open: HashSet<PathBuf>,
+    closed: &'a HashSet<PathBuf>,
+}
+
+impl ErrorMarks<'_> {
+    fn contains(&self, path: &Path) -> bool {
+        self.open.contains(path) || self.closed.contains(path)
+    }
+}
+
+/// The files no tab has open that a language server found an error in, and
+/// the folders above them. There may be thousands, so they are worked out
+/// again only when the problems or the open tabs change.
+#[derive(Default)]
+struct ClosedErrors {
+    /// The problems' revision, the project and the tabs `paths` is for.
+    seen: Option<(u64, PathBuf, Vec<PathBuf>)>,
+    paths: HashSet<PathBuf>,
+}
+
+impl ClosedErrors {
+    fn refresh(&mut self, problems: &ProjectProblems, open: &[fg_core::Document], root: &Path) {
+        let current = self.seen.as_ref().is_some_and(|(revision, seen_root, tabs)| {
+            *revision == problems.revision() && seen_root == root && tabs.iter().eq(open.iter().map(|doc| &doc.path))
+        });
+        if current {
+            return;
+        }
+        self.seen = Some((
+            problems.revision(),
+            root.to_path_buf(),
+            open.iter().map(|doc| doc.path.clone()).collect(),
+        ));
+        self.paths.clear();
+        for (path, mut found) in problems.files() {
+            if found.any(|problem| problem.severity == fg_core::Severity::Error) && !open.iter().any(|doc| doc.path == path) {
+                mark_up_to(&mut self.paths, path, root);
+            }
+        }
+    }
+}
+
+/// Adds `path` and every folder from it up to `root`; nothing for a path
+/// outside it.
+fn mark_up_to(paths: &mut HashSet<PathBuf>, path: &Path, root: &Path) {
+    if !path.starts_with(root) {
+        return;
+    }
+    for path in path.ancestors() {
+        // Another file in the same folder already marked the rest.
+        if !paths.insert(path.to_path_buf()) || path == root {
+            break;
+        }
+    }
+}
+
+/// Each open file with an error-severity diagnostic (its own syntax errors,
+/// an analyzer's or a language server's), and every folder from it up to
+/// `root`. Built once per frame before the tree walk; it scans open documents, never
 /// the project, and stops at a file's first error.
 pub(crate) fn error_paths(open: &[fg_core::Document], root: &Path) -> HashSet<PathBuf> {
     let mut paths = HashSet::new();
@@ -425,14 +487,8 @@ pub(crate) fn error_paths(open: &[fg_core::Document], root: &Path) -> HashSet<Pa
             .chain(doc.analyzer_diagnostics.values().flatten())
             .chain(doc.lsp_diagnostics.iter())
             .any(|diagnostic| diagnostic.severity == fg_core::Severity::Error);
-        if !has_error || !doc.path.starts_with(root) {
-            continue;
-        }
-        for path in doc.path.ancestors() {
-            // Another file in the same folder already marked the rest.
-            if !paths.insert(path.to_path_buf()) || path == root {
-                break;
-            }
+        if has_error {
+            mark_up_to(&mut paths, &doc.path, root);
         }
     }
     paths
@@ -1009,7 +1065,7 @@ fn render_node(
     clipboard: &Option<(Vec<PathBuf>, ClipboardOp)>,
     selected: &HashSet<PathBuf>,
     server_roots: &ServerRoots,
-    errors: &HashSet<PathBuf>,
+    errors: &ErrorMarks,
     visible_order: &mut Vec<PathBuf>,
     actions: &mut TreeActions,
 ) {

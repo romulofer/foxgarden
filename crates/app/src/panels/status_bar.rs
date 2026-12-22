@@ -241,7 +241,9 @@ pub fn activities(work: &BackgroundWork) -> Vec<Activity> {
 /// what keeps `FoxGardenApp::ui`'s once-per-frame polling of these very
 /// jobs running while one is in flight: no user input arrives during a
 /// multi-minute install, and none is needed.
-pub fn show(ui: &mut egui::Ui, activities: &[Activity], document: Option<&DocumentStatus>) {
+/// Returns whether the file's error and warning counts were clicked.
+pub fn show(ui: &mut egui::Ui, activities: &[Activity], document: Option<&DocumentStatus>) -> bool {
+    let mut counts_clicked = false;
     ui.horizontal(|ui| match document {
         // The document's own facts sit on the right, where every editor
         // puts them, and are laid out first so the (variable-length)
@@ -253,7 +255,7 @@ pub fn show(ui: &mut egui::Ui, activities: &[Activity], document: Option<&Docume
         // and were clipped away whenever a file was open.
         Some(document) => {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                show_document_status(ui, document);
+                counts_clicked = show_document_status(ui, document);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     show_activities(ui, activities);
                 });
@@ -261,6 +263,7 @@ pub fn show(ui: &mut egui::Ui, activities: &[Activity], document: Option<&Docume
         }
         None => show_activities(ui, activities),
     });
+    counts_clicked
 }
 
 fn show_activities(ui: &mut egui::Ui, activities: &[Activity]) {
@@ -304,7 +307,7 @@ pub struct DocumentStatus {
     pub warnings: usize,
 }
 
-fn show_document_status(ui: &mut egui::Ui, document: &DocumentStatus) {
+fn show_document_status(ui: &mut egui::Ui, document: &DocumentStatus) -> bool {
     // Right-to-left layout: added last renders leftmost.
     let indent = if document.indent.use_tabs {
         msg::status_indent_tabs(document.indent.width)
@@ -324,17 +327,21 @@ fn show_document_status(ui: &mut egui::Ui, document: &DocumentStatus) {
     ui.weak("·");
     ui.weak(msg::status_line_column(document.line, document.column));
 
-    if document.errors > 0 || document.warnings > 0 {
-        ui.weak("·");
-        let counts = format!(
-            "{} {}  {} {}",
-            icons::ERROR,
-            document.errors,
-            icons::WARNING,
-            document.warnings
-        );
-        ui.label(counts).on_hover_text(t().status_bar.diagnostics_hint);
+    if document.errors == 0 && document.warnings == 0 {
+        return false;
     }
+    ui.weak("·");
+    let counts = format!(
+        "{} {}  {} {}",
+        icons::ERROR,
+        document.errors,
+        icons::WARNING,
+        document.warnings
+    );
+    ui.add(egui::Label::new(counts).sense(egui::Sense::click()))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t().status_bar.diagnostics_hint)
+        .clicked()
 }
 
 #[cfg(test)]

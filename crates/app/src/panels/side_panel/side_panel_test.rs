@@ -657,3 +657,37 @@ fn error_paths_read_syntax_and_analyzer_errors_too() {
     assert!(paths.contains(&a_path) && paths.contains(&b_path));
     assert!(paths.contains(&root.path().join("a")) && paths.contains(&root.path().join("b")));
 }
+
+#[test]
+fn closed_files_with_errors_are_marked_until_they_are_opened_or_put_right() {
+    use crate::lsp_state::FileProblem;
+    let root = test_support::tempdir();
+    let broken = test_support::write_file(root.path(), "src/app/Broken.java", "class Broken {}\n");
+    let problem = |severity| FileProblem {
+        line: 0,
+        column: 0,
+        severity,
+        message: "x".to_string(),
+    };
+    let mut problems = ProjectProblems::default();
+    problems.set("jdtls", broken.clone(), vec![problem(fg_core::Severity::Error)]);
+    problems.set("jdtls", root.path().join("other/Warned.java"), vec![problem(fg_core::Severity::Warning)]);
+    problems.set("jdtls", "/elsewhere/Outside.java".into(), vec![problem(fg_core::Severity::Error)]);
+
+    let mut closed = ClosedErrors::default();
+    closed.refresh(&problems, &[], root.path());
+    let marked: HashSet<PathBuf> = [broken.clone(), root.path().join("src/app"), root.path().join("src"), root.path().to_path_buf()]
+        .into_iter()
+        .collect();
+    assert_eq!(closed.paths, marked);
+
+    // Open, only its own diagnostics count.
+    let doc = Document::open(broken.clone(), test_support::languages()).expect("open");
+    closed.refresh(&problems, &[doc], root.path());
+    assert!(closed.paths.is_empty());
+    closed.refresh(&problems, &[], root.path());
+    assert_eq!(closed.paths, marked, "closed again");
+    problems.set("jdtls", broken, Vec::new());
+    closed.refresh(&problems, &[], root.path());
+    assert!(closed.paths.is_empty());
+}

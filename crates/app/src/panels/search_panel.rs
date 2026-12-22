@@ -500,7 +500,7 @@ fn confirm_replace(ui: &egui::Ui, panel: &mut SearchPanelState) -> Option<Replac
 }
 
 /// `path` relative to the project root, `/`-separated.
-fn relative(root: &Path, path: &Path) -> String {
+pub(crate) fn relative(root: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(root).unwrap_or(path);
     relative
         .components()

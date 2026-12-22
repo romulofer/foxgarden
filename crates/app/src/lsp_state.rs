@@ -18,7 +18,7 @@ use fg_extension::{Registry, ServerStartContext};
 use serde_json::{self, json};
 use lsp_types::notification::Notification as _;
 use lsp_types::notification::{
-    DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument, PublishDiagnostics,
+    DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument, DidSaveTextDocument, PublishDiagnostics,
 };
 use lsp_types::request::Request as _;
 use lsp_types::request::{
@@ -36,8 +36,10 @@ use crate::lsp_client::{LspSession, ResponseError, Waker};
 use crate::lsp_settings::LspSettings;
 
 mod file_watchers;
+mod project_problems;
 mod pull_diagnostics;
 use file_watchers::FileWatchers;
+pub use project_problems::{FileProblem, ProjectProblems};
 use pull_diagnostics::PullDiagnostics;
 
 fn slot_display_name(slot: &Slot) -> &str {
@@ -103,6 +105,7 @@ enum Slot {
         /// `didChange`s — sending it ranges it never agreed to parse would
         /// silently corrupt its copy of the file.
         sync_kind: lsp_types::TextDocumentSyncKind,
+        save: SaveNotice,
         /// Whether the server answers `completionItem/resolve`.
         resolves_completions: bool,
         /// For a server that gives diagnostics only when asked.
@@ -158,6 +161,8 @@ pub struct LspState {
     virtual_documents: HashMap<String, VirtualDocumentRoute>,
     /// The last accepted completion item whose import is still to come.
     pending_resolve: Option<PendingResolve>,
+    /// What the servers published, for the files no tab has open.
+    problems: ProjectProblems,
 }
 
 /// Why a `textDocument/completion` request is sent (its `CompletionContext`).
@@ -235,7 +240,14 @@ impl LspState {
             let slot = self.servers.entry(server.id.clone()).or_default();
             reconcile_slot(slot, config, &server.id, server.display_name.as_str(), &mut self.retiring, &mut errors, wake);
             sync_documents(slot, &server.language_ids, server.display_name.as_str(), documents, &mut errors);
-            apply_server_messages(slot, server.display_name.as_str(), project_root, documents, &mut errors);
+            let mut published = Vec::new();
+            apply_server_messages(slot, server.display_name.as_str(), project_root, documents, &mut errors, &mut published);
+            if !matches!(slot, Slot::Ready { .. }) {
+                self.problems.forget_server(&server.id);
+            }
+            for (path, problems) in published {
+                self.problems.set(&server.id, path, problems);
+            }
             if let Slot::Ready { session, open_documents, pull_diagnostics: Some(pull), .. } = slot {
                 pull.poll(session, project_root, documents, |path| open_documents.contains_key(path));
             }
@@ -266,10 +278,19 @@ impl LspState {
                 (path, typ)
             })
             .collect();
-        for slot in self.servers.values_mut() {
+        for (server_id, slot) in &mut self.servers {
             let Slot::Ready { config, session, open_documents, pull_diagnostics, file_watchers, .. } = slot else {
                 continue;
             };
+            // What a server said of a file that is gone, or that changed
+            // without it being told, no longer holds.
+            for (path, typ) in &kinds {
+                if !open_documents.contains_key(*path)
+                    && (*typ == lsp_types::FileChangeType::DELETED || !file_watchers.wants(path, *typ))
+                {
+                    self.problems.forget_path(server_id, path);
+                }
+            }
             let changes: Vec<lsp_types::FileEvent> = kinds
                 .iter()
                 .filter(|(path, typ)| {
@@ -290,10 +311,14 @@ impl LspState {
     }
 
     /// Where each server is rooted, for the project tree to mark and offer
-    /// (`TECHNICAL_DEBT.md` #30).
-    pub fn server_roots(&mut self, project_root: &Path, registry: &Registry) -> &ServerRoots {
+    /// (`TECHNICAL_DEBT.md` #30), and the problems it marks files for.
+    pub fn tree_marks(&mut self, project_root: &Path, registry: &Registry) -> (&ServerRoots, &ProjectProblems) {
         self.server_root.refresh(project_root, registry);
-        &self.server_root.view
+        (&self.server_root.view, &self.problems)
+    }
+
+    pub fn problems(&self) -> &ProjectProblems {
+        &self.problems
     }
 
     /// Applies `change` to the servers' roots, saved in the project's
@@ -969,6 +994,7 @@ fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
         Slot::Starting(running) => match running.initialize_rx.try_recv() {
             Ok(Ok(result)) => {
                 let sync_kind = advertised_sync_kind(&result);
+                let save = SaveNotice::wanted_by(&result);
                 let resolves_completions = resolves_completions(&result);
                 let pull_diagnostics = PullDiagnostics::offered_by(&result).map(Box::new);
                 if let Err(error) = running.session.initialized() {
@@ -986,6 +1012,7 @@ fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
                         session: running.session,
                         open_documents: HashMap::new(),
                         sync_kind,
+                        save,
                         resolves_completions,
                         pull_diagnostics,
                         file_watchers: FileWatchers::default(),
@@ -1088,7 +1115,31 @@ fn sync_documents(
         if !sync_one_document(slot, lang_id, display_name, doc, errors) {
             return;
         }
+        if std::mem::take(&mut doc.lsp_save_pending)
+            && let Err(error) = send_did_save(slot, doc)
+        {
+            errors.push(format!("failed to report a save to {display_name}: {error}"));
+            return;
+        }
     }
+}
+
+/// Tells the server `doc`, whose text it already has, was saved. A server
+/// that builds the project reads the file only then, so without it the errors
+/// a change causes in other files never show.
+fn send_did_save(slot: &mut Slot, doc: &Document) -> Result<(), String> {
+    let Slot::Ready { session, open_documents, save, .. } = slot else { return Ok(()) };
+    let text = match save {
+        SaveNotice::No => return Ok(()),
+        SaveNotice::WithoutText => None,
+        SaveNotice::WithText => open_documents.get(&doc.path).cloned(),
+    };
+    let params = lsp_types::DidSaveTextDocumentParams {
+        text_document: TextDocumentIdentifier { uri: file_uri(&doc.path)? },
+        text,
+    };
+    let params = serde_json::to_value(params).expect("DidSaveTextDocumentParams always serializes");
+    session.send_notification(DidSaveTextDocument::METHOD, params).map_err(|error| error.to_string())
 }
 
 /// Sends whatever `doc` itself still needs — an initial `didOpen` if this
@@ -1237,6 +1288,33 @@ fn advertised_sync_kind(initialize_result: &serde_json::Value) -> lsp_types::Tex
     }
 }
 
+/// What the server asked in its `initialize` reply to be told of a save.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SaveNotice {
+    No,
+    WithoutText,
+    WithText,
+}
+
+impl SaveNotice {
+    fn wanted_by(initialize_result: &serde_json::Value) -> Self {
+        let Some(sync) = initialize_result.pointer("/capabilities/textDocumentSync") else { return Self::No };
+        // The bare-number form names no save option and stands for one
+        // without the text, as VS Code's client reads it.
+        if sync.is_number() {
+            return Self::WithoutText;
+        }
+        match sync.get("save") {
+            Some(serde_json::Value::Bool(true)) => Self::WithoutText,
+            Some(serde_json::Value::Object(options)) => match options.get("includeText") {
+                Some(serde_json::Value::Bool(true)) => Self::WithText,
+                _ => Self::WithoutText,
+            },
+            _ => Self::No,
+        }
+    }
+}
+
 /// Whether `initialize`'s reply offers `completionItem/resolve`.
 fn resolves_completions(initialize_result: &serde_json::Value) -> bool {
     initialize_result.pointer("/capabilities/completionProvider/resolveProvider") == Some(&serde_json::Value::Bool(true))
@@ -1348,6 +1426,41 @@ fn with_server_fields(mut diagnostic: lsp_types::Diagnostic, server: &fg_core::S
     diagnostic
 }
 
+fn severity_of(diagnostic: &lsp_types::Diagnostic) -> Severity {
+    match diagnostic.severity {
+        Some(lsp_types::DiagnosticSeverity::ERROR) => Severity::Error,
+        _ => Severity::Warning,
+    }
+}
+
+/// `uri`'s file as the project tree spells it. `None` for one outside the
+/// server's root.
+fn project_file(config: &SessionConfig, uri: &Uri) -> Option<PathBuf> {
+    let path = uri_to_path(uri)?;
+    if path.starts_with(&config.root) {
+        return Some(path);
+    }
+    Some(config.root.join(path.strip_prefix(&config.canonical_root).ok()?))
+}
+
+/// `diagnostics` of the file at `path`, open or not. Not the hints and remarks
+/// a server also makes: jdt.ls sends every `TODO` of the project as one.
+fn file_problems(project_root: Option<&Path>, path: &Path, diagnostics: &[lsp_types::Diagnostic]) -> Vec<FileProblem> {
+    diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            use lsp_types::DiagnosticSeverity as Level;
+            !matches!(diagnostic.severity, Some(Level::INFORMATION | Level::HINT)) && !is_spurious(project_root, path, diagnostic)
+        })
+        .map(|diagnostic| FileProblem {
+            line: diagnostic.range.start.line,
+            column: diagnostic.range.start.character,
+            severity: severity_of(diagnostic),
+            message: diagnostic.message.clone(),
+        })
+        .collect()
+}
+
 /// Takes `diagnostics`, counted from `doc`'s current text, as everything its
 /// language server has to say about it.
 fn set_server_diagnostics(doc: &mut Document, project_root: Option<&Path>, diagnostics: Vec<lsp_types::Diagnostic>) {
@@ -1358,10 +1471,7 @@ fn set_server_diagnostics(doc: &mut Document, project_root: Option<&Path>, diagn
         .filter_map(|diagnostic| {
             utf16_range_to_bytes(&text, diagnostic.range).map(|range| Diagnostic {
                 range,
-                severity: match diagnostic.severity {
-                    Some(lsp_types::DiagnosticSeverity::ERROR) => Severity::Error,
-                    _ => Severity::Warning,
-                },
+                severity: severity_of(&diagnostic),
                 server: Some(server_fields(&diagnostic)),
                 message: diagnostic.message,
             })
@@ -1375,8 +1485,10 @@ fn apply_server_messages(
     project_root: Option<&Path>,
     documents: &mut [Document],
     errors: &mut Vec<String>,
+    published_problems: &mut Vec<(PathBuf, Vec<FileProblem>)>,
 ) {
     let Slot::Ready {
+        config,
         session,
         status_message,
         pull_diagnostics,
@@ -1393,16 +1505,21 @@ fn apply_server_messages(
                     errors.push("language server sent malformed publishDiagnostics params".to_string());
                     continue;
                 };
-                let Some(doc) = documents
+                let doc = documents
                     .iter_mut()
-                    .find(|doc| file_uri(&doc.path).ok().as_ref() == Some(&published.uri))
-                else {
-                    continue;
-                };
-                if published.version.is_some_and(|version| version < doc.lsp_version) {
+                    .find(|doc| file_uri(&doc.path).ok().as_ref() == Some(&published.uri));
+                if let Some(doc) = &doc
+                    && published.version.is_some_and(|version| version < doc.lsp_version)
+                {
                     continue;
                 }
-                set_server_diagnostics(doc, project_root, published.diagnostics);
+                if let Some(path) = project_file(config, &published.uri) {
+                    let problems = file_problems(project_root, &path, &published.diagnostics);
+                    published_problems.push((path, problems));
+                }
+                if let Some(doc) = doc {
+                    set_server_diagnostics(doc, project_root, published.diagnostics);
+                }
             }
             m if m == WorkspaceDiagnosticRefresh::METHOD => {
                 if let Some(pull) = pull_diagnostics {
@@ -1602,6 +1719,10 @@ fn initialize_params(display_name: &str, config: &SessionConfig) -> Result<Initi
         // speak it.
         capabilities: lsp_types::ClientCapabilities {
             text_document: Some(lsp_types::TextDocumentClientCapabilities {
+                synchronization: Some(lsp_types::TextDocumentSyncClientCapabilities {
+                    did_save: Some(true),
+                    ..Default::default()
+                }),
                 completion: Some(lsp_types::CompletionClientCapabilities {
                     completion_item: Some(lsp_types::CompletionItemCapability {
                         snippet_support: Some(false),

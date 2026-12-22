@@ -536,6 +536,7 @@ sys.stdin.buffer.read()
                 session,
                 open_documents: HashMap::new(),
                 sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+                save: SaveNotice::No,
                 resolves_completions: false,
                 pull_diagnostics: None,
                 file_watchers: Default::default(),
@@ -548,6 +549,7 @@ sys.stdin.buffer.read()
         server_root: ServerRootCache::default(),
         virtual_documents: HashMap::new(),
         pending_resolve: None,
+        problems: ProjectProblems::default(),
     };
 
     let rx = state
@@ -617,7 +619,7 @@ fn servers_start_on_the_chosen_root_folder() {
     let (mut state, errors) = sync_unstartable(dir.path(), &[&file], &registry);
     assert_eq!(errors.len(), 1, "the unstartable server reports once: {errors:?}");
     assert_eq!(failed_root(&state, "fake"), billing);
-    let roots = state.server_roots(dir.path(), &registry);
+    let roots = state.tree_marks(dir.path(), &registry).0;
     assert_eq!(roots.shared, Some(billing.clone()));
     assert!(roots.all_at(&billing));
 }
@@ -643,10 +645,10 @@ fn resetting_the_root_scopes_servers_to_the_project_again() {
     let registry = test_registry("fake", "fakelang");
     let mut state = LspState::default();
     state.set_server_root(dir.path(), &ServerRootChange::All(billing.clone())).unwrap();
-    assert!(state.server_roots(dir.path(), &registry).is_root(&billing));
+    assert!(state.tree_marks(dir.path(), &registry).0.is_root(&billing));
 
     state.set_server_root(dir.path(), &ServerRootChange::Reset(billing.clone())).unwrap();
-    assert!(!state.server_roots(dir.path(), &registry).is_root(&billing));
+    assert!(!state.tree_marks(dir.path(), &registry).0.is_root(&billing));
     assert_eq!(fg_core::load_project_config(dir.path()).language_server_root, None);
 }
 
@@ -668,7 +670,7 @@ fn one_server_gets_a_root_of_its_own_and_the_others_keep_the_shared_one() {
     assert_eq!(errors.len(), 2, "{errors:?}");
     assert_eq!(failed_root(&state, "fake"), backend);
     assert_eq!(failed_root(&state, "other"), web, "outside the shared root, yet inside its own");
-    let roots = state.server_roots(dir.path(), &registry);
+    let roots = state.tree_marks(dir.path(), &registry).0;
     assert_eq!(roots.servers_at(&web).collect::<Vec<_>>(), ["other server"]);
     assert_eq!(roots.servers_at(&backend).collect::<Vec<_>>(), ["fake server"]);
     assert!(!roots.all_at(&backend));
@@ -676,7 +678,7 @@ fn one_server_gets_a_root_of_its_own_and_the_others_keep_the_shared_one() {
     // Reset on the server's own root sends it back to the shared one.
     state.set_server_root(dir.path(), &ServerRootChange::Reset(web.clone())).unwrap();
     assert!(fg_core::load_project_config(dir.path()).language_server_roots.is_empty());
-    assert!(state.server_roots(dir.path(), &registry).all_at(&backend));
+    assert!(state.tree_marks(dir.path(), &registry).0.all_at(&backend));
 }
 
 #[test]
@@ -722,6 +724,7 @@ fn a_document_outside_the_servers_root_is_never_opened_on_it() {
         session: fake_server_sending("{}"),
         open_documents: HashMap::new(),
         sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+        save: SaveNotice::No,
         resolves_completions: false,
         pull_diagnostics: None,
         file_watchers: Default::default(),
@@ -783,6 +786,7 @@ fn a_server_asked_for_diagnostics_is_told_which_unopened_files_changed_on_disk()
             .expect("python3 is always available"),
         open_documents: HashMap::from([(open.clone(), String::new())]),
         sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+        save: SaveNotice::No,
         resolves_completions: false,
         pull_diagnostics,
         file_watchers: Default::default(),
@@ -796,7 +800,7 @@ fn a_server_asked_for_diagnostics_is_told_which_unopened_files_changed_on_disk()
     let deadline = Instant::now() + Duration::from_secs(20);
     while errors.is_empty() {
         assert!(Instant::now() < deadline, "the server was told nothing");
-        apply_server_messages(state.servers.get_mut("pulls").unwrap(), "Pulls", None, &mut [], &mut errors);
+        apply_server_messages(state.servers.get_mut("pulls").unwrap(), "Pulls", None, &mut [], &mut errors, &mut Vec::new());
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(errors, ["Pulls: Changed.java 2, Created%20file.java 1, Gone.java 3"]);
@@ -824,6 +828,7 @@ fn a_server_is_told_of_the_changed_files_its_watchers_registered() {
                 .expect("python3 is always available"),
             open_documents: HashMap::new(),
             sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+            save: SaveNotice::No,
             resolves_completions: false,
             pull_diagnostics: None,
             file_watchers: Default::default(),
@@ -833,7 +838,7 @@ fn a_server_is_told_of_the_changed_files_its_watchers_registered() {
     let mut errors = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        apply_server_messages(state.servers.get_mut("watches").unwrap(), "Watches", None, &mut [], &mut errors);
+        apply_server_messages(state.servers.get_mut("watches").unwrap(), "Watches", None, &mut [], &mut errors, &mut Vec::new());
         let Some(Slot::Ready { file_watchers, .. }) = state.servers.get("watches") else { unreachable!() };
         if file_watchers.wants(&source, lsp_types::FileChangeType::CHANGED) {
             break;
@@ -845,7 +850,7 @@ fn a_server_is_told_of_the_changed_files_its_watchers_registered() {
     state.files_changed_on_disk(&ChangedFiles::from([(source, false), (notes, false)]));
     while errors.is_empty() {
         assert!(Instant::now() < deadline, "the server was told nothing");
-        apply_server_messages(state.servers.get_mut("watches").unwrap(), "Watches", None, &mut [], &mut errors);
+        apply_server_messages(state.servers.get_mut("watches").unwrap(), "Watches", None, &mut [], &mut errors, &mut Vec::new());
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(errors, ["Watches: Source.java 2"], "only what its watchers match");
@@ -857,11 +862,200 @@ fn ready_slot_around(session: LspSession) -> Slot {
         session,
         open_documents: HashMap::new(),
         sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
+        save: SaveNotice::No,
         resolves_completions: false,
         pull_diagnostics: None,
         file_watchers: Default::default(),
         status_message: None,
     }
+}
+
+/// What a server publishes about a file no tab has open is handed over under
+/// the path the project tree uses, whatever symlink the project was opened
+/// through; about a file outside the server's root, not at all.
+#[test]
+#[cfg(unix)]
+fn diagnostics_of_an_unopened_file_are_handed_over_under_the_projects_own_path() {
+    let real = test_support::tempdir();
+    let links = test_support::tempdir();
+    let root = links.path().join("project");
+    std::os::unix::fs::symlink(real.path(), &root).unwrap();
+    let canonical_root = real.path().canonicalize().unwrap();
+    let uri = encode_file_uri(&canonical_root.join("src/A b.java")).unwrap();
+    for (uri, expected) in [(uri.as_str(), Some(root.join("src/A b.java"))), ("file:///elsewhere/B.java", None)] {
+        let body = format!(
+            r#"{{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{{"uri":"{uri}","diagnostics":[{{"range":{{"start":{{"line":3,"character":4}},"end":{{"line":3,"character":9}}}},"severity":1,"message":"broken"}}]}}}}"#
+        );
+        // A second message, so the first is known to have been read.
+        let status = r#"{"jsonrpc":"2.0","method":"language/status","params":{"type":"Started","message":"done"}}"#;
+        let script = format!(
+            "printf 'Content-Length: %d\\r\\n\\r\\n%s' {} '{body}'; printf 'Content-Length: %d\\r\\n\\r\\n%s' {} '{status}'; cat > /dev/null",
+            body.len(),
+            status.len()
+        );
+        let session = LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, noop_waker()).unwrap();
+        let mut slot = ready_slot_around(session);
+        if let Slot::Ready { config, .. } = &mut slot {
+            config.root = root.clone();
+            config.canonical_root = canonical_root.clone();
+        }
+        let mut published = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !matches!(&slot, Slot::Ready { status_message: Some(_), .. }) {
+            assert!(Instant::now() < deadline, "the server's messages never arrived");
+            apply_server_messages(&mut slot, "JDTLS", None, &mut [], &mut Vec::new(), &mut published);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let problem = FileProblem {
+            line: 3,
+            column: 4,
+            severity: Severity::Error,
+            message: "broken".to_string(),
+        };
+        assert_eq!(published, expected.map(|path| (path, vec![problem])).into_iter().collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn a_server_is_told_of_a_save_the_way_it_asked_to_be() {
+    let asked = |sync: serde_json::Value| SaveNotice::wanted_by(&serde_json::json!({ "capabilities": { "textDocumentSync": sync } }));
+    assert_eq!(asked(serde_json::json!(2)), SaveNotice::WithoutText);
+    assert_eq!(asked(serde_json::json!({ "change": 2 })), SaveNotice::No);
+    assert_eq!(asked(serde_json::json!({ "save": false })), SaveNotice::No);
+    assert_eq!(asked(serde_json::json!({ "save": true })), SaveNotice::WithoutText);
+    assert_eq!(asked(serde_json::json!({ "save": {} })), SaveNotice::WithoutText);
+    assert_eq!(asked(serde_json::json!({ "save": { "includeText": true } })), SaveNotice::WithText);
+    assert_eq!(SaveNotice::wanted_by(&serde_json::json!({})), SaveNotice::No);
+
+    let (_dir, mut doc) = test_support::temp_document("Foo.java", "class Foo {}");
+    let language = doc.language.unwrap().id().to_string();
+    for (save, expected) in [(SaveNotice::WithText, r#""class Bar {}\n""#), (SaveNotice::WithoutText, "null")] {
+        // Shows the text of the first `didSave` it is sent.
+        let script = r#"
+import json, sys
+def read():
+    length = 0
+    while True:
+        line = sys.stdin.buffer.readline()
+        if line in (b"\r\n", b""):
+            break
+        if line.lower().startswith(b"content-length:"):
+            length = int(line.split(b":")[1])
+    return json.loads(sys.stdin.buffer.read(length))
+message = read()
+while message["method"] != "textDocument/didSave":
+    message = read()
+text = json.dumps(message["params"].get("text"))
+body = json.dumps({"jsonrpc": "2.0", "method": "window/showMessage", "params": {"type": 1, "message": text}}).encode()
+sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
+sys.stdout.buffer.flush()
+sys.stdin.buffer.read()
+"#;
+        let session = LspSession::spawn(Path::new("python3"), &["-c".to_string(), script.to_string()], None, noop_waker()).unwrap();
+        let mut slot = ready_slot_around(session);
+        if let Slot::Ready { config, save: wanted, .. } = &mut slot {
+            config.root = doc.path.parent().unwrap().to_path_buf();
+            *wanted = save;
+        }
+        let mut errors = Vec::new();
+        doc.buffer.replace("class Bar {}".into());
+        doc.save(&Default::default()).unwrap();
+        sync_documents(&mut slot, std::slice::from_ref(&language), "Test", std::slice::from_mut(&mut doc), &mut errors);
+        assert!(!doc.lsp_save_pending, "told once");
+        assert!(errors.is_empty(), "{errors:?}");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while errors.is_empty() {
+            assert!(Instant::now() < deadline, "the server was never told");
+            apply_server_messages(&mut slot, "Test", None, &mut [], &mut errors, &mut Vec::new());
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(errors, [format!("Test: {expected}")]);
+    }
+}
+
+/// jdt.ls builds the whole project, so a file no tab has open reports its
+/// errors too: at the start, after a change in another file breaks it, and
+/// again as it is on disk once a tab that broke it further closes unsaved.
+#[test]
+#[ignore = "needs a real jdtls install and a JDK 21; run with --ignored"]
+fn java_reports_errors_in_unopened_files_against_a_real_server() {
+    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+    let dir = test_support::tempdir();
+    let root = dir.path();
+    test_support::write_file(
+        root,
+        "pom.xml",
+        concat!(
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n",
+            "  <modelVersion>4.0.0</modelVersion>\n",
+            "  <groupId>com.example</groupId>\n",
+            "  <artifactId>unopened-problems-fixture</artifactId>\n",
+            "  <version>1.0.0</version>\n",
+            "  <properties><maven.compiler.release>21</maven.compiler.release></properties>\n",
+            "</project>\n",
+        ),
+    );
+    let sources = root.join("src/main/java/com/example");
+    std::fs::create_dir_all(&sources).unwrap();
+    let open = test_support::write_file(&sources, "Open.java", "package com.example;\npublic class Open {\n    int answer() { return 1; }\n}\n");
+    let broken = test_support::write_file(
+        &sources,
+        "Broken.java",
+        "package com.example;\npublic class Broken {\n    int x = \"text\";\n    // TODO later\n}\n",
+    );
+    let caller = test_support::write_file(
+        &sources,
+        "Caller.java",
+        "package com.example;\npublic class Caller {\n    int run() { return new Open().answer(); }\n}\n",
+    );
+    let mut settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("jdtls", &binary.display().to_string());
+    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+    let mut docs = vec![Document::open(open.clone(), test_support::languages()).unwrap()];
+    let mut state = LspState::default();
+    sync_until_java_ready(&mut state, &settings, root, &mut docs[0], test_support::languages());
+
+    let errors = |state: &LspState, file: &Path| -> Vec<String> {
+        let found = state.problems().files().find(|(path, _)| *path == file);
+        found.map_or_else(Vec::new, |(_, problems)| {
+            problems.filter(|p| p.severity == Severity::Error).map(|p| format!("{}: {}", p.line, p.message)).collect()
+        })
+    };
+    let wait = |state: &mut LspState, docs: &mut Vec<Document>, what: &str, done: &dyn Fn(&LspState) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while !done(state) {
+            let _ = state.sync(&settings, Some(root), docs, test_support::languages(), &noop_waker());
+            std::thread::sleep(Duration::from_millis(100));
+            let known: Vec<_> = state.problems().files().map(|(path, found)| (path, found.collect::<Vec<_>>())).collect();
+            assert!(Instant::now() < deadline, "{what}: {known:?}");
+        }
+    };
+    wait(&mut state, &mut docs, "never reported the closed file", &|state| {
+        errors(state, &broken).iter().any(|e| e.starts_with("2: "))
+    });
+    let known: Vec<&FileProblem> = state.problems().files().flat_map(|(_, found)| found).collect();
+    assert!(known.iter().all(|problem| !problem.message.contains("TODO")), "{known:?}");
+    assert!(errors(&state, &caller).is_empty());
+
+    // Saved with the method its caller needs gone.
+    docs[0].buffer.replace("package com.example;\npublic class Open {\n}\n".into());
+    docs[0].lsp_version += 1;
+    docs[0].lsp_sync_pending = true;
+    docs[0].save(&Default::default()).unwrap();
+    wait(&mut state, &mut docs, "never reported the caller", &|state| !errors(state, &caller).is_empty());
+
+    // Opened, broken further, closed without saving.
+    let mut doc = Document::open(broken.clone(), test_support::languages()).unwrap();
+    doc.buffer.replace("package com.example;\npublic class Broken {\n    int x = \"text\";\n    int y = \"more\";\n}\n".into());
+    doc.lsp_version += 1;
+    doc.lsp_sync_pending = true;
+    docs.push(doc);
+    wait(&mut state, &mut docs, "never reported the edit", &|state| errors(state, &broken).len() == 2);
+    docs.pop();
+    wait(&mut state, &mut docs, "kept the discarded edit's error", &|state| errors(state, &broken).len() == 1);
 }
 
 /// A plain (non-`"Error"`, non-`"ServiceReady"`) `language/status` —
@@ -880,7 +1074,7 @@ fn a_language_status_notification_becomes_the_slots_status_message() {
     let mut documents = [];
     let mut errors = Vec::new();
     loop {
-        apply_server_messages(&mut slot, "JDTLS", None, &mut documents, &mut errors);
+        apply_server_messages(&mut slot, "JDTLS", None, &mut documents, &mut errors, &mut Vec::new());
         let Slot::Ready { status_message, .. } = &slot else {
             unreachable!()
         };
@@ -914,7 +1108,7 @@ fn a_service_ready_status_clears_the_status_message() {
     let mut documents = [];
     let mut errors = Vec::new();
     loop {
-        apply_server_messages(&mut slot, "JDTLS", None, &mut documents, &mut errors);
+        apply_server_messages(&mut slot, "JDTLS", None, &mut documents, &mut errors, &mut Vec::new());
         let Slot::Ready { status_message, .. } = &slot else {
             unreachable!()
         };
@@ -941,7 +1135,7 @@ fn an_error_status_is_reported_through_errors_too() {
     let mut documents = [];
     let mut errors = Vec::new();
     loop {
-        apply_server_messages(&mut slot, "JDTLS", None, &mut documents, &mut errors);
+        apply_server_messages(&mut slot, "JDTLS", None, &mut documents, &mut errors, &mut Vec::new());
         if !errors.is_empty() {
             assert_eq!(errors, vec!["JDTLS: Failed to import projects".to_string()]);
             let Slot::Ready { status_message, .. } = &slot else {
@@ -965,7 +1159,7 @@ fn a_show_message_error_is_reported_through_errors() {
     let mut documents = [];
     let mut errors = Vec::new();
     while errors.is_empty() {
-        apply_server_messages(&mut slot, "Pyright", None, &mut documents, &mut errors);
+        apply_server_messages(&mut slot, "Pyright", None, &mut documents, &mut errors, &mut Vec::new());
     }
     assert_eq!(errors, vec!["Pyright: Project import failed: no build file".to_string()]);
 }
@@ -981,7 +1175,7 @@ fn a_show_message_request_warning_is_reported_through_errors() {
     let mut documents = [];
     let mut errors = Vec::new();
     while errors.is_empty() {
-        apply_server_messages(&mut slot, "JDTLS", None, &mut documents, &mut errors);
+        apply_server_messages(&mut slot, "JDTLS", None, &mut documents, &mut errors, &mut Vec::new());
     }
     assert_eq!(errors, vec!["JDTLS: SDK not found".to_string()]);
 }
@@ -2295,7 +2489,7 @@ fn published_diagnostics_drop_the_ones_an_extension_knows_are_spurious() {
     let mut slot = ready_slot_around(fake_server_sending(&body));
     let mut errors = Vec::new();
     while documents[0].lsp_diagnostics.is_empty() {
-        apply_server_messages(&mut slot, "KLS", Some(dir.path()), &mut documents, &mut errors);
+        apply_server_messages(&mut slot, "KLS", Some(dir.path()), &mut documents, &mut errors, &mut Vec::new());
     }
     let messages: Vec<&str> = documents[0].lsp_diagnostics.iter().map(|d| d.message.as_str()).collect();
     assert_eq!(messages, ["Type mismatch"]);

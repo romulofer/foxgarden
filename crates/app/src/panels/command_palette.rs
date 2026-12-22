@@ -33,6 +33,7 @@ pub enum Command {
     ToggleTerminal,
     ToggleSourceControl,
     ToggleBuildPanel,
+    ToggleProblems,
     ToggleTheme,
     ZenMode,
     Build,
@@ -52,7 +53,7 @@ impl Command {
     /// Every command, in the order the palette lists them with an empty
     /// query: the file/editing ones first, then panels, then the
     /// build/analysis actions.
-    pub const ALL: [Command; 28] = [
+    pub const ALL: [Command; 29] = [
         Command::Save,
         Command::SaveAll,
         Command::CloseTab,
@@ -71,6 +72,7 @@ impl Command {
         Command::ToggleTerminal,
         Command::ToggleSourceControl,
         Command::ToggleBuildPanel,
+        Command::ToggleProblems,
         Command::ToggleTheme,
         Command::ZenMode,
         Command::Build,
@@ -104,6 +106,7 @@ impl Command {
             Command::ToggleTerminal => strings.menu.terminal_panel,
             Command::ToggleSourceControl => strings.menu.source_control,
             Command::ToggleBuildPanel => strings.menu.build_output,
+            Command::ToggleProblems => strings.dock.problems,
             Command::ToggleTheme => strings.menu.theme,
             Command::ZenMode => strings.menu.zen_mode,
             Command::Build => strings.menu.build,
@@ -135,6 +138,7 @@ impl Command {
             Command::Find => "Ctrl+F",
             Command::Replace => "Ctrl+H",
             Command::FindInFiles => "Ctrl+Shift+F",
+            Command::ToggleProblems => "Ctrl+Shift+M",
             Command::NewFile => "Ctrl+N",
             Command::ToggleSidePanel => "Ctrl+B",
             Command::ToggleTerminal => "Ctrl+`",

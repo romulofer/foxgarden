@@ -734,6 +734,7 @@ pub fn show(
             for (tab, label, shortcut) in [
                 (BottomTab::Terminal, t().menu.terminal_panel, Some("Ctrl+`")),
                 (BottomTab::Build, t().menu.build_output, None),
+                (BottomTab::Problems, t().dock.problems, Some("Ctrl+Shift+M")),
                 (BottomTab::Profiler, t().menu.profiler_panel, None),
             ] {
                 let mut showing = bottom_dock.shows(tab);

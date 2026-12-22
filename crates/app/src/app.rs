@@ -326,6 +326,7 @@ pub struct FoxGardenApp {
     /// `Ctrl+P`'s fuzzy-file-open popup.
     go_to_file: GoToFileState,
     search_panel: crate::panels::search_panel::SearchPanelState,
+    problems_panel: crate::panels::problems::ProblemsPanelState,
     /// The picker for a declaration with several `expect`/`actual`
     /// counterparts (`Command::GoToCounterpart`).
     counterparts: crate::panels::counterparts::CounterpartsState,
@@ -723,6 +724,7 @@ fn reload_tab_from_disk(
     doc.detected_indent = fg_core::detect_indent(new_content);
     doc.lsp_version += 1;
     doc.lsp_sync_pending = true;
+    doc.lsp_save_pending = true;
     parsers[index] = tabs::open_parser_for(doc);
     if let Some(root) = diff_root {
         diff.run(doc.path.clone(), root);
@@ -1432,7 +1434,16 @@ impl FoxGardenApp {
         cc.egui_ctx.set_zoom_factor(ui_scale);
 
         let (file_event_tx, file_event_rx) = std::sync::mpsc::channel();
-        let file_watcher = notify::recommended_watcher(file_event_tx).ok();
+        // An idle window draws no frame, and the events are read by one.
+        let ctx = cc.egui_ctx.clone();
+        let file_watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            // Reading a file is an event too, and drawing may read files.
+            let accessed = event.as_ref().is_ok_and(|event| event.kind.is_access());
+            if !accessed && file_event_tx.send(event).is_ok() {
+                ctx.request_repaint();
+            }
+        })
+        .ok();
 
         let mut app = Self {
             quit_signal: crate::quit_signal::QuitSignal::default(),
@@ -1481,6 +1492,7 @@ impl FoxGardenApp {
             quick_switcher: QuickSwitcherState::default(),
             go_to_file: GoToFileState::default(),
             search_panel: Default::default(),
+            problems_panel: Default::default(),
             counterparts: Default::default(),
             http_routes: HttpRoutesState::default(),
             run_configs_dialog: RunConfigsDialogState::default(),
@@ -1864,6 +1876,7 @@ impl FoxGardenApp {
             Command::ToggleTerminal => self.bottom_dock.toggle(BottomTab::Terminal),
             Command::ToggleSourceControl => self.source_control_visible = !self.source_control_visible,
             Command::ToggleBuildPanel => self.bottom_dock.toggle(BottomTab::Build),
+            Command::ToggleProblems => self.bottom_dock.toggle(BottomTab::Problems),
             Command::ToggleTheme => {
                 self.dark_mode = !self.dark_mode;
                 theme::apply(ctx, self.dark_mode);
@@ -2063,6 +2076,9 @@ impl eframe::App for FoxGardenApp {
         }
         if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::F) && i.modifiers.command && i.modifiers.shift) {
             self.open_find_in_files(ui.ctx());
+        }
+        if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::M) && i.modifiers.command && i.modifiers.shift) {
+            self.bottom_dock.toggle(BottomTab::Problems);
         }
         if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::E) && i.modifiers.command && i.modifiers.shift) {
             self.http_routes
@@ -2290,6 +2306,7 @@ impl eframe::App for FoxGardenApp {
         // 1-based one, so no `line_col_to_byte` column argument is needed.
         let mut debug_click: Option<(PathBuf, usize)> = None;
         let mut search_action: Option<crate::panels::search_panel::SearchAction> = None;
+        let mut problem_click: Option<crate::panels::problems::ProblemClick> = None;
         // Compared against `self.source_control_visible` after `menu_bar::
         // show` runs (which mutates it directly, same "one flag, two
         // triggers" shape every other View checkbox here already uses) to
@@ -2446,18 +2463,22 @@ impl eframe::App for FoxGardenApp {
             );
             let activities = status_bar::activities(&work);
             let document_status = self.document_status(ui.ctx());
-            egui::Panel::bottom("status_bar")
-                .show(ui, |ui| status_bar::show(ui, &activities, document_status.as_ref()));
+            let counts_clicked = egui::Panel::bottom("status_bar")
+                .show(ui, |ui| status_bar::show(ui, &activities, document_status.as_ref()))
+                .inner;
+            if counts_clicked {
+                self.bottom_dock.toggle(BottomTab::Problems);
+            }
 
             if self.side_panel_visible {
                 let no_roots = crate::lsp_state::ServerRoots::default();
-                let server_roots = match self.state.project.as_ref() {
-                    Some(project) => self.lsp.server_roots(&project.root, &self.state.languages),
-                    None => &no_roots,
+                let (server_roots, problems) = match self.state.project.as_ref() {
+                    Some(project) => self.lsp.tree_marks(&project.root, &self.state.languages),
+                    None => (&no_roots, self.lsp.problems()),
                 };
                 let panel_response = egui::Panel::left("project_panel")
                     .default_size(self.side_panel_width)
-                    .show(ui, |ui| side_panel::show(ui, &mut self.state, &mut self.side_panel, server_roots));
+                    .show(ui, |ui| side_panel::show(ui, &mut self.state, &mut self.side_panel, server_roots, problems));
                 // Tracks a live drag, not just the size at the frame the
                 // resize handle is released — so `self.side_panel_width`
                 // (what `save()` persists) always reflects exactly what's on
@@ -2497,6 +2518,10 @@ impl eframe::App for FoxGardenApp {
                         }
                         BottomTab::Search => {
                             search_action = crate::panels::search_panel::show(ui, &mut self.search_panel, &self.state);
+                        }
+                        BottomTab::Problems => {
+                            problem_click =
+                                crate::panels::problems::show(ui, &mut self.problems_panel, &self.state, self.lsp.problems());
                         }
                     });
             }
@@ -2623,6 +2648,19 @@ impl eframe::App for FoxGardenApp {
                 let byte = fg_core::line_col_to_byte(&doc.buffer, line + 1, Some(column + 1));
                 self.pending_selection = Some((path.clone(), length));
                 self.pending_navigation = Some((path, byte));
+            }
+        }
+        if let Some((path, position)) = problem_click {
+            open_path(
+                &mut self.state,
+                &mut self.parsers,
+                &mut self.last_error,
+                &mut self.diff,
+                diff_root.clone(),
+                path.clone(),
+            );
+            if let Some(doc) = self.state.open_tabs.iter().find(|d| d.path() == path.as_path()) {
+                self.pending_navigation = Some((path, position.byte_in(doc)));
             }
         }
         if menu_outcome.find_in_files_request {

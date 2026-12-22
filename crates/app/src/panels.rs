@@ -17,6 +17,7 @@ pub mod http_routes;
 pub mod lsp_servers;
 pub mod menu_bar;
 pub mod new_project;
+pub mod problems;
 pub mod profiler_panel;
 pub mod quick_switcher;
 pub mod project_settings;
