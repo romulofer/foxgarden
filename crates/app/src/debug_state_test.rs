@@ -42,24 +42,6 @@ fn parse_stopped_thread_id_is_none_without_one() {
 }
 
 #[test]
-fn parse_top_stack_frame_reads_the_first_frames_file_and_converts_to_0_indexed() {
-    let body = serde_json::json!({
-        "stackFrames": [
-            { "id": 1, "name": "main", "line": 12, "column": 1, "source": { "name": "Main.java", "path": "/projects/demo-app/src/main/java/com/example/Main.java" } },
-            { "id": 2, "name": "caller", "line": 40, "column": 1, "source": { "name": "Other.java", "path": "/projects/demo-app/src/main/java/com/example/Other.java" } },
-        ],
-        "totalFrames": 2,
-    });
-    let (id, file, line) = parse_top_stack_frame(&body).expect("a real top frame with a file source parses");
-    assert_eq!(id, 1);
-    assert_eq!(
-        file,
-        PathBuf::from("/projects/demo-app/src/main/java/com/example/Main.java")
-    );
-    assert_eq!(line, 11);
-}
-
-#[test]
 fn parse_call_stack_keeps_every_frame_including_ones_without_a_file() {
     let body = serde_json::json!({
         "stackFrames": [
@@ -120,19 +102,17 @@ fn parse_variables_reads_name_value_and_type() {
 }
 
 #[test]
-fn parse_top_stack_frame_is_none_for_an_empty_stack() {
-    assert_eq!(
-        parse_top_stack_frame(&serde_json::json!({ "stackFrames": [], "totalFrames": 0 })),
-        None
-    );
-}
-
-#[test]
-fn parse_top_stack_frame_is_none_without_a_real_file_source() {
+fn library_and_native_frames_stay_in_the_stack_without_a_file() {
     let body = serde_json::json!({
-        "stackFrames": [{ "id": 1, "name": "decompiled", "line": 3, "column": 1, "source": { "name": "Foo.class", "sourceReference": 42 } }],
+        "stackFrames": [
+            { "id": 1, "name": "ArrayList.add(E)", "line": 10, "source": { "name": "ArrayList.class", "path": "jdt://contents/java.base/java.util/ArrayList.class?=x" } },
+            { "id": 2, "name": "Object.wait0(long)", "line": -1, "presentationHint": "subtle" },
+        ],
     });
-    assert_eq!(parse_top_stack_frame(&body), None);
+    let stack = parse_call_stack(&body);
+    assert_eq!(stack.len(), 2);
+    assert!(stack.iter().all(|frame| frame.file.is_none()));
+    assert_eq!((stack[0].line, stack[1].line), (9, 0));
 }
 
 #[test]
@@ -176,4 +156,142 @@ fn breakpoints_to_resend_includes_a_file_whose_breakpoints_were_all_cleared() {
         breakpoints_to_resend(&last_sent, current.into_iter()),
         vec![(PathBuf::from("/a/Main.java"), HashSet::new())]
     );
+}
+
+/// An adapter that accepts every request, sending what it was asked, one
+/// session after another. The program stops as soon as it is set up, in the
+/// first of `frames`, and ends when continued; with none, it ends at once.
+fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut writer = stream.try_clone().unwrap();
+            let mut reader = std::io::BufReader::new(stream);
+            let mut send = |message: Value| crate::lsp_client::write_message(&mut writer, &message).is_ok();
+            while let Ok(Some(request)) = crate::lsp_client::read_message(&mut reader) {
+                let command = request["command"].as_str().unwrap().to_string();
+                let body = json!({ "stackFrames": frames, "scopes": [] });
+                send(json!({ "seq": 1, "type": "response", "request_seq": request["seq"], "success": true, "command": command, "body": body }));
+                match command.as_str() {
+                    "attach" => send(json!({ "seq": 2, "type": "event", "event": "initialized" })),
+                    "configurationDone" if frames != json!([]) => {
+                        send(json!({ "seq": 3, "type": "event", "event": "stopped", "body": { "threadId": 7 } }))
+                    }
+                    "configurationDone" | "continue" => send(json!({ "seq": 3, "type": "event", "event": "terminated" })),
+                    _ => true,
+                };
+                let _ = tx.send((command, request["arguments"].clone()));
+            }
+        }
+    });
+    (port, rx)
+}
+
+/// A session waiting for its program, as it is once the language server gave
+/// the adapter's port.
+fn awaiting_program(adapter_port: u16) -> DebugState {
+    let adapter = test_support::languages().debug_adapter().unwrap().clone();
+    DebugState {
+        phase: Phase::AwaitingProgram,
+        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter: Some((adapter, adapter_port)) }),
+        last_sent_breakpoints: HashMap::new(),
+    }
+}
+
+#[test]
+fn each_program_that_arrives_is_attached_to_with_the_breakpoints_of_that_moment() {
+    let (port, asked) = agreeable_adapter(json!([]));
+    let mut state = awaiting_program(port);
+    let (_dir, mut doc) = test_support::temp_document("A.java", "class A {\n}\n");
+    let relay_port = state.run.as_ref().unwrap().relay.port();
+
+    state.poll(test_support::languages(), std::slice::from_ref(&doc));
+    assert!(matches!(state.status(), DebugStatus::Starting(_)), "nothing to attach to yet");
+
+    for line in [0, 1] {
+        doc.breakpoints = HashSet::from([line]);
+        let _program = std::net::TcpStream::connect(("127.0.0.1", relay_port)).unwrap();
+        let mut commands = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while commands.last().is_none_or(|(command, _)| command != "configurationDone") {
+            state.poll(test_support::languages(), std::slice::from_ref(&doc));
+            assert!(state.is_running(), "{:?}", state.status());
+            commands.extend(asked.try_iter());
+            assert!(std::time::Instant::now() < deadline, "stuck after {commands:?}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let names: Vec<&str> = commands.iter().map(|(command, _)| command.as_str()).collect();
+        assert_eq!(names, ["initialize", "attach", "setBreakpoints", "configurationDone"]);
+        assert_eq!(commands[2].1["breakpoints"], json!([{ "line": line + 1 }]));
+        while !matches!(state.phase, Phase::AwaitingProgram) {
+            state.poll(test_support::languages(), std::slice::from_ref(&doc));
+            assert!(std::time::Instant::now() < deadline, "the program's end was missed");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    state.finish();
+    assert_eq!(state.status(), DebugStatus::Idle);
+    assert!(state.run.is_none(), "nothing listens for a program once the run is over");
+}
+
+#[test]
+fn an_adapter_that_cannot_be_reached_fails_the_session_once() {
+    // A port just given back: nobody listens there.
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let mut state = awaiting_program(port);
+    let _program = std::net::TcpStream::connect(("127.0.0.1", state.run.as_ref().unwrap().relay.port())).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while state.is_running() {
+        state.poll(test_support::languages(), &[]);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    assert!(state.take_failure().is_some_and(|message| message.contains("failed to connect")));
+    assert_eq!(state.take_failure(), None);
+    assert!(state.can_start());
+}
+
+fn poll_until(state: &mut DebugState, what: &str, done: impl Fn(&DebugState) -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !done(state) {
+        state.poll(test_support::languages(), &[]);
+        assert!(std::time::Instant::now() < deadline, "{what} never came: {:?}", state.status());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn paused_in(frames: Value) -> (DebugState, std::net::TcpStream) {
+    let (port, _asked) = agreeable_adapter(frames);
+    let mut state = awaiting_program(port);
+    let program = std::net::TcpStream::connect(("127.0.0.1", state.run.as_ref().unwrap().relay.port())).unwrap();
+    poll_until(&mut state, "the pause", DebugState::is_paused);
+    (state, program)
+}
+
+#[test]
+fn a_pause_is_handed_to_the_editor_once() {
+    let file = std::env::temp_dir().join("Main.java");
+    let (mut state, _program) =
+        paused_in(json!([{ "id": 1, "name": "main", "line": 4, "source": { "path": file.display().to_string() } }]));
+
+    assert_eq!(state.paused_location(), Some((file.as_path(), 3)));
+    assert_eq!(state.take_new_pause(), Some((file.clone(), 3)));
+    assert_eq!(state.take_new_pause(), None);
+    assert_eq!(state.paused_location(), Some((file.as_path(), 3)), "still highlighted");
+}
+
+/// Dropping such a pause left the program stopped with every button disabled.
+#[test]
+fn a_pause_in_code_without_a_source_file_can_be_continued() {
+    let (mut state, _program) = paused_in(json!([{ "id": 1, "name": "ArrayList.add(E)", "line": 10 }]));
+
+    assert_eq!(state.paused_location(), None);
+    assert_eq!(state.take_new_pause(), None);
+    assert_eq!(state.call_stack()[0].name, "ArrayList.add(E)");
+    state.continue_();
+    poll_until(&mut state, "the program's end", |state| matches!(state.phase, Phase::AwaitingProgram));
 }

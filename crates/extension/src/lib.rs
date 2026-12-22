@@ -481,19 +481,20 @@ pub struct DebugAdapterContribution {
     pub start_command: String,
 }
 
-/// Everything an extension needs to write the DAP `launch` arguments for one
-/// run configuration.
+/// What a debug session runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DebugTarget<'a> {
+    /// The project's own program, as [`Extension::run_command`] launches it.
+    Program(&'a RunSpec),
+    /// The tests a filter names, as [`Extension::test_command`] runs them.
+    Tests(&'a str),
+}
+
+/// Where a debug adapter reaches a program that is waiting for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DebugLaunch {
-    /// The run configuration's own name.
-    pub name: String,
-    pub project_name: String,
-    pub project_root: PathBuf,
-    pub run: RunSpec,
-    /// Where the debuggee runs: the run configuration's directory, else the
-    /// project root.
-    pub working_dir: PathBuf,
-    pub classpath: Vec<PathBuf>,
+pub struct DebugAttach {
+    pub host: String,
+    pub port: u16,
 }
 
 /// One extension.
@@ -548,10 +549,10 @@ pub trait Extension: Send + Sync {
         Ok(())
     }
 
-    /// The DAP `launch` arguments, as unparsed JSON, for debug adapter
+    /// The DAP `attach` arguments, as unparsed JSON, for debug adapter
     /// `adapter_id`. `None` — the default — for an adapter this extension
     /// does not own.
-    fn debug_launch_arguments(&self, _adapter_id: &str, _launch: &DebugLaunch) -> Option<String> {
+    fn debug_attach_arguments(&self, _adapter_id: &str, _attach: &DebugAttach) -> Option<String> {
         None
     }
 
@@ -577,6 +578,25 @@ pub trait Extension: Send + Sync {
     /// `Some(Err(..))` when the tool owns this but could not assemble the
     /// launch (classpath resolution failed, no runnable module).
     fn run_command(&self, _tool_id: &str, _project_root: &Path, _run: &RunSpec) -> Option<Result<CommandSpec, String>> {
+        None
+    }
+
+    /// The process that runs `target` to be debugged. The program it starts
+    /// must connect to `127.0.0.1:port` as soon as it starts, speak its
+    /// debugger protocol there, and wait to be resumed; every such program
+    /// connects on its own (a test run may start several, one after another).
+    /// It dials out, rather than listening, so that no free port has to be
+    /// guessed and its arrival is what says it is ready.
+    ///
+    /// `None` when this extension does not own that tool or cannot debug
+    /// `target` with it; `Some(Err(..))` as for [`Extension::run_command`].
+    fn debug_command(
+        &self,
+        _tool_id: &str,
+        _project_root: &Path,
+        _target: DebugTarget<'_>,
+        _port: u16,
+    ) -> Option<Result<CommandSpec, String>> {
         None
     }
 

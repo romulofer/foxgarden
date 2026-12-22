@@ -767,6 +767,13 @@ fn sync_watched_dirs(
     *watched_dirs = needed;
 }
 
+/// What a run in the build panel starts.
+enum Launch {
+    Program(fg_core::RunConfig),
+    /// The tests this filter names (`Extension::test_command`).
+    Tests(String),
+}
+
 /// What `process_file_events` found beyond the open tabs it reconciled.
 #[derive(Default)]
 struct FileEvents {
@@ -1738,6 +1745,63 @@ impl FoxGardenApp {
         }
     }
 
+    /// Runs `what` in the build panel, under the debugger when `debug`.
+    ///
+    /// Every dirty tab is saved first, not just the one being run: the
+    /// build compiles what's on disk, and a `main` that calls a class
+    /// edited in another tab would otherwise silently run against the
+    /// last-saved version of it. Same "Run saves your work" behavior
+    /// IntelliJ has.
+    fn launch(
+        &mut self,
+        ctx: &egui::Context,
+        root: &Path,
+        tool: &fg_extension::BuildToolHandle,
+        what: Launch,
+        debug: bool,
+    ) {
+        let debug_port = if debug {
+            // A second request restarts, the way running again does.
+            self.debug_state.stop();
+            match self.debug_state.start(&mut self.lsp, &self.state.languages) {
+                Ok(port) => Some(port),
+                Err(err) => return crate::errors::report(&mut self.last_error, err),
+            }
+        } else {
+            None
+        };
+        tabs::save_all_dirty_tabs(
+            ctx,
+            &mut self.state,
+            &mut self.parsers,
+            &mut self.last_error,
+            &HashSet::new(),
+            &self.save_options,
+        );
+        let build = &mut self.build_state;
+        let started = match (what, debug_port) {
+            (Launch::Program(config), None) => build.start_run(root, tool, config),
+            (Launch::Program(config), Some(port)) => build.start_debug_run(root, tool, config, port),
+            (Launch::Tests(filter), None) => build.start_filtered_test(root, tool, &filter),
+            (Launch::Tests(filter), Some(port)) => build.start_debug_test(root, tool, &filter, port),
+        };
+        match started {
+            Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
+            Err(err) => {
+                self.debug_state.stop();
+                crate::errors::report(&mut self.last_error, msg::failed_to_start_build(&err.to_string()));
+            }
+        }
+    }
+
+    /// Ends the debug session and the program it was for.
+    fn stop_debugging(&mut self) {
+        self.debug_state.stop();
+        if self.build_state.is_debug_running() {
+            self.build_state.stop();
+        }
+    }
+
     /// Find in files' Replace All, confirmed, or a result's own button: each
     /// listed file rewritten through `workspace_edit::rewrite_file` (an open
     /// tab in its buffer, as an undo step; any other on disk), every match or
@@ -2255,6 +2319,8 @@ impl eframe::App for FoxGardenApp {
             // DAP traffic has no waker of its own: without this, a
             // breakpoint hit while the mouse is still never shows.
             || self.debug_state.is_running()
+            // Its output is taken in here when its panel is not on screen.
+            || self.build_state.running()
         {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
@@ -2685,7 +2751,8 @@ impl eframe::App for FoxGardenApp {
         // StackFrameSummary::line`) is already 0-indexed, unlike `build_
         // click`'s compiler-reported one above — `line_col_to_byte` still
         // wants 1-based input, so `+ 1` undoes that before conversion.
-        if let Some((path, line)) = debug_click {
+        // A program that just paused brings up where, the same way.
+        if let Some((path, line)) = debug_click.or_else(|| self.debug_state.take_new_pause()) {
             open_path(
                 &mut self.state,
                 &mut self.parsers,
@@ -2840,33 +2907,16 @@ impl eframe::App for FoxGardenApp {
 
         // Same "one button, `is_running()` decides which action it means"
         // shape `menu_bar::MenuBarOutcome::debug_request`'s own doc comment
-        // describes — `start`'s own precondition failures (no `Ready` Java
-        // session, no saved `RunConfig`, classpath resolution failing) all
-        // surface through the same `last_error` modal every other Run
-        // menu action already uses.
+        // describes.
         if menu_outcome.debug_request
             && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
         {
             if self.debug_state.is_running() {
-                self.debug_state.stop();
+                self.stop_debugging();
             } else {
                 match self.state.languages.detect_build_tool(&root) {
                     Some(tool) => match fg_core::load_run_configs(&root).map(|configs| configs.into_iter().next()) {
-                        Ok(Some(config)) => {
-                            let initial_breakpoints = self
-                                .state
-                                .open_tabs
-                                .iter()
-                                .filter(|doc| !doc.breakpoints.is_empty())
-                                .map(|doc| (doc.path.clone(), doc.breakpoints.clone()))
-                                .collect();
-                            if let Err(err) =
-                                self.debug_state
-                                    .start(&mut self.lsp, &self.state.languages, &root, &tool, &config, initial_breakpoints)
-                            {
-                                crate::errors::report(&mut self.last_error, err);
-                            }
-                        }
+                        Ok(Some(config)) => self.launch(ui.ctx(), &root, &tool, Launch::Program(config), true),
                         Ok(None) => crate::errors::report(&mut self.last_error, t().errors.no_run_config.to_string()),
                         Err(err) => crate::errors::report(&mut self.last_error, msg::run_configs_unreadable(&err)),
                     },
@@ -2947,7 +2997,7 @@ impl eframe::App for FoxGardenApp {
             self.debug_state.step_out();
         }
         if debug_toolbar_outcome.stop_request {
-            self.debug_state.stop();
+            self.stop_debugging();
         }
 
         if menu_outcome.open_external_tools_settings_request {
@@ -2989,9 +3039,15 @@ impl eframe::App for FoxGardenApp {
         self.config_properties
             .observe(&self.state.languages, self.state.project.as_ref().map(|p| p.root.as_path()));
         self.config_properties.poll();
-        self.debug_state.poll();
+        self.build_state.poll();
+        self.debug_state.poll(&self.state.languages, &self.state.open_tabs);
+        if !self.build_state.is_debug_running() {
+            self.debug_state.finish();
+        }
         self.debug_state.sync_breakpoints(self.state.open_tabs.iter());
         if let Some(err) = self.debug_state.take_failure() {
+            // Its program would otherwise wait forever for a debugger.
+            self.stop_debugging();
             crate::errors::report(&mut self.last_error, err);
         }
         for (analyzer_id, result) in self.static_analysis.tool_manager.poll_installs() {
@@ -3101,7 +3157,7 @@ impl eframe::App for FoxGardenApp {
         // Set when the run gutter's ▶ is clicked; acted on below, after the
         // central panel closes, so starting a run borrows `self` freely
         // rather than from inside the editor's own closure.
-        let mut run_request: Option<syntax::RunMarker> = None;
+        let mut run_request: Option<crate::widgets::editor::RunRequest> = None;
         // Set when an expect/actual gutter marker is clicked, to the line it
         // is on; acted on below for the same reason.
         let mut counterpart_request: Option<usize> = None;
@@ -3199,12 +3255,6 @@ impl eframe::App for FoxGardenApp {
         // one — that's the whole difference between the two, and the reason
         // this doesn't need a saved config to exist first.
         //
-        // Every dirty tab is saved first, not just the one being run: the
-        // build compiles what's on disk, and a `main` that calls a class
-        // edited in another tab would otherwise silently run against the
-        // last-saved version of it. Same "Run saves your work" behavior
-        // IntelliJ has.
-        //
         // The build tool is looked up among the marker's own extension's
         // tools only: the entry point is in that extension's notation, and
         // another extension's tool claiming the directory first could not
@@ -3212,36 +3262,21 @@ impl eframe::App for FoxGardenApp {
         if let Some(line) = counterpart_request.take() {
             self.go_to_counterpart_at(line);
         }
-        if let Some(entry) = run_request.take() {
+        if let Some(crate::widgets::editor::RunRequest { marker: entry, debug }) = run_request.take() {
             match self.state.project.as_ref().map(|p| p.root.clone()) {
                 Some(root) => match self.state.languages.detect_build_tool_of(&root, &entry.extension_id) {
                     Some(tool) => {
-                        tabs::save_all_dirty_tabs(
-                            ui.ctx(),
-                            &mut self.state,
-                            &mut self.parsers,
-                            &mut self.last_error,
-                            &HashSet::new(),
-                            &self.save_options,
-                        );
-                        let config = fg_core::RunConfig {
-                            name: entry.target.label.clone(),
-                            main_class: entry.target.entry_point.clone(),
-                            ..fg_core::RunConfig::default()
-                        };
-                        let started = match entry.target.kind {
-                            syntax::RunKind::Main => self.build_state.start_run(&root, &tool, config),
+                        let launch = match entry.target.kind {
+                            syntax::RunKind::Main => Launch::Program(fg_core::RunConfig {
+                                name: entry.target.label.clone(),
+                                main_class: entry.target.entry_point.clone(),
+                                ..fg_core::RunConfig::default()
+                            }),
                             syntax::RunKind::Test | syntax::RunKind::SingleTest => {
-                                self.build_state.start_filtered_test(&root, &tool, &entry.target.entry_point)
+                                Launch::Tests(entry.target.entry_point.clone())
                             }
                         };
-                        match started {
-                            Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
-                            Err(err) => crate::errors::report(
-                                &mut self.last_error,
-                                msg::failed_to_start_build(&err.to_string()),
-                            ),
-                        }
+                        self.launch(ui.ctx(), &root, &tool, launch, debug);
                     }
                     None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
                 },

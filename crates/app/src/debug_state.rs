@@ -1,8 +1,12 @@
 //! `PLAN.md` Track 23: orchestrates one debug session end to end — request
 //! a port from the language server (`LspState::request_start_debug_session`),
-//! connect `dap_client::DapSession` to it, and drive the DAP `initialize` /
-//! `launch` / `configurationDone` handshake through to a real attached
-//! process (Phase 1). Phase 2 adds breakpoints (sent both up front, before
+//! wait for the program the build panel starts to arrive (`debug_relay`),
+//! connect `dap_client::DapSession` to the port, and drive the DAP
+//! `initialize` / `attach` / `configurationDone` handshake through to a real
+//! attached process (Phase 1). The program is the build panel's
+//! (`BuildState::start_debug_run`/`start_debug_test`), so it is compiled first
+//! and its output is there to read; a test run may start several programs, one
+//! after another, each attached to in its turn. Phase 2 adds breakpoints (sent both up front, before
 //! the debuggee is ever resumed, and live while attached) and
 //! stepping/continue, tracking whether the debuggee is currently paused and
 //! where.
@@ -10,18 +14,19 @@
 //! Every step here is non-blocking (`poll` advances whatever's in flight,
 //! called once a frame the same way `LspState::sync` already is) for the
 //! same reason every other background op in this app is: a language server
-//! indexing a real project, or the adapter itself resolving/launching a real
-//! process, both take real wall-clock time no UI thread should ever wait on directly.
+//! indexing a real project, a build and a program starting all take real
+//! wall-clock time no UI thread should ever wait on directly.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use fg_core::{BuildToolHandle, Document, RunConfig};
-use fg_extension::{DebugAdapterContribution, DebugLaunch, Registry};
+use fg_core::Document;
+use fg_extension::{DebugAdapterContribution, DebugAttach, Registry};
 use serde_json::{Value, json};
 
 use crate::dap_client::{DapResult, DapSession};
+use crate::debug_relay::DebugRelay;
 use crate::lsp_client::ResponseError;
 use crate::lsp_state::LspState;
 
@@ -35,7 +40,7 @@ pub enum DebugStatus {
     Failed(String),
 }
 
-/// One step of the launch handshake in flight. Not `pub` — `DebugState`'s
+/// One step of the attach handshake in flight. Not `pub` — `DebugState`'s
 /// own `status`/`poll` are the only surface a caller needs; the exact
 /// sub-step is this module's own bookkeeping, the same "internal enum,
 /// public status projection" split `lsp_state::Slot`/`starting_servers`
@@ -43,28 +48,25 @@ pub enum DebugStatus {
 enum Phase {
     Idle,
     /// Waiting on the response to the adapter's start command
-    /// (`DebugAdapterContribution::start_command`): the port to connect to. Carries the launch arguments assembled at `start`
-    /// time so they're ready the instant the socket connects, plus the
-    /// snapshot of every open document's breakpoints taken at that same
-    /// moment (`PLAN.md` Track 23 Phase 2) — sent once the adapter's own
-    /// `initialized` event arrives, before `configurationDone` (see
-    /// `Launching`'s own doc comment for why that ordering matters).
+    /// (`DebugAdapterContribution::start_command`): the port to connect to.
     RequestingPort {
         rx: Receiver<Result<Value, ResponseError>>,
         adapter: DebugAdapterContribution,
-        launch_args: Value,
-        initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>,
     },
+    /// The adapter is ready; the program is still being compiled or started,
+    /// or the last one ended and the test run may start another. `DebugState::
+    /// finish` ends this once the run is over.
+    AwaitingProgram,
     /// Connected; waiting on the DAP `initialize` response (adapter
     /// capabilities — unused by Phase 1, but required by the protocol
     /// before any other request is valid).
     AwaitingInitializeResponse {
         session: DapSession,
         rx: Receiver<DapResult>,
-        launch_args: Value,
+        attach_args: Value,
         initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>,
     },
-    /// `launch` has been sent; waiting for *both* its own response and the
+    /// `attach` has been sent; waiting for *both* its own response and the
     /// adapter's `initialized` event (order between the two is not fixed by
     /// the DAP spec) before `configurationDone` is safe to send — the
     /// standard generic-DAP-client sequencing, not something java-debug
@@ -72,21 +74,20 @@ enum Phase {
     /// (fire-and-forget — `breakpoints_sent` just guards against resending
     /// every frame this phase is polled) the instant `initialized_event_
     /// seen` first flips `true`, deliberately *before* `configurationDone`
-    /// — java-debug may resume the JVM as soon as that lands, so a
+    /// — java-debug resumes the JVM as soon as that lands, so a
     /// breakpoint on an early line would otherwise race the debuggee
     /// actually reaching it.
-    Launching {
+    Attaching {
         session: DapSession,
-        launch_rx: Receiver<DapResult>,
-        launch_done: bool,
+        attach_rx: Receiver<DapResult>,
+        attach_done: bool,
         initialized_event_seen: bool,
         initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>,
         breakpoints_sent: bool,
     },
     /// `configurationDone` sent; waiting on its response. The program is
-    /// already running by this point in practice (java-debug starts the
-    /// JVM once `launch` lands) — this step just confirms the adapter
-    /// considers its own setup finished.
+    /// resumed by it — this step just confirms the adapter considers its own
+    /// setup finished.
     AwaitingConfigurationDone {
         session: DapSession,
         rx: Receiver<DapResult>,
@@ -111,31 +112,37 @@ enum Phase {
     Failed(String),
 }
 
-/// The debuggee's current top stack frame while paused — `line` is
-/// 0-indexed (converted from DAP's own 1-indexed `line`, matching
-/// `Document::breakpoints`' own 0-indexed convention) so `paused_location`
-/// can be compared directly against a `Document`'s own line numbers with
-/// no further adjustment at any call site. `stack`/`variables` (Track 23
-/// Phase 3) start empty and fill in once their own background requests
-/// resolve — `paused_location`/`is_paused` (and the current-line highlight
-/// they drive) don't wait on either, only on the top frame itself.
+/// Where the debuggee stopped. The top frame need not have a source file (a
+/// step into a library, or a server still importing the project): it is paused
+/// all the same, and only Continue or a step gets it going again. `stack` is
+/// empty only when the adapter could not say where. `variables` (Track 23
+/// Phase 3) starts empty and fills in once its own background requests
+/// resolve — `paused_location`/`is_paused` don't wait on it.
 struct PausedFrame {
     thread_id: i64,
-    frame_id: i64,
-    file: PathBuf,
-    line: usize,
     stack: Vec<StackFrameSummary>,
     variables: Vec<VariableGroup>,
     /// Distinguishes "the `scopes`/`variables` chain hasn't started yet"
     /// from "it finished and genuinely found zero groups" — both leave
     /// `variables` empty, but only the first should trigger a fetch.
     variables_fetched: bool,
+    /// Whether `take_new_pause` has handed this pause out.
+    shown: bool,
+}
+
+impl PausedFrame {
+    fn location(&self) -> Option<(&Path, usize)> {
+        let top = self.stack.first()?;
+        Some((top.file.as_deref()?, top.line))
+    }
 }
 
 /// One frame of a real `stackTrace` response, for the call-stack panel
 /// (`PLAN.md` Track 23 Phase 3) — `file` is `None` for a frame with no real
-/// source path (e.g. a synthetic/decompiled frame), unlike `PausedFrame`
-/// itself which requires one on its own top frame.
+/// source path (e.g. a synthetic/decompiled frame). `line` is 0-indexed
+/// (converted from DAP's own 1-indexed `line`, matching `Document::
+/// breakpoints`' own convention) so it can be compared directly against a
+/// `Document`'s own line numbers with no further adjustment at any call site.
 pub struct StackFrameSummary {
     pub id: i64,
     pub name: String,
@@ -180,8 +187,16 @@ enum VarFetch {
     },
 }
 
+/// What a debug session keeps from one attached program to the next.
+struct Run {
+    relay: DebugRelay,
+    adapter: Option<(DebugAdapterContribution, u16)>,
+}
+
 pub struct DebugState {
     phase: Phase,
+    /// `Some` from `start` until the session ends.
+    run: Option<Run>,
     /// The last `breakpoints` set actually sent to the adapter for each
     /// file, keyed by path (`PLAN.md` Track 23 Phase 2) — lets
     /// `sync_breakpoints` re-send only files whose set genuinely changed
@@ -195,6 +210,7 @@ impl Default for DebugState {
     fn default() -> Self {
         Self {
             phase: Phase::Idle,
+            run: None,
             last_sent_breakpoints: HashMap::new(),
         }
     }
@@ -207,8 +223,9 @@ impl DebugState {
         match &self.phase {
             Phase::Idle => DebugStatus::Idle,
             Phase::RequestingPort { .. } => DebugStatus::Starting("requesting a debug port…"),
+            Phase::AwaitingProgram => DebugStatus::Starting("waiting for the program…"),
             Phase::AwaitingInitializeResponse { .. } => DebugStatus::Starting("connected, initializing…"),
-            Phase::Launching { .. } => DebugStatus::Starting("launching…"),
+            Phase::Attaching { .. } => DebugStatus::Starting("attaching…"),
             Phase::AwaitingConfigurationDone { .. } => DebugStatus::Starting("finishing setup…"),
             Phase::Attached { .. } => DebugStatus::Attached,
             Phase::Failed(message) => DebugStatus::Failed(message.clone()),
@@ -232,7 +249,10 @@ impl DebugState {
     /// permanently reading its failed label.
     pub fn take_failure(&mut self) -> Option<String> {
         match std::mem::replace(&mut self.phase, Phase::Idle) {
-            Phase::Failed(message) => Some(message),
+            Phase::Failed(message) => {
+                self.run = None;
+                Some(message)
+            }
             other => {
                 self.phase = other;
                 None
@@ -249,61 +269,37 @@ impl DebugState {
         !matches!(self.phase, Phase::Idle | Phase::Failed(_))
     }
 
-    /// Kicks off a new debug session for `run_config` against `tool`'s own
-    /// resolved classpath. `lsp` must have a `Ready` session for the debug
-    /// adapter's language — the same precondition `LspState::
-    /// request_start_debug_session` already enforces, surfaced here as a
-    /// real error message instead of a silent no-op.
-    pub fn start(
-        &mut self,
-        lsp: &mut LspState,
-        registry: &Registry,
-        project_root: &Path,
-        tool: &BuildToolHandle,
-        run_config: &RunConfig,
-        initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>,
-    ) -> Result<(), String> {
+    /// Kicks off a new debug session and returns the port the program to debug
+    /// must connect to (`Extension::debug_command`), which the caller then
+    /// starts. `lsp` must have a `Ready` session for the debug adapter's
+    /// language — the same precondition `LspState::request_start_debug_session`
+    /// already enforces, surfaced here as a real error message instead of a
+    /// silent no-op, and before anything is built.
+    pub fn start(&mut self, lsp: &mut LspState, registry: &Registry) -> Result<u16, String> {
         if !self.can_start() {
             return Err("a debug session is already starting or running".to_string());
         }
-        let classpath = tool
-            .runtime_classpath(project_root)
-            .unwrap_or_else(|| Err(format!("{} cannot resolve a classpath", tool.display_name)))?;
         let adapter = registry
             .debug_adapter()
             .cloned()
             .ok_or_else(|| "no installed extension can debug".to_string())?;
-        let launch = DebugLaunch {
-            name: run_config.name.clone(),
-            project_name: project_root
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("FoxGarden project")
-                .to_string(),
-            project_root: project_root.to_path_buf(),
-            run: run_config.to_run_spec(),
-            working_dir: run_config
-                .working_dir
-                .clone()
-                .unwrap_or_else(|| project_root.to_path_buf()),
-            classpath,
-        };
-        let launch_args = registry
-            .debug_launch_arguments(&adapter.adapter_id, &launch)
-            .ok_or_else(|| format!("the {} debug adapter gave no launch arguments", adapter.adapter_id))?;
-        let launch_args: Value =
-            serde_json::from_str(&launch_args).map_err(|error| format!("unusable debug launch arguments: {error}"))?;
+        let relay = DebugRelay::listen().map_err(|error| format!("could not listen for the program to debug: {error}"))?;
         let rx = lsp
             .request_start_debug_session(&adapter.language_id, &adapter.start_command)
             .ok_or_else(|| format!("the {} language server isn't ready yet", adapter.language_id))?;
+        let port = relay.port();
         self.last_sent_breakpoints.clear();
-        self.phase = Phase::RequestingPort {
-            rx,
-            adapter,
-            launch_args,
-            initial_breakpoints,
-        };
-        Ok(())
+        self.run = Some(Run { relay, adapter: None });
+        self.phase = Phase::RequestingPort { rx, adapter };
+        Ok(port)
+    }
+
+    /// Ends the session when the build panel no longer runs its program: the
+    /// build failed, the program ended, or something else was run instead.
+    pub fn finish(&mut self) {
+        if self.is_running() {
+            self.stop();
+        }
     }
 
     /// Ends whatever's in flight or running. A `disconnect` request
@@ -314,9 +310,10 @@ impl DebugState {
     /// `DapSession`'s own drop note), so this never leaves a stuck phase
     /// behind even if the adapter never answers.
     pub fn stop(&mut self) {
+        self.run = None;
         if let Phase::Attached { mut session, .. }
         | Phase::AwaitingConfigurationDone { mut session, .. }
-        | Phase::Launching { mut session, .. }
+        | Phase::Attaching { mut session, .. }
         | Phase::AwaitingInitializeResponse { mut session, .. } = std::mem::replace(&mut self.phase, Phase::Idle)
         {
             let _ = session.send_request("disconnect", json!({ "terminateDebuggee": true }));
@@ -325,32 +322,29 @@ impl DebugState {
 
     /// Advances whatever step is currently in flight — called once a frame,
     /// same "poll everything non-blocking" shape `LspState::sync` already
-    /// uses for its own handshakes.
-    pub fn poll(&mut self) {
+    /// uses for its own handshakes. `docs` are the open documents, whose
+    /// breakpoints a program that just arrived starts with.
+    pub fn poll(&mut self, registry: &Registry, docs: &[Document]) {
         self.phase = match std::mem::replace(&mut self.phase, Phase::Idle) {
-            Phase::RequestingPort {
-                rx,
-                adapter,
-                launch_args,
-                initial_breakpoints,
-            } => poll_requesting_port(rx, adapter, launch_args, initial_breakpoints),
+            Phase::RequestingPort { rx, adapter } => self.poll_requesting_port(rx, adapter),
+            Phase::AwaitingProgram => self.poll_awaiting_program(registry, docs),
             Phase::AwaitingInitializeResponse {
                 session,
                 rx,
-                launch_args,
+                attach_args,
                 initial_breakpoints,
-            } => poll_awaiting_initialize(session, rx, launch_args, initial_breakpoints),
-            Phase::Launching {
+            } => poll_awaiting_initialize(session, rx, attach_args, initial_breakpoints),
+            Phase::Attaching {
                 session,
-                launch_rx,
-                launch_done,
+                attach_rx,
+                attach_done,
                 initialized_event_seen,
                 initial_breakpoints,
                 breakpoints_sent,
-            } => poll_launching(
+            } => poll_attaching(
                 session,
-                launch_rx,
-                launch_done,
+                attach_rx,
+                attach_done,
                 initialized_event_seen,
                 initial_breakpoints,
                 breakpoints_sent,
@@ -367,6 +361,72 @@ impl DebugState {
         };
     }
 
+    fn poll_requesting_port(
+        &mut self,
+        rx: Receiver<Result<Value, ResponseError>>,
+        adapter: DebugAdapterContribution,
+    ) -> Phase {
+        match rx.try_recv() {
+            // Verified live against a real jdt.ls 1.60.0 + java-debug 0.53.2:
+            // `vscode.java.startDebugSession`'s (the Java adapter's start
+            // command) response body is a bare JSON number (`33267`), not the
+            // quoted string the real `vscode-java-debug` extension's own
+            // TypeScript types (`Promise<string>`) implied before this was
+            // actually run — `as_u64` first, `as_str` kept as a fallback in
+            // case a different server version really does quote it, rather than
+            // assuming either shape from docs alone.
+            Ok(Ok(body)) => {
+                let port = body.as_u64().or_else(|| body.as_str().and_then(|s| s.parse().ok()));
+                match (port.and_then(|port| u16::try_from(port).ok()), &mut self.run) {
+                    (Some(port), Some(run)) => {
+                        run.adapter = Some((adapter, port));
+                        Phase::AwaitingProgram
+                    }
+                    _ => Phase::Failed(format!("the language server returned an unusable debug port: {body}")),
+                }
+            }
+            Ok(Err(error)) => Phase::Failed(format!("{} failed: {}", adapter.start_command, error.message)),
+            Err(TryRecvError::Empty) => Phase::RequestingPort { rx, adapter },
+            Err(TryRecvError::Disconnected) => Phase::Failed("the language server session ended".to_string()),
+        }
+    }
+
+    /// Attaches to the next program that has connected to the relay, if any.
+    fn poll_awaiting_program(&mut self, registry: &Registry, docs: &[Document]) -> Phase {
+        let Some(Run { relay, adapter: Some((adapter, adapter_port)) }) = &self.run else {
+            return Phase::Idle;
+        };
+        let port = match relay.accept_program() {
+            Ok(Some(port)) => port,
+            Ok(None) => return Phase::AwaitingProgram,
+            Err(error) => return Phase::Failed(format!("lost the program to debug: {error}")),
+        };
+        // This program's adapter session has been told nothing yet.
+        self.last_sent_breakpoints.clear();
+        let attach = DebugAttach { host: "127.0.0.1".to_string(), port };
+        let Some(attach_args) = registry
+            .debug_attach_arguments(&adapter.adapter_id, &attach)
+            .and_then(|json| serde_json::from_str(&json).ok())
+        else {
+            return Phase::Failed(format!("the {} debug adapter gave no usable attach arguments", adapter.adapter_id));
+        };
+        let initial_breakpoints = docs
+            .iter()
+            .filter(|doc| !doc.breakpoints.is_empty())
+            .map(|doc| (doc.path.clone(), doc.breakpoints.clone()))
+            .collect();
+        match DapSession::connect(*adapter_port) {
+            Ok(mut session) => match session.send_request(
+                "initialize",
+                json!({ "clientID": "foxgarden", "adapterID": adapter.adapter_id, "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path" }),
+            ) {
+                Ok(rx) => Phase::AwaitingInitializeResponse { session, rx, attach_args, initial_breakpoints },
+                Err(error) => Phase::Failed(format!("failed to send the DAP initialize request: {error}")),
+            },
+            Err(error) => Phase::Failed(format!("failed to connect to the debug adapter on port {adapter_port}: {error}")),
+        }
+    }
+
     /// Where the debuggee is currently paused, if it is — `None` while
     /// running, starting, idle, or failed. The caller (`widget.rs`'s
     /// current-line highlight) compares `.0` against its own document's
@@ -376,9 +436,21 @@ impl DebugState {
         match &self.phase {
             Phase::Attached {
                 paused: Some(frame), ..
-            } => Some((frame.file.as_path(), frame.line)),
+            } => frame.location(),
             _ => None,
         }
+    }
+
+    /// Where the debuggee just paused, once per pause: what the editor should
+    /// bring up. `None` for a pause in code with no source file.
+    pub fn take_new_pause(&mut self) -> Option<(PathBuf, usize)> {
+        let Phase::Attached { paused: Some(frame), .. } = &mut self.phase else {
+            return None;
+        };
+        if std::mem::replace(&mut frame.shown, true) {
+            return None;
+        }
+        frame.location().map(|(file, line)| (file.to_path_buf(), line))
     }
 
     /// The full call stack of the frame the debuggee is currently paused
@@ -518,77 +590,44 @@ fn breakpoints_to_resend<'a>(
         .collect()
 }
 
-fn poll_requesting_port(
-    rx: Receiver<Result<Value, ResponseError>>,
-    adapter: DebugAdapterContribution,
-    launch_args: Value,
-    initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>,
-) -> Phase {
-    match rx.try_recv() {
-        // Verified live against a real jdt.ls 1.60.0 + java-debug 0.53.2:
-        // `vscode.java.startDebugSession`'s (the Java adapter's start command) response body is a bare JSON
-        // number (`33267`), not the quoted string the real `vscode-java-
-        // debug` extension's own TypeScript types (`Promise<string>`)
-        // implied before this was actually run — `as_u64` first, `as_str`
-        // kept as a fallback in case a different server version really
-        // does quote it, rather than assuming either shape from docs alone.
-        Ok(Ok(body)) => match body.as_u64().or_else(|| body.as_str().and_then(|s| s.parse().ok())).and_then(|port| u16::try_from(port).ok()) {
-            Some(port) => match DapSession::connect(port) {
-                Ok(mut session) => match session.send_request(
-                    "initialize",
-                    json!({ "clientID": "foxgarden", "adapterID": adapter.adapter_id, "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path" }),
-                ) {
-                    Ok(rx) => Phase::AwaitingInitializeResponse { session, rx, launch_args, initial_breakpoints },
-                    Err(error) => Phase::Failed(format!("failed to send the DAP initialize request: {error}")),
-                },
-                Err(error) => Phase::Failed(format!("failed to connect to the debug adapter on port {port}: {error}")),
-            },
-            None => Phase::Failed(format!("the language server returned an unusable debug port: {body}")),
-        },
-        Ok(Err(error)) => Phase::Failed(format!("{} failed: {}", adapter.start_command, error.message)),
-        Err(TryRecvError::Empty) => Phase::RequestingPort { rx, adapter, launch_args, initial_breakpoints },
-        Err(TryRecvError::Disconnected) => Phase::Failed("the language server session ended".to_string()),
-    }
-}
-
 fn poll_awaiting_initialize(
     session: DapSession,
     rx: Receiver<DapResult>,
-    launch_args: Value,
+    attach_args: Value,
     initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>,
 ) -> Phase {
     match rx.try_recv() {
-        Ok(Ok(_capabilities)) => launch(session, launch_args, initial_breakpoints),
+        Ok(Ok(_capabilities)) => attach(session, attach_args, initial_breakpoints),
         Ok(Err(message)) => Phase::Failed(format!("DAP initialize failed: {message}")),
         Err(TryRecvError::Empty) => Phase::AwaitingInitializeResponse {
             session,
             rx,
-            launch_args,
+            attach_args,
             initial_breakpoints,
         },
         Err(TryRecvError::Disconnected) => Phase::Failed("the debug adapter closed the connection".to_string()),
     }
 }
 
-fn launch(mut session: DapSession, launch_args: Value, initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>) -> Phase {
-    match session.send_request("launch", launch_args) {
-        Ok(launch_rx) => Phase::Launching {
+fn attach(mut session: DapSession, attach_args: Value, initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>) -> Phase {
+    match session.send_request("attach", attach_args) {
+        Ok(attach_rx) => Phase::Attaching {
             session,
-            launch_rx,
-            launch_done: false,
+            attach_rx,
+            attach_done: false,
             initialized_event_seen: false,
             initial_breakpoints,
             breakpoints_sent: false,
         },
-        Err(error) => Phase::Failed(format!("failed to send the DAP launch request: {error}")),
+        Err(error) => Phase::Failed(format!("failed to send the DAP attach request: {error}")),
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn poll_launching(
+fn poll_attaching(
     mut session: DapSession,
-    launch_rx: Receiver<DapResult>,
-    mut launch_done: bool,
+    attach_rx: Receiver<DapResult>,
+    mut attach_done: bool,
     mut initialized_event_seen: bool,
     initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>,
     mut breakpoints_sent: bool,
@@ -600,7 +639,7 @@ fn poll_launching(
         }
     }
     // Sent the instant `initialized` first arrives — deliberately before
-    // `configurationDone` (see `Phase::Launching`'s own doc comment for
+    // `configurationDone` (see `Phase::Attaching`'s own doc comment for
     // why the ordering matters), and only once (`breakpoints_sent` guards
     // against resending on every later poll of this same phase).
     if initialized_event_seen && !breakpoints_sent {
@@ -610,19 +649,22 @@ fn poll_launching(
         }
         breakpoints_sent = true;
     }
-    match launch_rx.try_recv() {
-        Ok(Ok(_)) => launch_done = true,
-        Ok(Err(message)) => return Phase::Failed(format!("launch failed: {message}")),
+    match attach_rx.try_recv() {
+        Ok(Ok(_)) => attach_done = true,
+        Ok(Err(message)) => return Phase::Failed(format!("attach failed: {message}")),
         Err(TryRecvError::Empty) => {}
+        // Once the response is in, its channel is closed too: the
+        // `initialized` event may still be on its way.
+        Err(TryRecvError::Disconnected) if attach_done => {}
         Err(TryRecvError::Disconnected) => return Phase::Failed("the debug adapter closed the connection".to_string()),
     }
-    if launch_done && initialized_event_seen {
+    if attach_done && initialized_event_seen {
         return configuration_done(session);
     }
-    Phase::Launching {
+    Phase::Attaching {
         session,
-        launch_rx,
-        launch_done,
+        attach_rx,
+        attach_done,
         initialized_event_seen,
         initial_breakpoints,
         breakpoints_sent,
@@ -664,7 +706,8 @@ fn poll_attached(
 ) -> Phase {
     for (event, body) in session.poll_events() {
         match event.as_str() {
-            "terminated" | "exited" => return Phase::Idle,
+            // The program's end, not the run's: a test run may start another.
+            "terminated" | "exited" => return Phase::AwaitingProgram,
             "stopped" => {
                 if let Some(thread_id) = parse_stopped_thread_id(&body) {
                     // No `levels` field: DAP treats an absent/zero `levels`
@@ -692,22 +735,18 @@ fn poll_attached(
     }
     if let Some((thread_id, rx)) = &stack_trace_rx {
         match rx.try_recv() {
-            Ok(Ok(body)) => {
-                if let Some((frame_id, file, line)) = parse_top_stack_frame(&body) {
-                    let stack = parse_call_stack(&body);
-                    paused = Some(PausedFrame {
-                        thread_id: *thread_id,
-                        frame_id,
-                        file,
-                        line,
-                        stack,
-                        variables: Vec::new(),
-                        variables_fetched: false,
-                    });
-                }
+            Ok(reply) => {
+                let stack = reply.map(|body| parse_call_stack(&body)).unwrap_or_default();
+                paused = Some(PausedFrame {
+                    thread_id: *thread_id,
+                    variables: Vec::new(),
+                    variables_fetched: stack.is_empty(),
+                    stack,
+                    shown: false,
+                });
                 stack_trace_rx = None;
             }
-            Ok(Err(_)) | Err(TryRecvError::Disconnected) => stack_trace_rx = None,
+            Err(TryRecvError::Disconnected) => stack_trace_rx = None,
             Err(TryRecvError::Empty) => {}
         }
     }
@@ -718,8 +757,11 @@ fn poll_attached(
         // (not `var_fetch == Idle`, which is also true right after the
         // chain finishes) is what tells "not started" apart from "already
         // finished, no more requests needed".
-        if matches!(var_fetch, VarFetch::Idle) && !frame.variables_fetched {
-            match session.send_request("scopes", json!({ "frameId": frame.frame_id })) {
+        if matches!(var_fetch, VarFetch::Idle)
+            && !frame.variables_fetched
+            && let Some(top) = frame.stack.first()
+        {
+            match session.send_request("scopes", json!({ "frameId": top.id })) {
                 Ok(rx) => var_fetch = VarFetch::AwaitingScopes { rx },
                 Err(_) => frame.variables_fetched = true,
             }
@@ -819,26 +861,12 @@ fn parse_stopped_thread_id(body: &Value) -> Option<i64> {
     body.get("threadId").and_then(Value::as_i64)
 }
 
-/// A `stackTrace` response's top frame — its own `id` (needed by `scopes`),
-/// file, and line, converted to this codebase's own 0-indexed line
-/// convention (`- 1`, undoing `linesStartAt1: true`'s DAP-side 1-indexing).
-/// `None` for a frame with no real file `source.path` (e.g. a synthetic/
-/// decompiled source `stackTrace` can legitimately return) — Phase 2's own
-/// stated scope is a file-based current-line highlight, not every possible
-/// DAP source kind.
-fn parse_top_stack_frame(body: &Value) -> Option<(i64, PathBuf, usize)> {
-    let frame = body.get("stackFrames")?.as_array()?.first()?;
-    let id = frame.get("id")?.as_i64()?;
-    let path = frame.get("source")?.get("path")?.as_str()?;
-    let line = frame.get("line")?.as_u64()?;
-    Some((id, PathBuf::from(path), line.saturating_sub(1) as usize))
-}
-
 /// A `stackTrace` response's full frame list, for the call-stack panel
-/// (`PLAN.md` Track 23 Phase 3) — unlike `parse_top_stack_frame`, a frame
-/// with no real file source is kept (`file: None`) rather than dropped,
-/// since a native/synthetic frame still belongs in the stack the user sees,
-/// it just isn't a click-to-jump target.
+/// (`PLAN.md` Track 23 Phase 3). A frame with no real file source is kept
+/// (`file: None`) rather than dropped, since a native/synthetic frame still
+/// belongs in the stack the user sees, it just isn't a click-to-jump target.
+/// Neither is a library class, whose `path` is a `jdt://` URI, nor a native
+/// method, whose line is negative.
 fn parse_call_stack(body: &Value) -> Vec<StackFrameSummary> {
     let Some(frames) = body.get("stackFrames").and_then(Value::as_array) else {
         return Vec::new();
@@ -848,12 +876,13 @@ fn parse_call_stack(body: &Value) -> Vec<StackFrameSummary> {
         .filter_map(|frame| {
             let id = frame.get("id")?.as_i64()?;
             let name = frame.get("name")?.as_str()?.to_string();
-            let line = frame.get("line")?.as_u64()?;
+            let line = frame.get("line").and_then(Value::as_u64).unwrap_or(0);
             let file = frame
                 .get("source")
                 .and_then(|s| s.get("path"))
                 .and_then(Value::as_str)
-                .map(PathBuf::from);
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute());
             Some(StackFrameSummary {
                 id,
                 name,

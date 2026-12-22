@@ -37,7 +37,7 @@ use super::peek::PeekState;
 use super::references::FindReferencesState;
 use super::rename::RenameBox;
 use super::counterpart_gutter;
-use super::run_gutter;
+use super::run_gutter::{self, RunRequest};
 use super::import_completion;
 use super::config_completion;
 use super::path_completion;
@@ -601,7 +601,7 @@ pub fn show(
     // `last_error` is one: this function already returns nothing and has
     // several other "tell the caller what the user did" channels of exactly
     // this shape.
-    run_request: &mut Option<syntax::RunMarker>,
+    run_request: &mut Option<RunRequest>,
     // Set to the 0-based line whose expect/actual marker was clicked this
     // frame, for the caller to jump from.
     counterpart_request: &mut Option<usize>,
@@ -2830,16 +2830,17 @@ pub fn show(
     // column, so the run marker sits in the same "actions on this line"
     // band rather than among the line numbers.
     if run_gutter_width > 0.0
-        && let Some(entry) = run_gutter::show_run_gutter(
+        && let Some(request) = run_gutter::show_run_gutter(
             ui,
             &shell_out.base,
             &main_entries,
+            doc.language.is_some_and(syntax::is_debuggable),
             &id_salt,
             gutter_left + breakpoint_gutter_width + code_action_width,
             dark_mode,
         )
     {
-        *run_request = Some(entry);
+        *run_request = Some(request);
     }
     if counterpart_gutter_width > 0.0
         && let Some(line) = counterpart_gutter::show_counterpart_gutter(

@@ -329,3 +329,84 @@ fn a_javascript_test_ends_with_the_summary_of_the_report_its_runner_wrote() {
     let problem = failed.problem.as_ref().expect("and can be jumped to");
     assert_eq!((problem.path.as_path(), problem.line), (source.as_path(), 7));
 }
+
+/// A debugged program is compiled like any run, then launched through the
+/// tool's debug command, and is over for the debugger when it ends or when
+/// something else takes the panel.
+#[cfg(unix)]
+#[test]
+fn a_debugged_program_is_compiled_first_and_told_where_its_debugger_is() {
+    use fg_extension::{BuildTask, BuildToolContribution, Contributions, Extension, ExtensionManifest};
+
+    struct Shell;
+    impl Extension for Shell {
+        fn manifest(&self) -> ExtensionManifest {
+            ExtensionManifest {
+                id: "shell".to_string(),
+                name: "Shell".to_string(),
+                version: "0".to_string(),
+                schema_version: fg_extension::CURRENT_SCHEMA_VERSION,
+            }
+        }
+        fn capabilities(&self) -> Vec<fg_extension::Capability> {
+            vec![fg_extension::Capability::ProcessExec]
+        }
+        fn contributions(&self) -> Contributions {
+            Contributions {
+                build_tools: vec![BuildToolContribution {
+                    id: "shell".to_string(),
+                    display_name: "Shell".to_string(),
+                    marker_files: vec!["shell.marker".to_string()],
+                }],
+                ..Contributions::default()
+            }
+        }
+        fn build_command(&self, _: &str, root: &Path, _: BuildTask) -> Option<CommandSpec> {
+            Some(CommandSpec::new("sh", root).args(["-c", "echo compiling"]))
+        }
+        fn debug_command(&self, _: &str, root: &Path, target: DebugTarget<'_>, port: u16) -> Option<Result<CommandSpec, String>> {
+            let DebugTarget::Program(run) = target else { return None };
+            if run.entry_point == "Slow" {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            Some(Ok(CommandSpec::new("sh", root).args(["-c".to_string(), format!("echo {} dials {port}", run.entry_point)])))
+        }
+    }
+
+    let dir = test_support::tempdir();
+    let mut registry = fg_extension::Registry::new();
+    registry.register(Box::new(Shell)).unwrap();
+    let tool = registry.build_tool("shell").unwrap();
+    let config = RunConfig { main_class: "Main".to_string(), ..RunConfig::default() };
+
+    let mut state = BuildState::default();
+    state.start_debug_run(dir.path(), &tool, config, 45871).unwrap();
+    assert!(state.is_debug_running());
+    while state.running() {
+        state.poll();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(state.output(), "compiling\nMain dials 45871\n");
+    assert!(!state.is_debug_running());
+
+    // Working out the launch (Maven again, for a real one) must not hold up the
+    // frame, and Stop meanwhile must keep the program from starting.
+    let config = RunConfig { main_class: "Slow".to_string(), ..RunConfig::default() };
+    state.start_debug_run(dir.path(), &tool, config, 45871).unwrap();
+    while !matches!(state.stage, Some(Stage::RunResolving)) {
+        let polled = std::time::Instant::now();
+        state.poll();
+        assert!(polled.elapsed() < std::time::Duration::from_millis(250), "poll waited for the launch");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(state.is_debug_running() && state.is_run_running());
+    state.stop();
+    assert!(!state.running());
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    state.poll();
+    assert_eq!(state.output(), "compiling\n", "the stopped program never started");
+
+    assert!(state.start_debug_test(dir.path(), &tool, "a.B", 45871).is_err(), "this tool debugs no tests");
+    state.start_build(dir.path(), &tool).unwrap();
+    assert!(!state.is_debug_running(), "a build is not the debugger's program");
+}

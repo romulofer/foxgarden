@@ -287,6 +287,10 @@ pub struct Tabs {
     pub copy_path: &'static str,
     pub reveal_in_tree: &'static str,
     pub run_file_tests: &'static str,
+    pub debug_file_tests: &'static str,
+    /// Second line of a run marker's tooltip, where its right-click menu also
+    /// debugs.
+    pub right_click_to_debug: &'static str,
     /// Overflow indicator on the tab bar: how many tabs are scrolled out of
     /// view, e.g. "4 mais".
     pub more_tabs: &'static str,
@@ -800,6 +804,8 @@ pub const PT_BR: Strings = Strings {
         copy_path: "Copiar Caminho",
         reveal_in_tree: "Mostrar na Árvore",
         run_file_tests: "Executar Testes do Arquivo",
+        debug_file_tests: "Depurar Testes do Arquivo",
+        right_click_to_debug: "Clique com o botão direito para depurar",
         more_tabs: "mais",
         more_tabs_hint: "Abas fora da vista — role a barra ou use Ctrl+E",
         save_all: "Salvar Todos",
@@ -1246,6 +1252,8 @@ pub const EN_US: Strings = Strings {
         copy_path: "Copy Path",
         reveal_in_tree: "Reveal in Tree",
         run_file_tests: "Run Tests in File",
+        debug_file_tests: "Debug Tests in File",
+        right_click_to_debug: "Right-click to debug",
         more_tabs: "more",
         more_tabs_hint: "Tabs scrolled out of view — scroll the bar, or use Ctrl+E",
         save_all: "Save All",

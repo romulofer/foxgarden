@@ -541,6 +541,7 @@ sys.stdin.buffer.read()
                 pull_diagnostics: None,
                 file_watchers: Default::default(),
                 status_message: None,
+                service_ready: false,
             },
         )]),
         lang_to_server: HashMap::from([("java".to_string(), "jdtls".to_string())]),
@@ -729,6 +730,7 @@ fn a_document_outside_the_servers_root_is_never_opened_on_it() {
         pull_diagnostics: None,
         file_watchers: Default::default(),
         status_message: None,
+        service_ready: false,
     };
     let mut documents = [
         Document::open(outside.clone(), test_support::languages()).unwrap(),
@@ -791,6 +793,7 @@ fn a_server_asked_for_diagnostics_is_told_which_unopened_files_changed_on_disk()
         pull_diagnostics,
         file_watchers: Default::default(),
         status_message: None,
+        service_ready: false,
     };
     let mut state = LspState::default();
     state.servers.insert("pulls".to_string(), slot(Some(Box::default())));
@@ -833,6 +836,7 @@ fn a_server_is_told_of_the_changed_files_its_watchers_registered() {
             pull_diagnostics: None,
             file_watchers: Default::default(),
             status_message: None,
+            service_ready: false,
         },
     );
     let mut errors = Vec::new();
@@ -867,6 +871,7 @@ fn ready_slot_around(session: LspSession) -> Slot {
         pull_diagnostics: None,
         file_watchers: Default::default(),
         status_message: None,
+        service_ready: false,
     }
 }
 
@@ -1115,6 +1120,26 @@ fn a_service_ready_status_clears_the_status_message() {
         if status_message.is_none() {
             break;
         }
+    }
+}
+
+/// A progress line overtaken by `"ServiceReady"`, as jdt.ls often sends it,
+/// must not put the server back to "indexing" for the rest of the session.
+#[test]
+fn a_progress_status_after_service_ready_is_ignored() {
+    let session = fake_server_sending(
+        r#"{"jsonrpc":"2.0","method":"language/status","params":{"type":"Starting","message":"1100% Starting Java Language Server"}}"#,
+    );
+    let mut slot = ready_slot_around(session);
+    let Slot::Ready { service_ready, .. } = &mut slot else {
+        unreachable!()
+    };
+    *service_ready = true;
+    // Long enough for the reader thread to have delivered it.
+    for _ in 0..50 {
+        apply_server_messages(&mut slot, "JDTLS", None, &mut [], &mut Vec::new(), &mut Vec::new());
+        assert!(matches!(&slot, Slot::Ready { status_message: None, .. }));
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -1806,218 +1831,6 @@ fn java_test_completions_against_a_real_server_carry_their_static_imports() {
     assert!(missing.is_empty(), "completions without their import:\n{}", missing.join("\n"));
 }
 
-/// `PLAN.md` Track 23 Phase 1's own checkpoint: launching a real Java
-/// program under the debugger successfully attaches. Drives the real
-/// chain end to end — a real `mvn compile`, a real jdt.ls session with
-/// `com.microsoft.java.debug.plugin` loaded as a bundle
-/// (`lsp_state::debug_plugin_bundles`), a real `vscode.java.
-/// startDebugSession` call, a real socket connection, and the real DAP
-/// `initialize`/`launch`/`configurationDone` handshake — not a mocked
-/// adapter, since `dap_client`'s own fake-socket tests already cover the
-/// framing/classification logic in isolation and what's unverified here
-/// is everything downstream of it: whether jdt.ls actually starts the
-/// plugin's DAP server on a real port, and whether java-debug actually
-/// accepts this app's own hand-assembled `launch` arguments.
-///
-/// `#[ignore]`d for the same reasons every real-server test here is:
-/// needs a real jdtls + JDK 21 install, plus a real `mvn` on `PATH` to
-/// compile the fixture project this test writes itself. Run with
-/// `--ignored`, `FOXGARDEN_JDTLS`/`FOXGARDEN_JDTLS_JAVA_HOME` set the
-/// same way the hover test above needs them.
-#[test]
-#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
-fn java_debug_launch_against_a_real_server_attaches_to_a_real_process() {
-    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
-    let dir = test_support::tempdir();
-    let root = dir.path();
-    std::fs::write(
-        root.join("pom.xml"),
-        concat!(
-            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n",
-            "  <modelVersion>4.0.0</modelVersion>\n",
-            "  <groupId>com.example</groupId>\n",
-            "  <artifactId>debug-fixture</artifactId>\n",
-            "  <version>1.0.0</version>\n",
-            "  <properties>\n",
-            "    <maven.compiler.release>17</maven.compiler.release>\n",
-            "    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>\n",
-            "  </properties>\n",
-            "</project>\n",
-        ),
-    )
-    .expect("write the fixture pom.xml");
-    let main_dir = root.join("src/main/java/com/example");
-    std::fs::create_dir_all(&main_dir).expect("create the fixture's source tree");
-    std::fs::write(
-        main_dir.join("Main.java"),
-        concat!(
-            "package com.example;\n",
-            "public class Main {\n",
-            "    public static void main(String[] args) throws InterruptedException {\n",
-            "        System.out.println(\"debug fixture running\");\n",
-            "        Thread.sleep(5000);\n",
-            "        System.out.println(\"debug fixture done\");\n",
-            "    }\n",
-            "}\n",
-        ),
-    )
-    .expect("write the fixture Main.java");
-    let compile = std::process::Command::new("mvn")
-        .args(["-q", "compile"])
-        .current_dir(root)
-        .status()
-        .expect("mvn is on PATH");
-    assert!(compile.success(), "real mvn compile of the fixture project failed");
-
-    let mut doc = Document::open(main_dir.join("Main.java"), test_support::languages()).expect("open the fixture");
-    let mut settings = LspSettings {
-        enabled: true,
-        ..Default::default()
-    }
-    .with_binary("jdtls", &binary.display().to_string());
-    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
-    let mut state = LspState::default();
-    sync_until_java_ready(&mut state, &settings, root, &mut doc, test_support::languages());
-
-    let run_config = fg_core::RunConfig {
-        name: "debug fixture".to_string(),
-        main_class: "com.example.Main".to_string(),
-        vm_args: String::new(),
-        program_args: String::new(),
-        env: Vec::new(),
-        working_dir: None,
-    };
-    // `PLAN.md` Track 23 Phase 2: a real breakpoint on the fixture's own
-    // `System.out.println("debug fixture running")` line (0-indexed
-    // line 3 — `package`/`class`/`main` signature/println are lines
-    // 0-3) exercises the *initial* breakpoint path (`start`'s own
-    // `initial_breakpoints`, sent before `configurationDone`), not the
-    // live-toggle path (`sync_breakpoints`) — the point of this test is
-    // proving a breakpoint set up front actually halts execution there.
-    let main_java = main_dir.join("Main.java");
-    let mut debug = crate::debug_state::DebugState::default();
-    debug
-        .start(
-            &mut state,
-            test_support::languages(),
-            root,
-            &test_support::languages().build_tool("maven").expect("the spring extension contributes maven"),
-            &run_config,
-            vec![(main_java.clone(), HashSet::from([3]))],
-        )
-        .expect("starting a debug session against a Ready Java session should succeed");
-
-    // Draining the Java session's own diagnostics/hover plumbing
-    // (`sync_until_java_ready`'s own discipline) keeps the connection
-    // genuinely alive rather than starving it of the polling every
-    // other real-server test in this file already relies on — reused
-    // across every wait loop below, not just the first one.
-    let wait_for_pause = |debug: &mut crate::debug_state::DebugState, state: &mut LspState, doc: &mut Document| {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            debug.poll();
-            let _ = state.sync(&settings, Some(root), std::slice::from_mut(doc), test_support::languages(), &noop_waker());
-            if let Some((file, line)) = debug.paused_location() {
-                break (file.to_path_buf(), line);
-            }
-            match debug.status() {
-                crate::debug_state::DebugStatus::Failed(message) => panic!("debug session failed: {message}"),
-                status => {
-                    assert!(
-                        Instant::now() < deadline,
-                        "debug session never paused; stuck at {status:?}"
-                    );
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-            }
-        }
-    };
-
-    let (paused_file, paused_line) = wait_for_pause(&mut debug, &mut state, &mut doc);
-    assert_eq!(
-        paused_file.canonicalize().expect("java-debug reports a real file path"),
-        main_java.canonicalize().expect("the fixture file exists"),
-        "should pause in the exact file the breakpoint was set on"
-    );
-    assert_eq!(paused_line, 3, "should pause exactly at the breakpoint's own line");
-    assert_eq!(debug.status(), crate::debug_state::DebugStatus::Attached);
-
-    // `PLAN.md` Track 23 Phase 3: the call stack and the `scopes`/
-    // `variables` chain both need extra polling past `paused_location`
-    // itself resolving (the former is fetched in the same `stackTrace`
-    // response, so it's already there; the latter is a separate,
-    // slower background chain — see `debug_state::VarFetch`'s own doc
-    // comment for why).
-    let stack = debug.call_stack();
-    assert!(
-        !stack.is_empty(),
-        "a real stackTrace response should report at least one frame"
-    );
-    // Real java-debug reports a frame's own `name` as `"Main.main(String[])"`
-    // — the declaring class and full signature, not the bare method
-    // name a first guess from the DAP spec alone might expect.
-    assert_eq!(
-        stack[0].name, "Main.main(String[])",
-        "the top frame should be the fixture's own main()"
-    );
-    assert_eq!(
-        stack[0].file.as_deref().and_then(|p| p.canonicalize().ok()),
-        main_java.canonicalize().ok(),
-        "the top frame's own file should be the fixture's Main.java"
-    );
-
-    let variables_deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        debug.poll();
-        let _ = state.sync(&settings, Some(root), std::slice::from_mut(&mut doc), test_support::languages(), &noop_waker());
-        if !debug.variables().is_empty() {
-            break;
-        }
-        assert!(
-            Instant::now() < variables_deadline,
-            "the scopes/variables chain never finished"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let has_args = debug
-        .variables()
-        .iter()
-        .any(|group| group.variables.iter().any(|v| v.name == "args"));
-    assert!(
-        has_args,
-        "main(String[] args)'s own parameter should show up among the real fetched variables"
-    );
-
-    // Step Over: from the println line, the next line reached in the
-    // same frame is the `Thread.sleep(5000)` call right after it.
-    debug.step_over();
-    let (_, line_after_step) = wait_for_pause(&mut debug, &mut state, &mut doc);
-    assert_eq!(line_after_step, 4, "Step Over should land on the next source line");
-
-    // Continue: nothing else stops it, so the debuggee runs to
-    // completion — `Thread.sleep(5000)` makes this genuinely take a
-    // few seconds, hence the generous deadline below.
-    debug.continue_();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        debug.poll();
-        let _ = state.sync(&settings, Some(root), std::slice::from_mut(&mut doc), test_support::languages(), &noop_waker());
-        match debug.status() {
-            crate::debug_state::DebugStatus::Idle => break,
-            crate::debug_state::DebugStatus::Failed(message) => panic!("debug session failed: {message}"),
-            status => {
-                assert!(
-                    Instant::now() < deadline,
-                    "debuggee never terminated after Continue; stuck at {status:?}"
-                );
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
-    }
-
-    debug.stop();
-}
-
 /// `TECHNICAL_DEBT.md` #18: a raw JSON-RPC probe already proved
 /// `kotlin-language-server` itself answers a `list.` completion with
 /// the receiver's own members, but the same action through the real
@@ -2623,3 +2436,6 @@ fn java_language_level_of_the_project_settings_reaches_a_real_server() {
     fg_core::save_project_config(dir.path(), &project).expect("save the project settings");
     sync_until(&mut doc, "jdtls never went back to the level of the POM", &|doc| !refused(doc));
 }
+
+#[path = "lsp_state_test/java_debug_test.rs"]
+mod java_debug_test;

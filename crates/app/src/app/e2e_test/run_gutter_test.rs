@@ -131,3 +131,36 @@ fn clicking_a_python_marker_outside_a_python_project_reports_no_build_tool() {
         "a folder with no pyproject.toml, requirements.txt or main.py is not a Python project"
     );
 }
+
+#[test]
+fn a_markers_right_click_menu_debugs_and_says_why_it_cannot() {
+    let mut app = E2e::launch(&[("CalcTest.java", WITH_TESTS), ("pom.xml", "<project/>")]);
+    app.click_tree("CalcTest.java");
+
+    app.click_secondary(&msg::run_test("adds"));
+    app.click(&msg::debug_test("adds"));
+
+    assert!(app.shows_containing("language server isn't ready"), "no server runs in this test");
+    assert!(!app.app().build_state.running(), "nothing is built for a session that cannot start");
+}
+
+#[test]
+fn a_test_files_tab_offers_to_debug_its_tests() {
+    let mut app = E2e::launch(&[("CalcTest.java", WITH_TESTS), ("pom.xml", "<project/>")]);
+    app.click_tree("CalcTest.java");
+
+    app.click_tab_secondary("CalcTest.java");
+    app.click(t().tabs.debug_file_tests);
+
+    assert!(app.shows_containing("language server isn't ready"));
+}
+
+#[test]
+fn a_language_no_adapter_debugs_offers_only_to_run() {
+    let mut app = E2e::launch(&[("tool.py", PYTHON_SCRIPT)]);
+    app.click_tree("tool.py");
+
+    app.click_secondary(&msg::run_main_class("tool.py"));
+
+    assert!(!app.shows(&msg::debug_main_class("tool.py")));
+}

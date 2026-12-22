@@ -51,6 +51,7 @@ pub use hover::HoverState;
 pub use peek::PeekState;
 pub use references::FindReferencesState;
 pub use rename::RenameBox;
+pub use run_gutter::RunRequest;
 pub use route_scan::{RouteCache, route_files, scan_project_routes_cached};
 pub use templates::{
     Template, global_templates, UserTemplate, UserTemplates, parse_user_templates,

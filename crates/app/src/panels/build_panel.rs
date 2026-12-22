@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use fg_core::{BuildProblem, BuildToolHandle, EditorState, LineCoverage, ProblemSeverity, RunConfig};
-use fg_extension::ProjectTaskHandle;
+use fg_extension::{CommandSpec, DebugTarget, ProjectTaskHandle};
 use fg_i18n::t;
 
 use crate::tied_child::TiedChild;
@@ -60,6 +60,8 @@ struct BuildRow {
 enum BuildEvent {
     Line(String),
     Finished { success: bool },
+    /// The compiled program's launch, once worked out (`Stage::RunResolving`).
+    Launch(Result<CommandSpec, String>),
 }
 
 /// What the currently in-flight process (if any) is for. `Build` stops
@@ -77,7 +79,12 @@ enum Stage {
         project_root: PathBuf,
         tool: BuildToolHandle,
         config: RunConfig,
+        /// Where the program looks for its debugger, when it is debugged.
+        debug_port: Option<u16>,
     },
+    /// Working out how to launch what was just compiled, on a thread of its
+    /// own: resolving the classpath runs Maven or Gradle again.
+    RunResolving,
     RunLaunched,
     Test {
         project_root: PathBuf,
@@ -180,6 +187,8 @@ pub struct BuildState {
     /// output but no build tool, and `Stage` would then need the field on
     /// every arm.
     output_tool: Option<BuildToolHandle>,
+    /// Whether the running task is a debug session's program.
+    debugged: bool,
     /// The project root the running task's tool was started for; a problem whose
     /// file the tool printed relative is taken from it.
     output_root: Option<PathBuf>,
@@ -199,7 +208,13 @@ impl BuildState {
     }
 
     pub fn is_run_running(&self) -> bool {
-        self.running() && matches!(self.stage, Some(Stage::RunCompiling { .. }) | Some(Stage::RunLaunched))
+        self.running() && matches!(self.stage, Some(Stage::RunCompiling { .. } | Stage::RunResolving | Stage::RunLaunched))
+    }
+
+    /// Whether a debug session's program is being compiled or running: false
+    /// again once it ends, or once anything else is started in its place.
+    pub fn is_debug_running(&self) -> bool {
+        self.running() && self.debugged
     }
 
     pub fn is_test_running(&self) -> bool {
@@ -272,12 +287,32 @@ impl BuildState {
     /// Relative paths in a launched program's output are read against its
     /// working directory.
     pub fn start_run(&mut self, project_root: &Path, tool: &BuildToolHandle, config: RunConfig) -> std::io::Result<()> {
+        self.start_program(project_root, tool, config, None)
+    }
+
+    /// [`Self::start_run`], with the program waiting for a debugger on
+    /// `debug_port`.
+    pub fn start_debug_run(
+        &mut self,
+        project_root: &Path,
+        tool: &BuildToolHandle,
+        config: RunConfig,
+        debug_port: u16,
+    ) -> std::io::Result<()> {
+        self.start_program(project_root, tool, config, Some(debug_port))
+    }
+
+    fn start_program(
+        &mut self,
+        project_root: &Path,
+        tool: &BuildToolHandle,
+        config: RunConfig,
+        debug_port: Option<u16>,
+    ) -> std::io::Result<()> {
         self.reset();
+        self.debugged = debug_port.is_some();
         if tool.command(project_root, fg_core::BuildTask::Compile).is_none() {
-            let spec = tool
-                .run_command(project_root, &config.to_run_spec())
-                .unwrap_or_else(|| Err(format!("{} cannot launch a program", tool.display_name)))
-                .map_err(std::io::Error::other)?;
+            let spec = program_command(tool, project_root, &config, debug_port).map_err(std::io::Error::other)?;
             self.output_tool = Some(tool.clone());
             self.output_root = Some(spec.cwd.clone());
             self.spawn_process(spec.to_command())?;
@@ -289,6 +324,7 @@ impl BuildState {
             project_root: project_root.to_path_buf(),
             tool: tool.clone(),
             config,
+            debug_port,
         });
         Ok(())
     }
@@ -319,6 +355,34 @@ impl BuildState {
         let spec = tool
             .test_command(project_root, filter)
             .ok_or_else(|| std::io::Error::other(format!("{} cannot run a single test", tool.display_name)))?;
+        self.spawn_filtered_test(project_root, tool, filter, spec)
+    }
+
+    /// [`Self::start_filtered_test`], with the tests waiting for a debugger on
+    /// `debug_port`.
+    pub fn start_debug_test(
+        &mut self,
+        project_root: &Path,
+        tool: &BuildToolHandle,
+        filter: &str,
+        debug_port: u16,
+    ) -> std::io::Result<()> {
+        self.reset();
+        self.debugged = true;
+        let spec = tool
+            .debug_command(project_root, DebugTarget::Tests(filter), debug_port)
+            .unwrap_or_else(|| Err(cannot_debug(tool)))
+            .map_err(std::io::Error::other)?;
+        self.spawn_filtered_test(project_root, tool, filter, spec)
+    }
+
+    fn spawn_filtered_test(
+        &mut self,
+        project_root: &Path,
+        tool: &BuildToolHandle,
+        filter: &str,
+        spec: CommandSpec,
+    ) -> std::io::Result<()> {
         self.output_tool = Some(tool.clone());
         self.output_root = Some(project_root.to_path_buf());
         self.spawn_process(spec.to_command())?;
@@ -383,6 +447,12 @@ impl BuildState {
     /// dropping our own handle to it (which would leave it running,
     /// detached). A no-op if nothing is running.
     pub fn stop(&mut self) {
+        // No process to kill yet, only a launch that must not happen.
+        if matches!(self.stage, Some(Stage::RunResolving)) {
+            self.rx = None;
+            self.stage = None;
+            self.last_success = Some(false);
+        }
         if let Ok(mut guard) = self.child.lock()
             && let Some(child) = guard.as_mut()
         {
@@ -423,11 +493,18 @@ impl BuildState {
         }
     }
 
+    /// Everything the panel shows, one row a line.
+    #[cfg(test)]
+    pub fn output(&self) -> String {
+        self.rows.iter().map(|row| format!("{}\n", row.text)).collect()
+    }
+
     fn reset(&mut self) {
         self.stop();
         self.rows.clear();
         self.rx = None;
         self.stage = None;
+        self.debugged = false;
         self.last_success = None;
         self.coverage_result = None;
         self.output_tool = None;
@@ -577,7 +654,10 @@ impl BuildState {
         self.coverage_result = Some(result);
     }
 
-    fn poll(&mut self) {
+    /// Takes in what the running task printed and starts what follows it (the
+    /// program after its compile). Called every frame, by the app as well as by
+    /// the panel: a run goes on while another tab of the dock is on screen.
+    pub fn poll(&mut self) {
         let Some(rx) = self.rx.take() else { return };
         let mut still_running = true;
         loop {
@@ -593,6 +673,28 @@ impl BuildState {
                     });
                     self.rows.push(BuildRow { text, problem });
                 }
+                Ok(BuildEvent::Launch(launch)) => {
+                    still_running = false;
+                    self.stage = None;
+                    let failure = match launch {
+                        Ok(spec) => match self.spawn_process(spec.to_command()) {
+                            Ok(()) => {
+                                // The program's own errors name files relative to
+                                // where it runs, not to the project.
+                                self.output_root = Some(spec.cwd.clone());
+                                self.stage = Some(Stage::RunLaunched);
+                                None
+                            }
+                            Err(err) => Some(format!("Failed to launch: {err}")),
+                        },
+                        Err(err) => Some(format!("Failed to resolve run classpath: {err}")),
+                    };
+                    if let Some(text) = failure {
+                        self.rows.push(BuildRow { text, problem: None });
+                        self.last_success = Some(false);
+                    }
+                    break;
+                }
                 Ok(BuildEvent::Finished { success }) => {
                     still_running = false;
                     match self.stage.take() {
@@ -600,33 +702,16 @@ impl BuildState {
                             project_root,
                             tool,
                             config,
-                        }) if success => match tool
-                            .run_command(&project_root, &config.to_run_spec())
-                            .unwrap_or_else(|| Err(format!("{} cannot launch a program", tool.display_name)))
-                        {
-                            Ok(spec) => match self.spawn_process(spec.to_command()) {
-                                Ok(()) => {
-                                    // The program's own errors name files relative to
-                                    // where it runs, not to the project.
-                                    self.output_root = Some(spec.cwd.clone());
-                                    self.stage = Some(Stage::RunLaunched);
-                                }
-                                Err(err) => {
-                                    self.rows.push(BuildRow {
-                                        text: format!("Failed to launch: {err}"),
-                                        problem: None,
-                                    });
-                                    self.last_success = Some(false);
-                                }
-                            },
-                            Err(err) => {
-                                self.rows.push(BuildRow {
-                                    text: format!("Failed to resolve run classpath: {err}"),
-                                    problem: None,
-                                });
-                                self.last_success = Some(false);
-                            }
-                        },
+                            debug_port,
+                        }) if success => {
+                            let (tx, rx) = channel();
+                            std::thread::spawn(move || {
+                                let launch = program_command(&tool, &project_root, &config, debug_port);
+                                let _ = tx.send(BuildEvent::Launch(launch));
+                            });
+                            self.rx = Some(rx);
+                            self.stage = Some(Stage::RunResolving);
+                        }
                         Some(Stage::Test { project_root, tool, filter }) => {
                             self.last_success = Some(success);
                             self.append_test_summary(&project_root, &tool, filter.as_deref());
@@ -693,6 +778,29 @@ impl BuildState {
             self.rx = Some(rx);
         }
     }
+}
+
+/// The process launching `config`, waiting for a debugger on `debug_port` when
+/// there is one.
+fn program_command(
+    tool: &BuildToolHandle,
+    project_root: &Path,
+    config: &RunConfig,
+    debug_port: Option<u16>,
+) -> Result<CommandSpec, String> {
+    let run = config.to_run_spec();
+    match debug_port {
+        Some(port) => tool
+            .debug_command(project_root, DebugTarget::Program(&run), port)
+            .unwrap_or_else(|| Err(cannot_debug(tool))),
+        None => tool
+            .run_command(project_root, &run)
+            .unwrap_or_else(|| Err(format!("{} cannot launch a program", tool.display_name))),
+    }
+}
+
+fn cannot_debug(tool: &BuildToolHandle) -> String {
+    format!("{} cannot debug this", tool.display_name)
 }
 
 /// Waits for the child in `slot` to exit and reports whether it succeeded.

@@ -364,6 +364,30 @@ msg! {
 }
 
 msg! {
+    /// The run gutter's right-click menu, on a test class.
+    debug_test_class(class: &str) {
+        pt: "Depurar os testes de {class}",
+        en: "Debug tests in {class}",
+    }
+}
+
+msg! {
+    /// The run gutter's right-click menu, on one test method.
+    debug_test(name: &str) {
+        pt: "Depurar o teste {name}",
+        en: "Debug test {name}",
+    }
+}
+
+msg! {
+    /// The run gutter's right-click menu, on an entry point.
+    debug_main_class(class: &str) {
+        pt: "Depurar {class}",
+        en: "Debug {class}",
+    }
+}
+
+msg! {
     /// A Docker action's own `Command::spawn` failing (`docker` missing
     /// from `PATH`, e.g.) — not the build/run itself failing, which
     /// instead shows up as ordinary lines in the build output panel

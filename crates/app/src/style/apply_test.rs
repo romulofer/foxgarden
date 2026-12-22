@@ -32,12 +32,14 @@ fn apply_forces_a_floating_hover_grow_scrollbar_in_both_themes() {
 /// white and makes the cue vanish. Every translucent light-theme color must
 /// be a real tint.
 #[test]
-fn light_translucent_colors_tint_rather_than_brighten() {
+fn translucent_colors_tint_rather_than_brighten() {
     for color in [
         occurrence_highlight(false),
         bracket_match(false),
         structure(false),
         debug_current_line(false),
+        // Dark, but a whole line of text sits on it: added up, it hid the text.
+        debug_current_line(true),
     ] {
         let [r, g, b, a] = color.to_array();
         assert!(r <= a && g <= a && b <= a, "{color:?} is not a valid premultiplied color");

@@ -9,7 +9,7 @@
 //! to let any line be clicked.
 
 use egui::Sense;
-use fg_i18n::msg;
+use fg_i18n::{msg, t};
 use syntax::{RunKind, RunMarker};
 
 use super::text_area::TextAreaOutput;
@@ -22,18 +22,28 @@ use crate::style::theme;
 /// existed.
 pub(super) const RUN_GUTTER_WIDTH: f32 = 14.0;
 
+/// What a run marker (or a tab's test entries) asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunRequest {
+    pub marker: RunMarker,
+    /// Under the debugger, rather than on its own.
+    pub debug: bool,
+}
+
 /// Paints a ▶ on each shaped row whose logical line declares a `main`, and
 /// returns the entry whose marker was clicked this frame (at most one — two
 /// markers can't be clicked in the same frame). `gutter_left` is this
-/// column's own left edge.
+/// column's own left edge. A click runs; where the language is `debuggable`, a
+/// right click offers to debug too.
 pub(super) fn show_run_gutter(
     ui: &egui::Ui,
     out: &TextAreaOutput,
     entries: &[RunMarker],
+    debuggable: bool,
     id_salt: &str,
     gutter_left: f32,
     dark_mode: bool,
-) -> Option<RunMarker> {
+) -> Option<RunRequest> {
     if entries.is_empty() {
         return None;
     }
@@ -60,9 +70,14 @@ pub(super) fn show_run_gutter(
             RunKind::SingleTest => msg::run_test(&entry.target.label),
             RunKind::Test => msg::run_test_class(&entry.target.label),
         };
+        let hint = if debuggable {
+            format!("{label}\n{}", t().tabs.right_click_to_debug)
+        } else {
+            label.clone()
+        };
         let response = ui
             .interact(rect, id, Sense::click())
-            .on_hover_text(label.clone())
+            .on_hover_text(hint)
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         // A bare `interact` rect is invisible to the accessibility tree —
         // and so to a screen reader and to the e2e harness both. The marker
@@ -77,7 +92,22 @@ pub(super) fn show_run_gutter(
         painter.add(egui::Shape::convex_polygon(triangle(rect), color, egui::Stroke::NONE));
 
         if response.clicked() {
-            clicked = Some(entry.clone());
+            clicked = Some(RunRequest { marker: entry.clone(), debug: false });
+        }
+        if debuggable {
+            response.context_menu(|ui| {
+                let debug_label = match entry.target.kind {
+                    RunKind::Main => msg::debug_main_class(&entry.target.label),
+                    RunKind::SingleTest => msg::debug_test(&entry.target.label),
+                    RunKind::Test => msg::debug_test_class(&entry.target.label),
+                };
+                for (label, debug) in [(&label, false), (&debug_label, true)] {
+                    if ui.button(label).clicked() {
+                        clicked = Some(RunRequest { marker: entry.clone(), debug });
+                        ui.close();
+                    }
+                }
+            });
         }
     }
     clicked

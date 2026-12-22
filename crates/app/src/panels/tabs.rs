@@ -175,7 +175,7 @@ pub fn show(
     welcome: &mut crate::panels::welcome::WelcomeOutcome,
     // Set to the entry point whose run-gutter ▶ was clicked this frame, for
     // the caller to launch — see `editor::show`'s own parameter.
-    run_request: &mut Option<syntax::RunMarker>,
+    run_request: &mut Option<editor::RunRequest>,
     counterpart_request: &mut Option<usize>,
     recent_projects: &[PathBuf],
 ) {
@@ -290,11 +290,15 @@ pub fn show(
                                         let tree = parser.tree()?;
                                         syntax::file_test_marker(tree, &doc.buffer.to_string(), parser.language(), doc.path())
                                     });
-                                    if let Some(marker) = file_tests
-                                        && ui.button(t().tabs.run_file_tests).clicked()
-                                    {
-                                        *run_request = Some(marker);
-                                        ui.close();
+                                    if let Some(marker) = file_tests {
+                                        let debuggable = doc.language.is_some_and(syntax::is_debuggable);
+                                        if ui.button(t().tabs.run_file_tests).clicked() {
+                                            *run_request = Some(editor::RunRequest { marker, debug: false });
+                                            ui.close();
+                                        } else if debuggable && ui.button(t().tabs.debug_file_tests).clicked() {
+                                            *run_request = Some(editor::RunRequest { marker, debug: true });
+                                            ui.close();
+                                        }
                                     }
                                     ui.separator();
                                     let toggle_label = if doc.read_only {

@@ -823,6 +823,17 @@ impl BuildToolHandle {
         self.extension.run_command(self.id, project_root, run)
     }
 
+    /// The process that runs `target` waiting for a debugger on
+    /// `127.0.0.1:port` — see [`Extension::debug_command`].
+    pub fn debug_command(
+        &self,
+        project_root: &Path,
+        target: crate::DebugTarget<'_>,
+        port: u16,
+    ) -> Option<Result<CommandSpec, String>> {
+        self.extension.debug_command(self.id, project_root, target, port)
+    }
+
     /// Where a successful build leaves its compiled output — needed by
     /// anything that analyses compiled artifacts rather than sources.
     pub fn classes_dir(&self, project_root: &Path) -> Option<PathBuf> {

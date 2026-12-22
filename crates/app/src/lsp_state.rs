@@ -131,6 +131,10 @@ enum Slot {
         /// however long that import keeps running with nothing anywhere
         /// to say completions/diagnostics are about to be wrong or empty.
         status_message: Option<String>,
+        /// Whether `"ServiceReady"` came. jdt.ls reports its progress from
+        /// another thread, so a last `"Starting"` often arrives after it, and
+        /// nothing would ever clear that one.
+        service_ready: bool,
     },
     Failed {
         config: SessionConfig,
@@ -1017,6 +1021,7 @@ fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
                         pull_diagnostics,
                         file_watchers: FileWatchers::default(),
                         status_message: None,
+                        service_ready: false,
                     };
                 }
             }
@@ -1491,6 +1496,7 @@ fn apply_server_messages(
         config,
         session,
         status_message,
+        service_ready,
         pull_diagnostics,
         file_watchers,
         ..
@@ -1538,12 +1544,15 @@ fn apply_server_messages(
                     // The project import this message was tracking is done
                     // (successfully or not — a prior `"Error"` status
                     // already reported the failure) — nothing left to show.
-                    "ServiceReady" => *status_message = None,
+                    "ServiceReady" => *service_ready = true,
                     "Error" => {
                         errors.push(format!("{}: {}", display_name, status.message));
                         *status_message = Some(status.message);
                     }
                     _ => *status_message = Some(status.message),
+                }
+                if *service_ready {
+                    *status_message = None;
                 }
             }
             // The standard way any server reports what went wrong on its

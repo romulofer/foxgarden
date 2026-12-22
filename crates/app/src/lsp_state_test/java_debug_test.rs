@@ -1,0 +1,304 @@
+//! Debugging real programs end to end: the build panel compiles and starts
+//! them, they reach the session through `debug_relay`, and a real jdt.ls with
+//! java-debug drives them.
+//!
+//! `#[ignore]`d for the same reasons every real-server test is: they need a
+//! real jdtls (with its java-debug jar beside it) and JDK 21, plus real `mvn`
+//! and `gradle` on `PATH`. Run with `--ignored`, `FOXGARDEN_JDTLS`/
+//! `FOXGARDEN_JDTLS_JAVA_HOME` set as for the others.
+
+use super::*;
+use crate::debug_state::{DebugState, DebugStatus};
+use crate::panels::build_panel::BuildState;
+
+const POM: &str = r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId>
+  <artifactId>not-the-folder-name</artifactId>
+  <version>1.0.0</version>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>5.11.3</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>
+"#;
+
+const BUILD_GRADLE: &str = r#"plugins { id 'java' }
+repositories { mavenCentral() }
+dependencies {
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.3'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+test { useJUnitPlatform() }
+"#;
+
+/// Gradle refuses a project named after a temporary folder's leading dot.
+const SETTINGS_GRADLE: (&str, &str) = ("settings.gradle", "rootProject.name = 'fixture'\n");
+
+const MAIN: &str = r#"package com.example;
+public class Main {
+    public static void main(String[] args) {
+        System.out.println("fixture running");
+        System.out.println("fixture done");
+    }
+}
+"#;
+
+/// The breakpoint goes on `int sum`, 0-indexed line 7.
+const CALC_TEST: &str = r#"package com.example;
+
+import org.junit.jupiter.api.Test;
+
+class CalcTest {
+    @Test
+    void adds() {
+        int sum = 1 + 1;
+        System.out.println("sum is " + sum);
+    }
+
+    @Test
+    void subtracts() {
+        System.out.println("not asked for");
+    }
+}
+"#;
+
+struct Session {
+    dir: tempfile::TempDir,
+    doc: Document,
+    settings: LspSettings,
+    lsp: LspState,
+    debug: DebugState,
+    build: BuildState,
+    tool: fg_extension::BuildToolHandle,
+}
+
+impl Session {
+    /// A project of `files` with `open` the only tab, its language server up.
+    fn open(tool: &str, files: &[(&str, &str)], open: &str, breakpoint: usize) -> Self {
+        let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+        let dir = test_support::tempdir();
+        for (path, content) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        }
+        let mut doc = Document::open(dir.path().join(open), test_support::languages()).expect("open the fixture");
+        doc.breakpoints.insert(breakpoint);
+        let mut settings = LspSettings {
+            enabled: true,
+            ..Default::default()
+        }
+        .with_binary("jdtls", &binary.display().to_string());
+        *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+        let mut lsp = LspState::default();
+        sync_until_java_ready(&mut lsp, &settings, dir.path(), &mut doc, test_support::languages());
+        // java-debug finds a paused frame's source file only once the project
+        // is imported.
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while !matches!(lsp.servers.get("jdtls"), Some(Slot::Ready { service_ready: true, .. })) {
+            let _ = lsp.sync(&settings, Some(dir.path()), std::slice::from_mut(&mut doc), test_support::languages(), &noop_waker());
+            assert!(Instant::now() < deadline, "jdtls never finished importing the fixture");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Self {
+            dir,
+            doc,
+            settings,
+            lsp,
+            debug: DebugState::default(),
+            build: BuildState::default(),
+            tool: test_support::languages().build_tool(tool).expect("the spring extension contributes it"),
+        }
+    }
+
+    fn debug_port(&mut self) -> u16 {
+        self.debug
+            .start(&mut self.lsp, test_support::languages())
+            .expect("the Java session is ready")
+    }
+
+    /// What `app.rs` does every frame.
+    fn frame(&mut self) {
+        let docs = std::slice::from_mut(&mut self.doc);
+        let _ = self.lsp.sync(&self.settings, Some(self.dir.path()), docs, test_support::languages(), &noop_waker());
+        self.build.poll();
+        self.debug.poll(test_support::languages(), docs);
+        self.debug.sync_breakpoints(docs.iter());
+        if !self.build.is_debug_running() {
+            self.debug.finish();
+        }
+    }
+
+    fn wait(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while !done(self) {
+            self.frame();
+            if let DebugStatus::Failed(message) = self.debug.status() {
+                panic!("debug session failed: {message}\n{}", self.build.output());
+            }
+            assert!(
+                done(self) || (self.build.running() && Instant::now() < deadline),
+                "{what} never happened; {:?}\n{}",
+                self.debug.status(),
+                self.build.output()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn wait_for_pause_at(&mut self, line: usize) {
+        self.wait("the pause", |s| s.debug.is_paused());
+        let (file, paused_line) = self.debug.paused_location().unwrap();
+        assert_eq!(file.canonicalize().unwrap(), self.doc.path.canonicalize().unwrap());
+        assert_eq!(paused_line, line);
+    }
+
+    fn wait_for_variable(&mut self, name: &str) {
+        self.wait("the variables", |s| !s.debug.variables().is_empty());
+        let shown = self.debug.variables().iter().any(|group| group.variables.iter().any(|v| v.name == name));
+        assert!(shown, "{name} should be among the paused frame's variables");
+    }
+
+    fn continue_to_the_end(&mut self) {
+        self.debug.continue_();
+        self.wait("the end of the session", |s| s.debug.status() == DebugStatus::Idle);
+    }
+}
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_of_a_program_against_a_real_server_compiles_it_and_shows_its_output() {
+    let mut session = Session::open(
+        "maven",
+        &[("pom.xml", POM), ("src/main/java/com/example/Main.java", MAIN)],
+        "src/main/java/com/example/Main.java",
+        3,
+    );
+    let port = session.debug_port();
+    let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
+    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+
+    session.wait_for_pause_at(3);
+    assert!(!session.build.output().contains("fixture running"), "paused before the line runs");
+    assert_eq!(session.debug.status(), DebugStatus::Attached);
+    // java-debug reports a frame's `name` with its class and full signature.
+    assert_eq!(session.debug.call_stack()[0].name, "Main.main(String[])");
+    session.wait_for_variable("args");
+
+    session.debug.step_over();
+    session.wait_for_pause_at(4);
+    session.continue_to_the_end();
+    let output = session.build.output();
+    assert!(output.contains("fixture running") && output.contains("fixture done"), "{output}");
+}
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_of_one_maven_test_against_a_real_server_pauses_in_it() {
+    debug_one_test("maven", &[("pom.xml", POM)]);
+}
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and gradle on PATH; run with --ignored"]
+fn java_debug_of_one_gradle_test_against_a_real_server_pauses_in_it() {
+    debug_one_test("gradle", &[("build.gradle", BUILD_GRADLE), SETTINGS_GRADLE]);
+}
+
+fn debug_one_test(tool: &str, build_files: &[(&str, &str)]) {
+    let mut session = Session::open(
+        tool,
+        &[build_files, &[("src/test/java/com/example/CalcTest.java", CALC_TEST)]].concat(),
+        "src/test/java/com/example/CalcTest.java",
+        7,
+    );
+    let port = session.debug_port();
+    session
+        .build
+        .start_debug_test(session.dir.path(), &session.tool, "com.example.CalcTest#adds", port)
+        .unwrap();
+
+    session.wait_for_pause_at(7);
+    session.debug.step_over();
+    session.wait_for_pause_at(8);
+    session.wait_for_variable("sum");
+    session.continue_to_the_end();
+    let output = session.build.output();
+    assert!(output.contains("Tests: 1 total, 1 passed"), "{output}");
+}
+
+/// A test run that starts a JVM per class: each is attached to in its turn.
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_follows_every_program_a_test_run_starts() {
+    let pom = POM.replace(
+        "<maven.compiler.release>",
+        "<reuseForks>false</reuseForks><maven.compiler.release>",
+    );
+    let other = CALC_TEST.replace("CalcTest", "CalcAgainTest");
+    let mut session = Session::open(
+        "maven",
+        &[
+            ("pom.xml", &pom),
+            ("src/test/java/com/example/CalcTest.java", CALC_TEST),
+            ("src/test/java/com/example/CalcAgainTest.java", &other),
+        ],
+        "src/test/java/com/example/CalcTest.java",
+        7,
+    );
+    let port = session.debug_port();
+    session
+        .build
+        .start_debug_test(session.dir.path(), &session.tool, "com.example.Calc*Test", port)
+        .unwrap();
+
+    session.wait_for_pause_at(7);
+    session.continue_to_the_end();
+    let output = session.build.output();
+    assert!(output.contains("Tests run: 4, Failures: 0"), "{output}");
+}
+
+/// Stop while paused leaves neither the build nor the test's JVM behind.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and gradle on PATH; run with --ignored"]
+fn java_debug_stopped_while_paused_leaves_no_test_process_behind() {
+    let mut session = Session::open(
+        "gradle",
+        &[("build.gradle", BUILD_GRADLE), SETTINGS_GRADLE, ("src/test/java/com/example/CalcTest.java", CALC_TEST)],
+        "src/test/java/com/example/CalcTest.java",
+        7,
+    );
+    let port = session.debug_port();
+    session
+        .build
+        .start_debug_test(session.dir.path(), &session.tool, "com.example.CalcTest#adds", port)
+        .unwrap();
+    session.wait_for_pause_at(7);
+    let address = format!("address=127.0.0.1:{port}");
+    let jvms = || {
+        std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .filter_map(|entry| std::fs::read(entry.path().join("cmdline")).ok())
+            .filter(|line| String::from_utf8_lossy(line).split('\0').any(|arg| arg.starts_with("-agentlib") && arg.ends_with(&address)))
+            .count()
+    };
+    assert_eq!(jvms(), 1);
+
+    session.debug.stop();
+    session.build.stop();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while jvms() > 0 {
+        assert!(Instant::now() < deadline, "the test's JVM outlived Stop");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}

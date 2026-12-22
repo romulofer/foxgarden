@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::{
-    AnalyzerContribution, AnalyzerHandle, ProfilerContribution, ProfilerHandle, BuildToolContribution, DebugAdapterContribution, DebugLaunch, RuntimeContribution, RuntimeHandle, BuildToolHandle, Contributions, Extension,
+    AnalyzerContribution, AnalyzerHandle, ProfilerContribution, ProfilerHandle, BuildToolContribution, DebugAdapterContribution, DebugAttach, RuntimeContribution, RuntimeHandle, BuildToolHandle, Contributions, Extension,
     ExtensionHandle, ExtensionManifest,
     GrammarContribution, InstalledRuntime, LanguageId, LanguageIndex, LanguageServerContribution, ProjectRelease,
     RegisteredLanguage, ResolvedServerStart, ScaffoldContribution, ScaffoldSpec, ServerInstallHandle, ServerStartContext,
@@ -790,11 +790,11 @@ impl Registry {
         self.debug_adapters.first().map(|(adapter, _)| adapter)
     }
 
-    /// The DAP `launch` arguments for `adapter_id`, from the extension that
+    /// The DAP `attach` arguments for `adapter_id`, from the extension that
     /// owns it.
-    pub fn debug_launch_arguments(&self, adapter_id: &str, launch: &DebugLaunch) -> Option<String> {
+    pub fn debug_attach_arguments(&self, adapter_id: &str, attach: &DebugAttach) -> Option<String> {
         let (_, owner) = self.debug_adapters.iter().find(|(adapter, _)| adapter.adapter_id == adapter_id)?;
-        self.extensions[*owner].debug_launch_arguments(adapter_id, launch)
+        self.extensions[*owner].debug_attach_arguments(adapter_id, attach)
     }
 
     pub fn grammar(&self, language_id: &str) -> Option<&GrammarContribution> {

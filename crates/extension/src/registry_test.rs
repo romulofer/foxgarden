@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::{
     AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerRun, BuildTask, CommandSpec, FilenamePattern,
-    ArchiveKind, DebugAdapterContribution, DebugLaunch, LatestVersionSource, RunSpec, RuntimeContribution, RuntimeInstall, ServerInstall,
+    ArchiveKind, DebugAdapterContribution, DebugAttach, LatestVersionSource, RuntimeContribution, RuntimeInstall, ServerInstall,
     GrammarSource, InjectionContribution, LanguageContribution, NodeKinds, ProblemSeverity, ProfileEvent, ProfileRequest, ProfilerContribution,
 };
 
@@ -1178,7 +1178,7 @@ fn adapter(language_id: &str) -> DebugAdapterContribution {
 }
 
 #[test]
-fn the_first_registered_debug_adapter_starts_sessions_and_its_owner_writes_the_launch() {
+fn the_first_registered_debug_adapter_starts_sessions_and_its_owner_writes_the_attach() {
     struct Launcher;
     impl Extension for Launcher {
         fn capabilities(&self) -> Vec<Capability> {
@@ -1199,24 +1199,17 @@ fn the_first_registered_debug_adapter_starts_sessions_and_its_owner_writes_the_l
                 ..Default::default()
             }
         }
-        fn debug_launch_arguments(&self, adapter_id: &str, launch: &DebugLaunch) -> Option<String> {
-            (adapter_id == "elvish-dap").then(|| format!("{{\"entry\":\"{}\"}}", launch.run.entry_point))
+        fn debug_attach_arguments(&self, adapter_id: &str, attach: &DebugAttach) -> Option<String> {
+            (adapter_id == "elvish-dap").then(|| format!("{{\"port\":{}}}", attach.port))
         }
     }
     let mut registry = Registry::new();
     registry.register(Box::new(Launcher)).unwrap();
-    let launch = DebugLaunch {
-        name: "run".to_string(),
-        project_name: "p".to_string(),
-        project_root: std::path::PathBuf::from("/project"),
-        run: RunSpec { entry_point: "main".to_string(), ..Default::default() },
-        working_dir: PathBuf::from("/p"),
-        classpath: Vec::new(),
-    };
+    let attach = DebugAttach { host: "127.0.0.1".to_string(), port: 5005 };
 
     assert_eq!(registry.debug_adapter().unwrap().adapter_id, "elvish-dap");
-    assert_eq!(registry.debug_launch_arguments("elvish-dap", &launch).as_deref(), Some("{\"entry\":\"main\"}"));
-    assert!(registry.debug_launch_arguments("other", &launch).is_none());
+    assert_eq!(registry.debug_attach_arguments("elvish-dap", &attach).as_deref(), Some("{\"port\":5005}"));
+    assert!(registry.debug_attach_arguments("other", &attach).is_none());
 }
 
 fn runtime(id: &str) -> RuntimeContribution {

@@ -99,7 +99,7 @@ const DARK_RUN_MARKER: Color32 = Color32::from_rgb(88, 166, 92);
 const LIGHT_RUN_MARKER: Color32 = Color32::from_rgb(56, 132, 60);
 const DARK_RUN_MARKER_HOVERED: Color32 = Color32::from_rgb(124, 214, 128);
 const LIGHT_RUN_MARKER_HOVERED: Color32 = Color32::from_rgb(30, 104, 34);
-const DARK_DEBUG_CURRENT_LINE: Color32 = Color32::from_rgba_premultiplied(229, 192, 84, 40);
+const DARK_DEBUG_CURRENT_LINE: Color32 = Color32::from_rgba_unmultiplied_const(229, 192, 84, 50);
 const LIGHT_DEBUG_CURRENT_LINE: Color32 = Color32::from_rgba_unmultiplied_const(181, 137, 0, 30);
 
 /// A quick-fix lightbulb (`PLAN.md` Track 15 Phase 1) — amber, the same
