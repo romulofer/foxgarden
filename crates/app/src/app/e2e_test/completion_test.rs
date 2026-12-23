@@ -186,3 +186,17 @@ fn typing_an_html_start_tag_writes_its_end_tag_and_typing_that_goes_past_it() {
 
     assert_eq!(app.active_tab_text(), "<ul><li>one</li></ul>\n");
 }
+
+/// `this` in a companion object is the companion, not the class around it.
+#[test]
+fn this_in_a_kotlin_companion_object_offers_the_companions_members() {
+    let before = "class Shop {\n    val outerStock = 1\n    companion object {\n        val sharedStock = 2\n        fun create() {\n";
+    let source = format!("{before}        }}\n    }}\n}}\n");
+    let mut app = E2e::launch(&[("Shop.kt", &source)]);
+    app.click_tree("Shop.kt");
+
+    app.type_into_active_tab(before.chars().count(), "this.");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("this.create()"), "{}", app.active_tab_text());
+}

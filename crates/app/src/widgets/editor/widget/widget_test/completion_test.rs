@@ -981,3 +981,21 @@ fn kotlin_members_without_a_declared_type_are_offered() {
     let shown: Vec<_> = items.iter().map(|item| (item.label.as_str(), item.detail.as_deref())).collect();
     assert_eq!(shown, [("count", Some("Int")), ("name", None), ("run", None)]);
 }
+
+/// `this` is the innermost type, one without a name included.
+#[test]
+fn a_kotlin_dot_in_an_object_without_a_name_offers_that_objects_members() {
+    let body = "        val count: Int = 1\n        fun a() {\n            this.\n        }\n    }\n";
+    for opening in ["companion object {", "val listener = object : Listener {"] {
+        let source = format!("class Foo {{\n    fun run() {{}}\n    {opening}\n{body}}}\n");
+        let byte = source.find("this.").unwrap() + "this.".len();
+        let mut parser = parsed(Language::Kotlin, &source).unwrap();
+
+        let (tree, completed) = with_a_member_named(&mut parser, &source, byte);
+        let items = dot_completion_candidates(Language::Kotlin, &tree, &completed, byte - 1, "this", None)
+            .expect("this. should resolve inside the object");
+
+        let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, ["count", "a"], "{opening}");
+    }
+}
