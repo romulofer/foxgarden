@@ -116,6 +116,44 @@ fn a_long_list_near_the_bottom_opens_above_the_typed_line_instead_of_over_it() {
     );
 }
 
+/// The room for the popup is the pane's, not the text's: a file of a few lines
+/// has all of the empty space below it.
+#[test]
+fn the_popup_of_a_short_file_opens_below_the_caret() {
+    let source = "class Words {\n    int word1, word2, word3, word4;\n\n}\n";
+    let mut app = E2e::launch(&[("Words.java", source)]);
+    app.click_tree("Words.java");
+
+    app.type_into_active_tab(source.find("\n}").unwrap(), "    word");
+
+    let caret = app.caret_rect();
+    let popup = app.completion_popup_rect().expect("the popup must be open");
+    assert!(popup.top() > caret.center().y, "the popup ({popup:?}) must sit below the caret's line ({caret:?})");
+}
+
+/// And a long file's text goes on below the pane, where nothing shows.
+#[test]
+fn the_popup_on_the_last_visible_row_of_a_long_file_opens_above_the_caret() {
+    let mut source = String::from("class Words {\n    int word1, word2, word3, word4;\n");
+    source.push_str(&"\n".repeat(100));
+    let typing_offset = source.len();
+    source.push_str(&"\n".repeat(100));
+    source.push_str("}\n");
+    let mut app = E2e::launch(&[("Words.java", &source)]);
+    app.click_tree("Words.java");
+    app.type_into_active_tab(typing_offset, "");
+    // Down until the text scrolls along: the caret is then on the last row.
+    for _ in 0..40 {
+        app.press(egui::Modifiers::NONE, egui::Key::ArrowDown);
+    }
+    app.type_text("word");
+
+    let caret = app.caret_rect();
+    let popup = app.completion_popup_rect().expect("the popup must be open");
+    assert!(caret.bottom() > 700.0, "the caret ({caret:?}) must be near the bottom of the 800-point window");
+    assert!(popup.bottom() < caret.center().y, "the popup ({popup:?}) must sit above the caret's line ({caret:?})");
+}
+
 #[test]
 fn an_import_path_lists_the_folder_it_points_to_and_a_folder_opens_onto_its_files() {
     let source = "import { Task } from ''\n";

@@ -1740,6 +1740,10 @@ pub fn show(
     // virtualized `text_area::show_interactive` shell, which paints only
     // rows/caret and never a frame.
     let editor_rect = horizontal_response.response.rect;
+    // What of the editor is on screen, which is where its popups must fit. The
+    // text's own rect ends with the last line of a short file and goes on past
+    // the screen in a long one.
+    let pane_rect = ui.clip_rect();
     let (mut shell_out, gutter_left) = horizontal_response.inner;
 
     let text_changed_this_frame = shell_out.new_text.is_some();
@@ -2516,9 +2520,8 @@ pub fn show(
     // stand *after* this frame's own typing/edits landed, the same timing
     // the occurrence highlight below reads them at — so a keystroke that
     // narrows the filtered list to nothing closes the popup the same frame
-    // it happens, rather than one frame late. `editor_rect` (the gutter+
-    // text row captured above) stands in for "the editor pane" `popup_
-    // position` clamps against.
+    // it happens, rather than one frame late. `pane_rect` is what
+    // `popup_position` clamps against.
     // A `textDocument/completion` reply (`PLAN.md` Track 20 Phase 5) can
     // land at any time while the popup is open, not just in reaction to a
     // keystroke — polled here, before the "is there anything to show"
@@ -2539,7 +2542,7 @@ pub fn show(
                     &doc.buffer,
                     &old_text,
                     cursor_byte,
-                    editor_rect,
+                    pane_rect,
                 );
             }
             // Empty right now, but an in-flight `textDocument/completion`
@@ -2598,7 +2601,7 @@ pub fn show(
         }
         if hover.belongs_to(widget_id, false) {
             hover.update_variable(doc, parser.as_ref(), debug_state);
-            hover.paint(ui, hover_id, &shell_out.base, &doc.buffer, editor_rect, debug_state);
+            hover.paint(ui, hover_id, &shell_out.base, &doc.buffer, pane_rect, debug_state);
         }
     }
 
@@ -2682,7 +2685,7 @@ pub fn show(
         egui::Id::new(("peek_popup", widget_id)),
         &shell_out.base,
         &doc.buffer,
-        editor_rect,
+        pane_rect,
     );
 
     // Find references (`PLAN.md` Track 20 Phase 6): Shift+F12 requests
@@ -2701,7 +2704,7 @@ pub fn show(
         egui::Id::new(("find_references_popup", widget_id)),
         &shell_out.base,
         &doc.buffer,
-        editor_rect,
+        pane_rect,
     );
 
     // Rename symbol (`PLAN.md` Track 20 Phase 7): F2 opens an inline "new
@@ -2721,7 +2724,7 @@ pub fn show(
         egui::Id::new(("rename_box", widget_id)),
         &shell_out.base,
         &doc.buffer,
-        editor_rect,
+        pane_rect,
     );
 
     // Passive, read-only highlight of every occurrence of the word under
@@ -2897,7 +2900,7 @@ pub fn show(
         code_action_id,
         &shell_out.base,
         gutter_left + breakpoint_gutter_width,
-        editor_rect,
+        pane_rect,
         dark_mode,
     );
     if breakpoint_gutter_width > 0.0 {
