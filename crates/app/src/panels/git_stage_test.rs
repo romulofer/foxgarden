@@ -171,13 +171,7 @@ fn expand_then_stage_hunk_round_trips_through_a_real_repo() {
     let file = root.join("f.txt");
     let lines: Vec<String> = (1..=20).map(|n| format!("l{n}")).collect();
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
-    let run = |args: &[&str]| {
-        std::process::Command::new("git")
-            .current_dir(&root)
-            .args(args)
-            .output()
-            .unwrap()
-    };
+    let run = |args: &[&str]| test_support::git(&root, args);
     run(&["init", "-q"]);
     run(&["config", "user.email", "a@b.com"]);
     run(&["config", "user.name", "test"]);

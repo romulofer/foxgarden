@@ -86,7 +86,7 @@ fn git_blame_runs_a_real_git_blame_against_a_real_repo() {
     let file = root.join("f.txt");
     std::fs::write(&file, "l1\nl2\nl3\n").unwrap();
 
-    let run = |args: &[&str]| Command::new("git").current_dir(root).args(args).output().unwrap();
+    let run = |args: &[&str]| test_support::git(root, args);
     run(&["init", "-q"]);
     run(&["config", "user.email", "a@b.com"]);
     run(&["config", "user.name", "test"]);
@@ -95,7 +95,9 @@ fn git_blame_runs_a_real_git_blame_against_a_real_repo() {
 
     let lines = git_blame(&file, root).expect("git ran");
     assert_eq!(lines.len(), 3);
-    assert!(lines.iter().all(|l| l.author == "test" && l.summary == "init"));
+    for line in &lines {
+        assert_eq!((line.author.as_str(), line.summary.as_str()), ("test", "init"));
+    }
 }
 
 #[test]

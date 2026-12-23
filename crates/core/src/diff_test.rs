@@ -151,7 +151,7 @@ fn git_diff_hunks_runs_a_real_git_diff_against_a_real_repo() {
     let file = root.join("f.txt");
     std::fs::write(&file, "l1\nl2\nl3\n").unwrap();
 
-    let run = |args: &[&str]| Command::new("git").current_dir(root).args(args).output().unwrap();
+    let run = |args: &[&str]| test_support::git(root, args);
     run(&["init", "-q"]);
     run(&["config", "user.email", "a@b.com"]);
     run(&["config", "user.name", "test"]);
@@ -243,7 +243,7 @@ fn git_file_diff_runs_a_real_git_diff_and_splits_real_hunks() {
     let lines: Vec<String> = (1..=20).map(|n| format!("l{n}")).collect();
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
 
-    let run = |args: &[&str]| Command::new("git").current_dir(root).args(args).output().unwrap();
+    let run = |args: &[&str]| test_support::git(root, args);
     run(&["init", "-q"]);
     run(&["config", "user.email", "a@b.com"]);
     run(&["config", "user.name", "test"]);
@@ -268,7 +268,7 @@ fn git_file_diff_cached_reads_only_the_staged_half() {
     let file = root.join("f.txt");
     std::fs::write(&file, "l1\nl2\nl3\n").unwrap();
 
-    let run = |args: &[&str]| Command::new("git").current_dir(root).args(args).output().unwrap();
+    let run = |args: &[&str]| test_support::git(root, args);
     run(&["init", "-q"]);
     run(&["config", "user.email", "a@b.com"]);
     run(&["config", "user.name", "test"]);
@@ -290,7 +290,7 @@ fn git_show_head_returns_the_committed_content_not_the_working_tree_edit() {
     let file = root.join("f.txt");
     std::fs::write(&file, "l1\n").unwrap();
 
-    let run = |args: &[&str]| Command::new("git").current_dir(root).args(args).output().unwrap();
+    let run = |args: &[&str]| test_support::git(root, args);
     run(&["init", "-q"]);
     run(&["config", "user.email", "a@b.com"]);
     run(&["config", "user.name", "test"]);
@@ -309,7 +309,7 @@ fn git_show_head_resolves_a_subdirectory_path_relative_to_root_not_the_git_top_l
     std::fs::create_dir(root.join("sub")).unwrap();
     std::fs::write(root.join("sub/f.txt"), "l1\n").unwrap();
 
-    let run = |args: &[&str]| Command::new("git").current_dir(root).args(args).output().unwrap();
+    let run = |args: &[&str]| test_support::git(root, args);
     run(&["init", "-q"]);
     run(&["config", "user.email", "a@b.com"]);
     run(&["config", "user.name", "test"]);
@@ -330,7 +330,7 @@ fn git_show_head_resolves_a_subdirectory_path_relative_to_root_not_the_git_top_l
 fn git_show_head_on_a_file_thats_never_been_committed_is_empty_not_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let run = |args: &[&str]| Command::new("git").current_dir(root).args(args).output().unwrap();
+    let run = |args: &[&str]| test_support::git(root, args);
     run(&["init", "-q"]);
     run(&["config", "user.email", "a@b.com"]);
     run(&["config", "user.name", "test"]);
@@ -349,7 +349,7 @@ fn git_show_head_reads_a_file_in_a_nested_directory() {
     std::fs::create_dir_all(root.join("src/main")).unwrap();
     std::fs::write(root.join("src/main/f.txt"), "nested\n").unwrap();
 
-    let run = |args: &[&str]| Command::new("git").current_dir(root).args(args).output().unwrap();
+    let run = |args: &[&str]| test_support::git(root, args);
     run(&["init", "-q"]);
     run(&["config", "user.email", "a@b.com"]);
     run(&["config", "user.name", "test"]);

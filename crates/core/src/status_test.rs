@@ -101,7 +101,7 @@ fn is_untracked_requires_both_halves_to_be_question_marks() {
 }
 
 fn init_repo(root: &Path) {
-    let run = |args: &[&str]| Command::new("git").current_dir(root).args(args).output().unwrap();
+    let run = |args: &[&str]| test_support::git(root, args);
     run(&["init", "-q"]);
     run(&["config", "user.email", "a@b.com"]);
     run(&["config", "user.name", "test"]);
@@ -259,11 +259,7 @@ fn git_apply_cached_stages_a_single_hunk_leaving_the_other_unstaged() {
         .args(["add", "."])
         .output()
         .unwrap();
-    Command::new("git")
-        .current_dir(root)
-        .args(["commit", "-q", "-m", "init"])
-        .output()
-        .unwrap();
+    test_support::git(root, &["commit", "-q", "-m", "init"]);
 
     let mut edited = lines.clone();
     edited[1] = "CHANGED2".to_string();
@@ -295,7 +291,7 @@ fn git_apply_cached_stages_a_single_hunk_of_a_crlf_file() {
     let file = root.join("f.txt");
     let lines: Vec<String> = (1..=20).map(|n| format!("l{n}")).collect();
     std::fs::write(&file, lines.join("\r\n") + "\r\n").unwrap();
-    let run = |args: &[&str]| Command::new("git").current_dir(root).args(args).output().unwrap();
+    let run = |args: &[&str]| test_support::git(root, args);
     run(&["add", "."]);
     run(&["commit", "-q", "-m", "init"]);
 
@@ -325,11 +321,7 @@ fn git_apply_cached_reverse_unstages_a_single_hunk() {
         .args(["add", "."])
         .output()
         .unwrap();
-    Command::new("git")
-        .current_dir(root)
-        .args(["commit", "-q", "-m", "init"])
-        .output()
-        .unwrap();
+    test_support::git(root, &["commit", "-q", "-m", "init"]);
 
     std::fs::write(&file, "l1\nCHANGED\nl3\n").unwrap();
     Command::new("git")
@@ -363,11 +355,7 @@ fn git_push_with_no_configured_remote_fails_with_a_real_git_error() {
         .args(["add", "."])
         .output()
         .unwrap();
-    Command::new("git")
-        .current_dir(root)
-        .args(["commit", "-q", "-m", "init"])
-        .output()
-        .unwrap();
+    test_support::git(root, &["commit", "-q", "-m", "init"]);
 
     let err = git_push(root).unwrap_err();
     assert!(matches!(err, GitCommandError::Failed(_)));
@@ -397,20 +385,12 @@ fn git_push_succeeds_against_a_real_bare_remote_then_fails_once_diverged() {
 
     std::fs::write(a.join("one.txt"), "one\n").unwrap();
     Command::new("git").current_dir(&a).args(["add", "."]).output().unwrap();
-    Command::new("git")
-        .current_dir(&a)
-        .args(["commit", "-q", "-m", "one"])
-        .output()
-        .unwrap();
+    test_support::git(&a, &["commit", "-q", "-m", "one"]);
     git_push(&a).expect("first push to an empty bare remote succeeds");
 
     std::fs::write(b.join("two.txt"), "two\n").unwrap();
     Command::new("git").current_dir(&b).args(["add", "."]).output().unwrap();
-    Command::new("git")
-        .current_dir(&b)
-        .args(["commit", "-q", "-m", "two"])
-        .output()
-        .unwrap();
+    test_support::git(&b, &["commit", "-q", "-m", "two"]);
     let err = git_push(&b).unwrap_err();
     assert!(matches!(err, GitCommandError::Failed(_)));
 }
