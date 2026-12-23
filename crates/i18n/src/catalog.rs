@@ -816,7 +816,7 @@ pub const PT_BR: Strings = Strings {
         server_root_hint: "Servidores de linguagem só veem esta pasta",
     },
     welcome: Welcome {
-        tagline: "Editor leve para Java e Kotlin",
+        tagline: "Uma IDE leve para qualquer linguagem",
         recent_projects: "Projetos recentes",
         hint_go_to_file: "Ctrl+P: ir para arquivo",
         hint_recent_files: "Ctrl+E: arquivos recentes",
@@ -1284,7 +1284,7 @@ pub const EN_US: Strings = Strings {
         server_root_hint: "Language servers only see this folder",
     },
     welcome: Welcome {
-        tagline: "A light editor for Java and Kotlin",
+        tagline: "A light IDE for any language",
         recent_projects: "Recent projects",
         hint_go_to_file: "Ctrl+P: go to file",
         hint_recent_files: "Ctrl+E: recent files",

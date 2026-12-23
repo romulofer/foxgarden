@@ -2,7 +2,7 @@
 name = "foxgarden"
 version = "0.3.0"
 edition = "2024"
-description = "A light, native code editor for Java and Kotlin, built in Rust."
+description = "A light, native IDE for any language, built in Rust."
 repository = "https://github.com/romulofer/foxgarden"
 
 [dependencies]

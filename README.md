@@ -5,8 +5,8 @@
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-legendaryredfox-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/legendaryredfox)
 
 
-**A lightning-fast, native IDE for Java & Kotlin — and Python and the web stack — written entirely in Rust.**
-**Uma IDE nativa e ultrarrápida para Java & Kotlin — e Python e a stack web — escrita inteiramente em Rust.**
+**A lightning-fast, native IDE for any language, written entirely in Rust.**
+**Uma IDE nativa e ultrarrápida para qualquer linguagem, escrita inteiramente em Rust.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-informational.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/Rust-2024-orange.svg?logo=rust)
@@ -25,17 +25,19 @@
 
 ### What is it?
 
-FoxGarden is a native desktop IDE for JVM projects that holds itself to
+FoxGarden is a native desktop IDE that holds itself to
 [Zed](https://zed.dev)'s bar for **startup time, input latency, and idle
-resource use** — no Electron, no JVM to boot the editor itself. It grew from a
-focused `.java`/`.kt` code editor into a full Spring-Boot-aware IDE: real
-language servers, Maven/Gradle awareness, a debugger, git, and static analysis,
-all wired into one fast UI. 🚀
+resource use** — no Electron, no JVM to boot the editor itself. Its core knows
+no language: each one is an extension. Java and Kotlin with Spring Boot go
+deepest (Maven/Gradle awareness, a debugger, static analysis); Python,
+JavaScript / TypeScript, HTML / CSS, Svelte and Lua come with highlighting and
+real language servers, and more can be added from disk. 🚀
 
 > 💡 The editor is pure Rust ([`egui`](https://github.com/emilk/egui) +
 > [`tree-sitter`](https://tree-sitter.github.io) + [`ropey`](https://github.com/cessen/ropey)).
 > Language intelligence comes from real tools it drives out-of-process
-> (jdt.ls, kotlin-language-server, Maven/Gradle, DAP, Checkstyle/PMD/SpotBugs).
+> (jdt.ls, kotlin-language-server, Jedi, `typescript-language-server`,
+> `lua-language-server`, Maven/Gradle, DAP, Checkstyle/PMD/SpotBugs).
 
 ### ✨ Highlights
 
@@ -71,7 +73,7 @@ all wired into one fast UI. 🚀
 - Project tree with create/rename/delete, cut/copy/paste, **multi-select**, a target button that selects the open file, and files with errors (and their folders) marked in red
 - Problems tab (`Ctrl+Shift+M`, or a click on the status bar's counts): the errors and warnings of every open file, and those the language server finds in the rest of the project; a click goes there
 - Fuzzy Go-to-File (`Ctrl+P`), recent files (`Ctrl+E`), command palette (`Ctrl+Shift+P`)
-- Tabs with dirty tracking, reopen-closed (`Ctrl+Shift+T`), read-only toggle
+- Tabs with dirty tracking, reopen-closed (`Ctrl+Shift+T`), read-only toggle; opening another project closes the previous one's, asking about unsaved files
 - Session persistence, transparent external-change reload with conflict banner
 - Integrated terminal, file history (local snapshots)
 
@@ -206,7 +208,7 @@ can each work on their own folder. The choice is saved in the project's
 ### 📈 Status
 
 Actively developed on `main`. The editor core, the JVM tooling above and the
-extensions for Kotlin Multiplatform, Python, the web stack and Svelte are
+extensions for Kotlin Multiplatform, Python, the web stack, Svelte and Lua are
 shipped and working. The editor core is language-agnostic: every language is an
 extension, and extensions can be loaded from disk with their capabilities
 enforced. Contributions and issues welcome. 🙌
@@ -221,24 +223,26 @@ enforced. Contributions and issues welcome. 🙌
 
 ### O que é?
 
-FoxGarden é uma IDE desktop nativa para projetos JVM que se cobra o mesmo padrão
-do [Zed](https://zed.dev) em **tempo de inicialização, latência de digitação e
+FoxGarden é uma IDE desktop nativa que se cobra o mesmo padrão do
+[Zed](https://zed.dev) em **tempo de inicialização, latência de digitação e
 uso de recursos em repouso** — sem Electron, sem JVM para subir o próprio editor.
-Começou como um editor focado em `.java`/`.kt` e virou uma IDE com consciência de
-Spring Boot: language servers de verdade, conhecimento de Maven/Gradle, depurador,
-git e análise estática, tudo em uma UI rápida. 🚀
+O núcleo não conhece nenhuma linguagem: cada uma é uma extensão. Java e Kotlin
+com Spring Boot são as mais completas (conhecimento de Maven/Gradle, depurador,
+análise estática); Python, JavaScript / TypeScript, HTML / CSS, Svelte e Lua vêm
+com realce e language servers de verdade, e outras podem ser carregadas do disco. 🚀
 
 > 💡 O editor é Rust puro ([`egui`](https://github.com/emilk/egui) +
 > [`tree-sitter`](https://tree-sitter.github.io) + [`ropey`](https://github.com/cessen/ropey)).
 > A inteligência de linguagem vem de ferramentas reais que ele controla fora do
-> processo (jdt.ls, kotlin-language-server, Maven/Gradle, DAP, Checkstyle/PMD/SpotBugs).
+> processo (jdt.ls, kotlin-language-server, Jedi, `typescript-language-server`,
+> `lua-language-server`, Maven/Gradle, DAP, Checkstyle/PMD/SpotBugs).
 
 ### ✨ Destaques
 
 | | |
 |---|---|
 | 🧠 **Inteligência de linguagem** | Diagnósticos, hover, ir-para-definição, referências, renomear, **correção rápida (Alt+Enter)**, que também adiciona o Lombok ou um starter do Spring Boot que falte ao `pom.xml`/`build.gradle`, e espiar — via jdt.ls & kotlin-language-server, mais Jedi (Python), `typescript-language-server` / o `tsc` nativo do TypeScript 7 (JS/TS) e os servidores HTML e CSS do VS Code |
-| ▶ **Marcadores de execução** | Um ▶ ao lado de um `main` o executa; ao lado de uma classe de teste ou de um único método `@Test`, executa só aquele, via Maven ou Gradle. Um arquivo Python com guarda `__main__` roda com o ambiente virtual do projeto, e um teste ou classe de teste pytest roda por ele |
+| ▶ **Marcadores de execução** | Um ▶ ao lado de um `main` o executa; ao lado de uma classe de teste ou de um único método `@Test`, executa só aquele, via Maven ou Gradle. Um arquivo Python com guarda `__main__` roda com o ambiente virtual do projeto, e um teste ou classe de teste pytest roda por ele, terminando com um resumo de aprovados e reprovados. Um arquivo JavaScript ou TypeScript com guarda `require.main === module` ou `import.meta.main` roda com o `node` (`bun` num projeto Bun), um teste ou grupo do Jest, Vitest, Bun ou `node:test` roda sozinho pelo seu ▶ e termina com o mesmo resumo, e cada script do `package.json` é uma tarefa da paleta executada via npm, pnpm, Yarn ou Bun |
 | 📦 **Consciente do build** | Resolução de classpath Maven & Gradle e detecção da versão de Java do projeto; compilar / executar / testar pelo menu Executar |
 | 🐞 **Depurador** | Clique com o botão direito em um ▶ Java para depurar aquele `main`, classe de teste ou teste; breakpoints, mantidos entre sessões (clique com o botão direito em um para pausar só quando uma condição for verdadeira ou na n-ésima passagem, ou para imprimir uma mensagem em vez de pausar), pilha de chamadas (um clique em um frame mostra as variáveis dele, inclusive no código-fonte de bibliotecas), variáveis expansíveis, o valor de uma variável ao passar o mouse sobre ela no editor, expressões, com autocompletar, avaliadas na hora ou observadas a cada pausa e stepping via Debug Adapter Protocol, com a saída do programa na aba de compilação |
 | 🌱 **Consciente de Spring** | Mapa de endpoints, autocomplete de `application.properties`/`.yml`, completar anotações com auto-import |
@@ -267,7 +271,7 @@ git e análise estática, tudo em uma UI rápida. 🚀
 - Árvore do projeto com criar/renomear/excluir, recortar/copiar/colar, **multisseleção**, um botão de alvo que seleciona o arquivo aberto, e arquivos com erro (e suas pastas) marcados em vermelho
 - Aba Problemas (`Ctrl+Shift+M`, ou um clique nas contagens da barra de status): os erros e avisos de cada arquivo aberto, e os que o servidor de linguagem encontra no resto do projeto; um clique leva até lá
 - Ir-para-arquivo fuzzy (`Ctrl+P`), arquivos recentes (`Ctrl+E`), paleta de comandos (`Ctrl+Shift+P`)
-- Abas com controle de alterações, reabrir fechada (`Ctrl+Shift+T`), alternar somente-leitura
+- Abas com controle de alterações, reabrir fechada (`Ctrl+Shift+T`), alternar somente-leitura; abrir outro projeto fecha as do anterior, perguntando sobre arquivos não salvos
 - Persistência de sessão, recarga transparente de alteração externa com banner de conflito
 - Terminal integrado, histórico de arquivo (snapshots locais)
 
@@ -386,8 +390,9 @@ numa pasta da árvore do projeto e escolha *Usar como Raiz dos Servidores de
 Linguagem*: todo language server passa a trabalhar só nessa pasta (marcada com
 um ponto), o que limita a indexação e a memória àquele módulo. Arquivos fora
 dela ficam sem recursos do servidor até você escolher *Voltar Servidores de
-Linguagem à Raiz do Projeto*. A escolha fica salva em `.foxgarden/project.json`
-do projeto.
+Linguagem à Raiz do Projeto*. *Usar como Raiz de Um Servidor de Linguagem*
+limita um servidor só, para que o do backend e o do frontend trabalhem cada um na
+sua pasta. A escolha fica salva em `.foxgarden/project.json` do projeto.
 
 ### 🗂️ Estrutura do projeto
 
@@ -404,7 +409,7 @@ do projeto.
 ### 📈 Status
 
 Em desenvolvimento ativo na `main`. O núcleo do editor, o ferramental JVM acima e
-as extensões de Kotlin Multiplatform, Python, stack web e Svelte já estão prontos
+as extensões de Kotlin Multiplatform, Python, stack web, Svelte e Lua já estão prontos
 e funcionando. O núcleo do editor não depende de linguagem: cada linguagem é uma
 extensão, e extensões podem ser carregadas do disco, com as capacidades
 verificadas. Contribuições e issues são bem-vindas. 🙌

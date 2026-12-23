@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=FoxGarden
-Comment=A light code editor for Java and Kotlin
+Comment=A light IDE for any language
 Exec=/home/romulo2/development/utilities/code_tools/foxgarden/target/release/foxgarden
 Icon=/home/romulo2/development/utilities/code_tools/foxgarden/crates/app/assets/icon/icon.png
 Terminal=false
