@@ -244,6 +244,38 @@ fn a_popup_that_follows_a_shorter_one_shows_all_its_rows() {
     assert!(popup.height() > 7.0 * 18.0, "7 members in {popup:?}");
 }
 
+/// Both the nested type and its own members are read from the outer type's file.
+#[test]
+fn a_type_declared_in_another_files_type_is_offered_and_completed() {
+    let order = "class Order {\n    static class Builder {\n        static Builder start() { return null; }\n    }\n}\n";
+    let before = "class Shop {\n    void run() {\n";
+    let shop = format!("{before}    }}\n}}\n");
+    let mut app = E2e::launch(&[("Order.java", order), ("Shop.java", &shop)]);
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "Order.");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("Order.Builder"), "{}", app.active_tab_text());
+
+    let after_builder = before.chars().count() + "Order.Builder".len();
+    app.type_into_active_tab(after_builder, ".");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("Order.Builder.start()"), "{}", app.active_tab_text());
+}
+
+#[test]
+fn this_in_a_java_record_offers_the_records_members() {
+    let before = "record Point(int across) {\n    int twice() {\n";
+    let source = format!("{before}    }}\n}}\n");
+    let mut app = E2e::launch(&[("Point.java", &source)]);
+    app.click_tree("Point.java");
+
+    app.type_into_active_tab(before.chars().count(), "this.a");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("this.across"), "{}", app.active_tab_text());
+}
+
 #[test]
 fn typing_goes_on_after_escape_dismisses_the_popup() {
     let mut app = E2e::launch(&[("Words.java", WORDS_JAVA)]);

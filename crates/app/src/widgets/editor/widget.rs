@@ -3200,7 +3200,7 @@ fn dot_completion_candidates(
     let (type_tree, type_source) = if resolved.in_this_file {
         (tree, source)
     } else {
-        elsewhere = parse_type_source(project?, &resolved.type_name, language)?;
+        elsewhere = parse_type_source(project?, &resolved.source_name, language)?;
         (&elsewhere.0, elsewhere.1.as_str())
     };
     let mut items = members_as_items(type_tree, type_source, language, &resolved.type_name, resolved.view);
@@ -3244,6 +3244,7 @@ fn member_as_item(member: TypeMember) -> CompletionItem {
     let (kind, has_params) = match member.kind {
         MemberKind::Field => (CompletionKind::Field, false),
         MemberKind::Method => (CompletionKind::Method, !member.params.is_empty()),
+        MemberKind::Type => (CompletionKind::Word, false),
     };
     CompletionItem {
         label: member.name,

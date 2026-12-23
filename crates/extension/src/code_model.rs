@@ -21,6 +21,8 @@ pub enum MemberKind {
     Field,
     /// Behavior: a method, a function.
     Method,
+    /// A type declared inside the type.
+    Type,
 }
 
 /// One member of a type, as completion and code generation see it.
@@ -30,7 +32,8 @@ pub struct TypeMember {
     pub kind: MemberKind,
     /// A field's declared type or a method's return type, in the language's
     /// own notation — shown to the user as written, never interpreted by
-    /// the core. Empty when the file does not tell it.
+    /// the core. Empty when the file does not tell it. For a type, what
+    /// declares it (`class`, `interface`).
     pub type_text: String,
     /// A method's parameters as `(type, name)`, in declaration order. Empty
     /// for a field.
@@ -50,7 +53,8 @@ pub enum MemberView {
     /// Seen from outside, through a value of the type.
     Outside,
     /// Seen through the type's own name (`Foo.`): what it has without a
-    /// value of it, such as static members and enum constants.
+    /// value of it, such as static members, enum constants and the types
+    /// declared in it.
     Static,
     /// The methods a subtype may override — the candidates "Override
     /// Method" offers.
@@ -79,11 +83,15 @@ pub struct TypeFields {
 /// What the receiver written before a `.` resolves to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiverType {
-    /// The type's simple name — what its source file is named after.
+    /// The type, as `Extension::type_members` and `Extension::supertype` know
+    /// it.
     pub type_name: String,
+    /// The name the type's source file goes by: the type's own or, for one
+    /// declared inside another, the outermost type's.
+    pub source_name: String,
     pub view: MemberView,
     /// Declared in the file being edited, rather than in a project file named
-    /// after it.
+    /// after `source_name`.
     pub in_this_file: bool,
 }
 
