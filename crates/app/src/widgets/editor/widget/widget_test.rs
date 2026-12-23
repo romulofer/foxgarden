@@ -9,6 +9,7 @@
 
 mod common_test;
 
+mod annotation_completion_test;
 mod auto_edit_test;
 mod click_test;
 mod codegen_test;
@@ -17,10 +18,12 @@ mod context_menu_test;
 mod focus_test;
 mod frame_cost_test;
 mod line_comment_test;
+mod lombok_import_test;
 mod markup_test;
 mod multi_cursor_test;
 mod painting_test;
 mod read_only_test;
 mod selection_test;
+mod server_start_completion_test;
 mod templates_test;
 mod undo_test;

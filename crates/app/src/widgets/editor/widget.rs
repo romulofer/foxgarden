@@ -755,11 +755,15 @@ pub fn show(
     // not the raw cursor position, so whatever's already been typed of the
     // current word still acts as the initial filter prefix instead of every
     // candidate showing unfiltered.
-    if !multi_cursor_active_at_start && !doc.read_only && completion.is_none() {
+    if !multi_cursor_active_at_start && !doc.read_only {
         let ctrl_space_pressed = ui.input(|i| i.key_pressed(Key::Space) && i.modifiers.command);
         let ctrl_space_caret = ctrl_space_pressed
             .then(|| text_area::peek_caret(ui.ctx(), widget_id).map(|c| c.primary))
-            .flatten();
+            .flatten()
+            .filter(|&cursor_char| {
+                let cursor_byte = char_to_byte(&old_text, cursor_char);
+                completion.as_ref().is_none_or(|state| state.is_only_waiting(&old_text, cursor_byte))
+            });
         // Inside an import's path string the folder's entries are what
         // makes sense, not the buffer's words.
         let path_popup = ctrl_space_caret.and_then(|cursor_char| {
@@ -779,11 +783,7 @@ pub fn show(
                     let current_run = &old_text[anchor_byte..cursor_byte];
                     let candidates = word_completion_candidates(&old_text, current_run, doc.language, custom_templates);
                     let mut state = CompletionState::open(anchor_byte, candidates);
-                    if let Some(rx) =
-                        lsp.request_completion(doc, cursor_byte, crate::lsp_state::CompletionTrigger::Typing)
-                    {
-                        state.set_pending_lsp(rx, cursor_byte);
-                    }
+                    state.ask_server(doc, lsp, cursor_byte, crate::lsp_state::CompletionTrigger::Typing);
                     Some(state)
                 });
         }
@@ -811,22 +811,23 @@ pub fn show(
         // narrow gap this simple check doesn't catch — see the
         // "moved off the thing being edited" close rule, which this
         // approximates rather than fully implements.
-        let closed_by_anchor_or_escape = cursor_byte < state.anchor_byte()
-            || take_event(ui, |e| {
-                matches!(
-                    e,
-                    Event::Key {
-                        key: Key::Escape,
-                        pressed: true,
-                        ..
-                    }
-                )
-            })
-            .is_some();
+        //
+        // A popup still waiting for its server shows nothing, so the keys
+        // meant for a list go on to the editor; Escape closes it all the same.
+        let is_escape = |e: &Event| matches!(e, Event::Key { key: Key::Escape, pressed: true, .. });
+        let is_popup_key = |e: &Event| {
+            is_escape(e) || matches!(e, Event::Key { key: Key::ArrowUp | Key::ArrowDown, pressed: true, .. })
+        };
+        let left_the_word = cursor_byte < state.anchor_byte();
+        let shows_nothing = !left_the_word
+            && ui.input(|i| i.events.iter().any(is_popup_key))
+            && state.visible(&old_text, cursor_byte).is_empty();
+        let closed_by_anchor_or_escape = left_the_word
+            || if shows_nothing { ui.input(|i| i.events.iter().any(is_escape)) } else { take_event(ui, is_escape).is_some() };
 
         if closed_by_anchor_or_escape {
             *completion = None;
-        } else {
+        } else if !shows_nothing {
             let arrow_key = ui.input(|i| {
                 i.events.iter().find_map(|e| match e {
                     Event::Key {
@@ -1815,27 +1816,36 @@ pub fn show(
     // should open dot-completion; the old timing missed that, requiring an
     // erase-and-retype to get a clean frame.
     //
-    // `has_pending_lsp` (`PLAN.md` Track 20 Phase 5) guards this the same
-    // way it guards the later paint-time check below: a dot-completion
-    // popup that opened with zero local candidates, waiting on a real
-    // language server's own reply, is empty on every frame until that
-    // reply lands — without this guard, *this* check (which runs on every
-    // frame, not just the one the trigger fired on) would close it one
-    // frame after it opened, before `poll_lsp` (called much later, near
-    // painting) ever got a chance to merge the response in.
+    // `may_still_fill` (`PLAN.md` Track 20 Phase 5) guards this the same
+    // way it guards the later paint-time check below: a popup with no local
+    // candidates, waiting on the language server's reply or on the server
+    // itself to be ready, is empty until then. A reply that has landed is
+    // taken in first, so it counts here and one that was incomplete is
+    // followed up on this same frame.
     //
     // A `.` or an `@` ends the word such a popup waits on, so the reply can no
     // longer show anything: left open, it kept their own popups from opening.
     let ends_the_word = text_changed_this_frame
         && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if s == "." || s == "@")));
-    if let Some(state) = completion.as_ref()
-        && (ends_the_word || !state.has_pending_lsp())
-    {
-        let cursor_byte = shell_out.caret.map(|c| char_to_byte(&old_text, c.primary));
-        if !cursor_byte.is_some_and(|b| !state.visible(&old_text, b).is_empty()) {
+    if let Some(state) = completion.as_mut() {
+        state.poll_lsp();
+        let cursor_byte = shell_out.caret.map_or(0, |c| char_to_byte(&old_text, c.primary));
+        let has_a_use = !state.visible(&old_text, cursor_byte).is_empty()
+            || (!ends_the_word && state.may_still_fill(&old_text, cursor_byte, lsp.completion_server(doc)));
+        if !has_a_use {
             *completion = None;
+        } else if !multi_cursor_active_at_start && !doc.read_only {
+            state.follow_server(doc, lsp, cursor_byte);
         }
     }
+    // Whether a trigger below may open its popup: none is open, or one that
+    // only waits for the server, in whose place the new one goes on waiting.
+    let is_free = |completion: &Option<CompletionState>, text: &str| {
+        completion.as_ref().is_none_or(|state| {
+            let cursor_byte = shell_out.caret.map_or(0, |c| char_to_byte(text, c.primary));
+            state.is_only_waiting(text, cursor_byte)
+        })
+    };
 
     // Word-completion's own trigger: once a just-typed
     // identifier character extends the run ending at the cursor to 2+
@@ -1866,7 +1876,7 @@ pub fn show(
             })
         });
         if let Some(typed) = typed
-            && (typed == '/' || completion.is_none())
+            && (typed == '/' || is_free(completion, &old_text))
             && let Some(cursor_char) = shell_out.caret.map(|c| c.primary)
             && let Some(language) = doc.language
             && let Some(tree) = parser.as_ref().and_then(|p| p.tree())
@@ -1892,7 +1902,7 @@ pub fn show(
             })
         });
         if let Some(typed) = typed
-            && (completion.is_none() || matches!(typed, '<' | '=' | '"' | '\'' | '/'))
+            && (is_free(completion, &old_text) || matches!(typed, '<' | '=' | '"' | '\'' | '/'))
             && let Some(cursor_byte) = shell_out.caret.map(|c| char_to_byte(&old_text, c.primary))
             && let Some(site) = completion_site_at(doc.language, parser, &old_text, cursor_byte)
             && site.server_only
@@ -1904,8 +1914,8 @@ pub fn show(
 
     if !multi_cursor_active_at_start
         && !doc.read_only
-        && completion.is_none()
         && text_changed_this_frame
+        && is_free(completion, &old_text)
         && !is_config_file_language
         && !in_module_path
     {
@@ -1926,37 +1936,10 @@ pub fn show(
                 let mut state = CompletionState::open(anchor_byte, candidates);
                 // The server knows what the buffer does not: types and
                 // members from other files and libraries, each with the
-                // `import` it needs. `None` for a language with no running
-                // server, which leaves the local candidates alone.
-                if let Some(rx) = lsp.request_completion(doc, cursor_byte, crate::lsp_state::CompletionTrigger::Typing) {
-                    state.set_pending_lsp(rx, cursor_byte);
-                }
+                // `import` it needs. A language with no server is left with
+                // the local candidates alone.
+                state.ask_server(doc, lsp, cursor_byte, crate::lsp_state::CompletionTrigger::Typing);
                 *completion = Some(state);
-            }
-        }
-    }
-
-    // An open popup whose server reply was incomplete (jdt.ls caps a reply
-    // at 50 items) asks again as the word grows, so a match beyond the
-    // first page can still appear; the new reply replaces the old one.
-    if !multi_cursor_active_at_start
-        && text_changed_this_frame
-        && let Some(state) = completion.as_mut()
-        && state.wants_lsp_refresh()
-        && let Some(cursor_char) = shell_out.caret.map(|c| c.primary)
-    {
-        let typed_identifier_char = ui.input(|i| {
-            i.events.iter().any(|e| {
-                matches!(e, Event::Text(s) if s.chars().count() == 1
-                    && s.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_'))
-            })
-        });
-        if typed_identifier_char {
-            let cursor_byte = char_to_byte(&old_text, cursor_char);
-            if let Some(rx) =
-                lsp.request_completion(doc, cursor_byte, crate::lsp_state::CompletionTrigger::MoreOfIncompleteList)
-            {
-                state.set_pending_lsp(rx, cursor_byte);
             }
         }
     }
@@ -2070,22 +2053,19 @@ pub fn show(
                 let (tree, completed) = with_a_member_named(parser, &old_text, anchor_byte);
                 let local_candidates =
                     dot_completion_candidates(language, &tree, &completed, receiver_end, &receiver, project);
-                // `request_completion` is `None` for a language with no
-                // running language server, so it needs no gate of its own.
-                let lsp_rx = lsp.request_completion(doc, anchor_byte, crate::lsp_state::CompletionTrigger::Character("."));
-                if local_candidates.is_some() || lsp_rx.is_some() {
-                    let mut state = CompletionState::open(anchor_byte, local_candidates.unwrap_or_default());
-                    if let Some(rx) = lsp_rx {
-                        state.set_pending_lsp(rx, anchor_byte);
-                    }
+                let has_local_candidates = local_candidates.is_some();
+                let mut state = CompletionState::open(anchor_byte, local_candidates.unwrap_or_default());
+                state.ask_server(doc, lsp, anchor_byte, crate::lsp_state::CompletionTrigger::Character("."));
+                // A server still starting is waited for.
+                if has_local_candidates || state.may_still_fill(&old_text, anchor_byte, lsp.completion_server(doc)) {
                     *completion = Some(state);
                 }
             }
         }
     }
 
-    // Spring annotation completion: typing `@` in a Java/Kotlin file opens
-    // the popup unfiltered, anchored right after the `@` — same "open
+    // Annotation completion: typing `@` in a language with annotations an
+    // extension knows opens the popup unfiltered, anchored right after the `@` — same "open
     // immediately, let the ordinary prefix filter narrow it as more is
     // typed" shape dot-completion's own trigger just above uses. Guarded
     // against firing inside a comment/string (a stray `@` in `// see
@@ -2108,23 +2088,38 @@ pub fn show(
             if !import_completion::in_comment_or_string(&old_text, tree, language, at_byte) {
                 let candidates = import_completion::import_candidates(language);
                 if !candidates.is_empty() {
-                    *completion = Some(CompletionState::open(anchor_byte, candidates));
+                    let mut state = CompletionState::open(anchor_byte, candidates);
+                    // The server adds the annotations of the project and of
+                    // its other libraries.
+                    state.ask_server_from_the_next_character(doc, lsp);
+                    *completion = Some(state);
                 }
             }
         }
     }
 
-    // An annotation typed to its end, then `(` or a space, gets the import it
-    // would have got from the popup. An edit of its own, so one undo takes
-    // back only the import.
-    if !multi_cursor_active_at_start
-        && !doc.read_only
-        && text_changed_this_frame
-        && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if s == "(" || s == " ")))
-        && let Some(cursor_char) = shell_out.caret.map(|c| c.primary)
+    // An annotation typed to its end, then `(`, a space or a new line, gets
+    // the import it would have got from the popup. An edit of its own, so one
+    // undo takes back only the import.
+    let after_annotation = (!multi_cursor_active_at_start && !doc.read_only && text_changed_this_frame)
+        .then(|| {
+            ui.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    Event::Text(s) if s == "(" => Some('('),
+                    Event::Text(s) if s == " " => Some(' '),
+                    Event::Key { key: Key::Enter, pressed: true, .. } => Some('\n'),
+                    _ => None,
+                })
+            })
+        })
+        .flatten();
+    if let Some(typed) = after_annotation
+        // A new line may have been indented, which moved the caret on.
+        && let indented = manual_caret.as_ref().filter(|_| typed == '\n')
+        && let Some(cursor_char) = indented.or(shell_out.caret.as_ref()).map(|c| c.primary)
         && let Some(language) = doc.language
         && let Some(tree) = parser.as_ref().and_then(|p| p.tree())
-        && let Some(name_end) = char_to_byte(&old_text, cursor_char).checked_sub(1)
+        && let Some(name_end) = old_text[..char_to_byte(&old_text, cursor_char)].rfind(typed)
         && let Some(edit) =
             import_completion::import_of_typed_annotation(&old_text, tree, language, &doc.path, name_end)
     {
@@ -2523,15 +2518,7 @@ pub fn show(
     // narrows the filtered list to nothing closes the popup the same frame
     // it happens, rather than one frame late. `pane_rect` is what
     // `popup_position` clamps against.
-    // A `textDocument/completion` reply (`PLAN.md` Track 20 Phase 5) can
-    // land at any time while the popup is open, not just in reaction to a
-    // keystroke — polled here, before the "is there anything to show"
-    // check right below, so a response arriving this exact frame can turn
-    // an until-now-empty popup (a JDK-typed receiver with no local
-    // candidates) non-empty without waiting an extra frame.
-    if let Some(state) = completion.as_mut() {
-        state.poll_lsp();
-    }
+    let mut popup_is_painted = false;
     if let Some(state) = completion.as_ref() {
         match shell_out.caret.map(|c| char_to_byte(&old_text, c.primary)) {
             Some(cursor_byte) if !state.visible(&old_text, cursor_byte).is_empty() => {
@@ -2545,14 +2532,12 @@ pub fn show(
                     cursor_byte,
                     pane_rect,
                 );
+                popup_is_painted = true;
             }
-            // Empty right now, but an in-flight `textDocument/completion`
-            // reply could still populate it (this is exactly the JDK/
-            // stdlib-typed-receiver case that has no local candidates at
-            // all until the server answers) — stay open with nothing
-            // painted this frame instead of closing before that reply ever
-            // had a chance to arrive.
-            Some(_) if state.has_pending_lsp() => {}
+            // Empty right now, but the server could still fill it (a
+            // JDK/stdlib-typed receiver has no local candidates at all until
+            // it answers) — stay open with nothing painted this frame.
+            Some(cursor_byte) if state.may_still_fill(&old_text, cursor_byte, lsp.completion_server(doc)) => {}
             _ => *completion = None,
         }
     }
@@ -2561,14 +2546,14 @@ pub fn show(
     // time over whatever identifier it's currently sitting on and fires a
     // `textDocument/hover` request once it's rested there long enough (see
     // `hover::HoverState::update`'s own doc comment). Skipped entirely
-    // while the completion popup is open — the two would otherwise
+    // while the completion popup shows something — the two would otherwise
     // visually collide over the same screen area for no useful combination,
     // the same reasoning that never has both a completion popup and a
     // hover tooltip open at once for any real editor. `hover_pos()` (not
     // `interact_pointer_pos()`) is what egui's own tooltips key off too:
     // `None` while a drag (a text selection) is in progress, which is
     // exactly when a hover popup would be the most unwelcome.
-    if completion.is_some() {
+    if popup_is_painted {
         hover.clear();
     } else {
         let hover_id = egui::Id::new(("hover_popup", widget_id));
@@ -3159,10 +3144,9 @@ fn server_popup(
     anchor_byte: usize,
     cursor_byte: usize,
 ) -> Option<CompletionState> {
-    let rx = lsp.request_completion(doc, cursor_byte, crate::lsp_state::CompletionTrigger::Typing)?;
     let mut state = CompletionState::open(anchor_byte, Vec::new());
-    state.set_pending_lsp(rx, cursor_byte);
-    Some(state)
+    state.ask_server(doc, lsp, cursor_byte, crate::lsp_state::CompletionTrigger::Typing);
+    state.has_pending_lsp().then_some(state)
 }
 
 /// `text` as it will be once the member after the `.` ending at `byte` has a

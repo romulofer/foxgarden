@@ -190,6 +190,12 @@ pub(super) fn typing_session_with(
     }
 }
 
+/// `typed` one character a frame, a `\n` as the Enter key.
+pub(super) fn typed_frames(typed: &str) -> Vec<Vec<egui::Event>> {
+    let event = |c| if c == '\n' { key_event(egui::Key::Enter) } else { egui::Event::Text(String::from(c)) };
+    typed.chars().map(|c| vec![event(c)]).collect()
+}
+
 pub(super) fn key_event(key: egui::Key) -> egui::Event {
     egui::Event::Key {
         key,

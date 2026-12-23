@@ -2732,3 +2732,9 @@ fn java_language_level_of_the_project_settings_reaches_a_real_server() {
 
 #[path = "lsp_state_test/java_debug_test.rs"]
 mod java_debug_test;
+
+#[path = "lsp_state_test/led_server_test.rs"]
+pub(crate) mod led_server_test;
+
+#[path = "lsp_state_test/lombok_project_test.rs"]
+pub(crate) mod lombok_project_test;

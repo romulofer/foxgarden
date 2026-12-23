@@ -707,6 +707,12 @@ impl ExtensionHandle {
         self.extension.annotation_candidates(language_id)
     }
 
+    /// Which of several candidates of one name the annotation whose `@` is at
+    /// `at` is.
+    pub fn annotation_meant(&self, language_id: &str, source: &str, at: usize) -> Option<crate::ImportCandidate> {
+        self.extension.annotation_meant(language_id, source, at)
+    }
+
     /// The edit that makes `qualified_name` resolve in `source`.
     pub fn import_edit(
         &self,

@@ -316,7 +316,7 @@ fn a_language_no_extension_models_offers_nothing() {
 // `visible_labels` assumes ASCII fixture text, so a char offset doubles
 // as a byte offset without needing `char_to_byte`.
 
-fn visible_labels(state: &CompletionState, text: &str, cursor_byte: usize) -> Vec<String> {
+pub(super) fn visible_labels(state: &CompletionState, text: &str, cursor_byte: usize) -> Vec<String> {
     let mut labels: Vec<String> = state
         .visible(text, cursor_byte)
         .iter()
@@ -833,16 +833,32 @@ fn an_import_resolved_after_accepting_goes_in_without_moving_the_caret_off_its_t
     assert_eq!(doc.buffer.to_string(), format!("import {{ getTasks }} from './api';\n{before}getTasks(1023);\n"));
 }
 
-/// Types `typed` one character a frame into `Foo.java`, where `|` is in
+/// Types `typed` (see `typed_frames`) into `Foo.java`, where `|` is in
 /// `source`, and returns the file's text and what is left of `completion`.
-fn type_in_foo_java(source: &str, typed: &str, beside: &[&str], mut completion: Option<CompletionState>) -> (String, Option<CompletionState>) {
+pub(super) fn type_in_foo_java(
+    source: &str,
+    typed: &str,
+    beside: &[&str],
+    completion: Option<CompletionState>,
+) -> (String, Option<CompletionState>) {
+    type_in("Foo.java", Language::Java, source, typed, beside, completion)
+}
+
+pub(super) fn type_in(
+    filename: &str,
+    language: Language,
+    source: &str,
+    typed: &str,
+    beside: &[&str],
+    mut completion: Option<CompletionState>,
+) -> (String, Option<CompletionState>) {
     let caret = source.find('|').expect("the source marks the caret");
     let source = source.replace('|', "");
-    let (dir, mut doc) = open_fixture(&source, "Foo.java");
+    let (dir, mut doc) = open_fixture(&source, filename);
     for name in beside {
         test_support::write_file(dir.path(), name, "");
     }
-    let mut parser = parsed(Language::Java, &source);
+    let mut parser = parsed(language, &source);
     typing_session(
         &mut doc,
         &mut parser,
@@ -854,7 +870,7 @@ fn type_in_foo_java(source: &str, typed: &str, beside: &[&str], mut completion: 
         &mut RenameBox::default(),
         &mut CodeActionGutter::default(),
         caret,
-        typed.chars().map(|c| vec![egui::Event::Text(c.to_string())]).collect(),
+        typed_frames(typed),
     );
     (doc.buffer.to_string(), completion)
 }
@@ -876,7 +892,7 @@ fn an_annotation_typed_to_its_end_gets_its_import() {
 }
 
 #[test]
-fn an_annotation_typed_to_its_end_is_imported_only_when_it_is_springs() {
+fn an_annotation_typed_to_its_end_is_imported_only_when_it_is_the_one_meant() {
     let source = "package a;\n\n|\nclass Foo {}\n";
     let unchanged = |source: &str, typed: &str, beside: &[&str]| {
         let (text, _) = type_in_foo_java(source, typed, beside, None);

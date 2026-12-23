@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+use fg_core::Document;
 use ropey::Rope;
 
 use super::templates::CURSOR_MARKER;
@@ -12,6 +13,7 @@ use super::server_insertion::{self, ServerInsertion};
 use super::text_area::TextAreaOutput;
 use super::text_offset::{byte_to_char, char_to_byte};
 use crate::lsp_client::ResponseError;
+use crate::lsp_state::{CompletionServer, CompletionTrigger, LspState};
 
 /// What kind of thing a `CompletionItem` represents — drives both its icon
 /// (once rendered) and how `insert_completion` applies it.
@@ -27,9 +29,10 @@ pub enum CompletionKind {
     /// bundled `spring-configuration-metadata.json` rather than anything
     /// parsed from the open project's own source.
     Property,
-    /// A Spring framework annotation (`@Component`, `@Autowired`, ...) —
-    /// accepting one also inserts a matching `import`, unlike every other
-    /// kind here (see `widget.rs`'s accept handler).
+    /// An annotation an extension knows (`@Component`, `@Data`, ...), its
+    /// qualified name in `detail`. Accepting one also inserts a matching
+    /// `import`, unlike every other kind here (see `widget.rs`'s accept
+    /// handler).
     Annotation,
     /// A file named in a path string (`import ... from './task'`).
     File,
@@ -76,13 +79,17 @@ pub struct CompletionState {
     lsp_incomplete: bool,
     selected: usize,
     /// A `textDocument/completion` request in flight (`PLAN.md` Track 20
-    /// Phase 5), attached by a trigger right after `open`/`set_pending_lsp`.
+    /// Phase 5), sent by `ask_server`.
     /// `None` once its response has been merged in (or it failed) — polled
     /// once a frame by `poll_lsp`, same non-blocking `try_recv` shape every
     /// other background op in this app already uses.
     pending_lsp: Option<Receiver<Result<serde_json::Value, ResponseError>>>,
-    /// Where the caret was when `pending_lsp` was sent.
+    /// Where the caret was when the server was last asked, or would have been.
     pending_at: usize,
+    /// How far the server was when last asked, or has fallen back to since: a
+    /// server further along than this is asked again (`follow_server`).
+    /// `None` for a popup no server has a part in (paths, config keys).
+    asked_of: Option<CompletionServer>,
     /// Where the caret was when the request `lsp` answers was sent: the
     /// ranges in its items are counted from the text as it was then.
     lsp_asked_at: usize,
@@ -168,13 +175,71 @@ impl CompletionState {
             selected: 0,
             pending_lsp: None,
             pending_at: anchor_byte,
+            asked_of: None,
             lsp_asked_at: anchor_byte,
         }
     }
 
+    /// Asks `doc`'s server for the word ending at `cursor_byte`. One that is
+    /// not ready is asked by `follow_server` once it is.
+    pub(super) fn ask_server(&mut self, doc: &mut Document, lsp: &mut LspState, cursor_byte: usize, trigger: CompletionTrigger) {
+        self.asked_of = Some(lsp.completion_server(doc));
+        self.pending_at = cursor_byte;
+        self.pending_lsp = lsp.request_completion(doc, cursor_byte, trigger);
+    }
+
+    /// Leaves `doc`'s server unasked until something is typed after the
+    /// anchor, where everything it knows would fit.
+    pub(super) fn ask_server_from_the_next_character(&mut self, doc: &Document, lsp: &LspState) {
+        self.asked_of = Some(lsp.completion_server(doc));
+        self.lsp_incomplete = true;
+    }
+
+    /// Asks `doc`'s server again when there is a reason to: it can answer now
+    /// what it could not when last asked (it was starting, or importing the
+    /// project), or its last reply was incomplete and the caret has moved in
+    /// the word since. Called on every frame the popup is open; each reason
+    /// holds once, so an idle popup sends nothing.
+    pub(super) fn follow_server(&mut self, doc: &mut Document, lsp: &mut LspState, cursor_byte: usize) {
+        let Some(asked_of) = self.asked_of else { return };
+        let server = lsp.completion_server(doc);
+        let asked_of = asked_of.min(server);
+        self.asked_of = Some(asked_of);
+        if server < CompletionServer::Importing {
+            // Whatever was asked went with the server that was running.
+            self.pending_lsp = None;
+        } else if self.pending_lsp.is_some() || cursor_byte < self.anchor_byte {
+            // One request at a time, and only for the popup's own word.
+        } else if server > asked_of {
+            self.ask_server(doc, lsp, cursor_byte, CompletionTrigger::Typing);
+        } else if self.wants_lsp_refresh(cursor_byte) {
+            self.ask_server(doc, lsp, cursor_byte, CompletionTrigger::MoreOfIncompleteList);
+        }
+    }
+
+    /// Whether a popup with nothing to show for the word before `cursor_byte`
+    /// may still get something: a reply is on its way, or `server` (the
+    /// document's, now) is to be asked again.
+    pub(super) fn may_still_fill(&self, text: &str, cursor_byte: usize, server: CompletionServer) -> bool {
+        let word = text.get(self.anchor_byte..cursor_byte).unwrap_or_default();
+        if self.pending_lsp.is_some() {
+            // A tag or a CSS name holds more than identifier characters.
+            return !word.contains(|c: char| c.is_whitespace() || "(){}[];,".contains(c));
+        }
+        self.asked_of.is_some_and(|asked_of| {
+            server.is_on_its_way() || server > asked_of || (server > CompletionServer::Absent && self.wants_lsp_refresh(cursor_byte))
+        }) && word.chars().all(|c| c.is_alphanumeric() || c == '_')
+    }
+
+    /// Whether the popup only waits for its server to be ready, showing
+    /// nothing for the word before `cursor_byte`: another may take its place.
+    pub(super) fn is_only_waiting(&self, text: &str, cursor_byte: usize) -> bool {
+        self.pending_lsp.is_none() && self.visible(text, cursor_byte).is_empty()
+    }
+
     /// Attaches an in-flight `textDocument/completion` request sent with the
-    /// caret at `asked_at` — its result gets merged into `candidates` once
-    /// `poll_lsp` sees it land.
+    /// caret at `asked_at`, whose reply the test sends.
+    #[cfg(test)]
     pub(super) fn set_pending_lsp(
         &mut self,
         rx: Receiver<Result<serde_json::Value, ResponseError>>,
@@ -207,19 +272,16 @@ impl CompletionState {
         }
     }
 
-    /// Whether an LSP response could still land and populate `candidates`
-    /// — the caller's own "close the popup if there's nothing to show"
-    /// check must not treat *currently* empty the same as *permanently*
-    /// empty while this is true.
+    /// Whether a request to the server is in flight.
     pub(super) fn has_pending_lsp(&self) -> bool {
         self.pending_lsp.is_some()
     }
 
-    /// Whether the server should be asked again now that more of the word
-    /// is typed: its last reply was incomplete, and no request is already
-    /// in flight.
-    pub(super) fn wants_lsp_refresh(&self) -> bool {
-        self.lsp_incomplete && self.pending_lsp.is_none()
+    /// Whether the server should be asked again with the caret at
+    /// `cursor_byte`: its last reply was incomplete (jdt.ls caps one at 50
+    /// items) and was for another prefix, and no request is in flight.
+    fn wants_lsp_refresh(&self, cursor_byte: usize) -> bool {
+        self.lsp_incomplete && self.pending_lsp.is_none() && self.pending_at != cursor_byte
     }
 
     /// Takes `new_items` as the server's current answer, replacing the
@@ -228,18 +290,24 @@ impl CompletionState {
     /// types sharing a simple name (`java.util.List`, `java.awt.List`) both
     /// show. A local candidate with the same label as a server item gives
     /// way to it, since the server's carries the import it may need;
-    /// templates are kept, as no server knows them.
+    /// templates are kept, as no server knows them. So are annotations, which
+    /// carry their import too: the server's item for the same one is left
+    /// out, and one of that name from another package shows beside it.
     fn merge_candidates(&mut self, new_items: Vec<LspCandidate>) {
+        let annotations: Vec<&CompletionItem> = self.local.iter().filter(|c| c.kind == CompletionKind::Annotation).collect();
         let mut seen: HashSet<(String, Option<String>)> = HashSet::new();
         self.lsp = new_items
             .into_iter()
+            .filter(|c| !annotations.iter().any(|annotation| is_same_annotation(annotation, &c.item)))
             .filter(|c| seen.insert((c.item.label.clone(), c.item.detail.clone())))
             .collect();
         let lsp_labels: HashSet<&str> = self.lsp.iter().map(|c| c.item.label.as_str()).collect();
         self.candidates = self
             .local
             .iter()
-            .filter(|c| c.kind == CompletionKind::Template || !lsp_labels.contains(c.label.as_str()))
+            .filter(|c| {
+                matches!(c.kind, CompletionKind::Template | CompletionKind::Annotation) || !lsp_labels.contains(c.label.as_str())
+            })
             .cloned()
             .chain(self.lsp.iter().map(|c| c.item.clone()))
             .collect();
@@ -441,10 +509,24 @@ fn row_text(item: &CompletionItem, ui: &egui::Ui) -> egui::text::LayoutJob {
     job
 }
 
+/// Whether the server's `item` is the annotation the popup already has as
+/// `annotation`. Its detail tells, unless it is no qualified name.
+fn is_same_annotation(annotation: &CompletionItem, item: &CompletionItem) -> bool {
+    let names_another = item.detail != annotation.detail
+        && item
+            .detail
+            .as_deref()
+            .and_then(|detail| detail.strip_suffix(item.label.as_str()))
+            .is_some_and(|package| package.ends_with('.'));
+    item.label == annotation.label && !names_another
+}
+
 /// Case-insensitive prefix filter over `candidates`, ordered
 /// by: exact-case prefix match before a case-insensitive-only match, then
-/// shorter labels before longer ones, then alphabetical — a stable,
-/// predictable order with no frequency/recency scoring.
+/// the name typed in full, then the annotations an extension knows before
+/// whatever a server adds to them, then shorter labels before longer ones,
+/// then alphabetical — a stable, predictable order with no frequency/recency
+/// scoring.
 pub(super) fn filter_and_rank<'a>(candidates: &'a [CompletionItem], prefix: &str) -> Vec<&'a CompletionItem> {
     let prefix_lower = prefix.to_lowercase();
     let mut matched: Vec<&CompletionItem> = candidates
@@ -456,6 +538,8 @@ pub(super) fn filter_and_rank<'a>(candidates: &'a [CompletionItem], prefix: &str
         let b_exact = b.label.starts_with(prefix);
         b_exact
             .cmp(&a_exact)
+            .then_with(|| (b.label == prefix).cmp(&(a.label == prefix)))
+            .then_with(|| (b.kind == CompletionKind::Annotation).cmp(&(a.kind == CompletionKind::Annotation)))
             .then_with(|| a.label.len().cmp(&b.label.len()))
             .then_with(|| a.label.cmp(&b.label))
     });
