@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use fg_extension::Registry;
 
-use crate::breakpoints::Breakpoints;
+use crate::breakpoints::{Breakpoints, ClosedBreakpoints};
 use crate::document::{Document, OpenDocumentError};
 use crate::project::Project;
 
@@ -97,7 +97,7 @@ pub struct EditorState {
     pub closed_tabs: Vec<Document>,
     /// The breakpoints of files that have no tab, of any project; an open
     /// one's are its `Document::breakpoints`. No file is in both.
-    pub closed_breakpoints: BTreeMap<PathBuf, Breakpoints>,
+    pub closed_breakpoints: BTreeMap<PathBuf, ClosedBreakpoints>,
     /// The expressions the debugger shows the value of at every pause, by
     /// project root.
     pub watches: BTreeMap<PathBuf, Vec<String>>,
@@ -146,6 +146,12 @@ impl EditorState {
         // Reopening a tab closed in a project you've since navigated away
         // from would be a confusing "resurrection", not a useful undo.
         self.closed_tabs.clear();
+        // Nobody was watching these files until now.
+        let root = self.project.as_ref().map(|project| project.root.clone()).unwrap_or_default();
+        let closed: Vec<PathBuf> = self.closed_breakpoints.keys().filter(|path| path.starts_with(&root)).cloned().collect();
+        for path in closed {
+            self.follow_closed_file(&path);
+        }
         Ok(())
     }
 
@@ -238,10 +244,7 @@ impl EditorState {
 
         let mut document = Document::open(path, &self.languages)?;
         document.project_root = self.project.as_ref().map(|project| project.root.clone());
-        document.breakpoints = self.closed_breakpoints.remove(&document.path).unwrap_or_default();
-        // The file may have been cut short since.
-        let lines = document.buffer.len_lines();
-        document.breakpoints.retain(|line, _| *line < lines);
+        self.give_back_breakpoints(&mut document);
         self.open_tabs.push(document);
         let index = self.open_tabs.len() - 1;
         self.set_focused_active(Some(index));
@@ -253,8 +256,24 @@ impl EditorState {
     pub fn breakpoints(&self) -> impl Iterator<Item = (&Path, &Breakpoints)> {
         let root = self.project.as_ref().map(|project| project.root.as_path());
         let open = self.open_tabs.iter().map(|doc| (doc.path.as_path(), &doc.breakpoints));
-        let closed = self.closed_breakpoints.iter().map(|(path, breakpoints)| (path.as_path(), breakpoints));
+        let closed = self.closed_breakpoints.iter().map(|(path, breakpoints)| (path.as_path(), breakpoints.current()));
         open.chain(closed.filter(move |(path, _)| root.is_some_and(|root| path.starts_with(root))))
+    }
+
+    /// Hands `document`, about to get a tab, the breakpoints its file has.
+    fn give_back_breakpoints(&mut self, document: &mut Document) {
+        let closed = self.closed_breakpoints.remove(&document.path);
+        document.breakpoints = closed.map(|closed| closed.within(&document.buffer.to_string())).unwrap_or_default();
+    }
+
+    /// Finds a closed file's breakpoints again after it changed on disk. One
+    /// that cannot be read keeps them where they were: it may come back.
+    pub fn follow_closed_file(&mut self, path: &Path) {
+        if let Some(closed) = self.closed_breakpoints.get_mut(path)
+            && let Ok(text) = std::fs::read_to_string(path)
+        {
+            closed.follow(&text);
+        }
     }
 
     /// Takes the breakpoints of the closed files at or under `old` to `new`,
@@ -298,7 +317,12 @@ impl EditorState {
         }
 
         if !document.breakpoints.is_empty() {
-            self.closed_breakpoints.insert(document.path.clone(), document.breakpoints.clone());
+            let mut closed = ClosedBreakpoints::new(document.breakpoints.clone(), &document.buffer.to_string());
+            if document.is_dirty() {
+                // The edits went with the tab.
+                closed.follow(&document.saved_buffer.to_string());
+            }
+            self.closed_breakpoints.insert(document.path.clone(), closed);
         }
         self.closed_tabs.push(document);
         if self.closed_tabs.len() > MAX_CLOSED_TABS {
@@ -319,7 +343,7 @@ impl EditorState {
             return Some(index);
         }
 
-        document.breakpoints = self.closed_breakpoints.remove(&document.path).unwrap_or_default();
+        self.give_back_breakpoints(&mut document);
         self.open_tabs.push(document);
         let index = self.open_tabs.len() - 1;
         self.set_focused_active(Some(index));

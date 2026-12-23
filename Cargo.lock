@@ -1200,6 +1200,7 @@ dependencies = [
  "ropey",
  "serde",
  "serde_json",
+ "similar",
  "tempfile",
  "test-support",
 ]

@@ -12,6 +12,9 @@ fg-extension = { path = "../extension" }
 ropey = "1.6.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
+# Line diffs, to follow breakpoints through text changed elsewhere; the app
+# already shows its diffs with it.
+similar = { version = "3.1.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 fg-languages = { path = "../languages" }

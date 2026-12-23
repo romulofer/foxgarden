@@ -118,7 +118,7 @@ pub(crate) fn rewrite_file(
         // rename or a quick fix puts this file's text back.
         crate::widgets::editor::record_undo_step(ctx, path, &text);
         let doc = &mut state.open_tabs[index];
-        crate::widgets::editor::move_breakpoints(doc, &text, &syntax::diff_edit(&text, &new_text));
+        crate::widgets::editor::move_breakpoints(doc, &text, &new_text, &syntax::diff_edit(&text, &new_text));
         doc.buffer.replace(Rope::from_str(&new_text));
         doc.lsp_version += 1;
         doc.lsp_sync_pending = true;

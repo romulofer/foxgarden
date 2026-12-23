@@ -100,7 +100,7 @@ pub(crate) fn save_document(
     crate::widgets::editor::follow_save(ctx, &doc.path, &old_text, &new_text);
     if let Some(parser) = parser.as_mut() {
         let edit = syntax::diff_edit(&old_text, &new_text);
-        crate::widgets::editor::move_breakpoints(doc, &old_text, &edit);
+        crate::widgets::editor::move_breakpoints(doc, &old_text, &new_text, &edit);
         parser.reparse(&new_text, edit);
         doc.diagnostics = syntax::syntax_errors(parser.tree().expect("just reparsed"));
     }
@@ -398,7 +398,7 @@ pub fn show(
         // Restoring a version is an edit like any other: Ctrl+Z goes back to
         // the text it replaced.
         crate::widgets::editor::record_undo_step(ui.ctx(), &doc.path, &old_text);
-        crate::widgets::editor::move_breakpoints(doc, &old_text, &syntax::diff_edit(&old_text, &content));
+        crate::widgets::editor::move_breakpoints(doc, &old_text, &content, &syntax::diff_edit(&old_text, &content));
         doc.buffer.replace(Rope::from_str(&content));
         doc.lsp_version += 1;
         doc.lsp_sync_pending = true;

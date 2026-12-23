@@ -22,7 +22,7 @@ mod text_buffer;
 pub use analyzer_diagnostics::{analyzer_diagnostics, line_col_to_byte};
 pub use atomic_file::write_atomically;
 pub use blame::{BlameLine, GitBlameError, git_blame, parse_porcelain_blame};
-pub use breakpoints::{Breakpoint, Breakpoints, EditedLines, move_breakpoints};
+pub use breakpoints::{Breakpoint, Breakpoints, ClosedBreakpoints, EditedLines, follow_breakpoints, move_breakpoints};
 // Build tooling is contributed, not built in (`PLAN.md` Track 24 Phase 5):
 // which process compiles a project, where it leaves its classes, what its
 // diagnostics look like and where it writes its reports are all answers an

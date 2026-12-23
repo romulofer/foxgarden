@@ -9,7 +9,7 @@ const JAVA: &str = "class A {\n    void f() {\n        one();\n        two();\n 
 fn follows_to(new: &str) -> Option<String> {
     let (_dir, mut doc) = test_support::temp_document("A.java", JAVA);
     doc.breakpoints = Breakpoints::from([(3, Breakpoint::When("ok".to_string()))]);
-    move_breakpoints(&mut doc, JAVA, &syntax::diff_edit(JAVA, new));
+    move_breakpoints(&mut doc, JAVA, new, &syntax::diff_edit(JAVA, new));
     let (line, breakpoint) = doc.breakpoints.first_key_value()?;
     assert_eq!(*breakpoint, Breakpoint::When("ok".to_string()));
     Some(new.lines().nth(*line).unwrap().trim().to_string())
@@ -34,4 +34,17 @@ fn a_breakpoint_stays_on_its_code_as_lines_come_and_go_around_it() {
 #[test]
 fn a_breakpoint_goes_with_the_block_it_was_in() {
     assert_eq!(follows_to("class A {\n}\n"), None);
+}
+
+#[test]
+fn a_breakpoint_between_two_changes_of_one_edit_stays_on_its_code() {
+    // An import added along with a line further down, as a quick fix does it.
+    let new = JAVA.replace("class A", "import x;\n\nclass A").replace("    }\n", "        three();\n    }\n");
+    assert_eq!(follows_to(&new).as_deref(), Some("two();"));
+}
+
+#[test]
+fn a_breakpoint_goes_along_with_its_line_moved_up_or_down() {
+    let new = JAVA.replace("        one();\n        two();\n", "        two();\n        one();\n");
+    assert_eq!(follows_to(&new).as_deref(), Some("two();"));
 }

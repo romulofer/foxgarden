@@ -135,13 +135,24 @@ fn paint_dot(
     }
 }
 
-/// Keeps `doc`'s breakpoints on their code through `edit`, made to `old_text`.
-pub(crate) fn move_breakpoints(doc: &mut Document, old_text: &str, edit: &InputEdit) {
+/// Keeps `doc`'s breakpoints on their code through `edit`, which made `old_text`
+/// into `new_text`.
+pub(crate) fn move_breakpoints(doc: &mut Document, old_text: &str, new_text: &str, edit: &InputEdit) {
+    if doc.breakpoints.is_empty() {
+        return;
+    }
+    // Lines both taken out and put in: maybe several changes, far apart, which
+    // `edit` covers as if they were one.
+    let start = edit.start_position.row;
+    if edit.old_end_position.row > start && edit.new_end_position.row > start {
+        doc.breakpoints = fg_core::follow_breakpoints(&doc.breakpoints, old_text, new_text);
+        return;
+    }
     let line_start = edit.start_byte - edit.start_position.column;
     fg_core::move_breakpoints(
         &mut doc.breakpoints,
         EditedLines {
-            start: edit.start_position.row,
+            start,
             old_end: edit.old_end_position.row,
             new_end: edit.new_end_position.row,
             at_line_start: old_text[line_start..edit.start_byte].trim().is_empty(),

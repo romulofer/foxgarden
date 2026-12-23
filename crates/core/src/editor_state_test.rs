@@ -343,7 +343,7 @@ fn a_files_breakpoints_outlive_its_tab_however_it_is_opened_again() {
     state.open_tabs[0].breakpoints = breakpoint_on(0);
 
     state.close_tab(0);
-    assert_eq!(state.closed_breakpoints[&path], breakpoint_on(0));
+    assert_eq!(*state.closed_breakpoints[&path].current(), breakpoint_on(0));
     state.open_tab(path.clone()).unwrap();
     assert_eq!(state.open_tabs[0].breakpoints, breakpoint_on(0));
     assert!(state.closed_breakpoints.is_empty(), "an open file's are its document's alone");
@@ -358,12 +358,12 @@ fn a_files_breakpoints_outlive_its_tab_however_it_is_opened_again() {
 }
 
 #[test]
-fn a_breakpoint_past_the_end_of_a_file_cut_short_while_closed_is_dropped() {
+fn a_breakpoint_stored_without_its_text_is_dropped_only_past_the_end_of_its_file() {
     let (dir, mut state) = state_with_tabs(&["A.java"]);
     state.close_tab(0);
     let mut breakpoints = breakpoint_on(0);
     breakpoints.extend(breakpoint_on(500));
-    state.closed_breakpoints.insert(dir.path().join("A.java"), breakpoints);
+    state.closed_breakpoints.insert(dir.path().join("A.java"), ClosedBreakpoints::without_text(breakpoints));
 
     state.open_tab(dir.path().join("A.java")).unwrap();
     assert_eq!(state.open_tabs[0].breakpoints, breakpoint_on(0));
@@ -373,8 +373,8 @@ fn a_breakpoint_past_the_end_of_a_file_cut_short_while_closed_is_dropped() {
 fn a_debugger_hears_of_open_files_and_of_the_projects_closed_ones() {
     let (dir, mut state) = state_with_tabs(&["A.java"]);
     let (open, closed) = (dir.path().join("A.java"), dir.path().join("B.java"));
-    state.closed_breakpoints.insert(closed.clone(), breakpoint_on(3));
-    state.closed_breakpoints.insert(PathBuf::from("/elsewhere/C.java"), breakpoint_on(3));
+    state.closed_breakpoints.insert(closed.clone(), ClosedBreakpoints::without_text(breakpoint_on(3)));
+    state.closed_breakpoints.insert(PathBuf::from("/elsewhere/C.java"), ClosedBreakpoints::without_text(breakpoint_on(3)));
     let known = |state: &EditorState| state.breakpoints().map(|(path, _)| path.to_path_buf()).collect::<Vec<_>>();
 
     assert_eq!(known(&state), std::slice::from_ref(&open), "no project is open");
@@ -386,7 +386,7 @@ fn a_debugger_hears_of_open_files_and_of_the_projects_closed_ones() {
 fn closed_files_breakpoints_follow_a_rename_and_go_with_a_deletion() {
     let mut state = EditorState::new();
     for path in ["/p/a/A.java", "/p/a/B.java", "/p/ab/C.java"] {
-        state.closed_breakpoints.insert(PathBuf::from(path), breakpoint_on(1));
+        state.closed_breakpoints.insert(PathBuf::from(path), ClosedBreakpoints::without_text(breakpoint_on(1)));
     }
     let paths = |state: &EditorState| state.closed_breakpoints.keys().map(|p| p.display().to_string()).collect::<Vec<_>>();
 
@@ -396,4 +396,49 @@ fn closed_files_breakpoints_follow_a_rename_and_go_with_a_deletion() {
     assert_eq!(paths(&state), ["/p/ab/C.java", "/p/z/B.java", "/p/z/D.java"]);
     state.move_closed_breakpoints(Path::new("/p/z"), None);
     assert_eq!(paths(&state), ["/p/ab/C.java"]);
+}
+
+/// Where the closed `path`'s breakpoints are, as a debugger is told.
+fn closed_lines(state: &EditorState, path: &Path) -> Vec<usize> {
+    state.closed_breakpoints[path].current().keys().copied().collect()
+}
+
+#[test]
+fn a_closed_files_breakpoints_follow_what_it_says_on_disk() {
+    let (dir, mut state) = state_with_tabs(&["A.java"]);
+    let path = dir.path().join("A.java");
+    state.open_tabs[0].buffer.replace(ropey::Rope::from_str("one\ntwo\nthree\n"));
+    state.open_tabs[0].saved_buffer = state.open_tabs[0].buffer.rope().clone();
+    state.open_tabs[0].breakpoints = breakpoint_on(1);
+    state.close_tab(0);
+
+    std::fs::write(&path, "zero\none\ntwo\nthree\n").unwrap();
+    state.follow_closed_file(&path);
+    assert_eq!(closed_lines(&state, &path), [2]);
+    std::fs::remove_file(&path).unwrap();
+    state.follow_closed_file(&path);
+    assert_eq!(closed_lines(&state, &path), [2], "it may come back");
+
+    // Changed while its project was not open, so with nobody looking.
+    std::fs::write(&path, "x\ny\nzero\none\ntwo\nthree\n").unwrap();
+    state.open_project(dir.path().to_path_buf()).unwrap();
+    assert_eq!(closed_lines(&state, &path), [4]);
+
+    std::fs::write(&path, "two\nthree\n").unwrap();
+    state.open_tab(path).unwrap();
+    assert_eq!(state.open_tabs[0].breakpoints, breakpoint_on(0));
+}
+
+#[test]
+fn closing_a_tab_without_saving_puts_its_breakpoints_where_the_file_has_them() {
+    let (dir, mut state) = state_with_tabs(&["A.java"]);
+    let path = dir.path().join("A.java");
+    let on_disk = std::fs::read_to_string(&path).unwrap();
+    state.open_tabs[0].buffer.replace(ropey::Rope::from_str(&format!("// unsaved\n{on_disk}")));
+    state.open_tabs[0].breakpoints = breakpoint_on(1);
+
+    state.close_tab(0);
+    assert_eq!(closed_lines(&state, &path), [0]);
+    state.reopen_last_closed_tab().unwrap();
+    assert_eq!(state.open_tabs[0].breakpoints, breakpoint_on(1), "the unsaved line is back too");
 }

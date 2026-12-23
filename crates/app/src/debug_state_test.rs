@@ -245,6 +245,8 @@ fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
             let mut send = |message: Value| crate::lsp_client::write_message(&mut writer, &message).is_ok();
             while let Ok(Some(request)) = crate::lsp_client::read_message(&mut reader) {
                 let command = request["command"].as_str().unwrap().to_string();
+                // Before the answer, after which a test may look at once.
+                let _ = tx.send((command.clone(), request["arguments"].clone()));
                 let number = |key: &str| request["arguments"][key].as_u64().unwrap_or(0);
                 let variables: Vec<Value> = match number("variablesReference") {
                     0 => Vec::new(),
@@ -273,7 +275,6 @@ fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
                     "configurationDone" | "continue" => send(json!({ "seq": 3, "type": "event", "event": "terminated" })),
                     _ => true,
                 };
-                let _ = tx.send((command, request["arguments"].clone()));
             }
         }
     });

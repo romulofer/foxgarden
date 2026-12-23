@@ -75,6 +75,58 @@ fn process_file_events_reloads_a_clean_tab_transparently() {
 }
 
 #[test]
+fn process_file_events_finds_a_closed_files_breakpoints_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = test_support::placeholder_java_file(dir.path(), "Foo.java");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let breakpoint = |line| fg_core::Breakpoints::from([(line, fg_core::Breakpoint::OnHit(2))]);
+    let mut state = test_support::editor_state();
+    state.closed_breakpoints.insert(path.clone(), ClosedBreakpoints::new(breakpoint(0), &text));
+
+    std::fs::write(&path, format!("import a.B;\n\n{text}")).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(modify_event(path.clone())).unwrap();
+    process_file_events(
+        &rx,
+        &mut state,
+        &mut [],
+        &mut HashSet::new(),
+        &mut HashSet::new(),
+        &mut DiffState::default(),
+        None,
+    );
+
+    assert_eq!(*state.closed_breakpoints[&path].current(), breakpoint(2));
+}
+
+#[test]
+fn breakpoints_stored_before_their_lines_were_are_still_read() {
+    let stored = r#"{"/p/A.java":{"11":"Always","12":{"OnHit":3}}}"#;
+    let read = parse_breakpoints(stored);
+    let expected = [(11, fg_core::Breakpoint::Always), (12, fg_core::Breakpoint::OnHit(3))].into();
+    assert_eq!(*read[Path::new("/p/A.java")].current(), expected);
+    assert!(parse_breakpoints("not json").is_empty());
+}
+
+#[test]
+fn an_open_file_changed_between_two_sessions_opens_with_its_breakpoints_on_their_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = test_support::placeholder_java_file(dir.path(), "A.java");
+    let mut state = test_support::editor_state();
+    state.open_tab(path.clone()).unwrap();
+    state.open_tabs[0].breakpoints = [(0, fg_core::Breakpoint::Always)].into();
+    let mut storage = FakeStorage::default();
+    persist_session(&mut storage, &state, &[]);
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("import a.B;\n{text}")).unwrap();
+    let mut restored = test_support::editor_state();
+    restore_session(&storage, &mut restored, &mut Vec::new(), &mut None);
+
+    assert_eq!(restored.open_tabs[0].breakpoints, [(1, fg_core::Breakpoint::Always)].into());
+}
+
+#[test]
 fn process_file_events_flags_a_conflict_for_a_dirty_tab() {
     let dir = tempfile::tempdir().unwrap();
     let path = test_support::placeholder_java_file(dir.path(), "Foo.java");
@@ -228,7 +280,7 @@ fn persisted_session_round_trips_open_tabs_and_active_tab() {
 
 #[test]
 fn breakpoints_survive_a_restart_in_open_and_closed_files_and_watches_do_too() {
-    use fg_core::{Breakpoint, Breakpoints};
+    use fg_core::{Breakpoint, Breakpoints, ClosedBreakpoints};
     let dir = tempfile::tempdir().unwrap();
     let a = test_support::placeholder_java_file(dir.path(), "A.java");
     let closed = dir.path().join("Closed.java");
@@ -241,7 +293,8 @@ fn breakpoints_survive_a_restart_in_open_and_closed_files_and_watches_do_too() {
     let mut state = test_support::editor_state();
     state.open_tab(a).unwrap();
     state.open_tabs[0].breakpoints = Breakpoints::from([(0, Breakpoint::OnHit(2))]);
-    state.closed_breakpoints.insert(closed.clone(), kinds.clone());
+    let text = "0\n1\n2\n3\n4\n5\n";
+    state.closed_breakpoints.insert(closed.clone(), ClosedBreakpoints::new(kinds.clone(), text));
     let watches = vec!["a == \"b\"".to_string(), "é".to_string()];
     state.watches = [(dir.path().to_path_buf(), watches), (closed.clone(), Vec::new())].into();
 
@@ -251,7 +304,9 @@ fn breakpoints_survive_a_restart_in_open_and_closed_files_and_watches_do_too() {
     restore_session(&storage, &mut restored, &mut Vec::new(), &mut None);
 
     assert_eq!(restored.open_tabs[0].breakpoints, state.open_tabs[0].breakpoints);
-    assert_eq!(restored.closed_breakpoints, [(closed, kinds)].into());
+    let restored_closed = &restored.closed_breakpoints[&closed];
+    assert_eq!(restored_closed.within(text), kinds);
+    assert_eq!(restored_closed.within(&format!("new\n{text}")).into_keys().collect::<Vec<_>>(), [3, 4, 5, 6]);
     state.watches.retain(|_, watches| !watches.is_empty());
     assert_eq!(restored.watches, state.watches);
 }

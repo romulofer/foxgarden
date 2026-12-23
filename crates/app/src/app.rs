@@ -1,7 +1,8 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use fg_core::{EditorState, Language};
+use fg_core::{ClosedBreakpoints, EditorState, Language};
 use fg_i18n::{msg, t};
 use notify::Watcher;
 use ropey::Rope;
@@ -727,7 +728,8 @@ fn reload_tab_from_disk(
 ) {
     let doc = &mut state.open_tabs[index];
     let old_text = doc.buffer.to_string();
-    crate::widgets::editor::move_breakpoints(doc, &old_text, &syntax::diff_edit(&old_text, new_content));
+    let edit = syntax::diff_edit(&old_text, new_content);
+    crate::widgets::editor::move_breakpoints(doc, &old_text, new_content, &edit);
     doc.buffer.replace(Rope::from_str(new_content));
     doc.saved_buffer = doc.buffer.rope().clone();
     doc.detected_indent = fg_core::detect_indent(new_content);
@@ -861,6 +863,10 @@ fn process_file_events(
             }
         }
     }
+    // Once per file, however many events told of it.
+    for path in events.changed.keys() {
+        state.follow_closed_file(path);
+    }
     events
 }
 
@@ -930,6 +936,12 @@ fn restore_session(
     parsers: &mut Vec<Option<IncrementalParser>>,
     last_error: &mut Option<String>,
 ) {
+    // Before the project, which finds its files' breakpoints again in what they
+    // say now, and the tabs, each of which takes its own.
+    if let Some(breakpoints) = storage.get_string(BREAKPOINTS_KEY) {
+        state.closed_breakpoints = parse_breakpoints(&breakpoints);
+    }
+
     if let Some(last_project) = storage.get_string(LAST_PROJECT_KEY) {
         let path = PathBuf::from(last_project);
         if path.is_dir()
@@ -937,11 +949,6 @@ fn restore_session(
         {
             crate::errors::report(last_error, msg::failed_to_reopen_last_project(&err.to_string()));
         }
-    }
-
-    // Before the tabs, each of which takes its own.
-    if let Some(breakpoints) = storage.get_string(BREAKPOINTS_KEY) {
-        state.closed_breakpoints = serde_json::from_str(&breakpoints).unwrap_or_default();
     }
 
     if let Some(watches) = storage.get_string(WATCHES_KEY) {
@@ -977,6 +984,15 @@ fn restore_session(
     }
 }
 
+/// The breakpoints `persist_session` stored. Those stored before the lines
+/// they are on were kept with them are read too.
+fn parse_breakpoints(stored: &str) -> BTreeMap<PathBuf, ClosedBreakpoints> {
+    serde_json::from_str(stored).unwrap_or_else(|_| {
+        let by_line_only: BTreeMap<PathBuf, fg_core::Breakpoints> = serde_json::from_str(stored).unwrap_or_default();
+        by_line_only.into_iter().map(|(path, at)| (path, ClosedBreakpoints::without_text(at))).collect()
+    })
+}
+
 /// Inverse of `restore_session`: writes the project folder, open tab paths
 /// (in tab order), and the focused tab's path, so the next launch can
 /// reconstruct the same session.
@@ -1008,12 +1024,13 @@ fn persist_session(storage: &mut dyn eframe::Storage, state: &EditorState, recen
         .unwrap_or_default();
     storage.set_string(ACTIVE_TAB_KEY, active_tab);
 
-    let open = state.open_tabs.iter().map(|doc| (&doc.path, &doc.breakpoints));
-    let breakpoints: BTreeMap<_, _> = open
-        .chain(&state.closed_breakpoints)
-        .filter(|(_, breakpoints)| !breakpoints.is_empty())
-        .map(|(path, breakpoints)| (path.to_string_lossy(), breakpoints))
-        .collect();
+    let open = state.open_tabs.iter().filter(|doc| !doc.breakpoints.is_empty()).map(|doc| {
+        let breakpoints = ClosedBreakpoints::new(doc.breakpoints.clone(), &doc.buffer.to_string());
+        (doc.path.to_string_lossy(), Cow::Owned(breakpoints))
+    });
+    let closed = state.closed_breakpoints.iter();
+    let breakpoints: BTreeMap<_, _> =
+        open.chain(closed.map(|(path, closed)| (path.to_string_lossy(), Cow::Borrowed(closed)))).collect();
     storage.set_string(BREAKPOINTS_KEY, serde_json::to_string(&breakpoints).unwrap_or_default());
 
     let watches: BTreeMap<_, _> = state
