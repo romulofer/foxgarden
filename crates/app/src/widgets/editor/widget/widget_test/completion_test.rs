@@ -1075,3 +1075,62 @@ fn a_dot_asks_for_members_after_whatever_can_have_them() {
         assert!(!ends_a_receiver(before), "{before:?}");
     }
 }
+
+/// The property's type is told by another file, and so is that one's.
+#[test]
+fn a_dot_after_a_variable_set_to_a_chain_offers_its_members() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Store", "class Store(val clerk: Clerk) {\n    val first = clerk.color\n    val left = Loop().right\n}\n"),
+        ("Loop", "class Loop(val store: Store) {\n    val right = store.left\n}\n"),
+        ("Clerk", "class Clerk(val color: Color)\n"),
+        ("Color", "class Color(val shade: Int)\n"),
+    ] {
+        std::fs::write(dir.path().join(format!("{name}.kt")), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let offered = |value: &str| {
+        let source = format!("class Shop(val store: Store) {{\n    fun run() {{\n        val it = {value}\n        it.x\n    }}\n}}\n");
+        let tree = IncrementalParser::new(Language::Kotlin).unwrap().parse(&source).clone();
+        let end = source.find(".x\n").unwrap();
+        dot_completion_candidates(Language::Kotlin, &tree, &source, end, "it", Some(&project)).map(|items| labels(&items))
+    };
+
+    assert_eq!(offered("store.clerk"), Some(vec!["color".to_string()]));
+    assert_eq!(offered("store.first"), Some(vec!["shade".to_string()]));
+    assert_eq!(offered("store.left"), None, "each of the two is the other");
+}
+
+/// What the collection holds is told by another file, whose own names count:
+/// `Order` there, a repository's entity here.
+#[test]
+fn a_dot_after_a_loop_or_lambda_variable_offers_what_the_collection_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Store.java", "import java.util.List;\nclass Store {\n    List<Line> lines() { return null; }\n    static class Line { int amount; }\n}\n"),
+        ("Orders.java", "interface Orders extends Named { }\n"),
+        ("Named.java", "import org.springframework.data.jpa.repository.JpaRepository;\ninterface Named extends JpaRepository<Order, Long> { }\n"),
+        ("Order.java", "class Order {\n    int total;\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    // As typed: nothing after the `.` yet.
+    let offered = |body: &str| {
+        let source = format!("class Shop {{\n    Store store;\n    Orders orders;\n    void run() {{\n        {body}\n    }}\n}}\n");
+        let dot = source.find("x.").unwrap() + 2;
+        let mut parser = IncrementalParser::new(Language::Java).unwrap();
+        parser.parse(&source);
+        let (tree, completed) = with_a_member_named(&mut parser, &source, dot);
+        dot_completion_candidates(Language::Java, &tree, &completed, dot - 1, "x", Some(&project)).map(|items| labels(&items))
+    };
+
+    let amount = Some(vec!["amount".to_string()]);
+    let total = Some(vec!["total".to_string()]);
+    assert_eq!(offered("for (var x : store.lines()) { x. }"), amount);
+    assert_eq!(offered("store.lines().forEach(x -> x.)"), amount);
+    assert_eq!(offered("store.lines().stream().filter(x -> x.);"), amount);
+    assert_eq!(offered("orders.findById(1L).ifPresent(x -> x.);"), total);
+    assert_eq!(offered("var x = orders.findAll().get(0); x."), total);
+    assert_eq!(offered("store.unknown().forEach(x -> x.);"), None);
+}

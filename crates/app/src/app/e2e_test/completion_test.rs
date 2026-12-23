@@ -342,3 +342,31 @@ fn a_dot_on_a_line_of_its_own_and_a_safe_call_offer_members() {
     app.press(egui::Modifiers::NONE, egui::Key::Enter);
     assert!(app.active_tab_text().contains("next\n    .stock"), "{}", app.active_tab_text());
 }
+
+#[test]
+fn a_dot_after_a_var_offers_what_its_value_has() {
+    let store = "class Store {\n    Store next() { return null; }\n    int stock;\n}\n";
+    let before = "class Shop {\n    Store store;\n    void run() {\n        var other = store.next();\n        ";
+    let shop = format!("{before}\n    }}\n}}\n");
+    let mut app = E2e::launch(&[("Store.java", store), ("Shop.java", &shop)]);
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "other.s");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("other.stock"), "{}", app.active_tab_text());
+}
+
+#[test]
+fn a_dot_after_it_offers_what_the_list_holds() {
+    let order = "class Order(val total: Int)\n";
+    let before = "class Shop(val orders: List<Order>) {\n    fun run() {\n        ";
+    let shop = format!("{before}\n    }}\n}}\n");
+    let mut app = E2e::launch(&[("Order.kt", order), ("Shop.kt", &shop)]);
+    app.click_tree("Shop.kt");
+
+    app.type_into_active_tab(before.chars().count(), "orders.forEach { it.t");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("it.total"), "{}", app.active_tab_text());
+}

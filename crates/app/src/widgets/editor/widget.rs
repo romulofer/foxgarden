@@ -1,4 +1,5 @@
 use fg_i18n::{msg, t};
+use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
@@ -3213,14 +3214,19 @@ fn dot_completion_candidates(
         tree: tree.clone(),
         source: source.to_string(),
     });
-    let steps = std::mem::take(&mut resolved.steps);
+    let mut steps = VecDeque::from(std::mem::take(&mut resolved.steps));
     let mut place = types.place_of(&resolved, &edited)?;
-    for step in &steps {
+    let mut steps_left = MAX_MEMBER_STEPS;
+    while let Some(step) = steps.pop_front() {
+        steps_left = steps_left.checked_sub(1)?;
         // Declared by the type itself, else by the nearest supertype.
-        let (member_type, file) = types.up_from(place).find_map(|place| {
-            let found = syntax::member_type(&place.file.tree, &place.file.source, language, &place.type_name, step)?;
+        let (mut member_type, file) = types.up_from(place).find_map(|place| {
+            let found = syntax::member_type(&place.file.tree, &place.file.source, language, &place.type_name, &step)?;
             Some((found, place.file))
         })?;
+        for step in std::mem::take(&mut member_type.steps).into_iter().rev() {
+            steps.push_front(step);
+        }
         place = types.place_of(&member_type, &file)?;
         resolved = member_type;
     }
@@ -3241,6 +3247,10 @@ fn dot_completion_candidates(
 
     Some(members.into_iter().map(member_as_item).collect()).filter(|items: &Vec<_>| !items.is_empty())
 }
+
+/// How many members are followed to a receiver's type. Bounded, as two can each
+/// be given the other's value.
+const MAX_MEMBER_STEPS: usize = 64;
 
 /// How far up from a type its inherited members are looked for.
 const MAX_SUPERTYPE_LEVELS: usize = 8;

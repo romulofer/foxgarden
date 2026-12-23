@@ -877,8 +877,10 @@ pub trait Extension: Send + Sync {
 
     /// The type of the member `step` that `type_name`'s declaration in
     /// `source` has: a field's, what a method returns, or a type declared in
-    /// it. `None` when it declares no such member itself (the core asks its
-    /// supertypes next) or the file does not tell the type.
+    /// it. The answer may have `steps` of its own, for a member whose type is
+    /// that of the value it is given. `None` when it declares no such member
+    /// itself (the core asks its supertypes next) or the file does not tell
+    /// the type.
     fn member_type(
         &self,
         _language_id: &str,

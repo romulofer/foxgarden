@@ -102,7 +102,9 @@ pub struct ReceiverType {
     pub source_name: String,
     pub view: MemberView,
     /// Declared in the source that was asked about, rather than in a project
-    /// file named after `source_name`.
+    /// file named after `source_name`. A library's type that is written with
+    /// types of that source (`List<Order>`) counts too: the extension that
+    /// names it knows its members.
     pub in_this_file: bool,
     /// The members to follow from this type to the receiver's own, first to
     /// last: `bar` for `foo.bar.`, when `type_name` is `foo`'s type. Each may
