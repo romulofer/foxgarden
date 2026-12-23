@@ -7,7 +7,9 @@ use crate::debug_state::debug_state_test::{paused_in, poll_until};
 
 struct Panel {
     state: DebugState,
+    field: ExpressionField,
     clicked: Option<SourceLocation>,
+    watches: Vec<String>,
 }
 
 /// The panel of a program paused in `Inner.java`, called from `Outer.java`.
@@ -21,11 +23,12 @@ fn panel() -> (Harness<'static, Panel>, std::net::TcpStream) {
     let harness = Harness::builder().with_size([400.0, 4_000.0]).build_ui_state(
         |ui, panel: &mut Panel| {
             panel.state.poll(test_support::languages(), std::iter::empty());
-            if let Some(location) = show(ui, &mut panel.state) {
+            panel.state.sync_watches(&panel.watches);
+            if let Some(location) = show(ui, &mut panel.state, &mut panel.field, &mut panel.watches) {
                 panel.clicked = Some(location);
             }
         },
-        Panel { state, clicked: None },
+        Panel { state, field: ExpressionField::default(), clicked: None, watches: Vec::new() },
     );
     (harness, program)
 }
@@ -86,13 +89,47 @@ fn a_click_on_an_object_asks_for_its_value_and_shows_its_fields() {
 }
 
 #[test]
+fn a_typed_expression_shows_its_value_and_can_be_watched_and_not_any_more() {
+    let (mut harness, _program) = panel();
+    wait_for(&mut harness, "in_frame_1: int[250] (int[])");
+    let id = egui::Id::new("debug_expression");
+    harness.ctx.memory_mut(|memory| memory.request_focus(id));
+    harness.step();
+    harness.event(egui::Event::Text("size()".to_string()));
+    harness.step();
+    assert!(harness.query_by_label("size(): size() in 1 (int[])").is_none(), "not before Enter");
+    harness.key_press(egui::Key::Enter);
+    wait_for(&mut harness, "size(): size() in 1 (int[])");
+    assert!(harness.ctx.memory(|memory| memory.has_focus(id)), "for the next one");
+
+    // What it holds shows like any variable's.
+    harness.get_by_label("size(): size() in 1 (int[])").click();
+    wait_for(&mut harness, "99: element 99");
+    harness.get_by_label("size(): size() in 1 (int[])").click();
+    harness.run_steps(20);
+
+    harness.get_by_label("+").click();
+    harness.step();
+    assert_eq!(harness.state().watches, ["size()"]);
+    // Gone from another frame, where only the watch is evaluated again.
+    harness.get_by_label("Outer  (Outer.java:4)").click();
+    wait_for(&mut harness, "size(): size() in 2 (int[])");
+    assert!(harness.query_by_label("+").is_none());
+
+    harness.get_by_label("×").click();
+    harness.run_steps(2);
+    assert!(harness.state().watches.is_empty());
+    assert!(harness.query_by_label("size(): size() in 2 (int[])").is_none());
+}
+
+#[test]
 fn the_side_panel_keeps_its_width_whatever_it_shows() {
     let (paused, _program) = paused_in(json!([{ "id": 1, "name": "main" }]));
     for state in [DebugState::default(), paused] {
         let mut harness = Harness::new_ui_state(
             |ui, (state, width): &mut (DebugState, f32)| {
                 let panel = egui::Panel::right("debug").resizable(true).default_size(280.0);
-                *width = panel.show(ui, |ui| show(ui, state)).response.rect.width();
+                *width = panel.show(ui, |ui| show(ui, state, &mut ExpressionField::default(), &mut Vec::new())).response.rect.width();
             },
             (state, 0.0),
         );

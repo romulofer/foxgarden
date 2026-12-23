@@ -276,3 +276,146 @@ fn hover_text_from_response_blank_content_is_none() {
     let value = serde_json::json!({ "contents": "   " });
     assert!(hover_text_from_response(value).is_none());
 }
+
+/// Hovered and paused in on 0-indexed line 2.
+const PAUSED_IN: &str = "class A {\n  void a(int[] in_frame_1, Foo lazy) {\n    in_frame_1.foo(lazy.field, other);\n  }\n}\n";
+
+struct Editor {
+    doc: Document,
+    parser: Option<IncrementalParser>,
+    hover: HoverState,
+    debug: DebugState,
+}
+
+/// An editor of the file a program is paused in.
+fn paused_editor() -> (tempfile::TempDir, egui_kittest::Harness<'static, Editor>, std::net::TcpStream) {
+    test_support::install_grammars();
+    let (dir, doc) = test_support::temp_document("A.java", PAUSED_IN);
+    let mut parser = IncrementalParser::new(doc.language.unwrap());
+    if let Some(parser) = &mut parser {
+        parser.parse(PAUSED_IN);
+    }
+    let frame = serde_json::json!([{ "id": 1, "name": "a", "line": 3, "source": { "path": doc.path } }]);
+    let (mut debug, program) = crate::debug_state::debug_state_test::paused_in(frame);
+    crate::debug_state::debug_state_test::poll_until(&mut debug, "the variables", |debug| !debug.variables().is_empty());
+    let harness = egui_kittest::Harness::builder().with_size([800.0, 600.0]).build_ui_state(
+        |ui, editor: &mut Editor| {
+            editor.debug.poll(test_support::languages(), std::iter::empty());
+            for variable in editor.hover.take_wanted() {
+                editor.debug.load_children(variable);
+            }
+            super::super::show(
+                ui,
+                &mut editor.doc,
+                &mut editor.parser,
+                0,
+                crate::style::fonts::EditorFont::Default,
+                14.0,
+                Default::default(),
+                Default::default(),
+                None,
+                &mut None,
+                None,
+                &mut None,
+                None,
+                false,
+                &mut None,
+                &mut None,
+                &mut editor.hover,
+                &mut Default::default(),
+                &mut Default::default(),
+                Default::default(),
+                &mut None,
+                &mut Vec::new(),
+                &mut None,
+                &Default::default(),
+                &mut Default::default(),
+                &mut LspState::default(),
+                &mut Default::default(),
+                &mut Default::default(),
+                &mut Default::default(),
+                &editor.debug,
+                &Default::default(),
+                &mut None,
+                &mut None,
+            );
+        },
+        Editor { doc, parser, hover: HoverState::default(), debug },
+    );
+    (dir, harness, program)
+}
+
+/// Rests the pointer on the `word` of the paused line for longer than
+/// `HOVER_DELAY`.
+fn rest_on(harness: &mut egui_kittest::Harness<'static, Editor>, word: &str) {
+    let line = PAUSED_IN.lines().nth(2).unwrap();
+    let start = PAUSED_IN.find(line).unwrap() + line.find(word).unwrap();
+    let spot = (0..100).flat_map(|y| (0..160).map(move |x| egui::pos2(x as f32 * 5.0, y as f32 * 5.0))).find(|&spot| {
+        harness.hover_at(spot);
+        harness.step();
+        harness.state().hover.tracked.as_ref().is_some_and(|tracked| tracked.span == (start..start + word.len()))
+    });
+    assert!(spot.is_some(), "{word} is not on screen");
+    std::thread::sleep(HOVER_DELAY);
+    harness.run_steps(5);
+}
+
+fn wait_for(harness: &mut egui_kittest::Harness<'static, Editor>, label: &str) {
+    use egui_kittest::kittest::Queryable;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while harness.query_by_label(label).is_none() {
+        assert!(Instant::now() < deadline, "{label} never showed");
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
+}
+
+#[test]
+fn a_paused_programs_variable_shows_its_value_until_it_goes_on() {
+    use egui_kittest::kittest::Queryable;
+    let (_dir, mut harness, _program) = paused_editor();
+    rest_on(&mut harness, "in_frame_1");
+    wait_for(&mut harness, "in_frame_1: int[250] (int[])");
+    assert!(harness.state().hover.has_content(), "or a pointer moved onto it would close it");
+
+    harness.state_mut().debug.continue_();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("in_frame_1: int[250] (int[])").is_none());
+    assert!(!harness.state().hover.has_content());
+}
+
+/// The object's `toString()` runs only on a click.
+#[test]
+fn a_field_of_an_object_with_a_to_string_shows_after_a_click_on_the_object() {
+    use egui_kittest::kittest::Queryable;
+    let (_dir, mut harness, _program) = paused_editor();
+    rest_on(&mut harness, "field");
+    wait_for(&mut harness, "lazy: Foo@1");
+    harness.run_steps(5);
+    assert!(harness.query_by_label("field: 1").is_none());
+    harness.get_by_label("lazy: Foo@1").click();
+    wait_for(&mut harness, "field: 1");
+    assert!(harness.query_by_label_contains("lazy:").is_none(), "the field itself now");
+}
+
+#[test]
+fn a_name_the_paused_frame_does_not_know_shows_no_value() {
+    let (_dir, mut harness, _program) = paused_editor();
+    for word in ["foo", "other"] {
+        rest_on(&mut harness, word);
+        assert!(!harness.state().hover.has_content(), "{word}");
+    }
+}
+
+/// With the window split, the pane the pointer is not in is drawn each frame too.
+#[test]
+fn only_the_editor_last_pointed_at_owns_the_hover() {
+    let (left, right) = (egui::Id::new("left"), egui::Id::new("right"));
+    let mut state = HoverState::default();
+    assert!(!state.belongs_to(left, false));
+    assert!(state.belongs_to(left, true));
+    assert!(!state.belongs_to(right, false));
+    assert!(state.belongs_to(left, false), "the pointer has left it: it closes its own");
+    assert!(state.belongs_to(right, true));
+    assert!(!state.belongs_to(left, false));
+}

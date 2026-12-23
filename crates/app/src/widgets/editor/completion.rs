@@ -346,54 +346,72 @@ impl CompletionState {
         let Some(char_rect) = out.char_rect(buffer, anchor_char) else {
             return;
         };
-        let popup_size = ui
-            .ctx()
-            .memory(|mem| mem.area_rect(id))
-            .map_or(egui::Vec2::ZERO, |r| r.size());
-        let pos = popup_position(char_rect, popup_size, pane_rect);
         let visible = self.visible(text, cursor_byte);
         let selected = self.selected.min(visible.len().saturating_sub(1));
-        let spacing = &ui.style().spacing;
-        let row_height = spacing.interact_size.y + spacing.item_spacing.y;
-        let frame_height = spacing.menu_margin.sum().y + 2.0 * ui.style().visuals.window_stroke.width;
-        let max_height = list_max_height(char_rect, pane_rect, row_height, frame_height);
-        // Scroll the selected row into view only when the selection moves,
-        // so the mouse wheel can still browse the list.
-        let scrolled_to_id = id.with("scrolled_to");
-        let scroll_to_selected = ui.ctx().data(|d| d.get_temp::<usize>(scrolled_to_id)) != Some(selected);
-        ui.ctx().data_mut(|d| d.insert_temp(scrolled_to_id, selected));
+        // Click-to-accept lands with the rest of §0's mouse handling; for now
+        // the row just renders highlighted.
+        show_list(ui, id, char_rect, pane_rect, visible.iter().map(|item| row_text(item, ui)), selected);
+    }
+}
 
-        egui::Area::new(id)
-            .fixed_pos(pos)
-            .order(egui::Order::Foreground)
-            .show(ui.ctx(), |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    // Without this, a row's label wraps against whatever width
-                    // happens to be left between `pos` and the *screen's* edge
-                    // (an `Area`'s default layout width, not `pane_rect` —
-                    // `popup_position`'s own clamp only ever adjusts `pos`, it
-                    // can't widen the room left after it), which shrinks to
-                    // near zero the closer the caret sits to the pane's right
-                    // edge and wraps a label like "protected" one character per
-                    // line instead of showing it on one row. `Extend` makes a
-                    // row grow the `Area`/`Frame` to fit instead of wrapping —
-                    // same effect `go_to_file.rs`/`quick_switcher.rs` get via
-                    // an explicit `set_min_width`, just content-sized here
-                    // rather than a fixed modal width.
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    egui::ScrollArea::vertical().max_height(max_height).show(ui, |ui| {
-                        for (i, item) in visible.iter().enumerate() {
-                            // Click-to-accept lands with the rest of §0's mouse
-                            // handling; for now the row just renders highlighted.
-                            let response = ui.selectable_label(i == selected, row_text(item, ui));
-                            if i == selected && scroll_to_selected {
-                                response.scroll_to_me(None);
-                            }
+/// The popup itself: `rows` in a list next to `char_rect`'s row, inside
+/// `bounds`, the `selected` one highlighted. Returns the row clicked, if any.
+pub(crate) fn show_list(
+    ui: &egui::Ui,
+    id: egui::Id,
+    char_rect: egui::Rect,
+    bounds: egui::Rect,
+    rows: impl Iterator<Item = egui::text::LayoutJob>,
+    selected: usize,
+) -> Option<usize> {
+    let popup_size = ui
+        .ctx()
+        .memory(|mem| mem.area_rect(id))
+        .map_or(egui::Vec2::ZERO, |r| r.size());
+    let pos = popup_position(char_rect, popup_size, bounds);
+    let spacing = &ui.style().spacing;
+    let row_height = spacing.interact_size.y + spacing.item_spacing.y;
+    let frame_height = spacing.menu_margin.sum().y + 2.0 * ui.style().visuals.window_stroke.width;
+    let max_height = list_max_height(char_rect, bounds, row_height, frame_height);
+    // Scroll the selected row into view only when the selection moves,
+    // so the mouse wheel can still browse the list.
+    let scrolled_to_id = id.with("scrolled_to");
+    let scroll_to_selected = ui.ctx().data(|d| d.get_temp::<usize>(scrolled_to_id)) != Some(selected);
+    ui.ctx().data_mut(|d| d.insert_temp(scrolled_to_id, selected));
+
+    let mut clicked = None;
+    egui::Area::new(id)
+        .fixed_pos(pos)
+        .order(egui::Order::Foreground)
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                // Without this, a row's label wraps against whatever width
+                // happens to be left between `pos` and the *screen's* edge
+                // (an `Area`'s default layout width, not `bounds` —
+                // `popup_position`'s own clamp only ever adjusts `pos`, it
+                // can't widen the room left after it), which shrinks to
+                // near zero the closer the caret sits to the pane's right
+                // edge and wraps a label like "protected" one character per
+                // line instead of showing it on one row. `Extend` makes a
+                // row grow the `Area`/`Frame` to fit instead of wrapping —
+                // same effect `go_to_file.rs`/`quick_switcher.rs` get via
+                // an explicit `set_min_width`, just content-sized here
+                // rather than a fixed modal width.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                egui::ScrollArea::vertical().max_height(max_height).show(ui, |ui| {
+                    for (i, row) in rows.enumerate() {
+                        let response = ui.selectable_label(i == selected, row);
+                        if i == selected && scroll_to_selected {
+                            response.scroll_to_me(None);
                         }
-                    });
+                        if response.clicked() {
+                            clicked = Some(i);
+                        }
+                    }
                 });
             });
-    }
+        });
+    clicked
 }
 
 /// One popup row's own text: `item.label`, plus `item.detail` (if any) in

@@ -67,6 +67,8 @@ const OPEN_TABS_KEY: &str = "open_tabs";
 const ACTIVE_TAB_KEY: &str = "active_tab";
 /// Every file's breakpoints, of any project, as a JSON object by path.
 const BREAKPOINTS_KEY: &str = "breakpoints";
+/// The debugger's watched expressions, as JSON by project root.
+const WATCHES_KEY: &str = "debug_watches";
 
 const EDITOR_FONT_KEY: &str = "editor_font";
 const FONT_SIZE_KEY: &str = "font_size";
@@ -516,6 +518,7 @@ pub struct FoxGardenApp {
     /// `build_state`: no real process is ever worth trying to resume across
     /// a relaunch.
     debug_state: debug_state::DebugState,
+    expression_field: crate::panels::expression_field::ExpressionField,
 }
 
 /// Opens `path` in a new tab (or focuses its existing tab, via
@@ -941,6 +944,10 @@ fn restore_session(
         state.closed_breakpoints = serde_json::from_str(&breakpoints).unwrap_or_default();
     }
 
+    if let Some(watches) = storage.get_string(WATCHES_KEY) {
+        state.watches = serde_json::from_str(&watches).unwrap_or_default();
+    }
+
     if let Some(open_tabs) = storage.get_string(OPEN_TABS_KEY) {
         for path_str in open_tabs.lines() {
             let path = PathBuf::from(path_str);
@@ -1008,6 +1015,14 @@ fn persist_session(storage: &mut dyn eframe::Storage, state: &EditorState, recen
         .map(|(path, breakpoints)| (path.to_string_lossy(), breakpoints))
         .collect();
     storage.set_string(BREAKPOINTS_KEY, serde_json::to_string(&breakpoints).unwrap_or_default());
+
+    let watches: BTreeMap<_, _> = state
+        .watches
+        .iter()
+        .filter(|(_, watches)| !watches.is_empty())
+        .map(|(root, watches)| (root.to_string_lossy(), watches))
+        .collect();
+    storage.set_string(WATCHES_KEY, serde_json::to_string(&watches).unwrap_or_default());
 }
 
 /// Restores the font family/size, theme choice, and indentation style saved
@@ -1514,6 +1529,7 @@ impl FoxGardenApp {
             profiler_state: crate::profiler_state::ProfilerState::default(),
             flame_graph: crate::widgets::flame_graph::FlameGraphState::default(),
             debug_state: debug_state::DebugState::default(),
+            expression_field: Default::default(),
             terminal_sessions: Vec::new(),
             menu_bar: MenuBarState::default(),
             quick_switcher: QuickSwitcherState::default(),
@@ -1783,7 +1799,9 @@ impl FoxGardenApp {
         let debug_port = if debug {
             // A second request restarts, the way running again does.
             self.debug_state.stop();
-            match self.debug_state.start(&mut self.lsp, &self.state.languages) {
+            let ctx = ctx.clone();
+            let wake = std::sync::Arc::new(move || ctx.request_repaint());
+            match self.debug_state.start(&mut self.lsp, &self.state.languages, wake) {
                 Ok(port) => Some(port),
                 Err(err) => return crate::errors::report(&mut self.last_error, err),
             }
@@ -2336,8 +2354,8 @@ impl eframe::App for FoxGardenApp {
             || self.find_references.wants_repaint()
             || self.rename.wants_repaint()
             || self.code_action_gutter.wants_repaint()
-            // DAP traffic has no waker of its own: without this, a
-            // breakpoint hit while the mouse is still never shows.
+            // The language server's answer and the program's arrival have no
+            // waker (the debug adapter's messages do).
             || self.debug_state.is_running()
             // Its output is taken in here when its panel is not on screen.
             || self.build_state.running()
@@ -2521,7 +2539,9 @@ impl eframe::App for FoxGardenApp {
                     .min_size(200.0)
                     .default_size(280.0)
                     .show(ui, |ui| {
-                        debug_click = debug_panel::show(ui, &mut self.debug_state);
+                        let root = self.state.project.as_ref().map(|project| project.root.clone()).unwrap_or_default();
+                        let watches = self.state.watches.entry(root).or_default();
+                        debug_click = debug_panel::show(ui, &mut self.debug_state, &mut self.expression_field, watches);
                     });
             }
 
@@ -3074,6 +3094,12 @@ impl eframe::App for FoxGardenApp {
             self.debug_state.finish();
         }
         self.debug_state.sync_breakpoints(&self.state.languages, self.state.breakpoints());
+        for variable in self.hover.take_wanted() {
+            self.debug_state.load_children(variable);
+        }
+        if let Some(project) = &self.state.project {
+            self.debug_state.sync_watches(self.state.watches.get(&project.root).map_or(&[], Vec::as_slice));
+        }
         for line in self.debug_state.take_output() {
             self.build_state.push_line(line);
         }

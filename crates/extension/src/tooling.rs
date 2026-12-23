@@ -626,6 +626,19 @@ impl ExtensionHandle {
         self.extension.enclosing_type(language_id, tree, source, byte)
     }
 
+    /// The names that lead a debugger paused at `paused_byte` to the variable
+    /// `byte` is on.
+    pub fn debug_variable_path(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        byte: usize,
+        paused_byte: usize,
+    ) -> Option<Vec<String>> {
+        self.extension.debug_variable_path(language_id, tree, source, byte, paused_byte)
+    }
+
     /// The one type `type_name` extends or implements first.
     pub fn supertype(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, type_name: &str) -> Option<String> {
         self.extension.supertype(language_id, tree, source, type_name)

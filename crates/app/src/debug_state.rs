@@ -17,7 +17,7 @@
 //! indexing a real project, a build and a program starting all take real
 //! wall-clock time no UI thread should ever wait on directly.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use crate::dap_client::{DapResult, DapSession};
 use crate::debug_relay::DebugRelay;
-use crate::lsp_client::ResponseError;
+use crate::lsp_client::{ResponseError, Waker};
 use crate::lsp_state::LspState;
 
 /// What `poll`'s caller (the debug toolbar, `PLAN.md` Track 23)
@@ -105,7 +105,7 @@ enum Phase {
     /// until the `stackTrace` response above has already landed.
     Attached {
         session: DapSession,
-        paused: Option<PausedFrame>,
+        paused: Option<Box<PausedFrame>>,
         stack_trace_rx: Option<(i64, Receiver<DapResult>)>,
         var_fetch: VarFetch,
     },
@@ -130,11 +130,149 @@ struct PausedFrame {
     /// from "it finished and genuinely found zero groups" — both leave
     /// `variables` empty, but only the first should trigger a fetch.
     variables_fetched: bool,
+    /// What each watched expression came to in the selected frame.
+    watched: HashMap<String, Evaluated>,
+    /// The watches whose value in `watched` may no longer be right.
+    outdated: HashSet<String>,
+    /// The expression the user last asked for, and what it came to.
+    asked: Option<(String, Option<Evaluated>)>,
+    evaluating: Option<Evaluation>,
+    /// The expression being typed, up to the caret and after it, whose
+    /// completions are still to be asked for.
+    to_complete: Option<(String, String)>,
+    completing: Option<Completing>,
+    completions: Option<Completions>,
     /// Whether `take_new_pause` has handed this pause out.
     shown: bool,
 }
 
 impl PausedFrame {
+    fn new(thread_id: i64, stack: Vec<StackFrameSummary>) -> Self {
+        Self {
+            thread_id,
+            selected: 0,
+            variables: Vec::new(),
+            children: HashMap::new(),
+            variables_fetched: stack.is_empty(),
+            watched: HashMap::new(),
+            outdated: HashSet::new(),
+            asked: None,
+            evaluating: None,
+            to_complete: None,
+            completing: None,
+            completions: None,
+            shown: false,
+            stack,
+        }
+    }
+
+    /// Whether the adapter still has something to answer. It is asked one thing
+    /// at a time: any of them may run the program's own code (an expression, a
+    /// `toString()`, a collection's `size()`), and java-debug holds a step back
+    /// until all it was asked for before is over.
+    fn is_asking(&self, var_fetch: &VarFetch) -> bool {
+        self.evaluating.is_some()
+            || self.completing.is_some()
+            || !matches!(var_fetch, VarFetch::Idle)
+            || self.children.values().any(|children| children.rx.is_some())
+    }
+
+    /// Asks the adapter for the next thing there is to show, once it is done
+    /// with the last one.
+    fn ask_next(&mut self, session: &mut DapSession, var_fetch: &mut VarFetch, watches: &[String]) {
+        if self.is_asking(var_fetch) {
+            return;
+        }
+        let Some(frame) = self.stack.get(self.selected) else { return };
+        // `variables_fetched` (not `var_fetch == Idle`, which is also true
+        // right after the chain finishes) is what tells "not started" apart
+        // from "already finished, no more requests needed".
+        if !self.variables_fetched {
+            match session.send_request("scopes", json!({ "frameId": frame.id })) {
+                Ok(rx) => *var_fetch = VarFetch::AwaitingScopes { rx },
+                Err(_) => self.variables_fetched = true,
+            }
+            return;
+        }
+        if let Some(children) = self.children.values_mut().find(|children| children.wanted) {
+            children.ask(session);
+            return;
+        }
+        let asked = self.asked.as_ref().filter(|(_, value)| value.is_none()).map(|(expression, _)| expression);
+        if asked.is_none()
+            && let Some((typed, rest)) = self.to_complete.take()
+        {
+            let column = typed.encode_utf16().count() + 1;
+            let args = json!({ "text": format!("{typed}{rest}"), "line": 1, "column": column, "frameId": frame.id });
+            if let Ok(rx) = session.send_request("completions", args) {
+                self.completing = Some(Completing { typed, frame: self.selected, rx });
+                return;
+            }
+        }
+        let watch = || watches.iter().find(|watch| !self.watched.contains_key(*watch) || self.outdated.contains(*watch));
+        let (expression, context) = match asked {
+            Some(expression) => (expression, "repl"),
+            None => match watch() {
+                Some(expression) => (expression, "watch"),
+                None => return,
+            },
+        };
+        let args = json!({ "expression": expression, "frameId": frame.id, "context": context });
+        if let Ok(rx) = session.send_request("evaluate", args) {
+            self.evaluating = Some(Evaluation {
+                expression: expression.clone(),
+                is_watch: asked.is_none(),
+                frame: self.selected,
+                rx,
+            });
+        }
+    }
+
+    /// Takes in what the expression being evaluated came to, once it is there.
+    fn poll_evaluation(&mut self) {
+        let Some(Evaluation { expression, is_watch, frame, rx }) = &self.evaluating else {
+            return;
+        };
+        let value = match rx.try_recv() {
+            Ok(reply) => reply.map(|body| parse_evaluated(expression, &body)),
+            Err(TryRecvError::Disconnected) => Err("the debug adapter closed the connection".to_string()),
+            Err(TryRecvError::Empty) => return,
+        };
+        if !is_watch && value.is_ok() {
+            // It may have changed anything.
+            self.variables_fetched = false;
+            self.outdated.extend(self.watched.keys().cloned());
+        }
+        // Another frame may have been selected since, or something else asked.
+        let wanted = *frame == self.selected;
+        if wanted && *is_watch {
+            self.outdated.remove(expression);
+            self.watched.insert(expression.clone(), value);
+        } else if wanted
+            && let Some((asked, shown @ None)) = &mut self.asked
+            && asked == expression
+        {
+            *shown = Some(value);
+        }
+        self.evaluating = None;
+    }
+
+    /// Takes in the completions asked for, once they are there. An error gives
+    /// none: they are only an offer.
+    fn poll_completions(&mut self) {
+        let Some(Completing { rx, .. }) = &self.completing else { return };
+        let reply = match rx.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            reply => reply,
+        };
+        let Some(Completing { typed, frame, .. }) = self.completing.take() else { return };
+        if frame == self.selected
+            && let Ok(Ok(body)) = reply
+        {
+            self.completions = Some(Completions { typed, targets: parse_completions(&body) });
+        }
+    }
+
     fn location(&self) -> Option<&SourceLocation> {
         self.stack.first()?.location.as_ref()
     }
@@ -190,18 +328,79 @@ pub struct VariableEntry {
     pub lazy: bool,
 }
 
+/// What an expression came to, named after it, or why it has no value.
+pub type Evaluated = Result<VariableEntry, String>;
+
+/// What `DebugState::find_variable` came to.
+#[derive(Debug)]
+pub enum Found<'a> {
+    /// The variable, or an object on the way to it whose fields only its
+    /// `toString()` gives (`VariableEntry::lazy`): that one takes a click.
+    Variable(&'a VariableEntry),
+    /// The way goes on through this object, once its fields are here.
+    LoadingFieldsOf(&'a VariableEntry),
+}
+
+/// An expression the adapter is evaluating.
+struct Evaluation {
+    expression: String,
+    is_watch: bool,
+    /// The index in `PausedFrame::stack` of the frame it is evaluated in.
+    frame: usize,
+    rx: Receiver<DapResult>,
+}
+
+/// Completions the adapter is looking for.
+struct Completing {
+    typed: String,
+    /// The index in `PausedFrame::stack` of the frame they are for.
+    frame: usize,
+    rx: Receiver<DapResult>,
+}
+
+/// What may come next in an expression.
+pub struct Completions {
+    /// The expression up to the caret, as it was when they were asked for.
+    pub typed: String,
+    pub targets: Vec<CompletionTarget>,
+}
+
+/// One DAP `CompletionItem`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletionTarget {
+    pub label: String,
+    /// What goes in for it.
+    pub text: String,
+    /// `method`, `field`, `class`, ...; empty when the adapter does not say.
+    pub kind: String,
+    /// Orders the targets, the likeliest first.
+    pub sort_text: String,
+}
+
 /// The fields or elements of an expanded variable.
 pub struct Children {
     of: VariableEntry,
     pub entries: Vec<VariableEntry>,
     /// Why the adapter gave no (more) entries.
     pub error: Option<String>,
+    /// Still to be asked for: the adapter is busy (`PausedFrame::ask_next`).
+    wanted: bool,
     rx: Option<Receiver<DapResult>>,
 }
 
 impl Children {
     pub fn is_loading(&self) -> bool {
-        self.rx.is_some()
+        self.wanted || self.rx.is_some()
+    }
+
+    fn ask(&mut self, session: &mut DapSession) {
+        self.wanted = false;
+        let mut args = json!({ "variablesReference": self.of.reference });
+        if self.of.indexed > ELEMENTS_PER_REQUEST {
+            args["start"] = json!(self.entries.len());
+            args["count"] = json!(ELEMENTS_PER_REQUEST.min(self.of.indexed.saturating_sub(self.entries.len())));
+        }
+        self.rx = session.send_request("variables", args).ok();
     }
 }
 
@@ -234,6 +433,8 @@ enum VarFetch {
 struct Run {
     relay: DebugRelay,
     adapter: Option<(DebugAdapterContribution, u16)>,
+    /// Called when the adapter sends something, for `poll` to be.
+    wake: Waker,
 }
 
 pub struct DebugState {
@@ -247,6 +448,8 @@ pub struct DebugState {
     /// frame. Reset to empty on every `start` (a fresh session has told the
     /// adapter nothing yet, even if the previous session had).
     last_sent_breakpoints: HashMap<PathBuf, Breakpoints>,
+    /// Whether the adapter answers `completions`.
+    completes: bool,
     /// What the adapter asked to tell the user, until `take_notices`.
     notices: Vec<String>,
     /// The lines log points printed, until `take_output`.
@@ -259,6 +462,7 @@ impl Default for DebugState {
             phase: Phase::Idle,
             run: None,
             last_sent_breakpoints: HashMap::new(),
+            completes: false,
             notices: Vec::new(),
             output: Vec::new(),
         }
@@ -335,8 +539,9 @@ impl DebugState {
     /// starts. `lsp` must have a `Ready` session for the debug adapter's
     /// language — the same precondition `LspState::request_start_debug_session`
     /// already enforces, surfaced here as a real error message instead of a
-    /// silent no-op, and before anything is built.
-    pub fn start(&mut self, lsp: &mut LspState, registry: &Registry) -> Result<u16, String> {
+    /// silent no-op, and before anything is built. `wake` is called whenever
+    /// `poll` has something new to read.
+    pub fn start(&mut self, lsp: &mut LspState, registry: &Registry, wake: Waker) -> Result<u16, String> {
         if !self.can_start() {
             return Err("a debug session is already starting or running".to_string());
         }
@@ -350,7 +555,7 @@ impl DebugState {
             .ok_or_else(|| format!("the {} language server isn't ready yet", adapter.language_id))?;
         let port = relay.port();
         self.last_sent_breakpoints.clear();
-        self.run = Some(Run { relay, adapter: None });
+        self.run = Some(Run { relay, adapter: None, wake });
         self.phase = Phase::RequestingPort { rx, adapter };
         Ok(port)
     }
@@ -394,7 +599,7 @@ impl DebugState {
                 rx,
                 attach_args,
                 initial_breakpoints,
-            } => poll_awaiting_initialize(session, rx, attach_args, initial_breakpoints),
+            } => poll_awaiting_initialize(session, rx, attach_args, initial_breakpoints, &mut self.completes),
             Phase::Attaching {
                 session,
                 attach_rx,
@@ -459,7 +664,7 @@ impl DebugState {
         registry: &Registry,
         breakpoints: impl Iterator<Item = (&'a Path, &'a Breakpoints)>,
     ) -> Phase {
-        let Some(Run { relay, adapter: Some((adapter, adapter_port)) }) = &self.run else {
+        let Some(Run { relay, adapter: Some((adapter, adapter_port)), wake }) = &self.run else {
             return Phase::Idle;
         };
         let port = match relay.accept_program() {
@@ -480,7 +685,7 @@ impl DebugState {
             .filter(|(_, breakpoints)| !breakpoints.is_empty())
             .map(|(path, breakpoints)| (path.to_path_buf(), breakpoints.clone()))
             .collect();
-        match DapSession::connect(*adapter_port) {
+        match DapSession::connect(*adapter_port, wake.clone()) {
             Ok(mut session) => match session.send_request(
                 "initialize",
                 json!({ "clientID": "foxgarden", "adapterID": adapter.adapter_id, "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path" }),
@@ -520,7 +725,7 @@ impl DebugState {
 
     fn paused_frame(&self) -> Option<&PausedFrame> {
         match &self.phase {
-            Phase::Attached { paused, .. } => paused.as_ref(),
+            Phase::Attached { paused, .. } => paused.as_deref(),
             _ => None,
         }
     }
@@ -549,7 +754,60 @@ impl DebugState {
         frame.selected = index;
         frame.variables.clear();
         frame.variables_fetched = false;
+        frame.watched.clear();
+        frame.outdated.clear();
+        frame.asked = None;
+        frame.to_complete = None;
+        frame.completions = None;
         *var_fetch = VarFetch::Idle;
+    }
+
+    /// Evaluates `expression` in the selected frame, once: `asked` has what it
+    /// comes to.
+    pub fn evaluate(&mut self, expression: String) {
+        if let Phase::Attached { session, paused: Some(frame), var_fetch, .. } = &mut self.phase {
+            frame.asked = Some((expression, None));
+            frame.to_complete = None;
+            frame.ask_next(session, var_fetch, &[]);
+        }
+    }
+
+    /// The expression last given to `evaluate` at this pause, and what it came
+    /// to in the selected frame once that is known.
+    pub fn asked(&self) -> Option<(&str, Option<&Evaluated>)> {
+        let (expression, value) = self.paused_frame()?.asked.as_ref()?;
+        Some((expression, value.as_ref()))
+    }
+
+    /// Asks for what may come next in the selected frame between `typed` and
+    /// `rest`, the two sides of the caret; `completions` has it once it is
+    /// there. The last call wins.
+    pub fn complete(&mut self, typed: &str, rest: &str) {
+        if self.completes
+            && let Phase::Attached { session, paused: Some(frame), var_fetch, .. } = &mut self.phase
+        {
+            frame.to_complete = Some((typed.to_string(), rest.to_string()));
+            frame.ask_next(session, var_fetch, &[]);
+        }
+    }
+
+    /// The last completions the adapter gave in the selected frame.
+    pub fn completions(&self) -> Option<&Completions> {
+        self.paused_frame()?.completions.as_ref()
+    }
+
+    /// What a watched expression came to in the selected frame, once that is
+    /// known.
+    pub fn watched(&self, expression: &str) -> Option<&Evaluated> {
+        self.paused_frame()?.watched.get(expression)
+    }
+
+    /// Evaluates those of `watches` whose value is not known yet, one after
+    /// another. Called once a frame, like `sync_breakpoints`.
+    pub fn sync_watches(&mut self, watches: &[String]) {
+        if let Phase::Attached { session, paused: Some(frame), var_fetch, .. } = &mut self.phase {
+            frame.ask_next(session, var_fetch, watches);
+        }
     }
 
     /// The selected frame's local variables, grouped by DAP scope (e.g.
@@ -570,29 +828,49 @@ impl DebugState {
         self.paused_frame()?.children.get(&variable.reference)
     }
 
+    /// The selected frame's variable `path` leads to, each name but the first a
+    /// field of the one before. What has to be there first is added to `wanted`,
+    /// for `load_children`.
+    pub fn find_variable(&self, path: &[String], wanted: &mut Vec<VariableEntry>) -> Option<Found<'_>> {
+        let (first, fields) = path.split_first()?;
+        let mut variable = self.variables().iter().flat_map(|group| &group.variables).find(|variable| variable.name == *first)?;
+        for field in fields {
+            if variable.lazy {
+                match self.children(variable).and_then(|value| value.entries.first()) {
+                    Some(resolved) => variable = resolved,
+                    None => return Some(Found::Variable(variable)),
+                }
+            }
+            if variable.reference == 0 {
+                return None;
+            }
+            let Some(children) = self.children(variable) else {
+                wanted.push(variable.clone());
+                return Some(Found::LoadingFieldsOf(variable));
+            };
+            if children.is_loading() {
+                return Some(Found::LoadingFieldsOf(variable));
+            }
+            variable = children.entries.iter().find(|child| child.name == *field)?;
+        }
+        Some(Found::Variable(variable))
+    }
+
     /// Asks for the fields or elements of `variable`: the first of them, or
-    /// those after the ones already there. A no-op while a request for them is
-    /// in flight.
+    /// those after the ones already there. A no-op while they are on their way.
     pub fn load_children(&mut self, variable: VariableEntry) {
-        let Phase::Attached { session, paused: Some(frame), .. } = &mut self.phase else {
+        let Phase::Attached { session, paused: Some(frame), var_fetch, .. } = &mut self.phase else {
             return;
         };
-        let (reference, indexed) = (variable.reference, variable.indexed);
-        let children = frame.children.entry(reference).or_insert_with(|| Children {
+        let children = frame.children.entry(variable.reference).or_insert_with(|| Children {
             of: variable,
             entries: Vec::new(),
             error: None,
+            wanted: false,
             rx: None,
         });
-        if children.rx.is_some() {
-            return;
-        }
-        let mut args = json!({ "variablesReference": reference });
-        if indexed > ELEMENTS_PER_REQUEST {
-            args["start"] = json!(children.entries.len());
-            args["count"] = json!(ELEMENTS_PER_REQUEST.min(indexed.saturating_sub(children.entries.len())));
-        }
-        children.rx = session.send_request("variables", args).ok();
+        children.wanted = children.rx.is_none();
+        frame.ask_next(session, var_fetch, &[]);
     }
 
     /// Whether the debug toolbar's Continue/Step buttons should be enabled
@@ -739,9 +1017,13 @@ fn poll_awaiting_initialize(
     rx: Receiver<DapResult>,
     attach_args: Value,
     initial_breakpoints: Vec<(PathBuf, Breakpoints)>,
+    completes: &mut bool,
 ) -> Phase {
     match rx.try_recv() {
-        Ok(Ok(_capabilities)) => attach(session, attach_args, initial_breakpoints),
+        Ok(Ok(capabilities)) => {
+            *completes = capabilities.get("supportsCompletionsRequest").and_then(Value::as_bool).unwrap_or(false);
+            attach(session, attach_args, initial_breakpoints)
+        }
         Ok(Err(message)) => Phase::Failed(format!("DAP initialize failed: {message}")),
         Err(TryRecvError::Empty) => Phase::AwaitingInitializeResponse {
             session,
@@ -846,7 +1128,7 @@ fn poll_awaiting_configuration_done(session: DapSession, rx: Receiver<DapResult>
 fn poll_attached(
     registry: &Registry,
     mut session: DapSession,
-    mut paused: Option<PausedFrame>,
+    mut paused: Option<Box<PausedFrame>>,
     mut stack_trace_rx: Option<(i64, Receiver<DapResult>)>,
     mut var_fetch: VarFetch,
     notices: &mut Vec<String>,
@@ -891,15 +1173,7 @@ fn poll_attached(
         match rx.try_recv() {
             Ok(reply) => {
                 let stack = reply.map(|body| parse_call_stack(&body, registry)).unwrap_or_default();
-                paused = Some(PausedFrame {
-                    thread_id: *thread_id,
-                    selected: 0,
-                    variables: Vec::new(),
-                    children: HashMap::new(),
-                    variables_fetched: stack.is_empty(),
-                    stack,
-                    shown: false,
-                });
+                paused = Some(Box::new(PausedFrame::new(*thread_id, stack)));
                 stack_trace_rx = None;
             }
             Err(TryRecvError::Disconnected) => stack_trace_rx = None,
@@ -907,25 +1181,13 @@ fn poll_attached(
         }
     }
     if let Some(frame) = paused.as_mut() {
-        // The `scopes`/`variables` chain (`PLAN.md` Track 23 Phase 3) only
-        // starts once the top frame itself has resolved (it needs that
-        // frame's own `id`), and only once per pause — `variables_fetched`
-        // (not `var_fetch == Idle`, which is also true right after the
-        // chain finishes) is what tells "not started" apart from "already
-        // finished, no more requests needed".
-        if matches!(var_fetch, VarFetch::Idle)
-            && !frame.variables_fetched
-            && let Some(selected) = frame.stack.get(frame.selected)
-        {
-            match session.send_request("scopes", json!({ "frameId": selected.id })) {
-                Ok(rx) => var_fetch = VarFetch::AwaitingScopes { rx },
-                Err(_) => frame.variables_fetched = true,
-            }
-        }
         var_fetch = poll_var_fetch(&mut session, var_fetch, frame);
         for children in frame.children.values_mut() {
             poll_children(children);
         }
+        frame.poll_evaluation();
+        frame.poll_completions();
+        frame.ask_next(&mut session, &mut var_fetch, &[]);
     }
     Phase::Attached {
         session,
@@ -1142,6 +1404,36 @@ fn parse_variables(body: &Value) -> Vec<VariableEntry> {
             Some(VariableEntry { name, value, kind, reference, indexed, lazy })
         })
         .collect()
+}
+
+fn parse_completions(body: &Value) -> Vec<CompletionTarget> {
+    let targets = body.get("targets").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    targets
+        .iter()
+        .filter_map(|target| {
+            let text = |key: &str| target.get(key).and_then(Value::as_str);
+            let label = text("label")?;
+            Some(CompletionTarget {
+                label: label.to_string(),
+                text: text("text").unwrap_or(label).to_string(),
+                kind: text("type").unwrap_or_default().to_string(),
+                sort_text: text("sortText").unwrap_or(label).to_string(),
+            })
+        })
+        .collect()
+}
+
+/// An `evaluate` response, as the variable to show for it.
+fn parse_evaluated(expression: &str, body: &Value) -> VariableEntry {
+    let text = |key: &str| body.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    VariableEntry {
+        name: expression.to_string(),
+        value: text("result"),
+        kind: text("type"),
+        reference: body.get("variablesReference").and_then(Value::as_i64).unwrap_or(0),
+        indexed: body.get("indexedVariables").and_then(Value::as_u64).unwrap_or(0) as usize,
+        lazy: false,
+    }
 }
 
 #[cfg(test)]

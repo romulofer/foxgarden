@@ -873,6 +873,22 @@ pub trait Extension: Send + Sync {
         None
     }
 
+    /// The names that lead to the variable `byte` is on, from one the debugger
+    /// lists for the frame paused at `paused_byte` (`["this", "order", "id"]`),
+    /// for the editor to show its value. `None` when `byte` is on no variable,
+    /// or on one that frame does not have, such as another method's variable
+    /// of the same name.
+    fn debug_variable_path(
+        &self,
+        _language_id: &str,
+        _tree: &tree_sitter::Tree,
+        _source: &str,
+        _byte: usize,
+        _paused_byte: usize,
+    ) -> Option<Vec<String>> {
+        None
+    }
+
     /// Whether this extension generates code (`generate_code`) for
     /// `language_id` — asked before anything is parsed, so the editor can
     /// say "not for this kind of file" rather than "nothing found".

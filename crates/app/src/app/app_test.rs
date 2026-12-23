@@ -227,7 +227,7 @@ fn persisted_session_round_trips_open_tabs_and_active_tab() {
 }
 
 #[test]
-fn breakpoints_survive_a_restart_in_open_and_closed_files() {
+fn breakpoints_survive_a_restart_in_open_and_closed_files_and_watches_do_too() {
     use fg_core::{Breakpoint, Breakpoints};
     let dir = tempfile::tempdir().unwrap();
     let a = test_support::placeholder_java_file(dir.path(), "A.java");
@@ -242,6 +242,8 @@ fn breakpoints_survive_a_restart_in_open_and_closed_files() {
     state.open_tab(a).unwrap();
     state.open_tabs[0].breakpoints = Breakpoints::from([(0, Breakpoint::OnHit(2))]);
     state.closed_breakpoints.insert(closed.clone(), kinds.clone());
+    let watches = vec!["a == \"b\"".to_string(), "é".to_string()];
+    state.watches = [(dir.path().to_path_buf(), watches), (closed.clone(), Vec::new())].into();
 
     let mut storage = FakeStorage::default();
     persist_session(&mut storage, &state, &[]);
@@ -250,6 +252,8 @@ fn breakpoints_survive_a_restart_in_open_and_closed_files() {
 
     assert_eq!(restored.open_tabs[0].breakpoints, state.open_tabs[0].breakpoints);
     assert_eq!(restored.closed_breakpoints, [(closed, kinds)].into());
+    state.watches.retain(|_, watches| !watches.is_empty());
+    assert_eq!(restored.watches, state.watches);
 }
 
 #[test]

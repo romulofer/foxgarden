@@ -57,6 +57,15 @@ pub fn receiver_type(tree: &Tree, source: &str, language: Language, byte: usize,
         .find_map(|extension| extension.receiver_type(language.id(), tree, source, byte, receiver))
 }
 
+/// The names that lead a debugger paused at `paused_byte` to the variable
+/// `byte` is on (`Extension::debug_variable_path`).
+pub fn debug_variable_path(tree: &Tree, source: &str, language: Language, byte: usize, paused_byte: usize) -> Option<Vec<String>> {
+    providers()
+        .extensions
+        .iter()
+        .find_map(|extension| extension.debug_variable_path(language.id(), tree, source, byte, paused_byte))
+}
+
 /// Whether any installed extension generates code for `language`.
 pub fn generates_code(language: Language) -> bool {
     providers()

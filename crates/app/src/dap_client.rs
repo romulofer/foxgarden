@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::lsp_client::{read_message, write_message};
+use crate::lsp_client::{Waker, read_message, write_message};
 
 /// One message read off the adapter's socket, already classified enough to
 /// route it. Unlike LSP's `id` (present on every request/response), DAP
@@ -147,8 +147,8 @@ impl DapSession {
     /// sent here (the DAP `initialize`/`launch`/`configurationDone`
     /// sequence is a *caller* concern, `debug_state`'s own job, mirroring
     /// `LspSession::spawn` leaving `initialize`/`initialized` to its own
-    /// caller too).
-    pub fn connect(port: u16) -> std::io::Result<Self> {
+    /// caller too). `wake` runs after each message, and once the adapter is gone.
+    pub fn connect(port: u16, wake: Waker) -> std::io::Result<Self> {
         let stream = TcpStream::connect(("127.0.0.1", port))?;
         let read_stream = stream.try_clone()?;
         let mut write_stream = stream;
@@ -193,7 +193,9 @@ impl DapSession {
                     Ok(None) => break, // adapter closed the socket
                     Err(_) => break,
                 }
+                wake();
             }
+            wake();
         });
 
         let (writer_tx, writer_rx) = mpsc::channel::<Value>();

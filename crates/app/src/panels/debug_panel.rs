@@ -8,7 +8,8 @@ use eframe::egui;
 use eframe::egui::collapsing_header::{CollapsingState, paint_default_icon};
 use fg_i18n::t;
 
-use crate::debug_state::{DebugState, SourceLocation, VariableEntry};
+use super::expression_field::ExpressionField;
+use crate::debug_state::{DebugState, Evaluated, SourceLocation, VariableEntry};
 
 /// How much of a value its row shows: a string or a `toString()` can be of any
 /// length. Its tooltip has more of it.
@@ -21,8 +22,14 @@ const TOOLTIP_CHARS: usize = 4_000;
 /// click on a frame selects it and returns where it is, for the editor to go
 /// there — same deferred-conversion contract `build_panel::show`'s own click
 /// return already established, since a 0-indexed `line` here still needs the
-/// caller's own open-tab byte-offset conversion.
-pub fn show(ui: &mut egui::Ui, state: &mut DebugState) -> Option<SourceLocation> {
+/// caller's own open-tab byte-offset conversion. `watches` are the expressions
+/// evaluated at every pause (`DebugState::sync_watches`).
+pub fn show(
+    ui: &mut egui::Ui,
+    state: &mut DebugState,
+    field: &mut ExpressionField,
+    watches: &mut Vec<String>,
+) -> Option<SourceLocation> {
     // Its rows are cut to the width there is, so without this the side panel
     // would shrink around them.
     ui.take_available_width();
@@ -49,11 +56,20 @@ pub fn show(ui: &mut egui::Ui, state: &mut DebugState) -> Option<SourceLocation>
             }
         });
 
-    ui.separator();
-    ui.strong(t().debug.variables);
     // The variables to `DebugState::load_children` of.
     let mut wanted = Vec::new();
+    // An expression is evaluated in a frame.
+    if !state.call_stack().is_empty() {
+        ui.separator();
+        ui.strong(t().debug.expressions);
+        field.show(ui, state);
+    }
     egui::ScrollArea::vertical().id_salt("debug_variables").show(ui, |ui| {
+        if !state.call_stack().is_empty() {
+            show_expressions(ui, state, watches, &mut wanted);
+        }
+        ui.separator();
+        ui.strong(t().debug.variables);
         let groups = state.variables();
         if groups.is_empty() {
             ui.weak(if state.variables_loading() { t().debug.loading } else { t().debug.none });
@@ -78,7 +94,57 @@ pub fn show(ui: &mut egui::Ui, state: &mut DebugState) -> Option<SourceLocation>
     location
 }
 
-fn show_variables(
+/// The expression last evaluated, with a button that adds it to `watches`, and
+/// those, each with one that takes it away.
+fn show_expressions(ui: &mut egui::Ui, state: &DebugState, watches: &mut Vec<String>, wanted: &mut Vec<VariableEntry>) {
+    if let Some((expression, value)) = state.asked() {
+        let button = (!watches.iter().any(|watch| watch == expression)).then_some(("+", t().debug.add_watch));
+        if show_expression(ui, state, expression, value, button, "asked", wanted) {
+            watches.push(expression.to_string());
+        }
+    }
+    watches.retain(|watch| {
+        let button = Some(("×", t().debug.remove_watch));
+        !show_expression(ui, state, watch, state.watched(watch), button, "watch", wanted)
+    });
+}
+
+/// One expression after `button` (what it reads and its tooltip), and whether
+/// that was clicked. `kind` tells the asked one from a watch of the same text.
+fn show_expression(
+    ui: &mut egui::Ui,
+    state: &DebugState,
+    expression: &str,
+    value: Option<&Evaluated>,
+    button: Option<(&str, &str)>,
+    kind: &str,
+    wanted: &mut Vec<VariableEntry>,
+) -> bool {
+    let id = egui::Id::new("debug_expression").with((kind, expression));
+    ui.push_id(id, |ui| {
+        ui.horizontal_top(|ui| {
+            let clicked = button.is_some_and(|(text, tooltip)| ui.small_button(text).on_hover_text(tooltip).clicked());
+            ui.vertical(|ui| match value {
+                Some(Ok(value)) => show_variables(ui, state, std::slice::from_ref(value), id, wanted),
+                Some(Err(error)) => {
+                    ui.monospace(expression);
+                    ui.weak(error);
+                }
+                None => {
+                    ui.monospace(expression);
+                    ui.weak(t().debug.loading);
+                }
+            });
+            clicked
+        })
+        .inner
+    })
+    .inner
+}
+
+/// `name: value (type)` of each of `variables`, those that hold something to be
+/// expanded. What has to be loaded for that is added to `wanted`.
+pub fn show_variables(
     ui: &mut egui::Ui,
     state: &DebugState,
     variables: &[VariableEntry],
@@ -165,7 +231,7 @@ fn show_variable(ui: &mut egui::Ui, variable: &VariableEntry) -> egui::Response 
 }
 
 /// The first `chars` characters of `text`, with `…` in place of the rest.
-fn cut(text: &str, chars: usize) -> std::borrow::Cow<'_, str> {
+pub(super) fn cut(text: &str, chars: usize) -> std::borrow::Cow<'_, str> {
     match text.char_indices().nth(chars) {
         Some((end, _)) => format!("{}…", &text[..end]).into(),
         None => text.into(),

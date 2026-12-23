@@ -212,6 +212,16 @@ fn breakpoints_to_resend_includes_a_file_whose_breakpoints_were_all_cleared() {
     );
 }
 
+/// Members after a dot, nothing in a string, else what a frame knows.
+fn completions(text: &str) -> Value {
+    let targets: &[[&str; 3]] = match text {
+        text if text.contains('"') => &[],
+        text if text.contains('.') => &[["trim() : String", "trim()", "2"], ["charAt(int index) : char", "charAt()", "2"], ["hash : int", "hash", "1"]],
+        _ => &[["Items - com.example", "com.example.Items", "3"], ["items : List", "items", "1"], ["isOpen() : boolean", "isOpen()", "2"]],
+    };
+    targets.iter().map(|[label, text, sort]| json!({ "label": label, "text": text, "type": "field", "sortText": sort })).collect()
+}
+
 const ELEMENTS: u64 = 5;
 const FIELDS: u64 = 6;
 const SCOPES: u64 = 100;
@@ -222,7 +232,8 @@ const LAZY: u64 = 1_000;
 /// session after another. The program stops as soon as it is set up, in the
 /// first of `frames`, and ends when continued; with none, it ends at once.
 /// Frame `n` has two variables: `in_frame_n`, an array of 250 elements, and
-/// `lazy`, whose value has to be asked for.
+/// `lazy`, whose value has to be asked for. An expression comes to itself and
+/// the frame it was evaluated in, `bad` to an error. `completions` may come next.
 fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -248,8 +259,12 @@ fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
                     ],
                 };
                 let scope = json!({ "name": "Local", "variablesReference": SCOPES + number("frameId") });
-                let body = json!({ "stackFrames": frames, "scopes": [scope], "variables": variables });
-                send(json!({ "seq": 1, "type": "response", "request_seq": request["seq"], "success": true, "command": command, "body": body }));
+                let expression = request["arguments"]["expression"].as_str().unwrap_or_default();
+                let body = json!({ "supportsCompletionsRequest": true, "targets": completions(request["arguments"]["text"].as_str().unwrap_or_default()),
+                    "stackFrames": frames, "scopes": [scope], "variables": variables,
+                    "result": format!("{expression} in {}", number("frameId")), "type": "int[]", "variablesReference": ELEMENTS, "indexedVariables": 250 });
+                send(json!({ "seq": 1, "type": "response", "request_seq": request["seq"], "success": expression != "bad",
+                    "message": "no such variable", "command": command, "body": body }));
                 match command.as_str() {
                     "attach" => send(json!({ "seq": 2, "type": "event", "event": "initialized" })),
                     "configurationDone" if frames != json!([]) => {
@@ -271,8 +286,9 @@ fn awaiting_program(adapter_port: u16) -> DebugState {
     let adapter = test_support::languages().debug_adapter().unwrap().clone();
     DebugState {
         phase: Phase::AwaitingProgram,
-        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter: Some((adapter, adapter_port)) }),
+        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter: Some((adapter, adapter_port)), wake: std::sync::Arc::new(|| ()) }),
         last_sent_breakpoints: HashMap::new(),
+        completes: false,
         notices: Vec::new(),
         output: Vec::new(),
     }
@@ -343,11 +359,114 @@ pub(crate) fn poll_until(state: &mut DebugState, what: &str, done: impl Fn(&Debu
 }
 
 pub(crate) fn paused_in(frames: Value) -> (DebugState, std::net::TcpStream) {
-    let (port, _asked) = agreeable_adapter(frames);
+    let (state, program, _) = paused_and_asked(frames);
+    (state, program)
+}
+
+/// `paused_in`, and what the adapter is asked.
+fn paused_and_asked(frames: Value) -> (DebugState, std::net::TcpStream, Receiver<(String, Value)>) {
+    let (port, asked) = agreeable_adapter(frames);
     let mut state = awaiting_program(port);
     let program = std::net::TcpStream::connect(("127.0.0.1", state.run.as_ref().unwrap().relay.port())).unwrap();
     poll_until(&mut state, "the pause", DebugState::is_paused);
-    (state, program)
+    (state, program, asked)
+}
+
+/// The expressions evaluated since the last call, with the frame of each.
+fn evaluated(asked: &Receiver<(String, Value)>) -> Vec<(String, i64)> {
+    let evaluations = asked.try_iter().filter(|(command, _)| command == "evaluate");
+    evaluations.map(|(_, args)| (args["expression"].as_str().unwrap().to_string(), args["frameId"].as_i64().unwrap())).collect()
+}
+
+/// Until the adapter has nothing left to answer.
+fn settle(state: &mut DebugState, watches: &[String]) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        state.poll(test_support::languages(), std::iter::empty());
+        state.sync_watches(watches);
+        if let Phase::Attached { paused: Some(frame), var_fetch, .. } = &state.phase
+            && !frame.is_asking(var_fetch)
+        {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "the adapter never settled");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+fn value(evaluated: Option<&Evaluated>) -> Result<&str, &str> {
+    let evaluated = evaluated.expect("it was evaluated").as_ref();
+    evaluated.map(|variable| variable.value.as_str()).map_err(String::as_str)
+}
+
+#[test]
+fn a_watch_is_evaluated_once_a_pause_and_again_in_another_frame() {
+    let (mut state, _program, asked) = paused_and_asked(json!([{ "id": 1, "name": "inner" }, { "id": 2, "name": "outer" }]));
+    let mut watches = vec!["a".to_string(), "bad".to_string()];
+    settle(&mut state, &watches);
+    settle(&mut state, &watches);
+    assert_eq!(evaluated(&asked), [("a".to_string(), 1), ("bad".to_string(), 1)]);
+    assert_eq!(value(state.watched("a")), Ok("a in 1"));
+    assert_eq!(value(state.watched("bad")), Err("no such variable"));
+
+    watches.push("b".to_string());
+    settle(&mut state, &watches);
+    assert_eq!(evaluated(&asked), [("b".to_string(), 1)], "only the new one");
+
+    state.select_frame(1);
+    assert!(state.watched("a").is_none());
+    settle(&mut state, &watches);
+    assert_eq!(value(state.watched("a")), Ok("a in 2"));
+}
+
+/// It may have changed any of them, e.g. by an assignment.
+#[test]
+fn an_expression_asked_for_is_evaluated_once_and_refreshes_everything_else() {
+    let (mut state, _program, asked) = paused_and_asked(json!([{ "id": 1, "name": "main" }]));
+    let watches = ["a".to_string()];
+    settle(&mut state, &watches);
+    asked.try_iter().for_each(drop);
+
+    state.evaluate("x = 1".to_string());
+    assert!(matches!(state.asked(), Some(("x = 1", None))));
+    settle(&mut state, &watches);
+    assert_eq!(value(state.asked().unwrap().1), Ok("x = 1 in 1"));
+    let commands: Vec<String> = asked.try_iter().map(|(command, _)| command).collect();
+    assert_eq!(commands, ["evaluate", "scopes", "variables", "evaluate"]);
+
+    state.evaluate("bad".to_string());
+    settle(&mut state, &watches);
+    assert_eq!(value(state.asked().unwrap().1), Err("no such variable"));
+    assert_eq!(evaluated(&asked), [("bad".to_string(), 1)], "it changed nothing");
+}
+
+/// A step would wait for all of them.
+#[test]
+fn nothing_else_is_asked_for_while_an_expression_runs_and_what_is_left_dropped_on_continue() {
+    let (mut state, _program, asked) = paused_and_asked(json!([{ "id": 1, "name": "main" }]));
+    settle(&mut state, &[]);
+    let lazy = state.variables()[0].variables[1].clone();
+    asked.try_iter().for_each(drop);
+
+    state.evaluate("slow()".to_string());
+    state.load_children(lazy.clone());
+    state.sync_watches(&["a".to_string()]);
+    assert!(state.children(&lazy).is_some_and(|children| children.is_loading() && children.rx.is_none()));
+    state.continue_();
+    poll_until(&mut state, "the program's end", |state| matches!(state.phase, Phase::AwaitingProgram));
+    let commands: Vec<String> = asked.try_iter().map(|(command, _)| command).collect();
+    assert_eq!(commands, ["evaluate", "continue"]);
+}
+
+#[test]
+fn a_frame_selected_while_an_expression_runs_does_not_get_its_value() {
+    let (mut state, _program, asked) = paused_and_asked(json!([{ "id": 1, "name": "inner" }, { "id": 2, "name": "outer" }]));
+    settle(&mut state, &[]);
+    state.sync_watches(&["a".to_string()]);
+    state.select_frame(1);
+    settle(&mut state, &["a".to_string()]);
+    assert_eq!(value(state.watched("a")), Ok("a in 2"));
+    assert_eq!(evaluated(&asked), [("a".to_string(), 1), ("a".to_string(), 2)]);
 }
 
 #[test]
@@ -407,4 +526,77 @@ fn a_long_arrays_elements_are_loaded_a_hundred_at_a_time() {
         assert_eq!(loaded(&state), Some(expected));
     }
     assert_eq!(state.children(&array).unwrap().entries[249].value, "element 249");
+}
+
+/// A `toString()` runs the program's code: looking for a variable must not.
+#[test]
+fn a_variable_is_found_through_objects_but_not_past_one_that_needs_its_to_string() {
+    let (mut state, _program, asked) = paused_and_asked(json!([{ "id": 1, "name": "main" }]));
+    settle(&mut state, &[]);
+    asked.try_iter().for_each(drop);
+    let path = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+    let look = |state: &mut DebugState, names: &[&str]| {
+        let mut wanted = Vec::new();
+        let found = match state.find_variable(&path(names), &mut wanted) {
+            Some(Found::Variable(variable)) => Some((variable.name.clone(), variable.value.clone())),
+            Some(Found::LoadingFieldsOf(object)) => Some((object.name.clone(), "loading".to_string())),
+            None => None,
+        };
+        let loads = wanted.len();
+        wanted.into_iter().for_each(|variable| state.load_children(variable));
+        settle(state, &[]);
+        (found, loads)
+    };
+    let found = |name: &str, value: &str| Some((name.to_string(), value.to_string()));
+    assert_eq!(look(&mut state, &["in_frame_1"]), (found("in_frame_1", "int[250]"), 0));
+    assert_eq!(look(&mut state, &["missing"]), (None, 0));
+    assert_eq!(look(&mut state, &["lazy", "field"]), (found("lazy", "Foo@1"), 0), "it takes a click");
+    assert_eq!(asked.try_iter().count(), 0);
+
+    let lazy = state.variables()[0].variables[1].clone();
+    state.load_children(lazy);
+    settle(&mut state, &[]);
+    assert_eq!(look(&mut state, &["lazy", "field"]), (found("lazy", "loading"), 1), "its fields are asked for");
+    assert_eq!(look(&mut state, &["lazy", "field"]), (found("field", "1"), 0));
+    assert_eq!(look(&mut state, &["lazy", "missing"]), (None, 0));
+    assert_eq!(look(&mut state, &["lazy", "field", "deeper"]), (None, 0), "a number has no fields");
+}
+
+#[test]
+fn completions_are_asked_for_with_the_carets_place_and_dropped_in_another_frame() {
+    let (mut state, _program, asked) = paused_and_asked(json!([{ "id": 1, "name": "inner" }, { "id": 2, "name": "outer" }]));
+    settle(&mut state, &[]);
+    asked.try_iter().for_each(drop);
+
+    // While the first is on its way only the last call counts. `é` is one
+    // UTF-16 unit, `𝄞` two.
+    for typed in ["i", "it", "é𝄞.i"] {
+        state.complete(typed, " + 1");
+    }
+    settle(&mut state, &[]);
+    let requests: Vec<(String, Value)> = asked.try_iter().collect();
+    let sent = |text: &str, column: u32| ("completions".to_string(), json!({ "text": text, "line": 1, "column": column, "frameId": 1 }));
+    assert_eq!(requests, [sent("i + 1", 2), sent("é𝄞.i + 1", 6)]);
+    let answer = state.completions().unwrap();
+    assert_eq!(answer.typed, "é𝄞.i");
+    assert_eq!(
+        answer.targets[2],
+        CompletionTarget { label: "hash : int".to_string(), text: "hash".to_string(), kind: "field".to_string(), sort_text: "1".to_string() }
+    );
+
+    state.complete("i", "");
+    state.select_frame(1);
+    settle(&mut state, &[]);
+    assert!(state.completions().is_none(), "those were the other frame's");
+}
+
+#[test]
+fn an_adapter_that_offers_no_completions_is_not_asked_for_any() {
+    let (mut state, _program, asked) = paused_and_asked(json!([{ "id": 1, "name": "main" }]));
+    settle(&mut state, &[]);
+    asked.try_iter().for_each(drop);
+    state.completes = false;
+    state.complete("i", "");
+    settle(&mut state, &[]);
+    assert_eq!(asked.try_iter().count(), 0);
 }

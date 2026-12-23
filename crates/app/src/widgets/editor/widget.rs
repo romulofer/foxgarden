@@ -2571,9 +2571,14 @@ pub fn show(
                 .response
                 .hover_pos()
                 .and_then(|pos| super::hover::hovered_span(&shell_out.base, &doc.buffer, pos));
-            hover.update(doc, hovered, lsp);
+            if hover.belongs_to(widget_id, hovered.is_some()) {
+                hover.update(doc, hovered, lsp);
+            }
         }
-        hover.paint(ui, hover_id, &shell_out.base, &doc.buffer, editor_rect);
+        if hover.belongs_to(widget_id, false) {
+            hover.update_variable(doc, parser.as_ref(), debug_state);
+            hover.paint(ui, hover_id, &shell_out.base, &doc.buffer, editor_rect, debug_state);
+        }
     }
 
     // Quick-fix intention actions (`PLAN.md` Track 15 Phase 1): re-requests

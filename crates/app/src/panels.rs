@@ -7,6 +7,7 @@ pub mod build_panel;
 pub mod command_palette;
 pub mod counterparts;
 pub mod debug_panel;
+pub mod expression_field;
 pub mod debug_toolbar;
 pub mod extensions;
 pub mod file_history;

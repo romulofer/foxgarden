@@ -8,7 +8,7 @@
 //! `FOXGARDEN_JDTLS_JAVA_HOME` set as for the others.
 
 use super::*;
-use crate::debug_state::{DebugState, DebugStatus, VariableEntry};
+use crate::debug_state::{DebugState, DebugStatus, Found, VariableEntry};
 use crate::panels::build_panel::BuildState;
 
 const POM: &str = r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -76,6 +76,7 @@ struct Session {
     doc: Document,
     /// Breakpoints of a file that has no tab.
     closed: Option<(std::path::PathBuf, fg_core::Breakpoints)>,
+    watches: Vec<String>,
     settings: LspSettings,
     lsp: LspState,
     debug: DebugState,
@@ -115,6 +116,7 @@ impl Session {
             dir,
             doc,
             closed: None,
+            watches: Vec::new(),
             settings,
             lsp,
             debug: DebugState::default(),
@@ -125,7 +127,7 @@ impl Session {
 
     fn debug_port(&mut self) -> u16 {
         self.debug
-            .start(&mut self.lsp, test_support::languages())
+            .start(&mut self.lsp, test_support::languages(), noop_waker())
             .expect("the Java session is ready")
     }
 
@@ -138,6 +140,7 @@ impl Session {
         let breakpoints = closed.chain([(self.doc.path.as_path(), &self.doc.breakpoints)]);
         self.debug.poll(test_support::languages(), breakpoints.clone());
         self.debug.sync_breakpoints(test_support::languages(), breakpoints);
+        self.debug.sync_watches(&self.watches);
         for line in self.debug.take_output() {
             self.build.push_line(line);
         }
@@ -204,6 +207,24 @@ impl Session {
         let children = self.debug.children(variable).unwrap();
         assert_eq!(children.error, None);
         children.entries.clone()
+    }
+
+    /// What `expression` comes to in the selected frame.
+    fn evaluate(&mut self, expression: &str) -> crate::debug_state::Evaluated {
+        self.debug.evaluate(expression.to_string());
+        self.wait("its value", |s| s.debug.asked().is_some_and(|(_, value)| value.is_some()));
+        self.debug.asked().unwrap().1.unwrap().clone()
+    }
+
+    fn completions(&mut self, typed: &str, rest: &str) -> Vec<crate::debug_state::CompletionTarget> {
+        self.debug.complete(typed, rest);
+        self.wait("the completions", |s| s.debug.completions().is_some_and(|completions| completions.typed == typed));
+        self.debug.completions().unwrap().targets.clone()
+    }
+
+    fn watched(&mut self, expression: &str) -> crate::debug_state::Evaluated {
+        self.wait("the watch's value", |s| s.debug.watched(expression).is_some());
+        self.debug.watched(expression).unwrap().clone()
     }
 
     /// The loop's `i` once `LOOP` has paused in its body.
@@ -349,6 +370,169 @@ fn java_debug_against_a_real_server_pauses_only_on_a_breakpoints_hit_count() {
     session.debug.continue_();
     assert_eq!(session.turn_paused_in(), "4");
     session.continue_to_the_end();
+}
+
+/// 0-indexed line 9 is in the loop.
+const EXPRESSIONS: &str = r#"package com.example;
+import java.util.ArrayList;
+import java.util.List;
+public class Main {
+    static int calls;
+    public static void main(String[] args) {
+        List<String> names = new ArrayList<>(List.of("ana"));
+        for (int i = 0; i < 40; i++) {
+            String name = "turn " + i;
+            System.out.println(name + names.size());
+        }
+        System.out.println("calls: " + calls);
+    }
+    static int slow() throws Exception {
+        Thread.sleep(300);
+        return ++calls;
+    }
+}
+"#;
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_evaluates_expressions_and_watches() {
+    let mut session = Session::open(
+        "maven",
+        &[("pom.xml", POM), ("src/main/java/com/example/Main.java", EXPRESSIONS)],
+        "src/main/java/com/example/Main.java",
+        9,
+    );
+    session.watches = vec!["i * 10".to_string(), "slow()".to_string(), "nothing".to_string()];
+    let port = session.debug_port();
+    let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
+    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    session.wait_for_pause_at(9);
+
+    assert_eq!(session.watched("i * 10").unwrap().value, "0");
+    assert_eq!(session.watched("slow()").unwrap().value, "1");
+    let error = session.watched("nothing").unwrap_err();
+    assert!(error.contains("nothing cannot be resolved"), "{error}");
+
+    for (expression, value, kind) in [
+        ("i + 5", "5", "int"),
+        ("name.toUpperCase()", "\"TURN 0\"", "String"),
+        ("(Object) null", "null", "null"),
+        ("names.stream().map(n -> n + \"!\").toList().get(0)", "\"ana!\"", "String"),
+    ] {
+        let result = session.evaluate(expression).unwrap_or_else(|error| panic!("{expression}: {error}"));
+        assert_eq!((result.value.as_str(), result.kind.as_str()), (value, kind), "{expression}");
+    }
+    // What it throws is its value.
+    let thrown = session.evaluate("names.get(7)").unwrap();
+    assert!(thrown.kind == "IndexOutOfBoundsException" && thrown.value.contains("Index 7 out of bounds"), "{thrown:?}");
+    assert_eq!(session.evaluate("names.clear()").unwrap().value, "(void)");
+    let emptied = session.evaluate("names").unwrap();
+    assert!(emptied.value.ends_with("size=0"), "{emptied:?}");
+
+    // An assignment shows in the variables and the watches.
+    session.evaluate("i = 3").unwrap();
+    session.wait("the new value", |s| {
+        let mut shown = s.debug.variables().iter().flat_map(|group| &group.variables);
+        shown.any(|variable| variable.name == "i" && variable.value == "3")
+            && matches!(s.debug.watched("i * 10"), Some(Ok(value)) if value.value == "30")
+    });
+    // (Eclipse's evaluator takes an array's `{…}` for a block of statements.)
+    let array = session.evaluate("java.util.stream.IntStream.of(4, 5).toArray()").unwrap();
+    let elements = session.children_of(&array);
+    assert_eq!(elements.iter().map(|element| element.value.as_str()).collect::<Vec<_>>(), ["4", "5"]);
+
+    // java-debug holds a step back until `slow()` is over: none is lost.
+    session.watches = vec!["slow()".to_string()];
+    for line in [7, 8, 9, 7, 8, 9] {
+        session.debug.step_over();
+        session.wait("the step", |s| s.debug.paused_location().is_some_and(|(_, at)| at == line));
+        session.wait("the variables", |s| !s.debug.variables_loading());
+        // Into `slow()`, unless the machine is a busy one.
+        let asked_at = Instant::now();
+        while asked_at.elapsed() < Duration::from_millis(150) {
+            session.frame();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    session.doc.breakpoints.clear();
+    session.frame();
+    session.continue_to_the_end();
+    let output = session.build.output();
+    assert!(output.contains("turn 40\n") && output.contains("turn 50\n") && !output.contains("turn 20\n"), "{output}");
+}
+
+/// 0-indexed line 14 is where it pauses.
+const OBJECTS: &str = r#"package com.example;
+public class Main {
+    record Customer(String name, int age) {}
+    static class Base { int inherited = 7; }
+    static class Order extends Base {
+        int id = 42;
+        Customer customer = new Customer("ana", 30);
+        @Override public String toString() {
+            System.out.println("toString ran");
+            return "order " + id;
+        }
+    }
+    static class Shop extends Base {
+        void sell(Order order, int[] sizes) { int local = order.id + this.last.id + inherited + sizes.length;
+            Runnable later = () -> System.out.println(local + order.customer.name());
+            later.run();
+        }
+        Order last = new Order();
+    }
+    public static void main(String[] args) {
+        new Shop().sell(new Order(), new int[] {4, 5});
+    }
+}
+"#;
+
+/// What hovering shows, found with the names the Java extension gives.
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_finds_the_variable_under_the_pointer() {
+    let file = "src/main/java/com/example/Main.java";
+    let mut session = Session::open("maven", &[("pom.xml", POM), (file, OBJECTS)], file, 14);
+    let port = session.debug_port();
+    let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
+    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    session.wait_for_pause_at(14);
+    session.wait_for_variable("order");
+
+    test_support::install_grammars();
+    let mut parser = syntax::IncrementalParser::new(session.doc.language.unwrap()).unwrap();
+    parser.parse(OBJECTS);
+    // The variable at the end of `text`.
+    let look = |session: &mut Session, text: &str| {
+        let line = OBJECTS.lines().nth(14).unwrap();
+        let paused = OBJECTS.find(line).unwrap() + line.find("Runnable").unwrap();
+        let byte = OBJECTS.find(text).unwrap() + text.len() - 1;
+        let path = syntax::debug_variable_path(parser.tree().unwrap(), OBJECTS, parser.language(), byte, paused)?;
+        loop {
+            let mut wanted = Vec::new();
+            if let Found::Variable(variable) = session.debug.find_variable(&path, &mut wanted)? {
+                return Some(format!("{}: {}", variable.name, variable.value));
+            }
+            for variable in wanted {
+                session.children_of(&variable);
+            }
+        }
+    };
+    assert_eq!(look(&mut session, "int local").as_deref(), Some("local: 93"));
+    assert_eq!(look(&mut session, "last.id + inherited").as_deref(), Some("inherited: 7"));
+    let last = look(&mut session, "this.last").unwrap();
+    assert!(last.starts_with("last: ") && last.contains("Order@"), "{last}");
+    let order = look(&mut session, "order.id").unwrap();
+    assert!(order.starts_with("order: ") && order.contains("Order@"), "its fields take a click: {order}");
+
+    let mut objects = session.debug.variables().iter().flat_map(|group| &group.variables);
+    let order = objects.find(|variable| variable.name == "order").unwrap().clone();
+    session.children_of(&order);
+    assert_eq!(look(&mut session, "order.id").as_deref(), Some("id: 42"));
+    session.doc.breakpoints.clear();
+    session.continue_to_the_end();
+    let output = session.build.output();
+    assert_eq!(output.matches("toString ran").count(), 1, "only the click's: {output}");
 }
 
 /// The log point is in a file that has no tab.
@@ -541,4 +725,70 @@ fn java_debug_stopped_while_paused_leaves_no_test_process_behind() {
         assert!(Instant::now() < deadline, "the test's JVM outlived Stop");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// 0-indexed line 11 is where it pauses, then in the one line of `twice`.
+const COMPLETED: &str = r#"package com.example;
+import java.util.ArrayList;
+import java.util.List;
+public class Main {
+    record Customer(String name, int age) {}
+    private int total = 7;
+    private Customer customer = new Customer("ana", 30);
+    int sell(String order, int[] sizes) {
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            String name = order + i;
+            names.add(name);
+        }
+        return twice(names.size());
+    }
+    static int twice(int once) { return once * 2; }
+    public static void main(String[] args) {
+        System.out.println(new Main().sell("tea", new int[] {4, 5}));
+    }
+}
+"#;
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_completes_an_expression() {
+    let file = "src/main/java/com/example/Main.java";
+    let mut session = Session::open("maven", &[("pom.xml", POM), (file, COMPLETED)], file, 11);
+    let port = session.debug_port();
+    let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
+    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    session.wait_for_pause_at(11);
+
+    for (typed, rest, label, text) in [
+        ("na", "", "name : String", "name"),
+        ("i > 1 && to", "", "total : int", "total"),
+        ("name.", "", "charAt(int index) : char", "charAt()"),
+        ("names.get(0).sub", " + 1", "substring(int beginIndex) : String", "substring()"),
+        ("this.customer.", "", "age() : int", "age()"),
+        ("names.stream().map(x -> x.le", ")", "length() : int", "length()"),
+        ("sizes.", "", "length : int", "length"),
+        ("new ArrayL", "", "ArrayList - java.util", "ArrayList"),
+        ("java.util.Has", "", "HashMap - java.util", "java.util.HashMap"),
+        ("java.ut", "", "java.util", "java.util"),
+    ] {
+        let offered = session.completions(typed, rest);
+        let found = offered.iter().any(|target| target.label == label && target.text == text);
+        assert!(found, "{typed}: {:?}", offered.iter().take(20).collect::<Vec<_>>());
+    }
+    let mut likeliest = session.completions("n", "");
+    likeliest.sort_by(|a, b| (&a.sort_text, &a.text).cmp(&(&b.sort_text, &b.text)));
+    let likeliest: Vec<&str> = likeliest.iter().take(4).map(|target| target.text.as_str()).collect();
+    assert_eq!(likeliest, ["name", "names", "notify()", "notifyAll()"]);
+    assert_eq!(session.completions("\"na", "\""), [], "in a string");
+
+    // It looks from the next line, i.e. after a method written in one: the
+    // field adds the frame's variables.
+    session.doc.breakpoints = [(15, fg_core::Breakpoint::default())].into();
+    session.frame();
+    session.debug.continue_();
+    session.wait_for_pause_at(15);
+    session.wait_for_variable("once");
+    let offered = session.completions("o", "");
+    assert!(!offered.is_empty() && offered.iter().all(|target| target.text != "once"), "{:?}", offered.first());
 }

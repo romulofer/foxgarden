@@ -98,6 +98,9 @@ pub struct EditorState {
     /// The breakpoints of files that have no tab, of any project; an open
     /// one's are its `Document::breakpoints`. No file is in both.
     pub closed_breakpoints: BTreeMap<PathBuf, Breakpoints>,
+    /// The expressions the debugger shows the value of at every pause, by
+    /// project root.
+    pub watches: BTreeMap<PathBuf, Vec<String>>,
     /// The terminal panel's own sessions — entirely independent of
     /// `open_tabs`/`active_tab` (see `TerminalTab`'s own doc comment).
     pub terminal_tabs: Vec<TerminalTab>,

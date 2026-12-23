@@ -50,6 +50,7 @@ pub use codegen::{
     AccessorKind, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, OverrideMethodDialog,
 };
 pub use completion::CompletionState;
+pub(crate) use completion::show_list as show_completion_list;
 pub use hover::HoverState;
 pub use peek::PeekState;
 pub use references::FindReferencesState;
