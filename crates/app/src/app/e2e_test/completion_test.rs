@@ -243,3 +243,17 @@ fn a_popup_that_follows_a_shorter_one_shows_all_its_rows() {
     let popup = app.completion_popup_rect().expect("the popup must be open");
     assert!(popup.height() > 7.0 * 18.0, "7 members in {popup:?}");
 }
+
+#[test]
+fn typing_goes_on_after_escape_dismisses_the_popup() {
+    let mut app = E2e::launch(&[("Words.java", WORDS_JAVA)]);
+    app.click_tree("Words.java");
+    app.type_into_active_tab(body_offset(), "    invent");
+    assert!(app.shows_containing("inventoryCount"));
+
+    app.press(egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(!app.shows_containing("inventoryCount"), "the popup must be gone");
+    app.type_text("ed");
+
+    assert!(app.active_tab_text().contains("    invented"), "{}", app.active_tab_text());
+}

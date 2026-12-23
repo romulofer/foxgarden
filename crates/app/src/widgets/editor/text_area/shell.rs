@@ -308,9 +308,9 @@ pub fn show(
         // keys away from a focused widget (moving focus to "the next
         // widget") on subsequent frames — the same reason `egui::TextEdit::
         // code_editor()` sets `lock_focus(true)` (which is exactly this
-        // filter). Escape is deliberately left `false` so it still
-        // surrenders focus / closes an enclosing modal rather than being
-        // swallowed here.
+        // filter). Escape too: it closes a popup or the extra carets, and
+        // typing goes on after it. The filter only keeps the focus, so a
+        // modal still sees the key.
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 id,
@@ -318,7 +318,7 @@ pub fn show(
                     tab: true,
                     horizontal_arrows: true,
                     vertical_arrows: true,
-                    escape: false,
+                    escape: true,
                 },
             );
         });

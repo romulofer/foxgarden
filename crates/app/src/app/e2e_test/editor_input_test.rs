@@ -360,7 +360,7 @@ fn a_click_below_the_last_line_puts_the_caret_at_the_end_of_the_text() {
     app.click_tree("notes.txt");
     app.type_into_active_tab(0, "");
     let first_line = app.caret_rect();
-    app.press(egui::Modifiers::NONE, egui::Key::Escape);
+    app.press(egui::Modifiers::COMMAND, egui::Key::F);
 
     app.click_at(first_line.left_top() + egui::vec2(2.0, 200.0), egui::Modifiers::NONE);
     app.type_text("!");
