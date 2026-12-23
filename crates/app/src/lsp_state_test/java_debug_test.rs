@@ -8,7 +8,7 @@
 //! `FOXGARDEN_JDTLS_JAVA_HOME` set as for the others.
 
 use super::*;
-use crate::debug_state::{DebugState, DebugStatus, Found, VariableEntry};
+use crate::debug_state::{DebugState, DebugStatus, Found, SlowWatch, VariableEntry};
 use crate::panels::build_panel::BuildState;
 
 const POM: &str = r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -235,6 +235,28 @@ impl Session {
         shown.find(|v| v.name == "i").unwrap().value.clone()
     }
 
+    /// Stops the program that was told to connect to `port`, and waits for its
+    /// JVM to be gone.
+    fn stop_leaving_nothing_behind(&mut self, port: u16) {
+        let address = format!("address=127.0.0.1:{port}");
+        let jvms = || {
+            std::fs::read_dir("/proc")
+                .unwrap()
+                .flatten()
+                .filter_map(|entry| std::fs::read(entry.path().join("cmdline")).ok())
+                .filter(|line| String::from_utf8_lossy(line).split('\0').any(|arg| arg.starts_with("-agentlib") && arg.ends_with(&address)))
+                .count()
+        };
+        assert_eq!(jvms(), 1);
+        self.debug.stop();
+        self.build.stop();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while jvms() > 0 {
+            assert!(Instant::now() < deadline, "the program's JVM outlived Stop");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     fn continue_to_the_end(&mut self) {
         self.debug.continue_();
         self.wait("the end of the session", |s| s.debug.status() == DebugStatus::Idle);
@@ -389,6 +411,9 @@ public class Main {
     static int slow() throws Exception {
         Thread.sleep(300);
         return ++calls;
+    }
+    static int endless() {
+        while (true) calls++;
     }
 }
 "#;
@@ -707,24 +732,49 @@ fn java_debug_stopped_while_paused_leaves_no_test_process_behind() {
         .start_debug_test(session.dir.path(), &session.tool, "com.example.CalcTest#adds", port)
         .unwrap();
     session.wait_for_pause_at(7);
-    let address = format!("address=127.0.0.1:{port}");
-    let jvms = || {
-        std::fs::read_dir("/proc")
-            .unwrap()
-            .flatten()
-            .filter_map(|entry| std::fs::read(entry.path().join("cmdline")).ok())
-            .filter(|line| String::from_utf8_lossy(line).split('\0').any(|arg| arg.starts_with("-agentlib") && arg.ends_with(&address)))
-            .count()
-    };
-    assert_eq!(jvms(), 1);
+    session.stop_leaving_nothing_behind(port);
+}
 
-    session.debug.stop();
-    session.build.stop();
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while jvms() > 0 {
-        assert!(Instant::now() < deadline, "the test's JVM outlived Stop");
-        std::thread::sleep(Duration::from_millis(100));
+/// It cannot be cut short, but it blocks the program only once.
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_skips_a_watch_that_never_ends_after_the_first_time() {
+    let mut session = Session::open(
+        "maven",
+        &[("pom.xml", POM), ("src/main/java/com/example/Main.java", EXPRESSIONS)],
+        "src/main/java/com/example/Main.java",
+        9,
+    );
+    session.watches = vec!["endless()".to_string(), "i * 10".to_string()];
+    let start = |session: &mut Session| {
+        let port = session.debug_port();
+        let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
+        session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+        session.wait_for_pause_at(9);
+        port
+    };
+    let port = start(&mut session);
+    session.wait("the time limit", |s| s.debug.slow_watch("endless()") == Some(SlowWatch::Running));
+    session.wait("the variables", |s| !s.debug.variables().is_empty());
+    session.debug.step_over();
+    let stepped_at = Instant::now();
+    while stepped_at.elapsed() < Duration::from_secs(2) {
+        session.frame();
+        std::thread::sleep(Duration::from_millis(20));
     }
+    assert!(!session.debug.is_paused(), "the step is held back");
+    assert_eq!(session.debug.take_notices(), [fg_i18n::msg::debug_still_evaluating("endless()")]);
+    session.stop_leaving_nothing_behind(port);
+
+    let port = start(&mut session);
+    assert_eq!(session.watched("i * 10").unwrap().value, "0");
+    for line in [7, 8, 9] {
+        session.debug.step_over();
+        session.wait("the step", |s| s.debug.paused_location().is_some_and(|(_, at)| at == line));
+    }
+    assert_eq!(session.watched("i * 10").unwrap().value, "10");
+    assert_eq!(session.debug.slow_watch("endless()"), Some(SlowWatch::Skipped));
+    session.stop_leaving_nothing_behind(port);
 }
 
 /// 0-indexed line 11 is where it pauses, then in the one line of `twice`.

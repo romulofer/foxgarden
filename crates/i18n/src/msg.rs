@@ -388,6 +388,15 @@ msg! {
 }
 
 msg! {
+    /// The user told a paused program to go on, but the debugger is still busy
+    /// with an expression of theirs.
+    debug_still_evaluating(expression: &str) {
+        pt: "O programa só continua quando \"{expression}\" terminar de ser avaliada. Se isso nunca acontecer, pare a depuração.",
+        en: "The program goes on only once \"{expression}\" has been evaluated. If that never ends, stop debugging.",
+    }
+}
+
+msg! {
     /// Names a line's place in the breakpoint gutter, and heads the dialog
     /// that edits it.
     breakpoint_on_line(line: usize) {

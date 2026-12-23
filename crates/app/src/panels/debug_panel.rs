@@ -9,7 +9,7 @@ use eframe::egui::collapsing_header::{CollapsingState, paint_default_icon};
 use fg_i18n::t;
 
 use super::expression_field::ExpressionField;
-use crate::debug_state::{DebugState, Evaluated, SourceLocation, VariableEntry};
+use crate::debug_state::{DebugState, Evaluated, SlowWatch, SourceLocation, VariableEntry};
 
 /// How much of a value its row shows: a string or a `toString()` can be of any
 /// length. Its tooltip has more of it.
@@ -115,7 +115,8 @@ pub fn show(
 }
 
 /// The expression last evaluated, with a button that adds it to `watches`, and
-/// those, each with one that takes it away and one that edits it.
+/// those, each with one that takes it away and one that edits it, and one that
+/// evaluates it if it is too slow for that to happen by itself.
 fn show_expressions(
     ui: &mut egui::Ui,
     state: &mut DebugState,
@@ -126,7 +127,7 @@ fn show_expressions(
     if let Some((expression, value)) = state.asked() {
         let watched = watches.iter().any(|watch| watch == expression);
         let buttons: &[_] = if watched { &[] } else { &[("+", t().debug.add_watch)] };
-        if show_expression(ui, state, expression, value, buttons, "asked", wanted).is_some() {
+        if show_expression(ui, state, expression, value.ok_or(t().debug.loading), buttons, "asked", wanted).is_some() {
             watches.push(expression.to_string());
         }
     }
@@ -140,8 +141,14 @@ fn show_expressions(
             }
             continue;
         }
-        let buttons = [("×", t().debug.remove_watch), ("✏", t().debug.edit_watch)];
-        if let Some(button) = show_expression(ui, state, watch, state.watched(watch), &buttons, "watch", wanted) {
+        let buttons = [("×", t().debug.remove_watch), ("✏", t().debug.edit_watch), ("▶", t().debug.evaluate_watch)];
+        let (value, buttons) = match (state.watched(watch), state.slow_watch(watch)) {
+            (Some(value), _) => (Ok(value), &buttons[..2]),
+            (None, None) => (Err(t().debug.loading), &buttons[..2]),
+            (None, Some(SlowWatch::Running)) => (Err(t().debug.slow_watch_running), &buttons[..2]),
+            (None, Some(SlowWatch::Skipped)) => (Err(t().debug.slow_watch_skipped), &buttons[..]),
+        };
+        if let Some(button) = show_expression(ui, state, watch, value, buttons, "watch", wanted) {
             clicked = Some((watch.clone(), button));
         }
     }
@@ -156,6 +163,7 @@ fn show_expressions(
     }
     match clicked {
         Some((watch, 0)) => watches.retain(|other| *other != watch),
+        Some((watch, 2)) => state.evaluate_watch(&watch),
         Some((watch, _)) => {
             let field = ExpressionField::opening(watch.clone());
             *edit = Some(WatchEdit { watch, field });
@@ -183,12 +191,13 @@ fn show_watch_edit(ui: &mut egui::Ui, state: &mut DebugState, edit: &mut WatchEd
 }
 
 /// One expression after `buttons` (what each reads and its tooltip), and which
-/// of those was clicked. `kind` tells the asked one from a watch of the same text.
+/// of those was clicked. Without a value, `value` is what to say instead. `kind`
+/// tells the asked one from a watch of the same text.
 fn show_expression(
     ui: &mut egui::Ui,
     state: &DebugState,
     expression: &str,
-    value: Option<&Evaluated>,
+    value: Result<&Evaluated, &str>,
     buttons: &[(&str, &str)],
     kind: &str,
     wanted: &mut Vec<VariableEntry>,
@@ -203,14 +212,14 @@ fn show_expression(
                 }
             }
             ui.vertical(|ui| match value {
-                Some(Ok(value)) => show_variables(ui, state, std::slice::from_ref(value), id, wanted),
-                Some(Err(error)) => {
+                Ok(Ok(value)) => show_variables(ui, state, std::slice::from_ref(value), id, wanted),
+                Ok(Err(error)) => {
                     ui.monospace(expression);
                     ui.weak(error);
                 }
-                None => {
+                Err(instead) => {
                     ui.monospace(expression);
-                    ui.weak(t().debug.loading);
+                    ui.weak(instead);
                 }
             });
             clicked

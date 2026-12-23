@@ -638,6 +638,11 @@ pub struct Debug {
     pub add_watch: &'static str,
     pub remove_watch: &'static str,
     pub edit_watch: &'static str,
+    /// In place of the value of a watch that takes too long: while it runs, and
+    /// afterwards, when only the button beside it evaluates it.
+    pub slow_watch_running: &'static str,
+    pub slow_watch_skipped: &'static str,
+    pub evaluate_watch: &'static str,
     /// Under the first elements of a long array: loads the next ones.
     pub show_more: &'static str,
     /// The breakpoint gutter's right-click menu.
@@ -1045,6 +1050,9 @@ pub const PT_BR: Strings = Strings {
         add_watch: "Observar a cada pausa",
         remove_watch: "Parar de observar",
         edit_watch: "Editar",
+        slow_watch_running: "Ainda avaliando… O programa só continua quando terminar; se nunca terminar, pare a depuração.",
+        slow_watch_skipped: "Não avaliada a cada pausa: demorou demais.",
+        evaluate_watch: "Avaliar agora",
         show_more: "Mostrar mais…",
         add_breakpoint: "Adicionar Breakpoint",
         remove_breakpoint: "Remover Breakpoint",
@@ -1510,6 +1518,9 @@ pub const EN_US: Strings = Strings {
         add_watch: "Watch at every pause",
         remove_watch: "Stop watching",
         edit_watch: "Edit",
+        slow_watch_running: "Still evaluating… The program goes on only once this ends; if it never does, stop debugging.",
+        slow_watch_skipped: "Not evaluated at every pause: it took too long.",
+        evaluate_watch: "Evaluate now",
         show_more: "Show more…",
         add_breakpoint: "Add Breakpoint",
         remove_breakpoint: "Remove Breakpoint",

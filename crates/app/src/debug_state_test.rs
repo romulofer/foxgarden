@@ -233,7 +233,8 @@ const LAZY: u64 = 1_000;
 /// first of `frames`, and ends when continued; with none, it ends at once.
 /// Frame `n` has two variables: `in_frame_n`, an array of 250 elements, and
 /// `lazy`, whose value has to be asked for. An expression comes to itself and
-/// the frame it was evaluated in, `bad` to an error. `completions` may come next.
+/// the frame it was evaluated in, `bad` to an error, and after `endless()`
+/// nothing is answered any more. `completions` may come next.
 fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -242,6 +243,7 @@ fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
         for stream in listener.incoming().flatten() {
             let mut writer = stream.try_clone().unwrap();
             let mut reader = std::io::BufReader::new(stream);
+            let mut is_stuck = false;
             let mut send = |message: Value| crate::lsp_client::write_message(&mut writer, &message).is_ok();
             while let Ok(Some(request)) = crate::lsp_client::read_message(&mut reader) {
                 let command = request["command"].as_str().unwrap().to_string();
@@ -262,6 +264,10 @@ fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
                 };
                 let scope = json!({ "name": "Local", "variablesReference": SCOPES + number("frameId") });
                 let expression = request["arguments"]["expression"].as_str().unwrap_or_default();
+                is_stuck |= expression == "endless()";
+                if is_stuck {
+                    continue;
+                }
                 let body = json!({ "supportsCompletionsRequest": true, "targets": completions(request["arguments"]["text"].as_str().unwrap_or_default()),
                     "stackFrames": frames, "scopes": [scope], "variables": variables,
                     "result": format!("{expression} in {}", number("frameId")), "type": "int[]", "variablesReference": ELEMENTS, "indexedVariables": 250 });
@@ -292,6 +298,8 @@ fn awaiting_program(adapter_port: u16) -> DebugState {
         completes: false,
         notices: Vec::new(),
         output: Vec::new(),
+        left_running: None,
+        slow_watches: HashSet::new(),
     }
 }
 
@@ -457,6 +465,94 @@ fn nothing_else_is_asked_for_while_an_expression_runs_and_what_is_left_dropped_o
     poll_until(&mut state, "the program's end", |state| matches!(state.phase, Phase::AwaitingProgram));
     let commands: Vec<String> = asked.try_iter().map(|(command, _)| command).collect();
     assert_eq!(commands, ["evaluate", "continue"]);
+    poll_until(&mut state, "the value nobody waits for", |state| state.left_running.is_none());
+    assert!(state.take_notices().is_empty());
+}
+
+/// Makes what is being evaluated look as if it took too long. Whether anything
+/// is.
+pub(crate) fn overrun(state: &mut DebugState) -> bool {
+    let in_pause = match &mut state.phase {
+        Phase::Attached { paused: Some(frame), .. } => frame.evaluating.as_mut(),
+        _ => None,
+    };
+    let Some(evaluation) = in_pause.or(state.left_running.as_mut()) else { return false };
+    evaluation.since -= WATCH_TIME_LIMIT;
+    state.notice_slow_evaluation();
+    true
+}
+
+#[test]
+fn a_watch_that_takes_too_long_is_evaluated_again_only_when_asked_for() {
+    let (mut state, _program, asked) = paused_and_asked(json!([{ "id": 1, "name": "inner" }, { "id": 2, "name": "outer" }]));
+    let watches = ["a".to_string(), "b".to_string()];
+    settle(&mut state, &[]);
+    state.sync_watches(&watches);
+    assert_eq!(state.slow_watch("a"), None);
+    assert!(overrun(&mut state));
+    assert_eq!(state.slow_watch("a"), Some(SlowWatch::Running));
+
+    settle(&mut state, &watches);
+    assert_eq!(value(state.watched("a")), Ok("a in 1"), "late, but there");
+    assert_eq!(value(state.watched("b")), Ok("b in 1"));
+    assert_eq!(evaluated(&asked), [("a".to_string(), 1), ("b".to_string(), 1)]);
+
+    // Its value may be another one now.
+    state.evaluate("x = 1".to_string());
+    settle(&mut state, &watches);
+    assert!(state.watched("a").is_none() && state.slow_watch("a") == Some(SlowWatch::Skipped));
+    assert_eq!(evaluated(&asked), [("x = 1".to_string(), 1), ("b".to_string(), 1)]);
+
+    state.select_frame(1);
+    settle(&mut state, &watches);
+    assert!(state.watched("a").is_none() && state.slow_watch("a") == Some(SlowWatch::Skipped));
+    assert_eq!(evaluated(&asked), [("b".to_string(), 2)]);
+
+    state.evaluate_watch("a");
+    settle(&mut state, &watches);
+    assert_eq!(value(state.watched("a")), Ok("a in 2"));
+    assert_eq!(state.slow_watch("a"), None, "it was quick this time");
+}
+
+#[test]
+fn a_watch_that_never_ends_is_told_of_once_and_left_out_of_the_next_session() {
+    let frames = json!([{ "id": 1, "name": "main" }]);
+    let (mut state, _program, _asked) = paused_and_asked(frames.clone());
+    let watches = ["endless()".to_string(), "a".to_string()];
+    settle(&mut state, &[]);
+    state.sync_watches(&watches);
+    state.step_over();
+    state.poll(test_support::languages(), std::iter::empty());
+    assert!(state.take_notices().is_empty(), "it may still end");
+    assert!(overrun(&mut state));
+    assert_eq!(state.take_notices(), [fg_i18n::msg::debug_still_evaluating("endless()")]);
+    state.poll(test_support::languages(), std::iter::empty());
+    assert!(state.take_notices().is_empty());
+    state.stop();
+
+    let (port, asked) = agreeable_adapter(frames);
+    let next = awaiting_program(port);
+    (state.phase, state.run) = (next.phase, next.run);
+    let _program = std::net::TcpStream::connect(("127.0.0.1", state.run.as_ref().unwrap().relay.port())).unwrap();
+    poll_until(&mut state, "the pause", DebugState::is_paused);
+    settle(&mut state, &watches);
+    assert_eq!(value(state.watched("a")), Ok("a in 1"));
+    assert_eq!(state.slow_watch("endless()"), Some(SlowWatch::Skipped));
+    assert_eq!(evaluated(&asked), [("a".to_string(), 1)]);
+}
+
+/// The user asked for it, and may ask again.
+#[test]
+fn an_expression_that_never_ends_is_told_of_but_can_still_be_watched() {
+    let (mut state, _program, _asked) = paused_and_asked(json!([{ "id": 1, "name": "main" }]));
+    settle(&mut state, &[]);
+    state.evaluate("endless()".to_string());
+    assert!(overrun(&mut state));
+    assert!(state.take_notices().is_empty(), "nothing waits for it yet");
+    state.continue_();
+    state.poll(test_support::languages(), std::iter::empty());
+    assert_eq!(state.take_notices(), [fg_i18n::msg::debug_still_evaluating("endless()")]);
+    assert!(state.slow_watches.is_empty());
 }
 
 #[test]

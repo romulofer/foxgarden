@@ -3,7 +3,7 @@ use egui_kittest::kittest::Queryable;
 use serde_json::json;
 
 use super::*;
-use crate::debug_state::debug_state_test::{paused_in, poll_until};
+use crate::debug_state::debug_state_test::{overrun, paused_in, poll_until};
 
 struct Panel {
     state: DebugState,
@@ -120,6 +120,37 @@ fn a_typed_expression_shows_its_value_and_can_be_watched_and_not_any_more() {
     harness.run_steps(2);
     assert!(harness.state().watches.is_empty());
     assert!(harness.query_by_label("size(): size() in 2 (int[])").is_none());
+}
+
+/// Runs frames until something is being evaluated, then has it take too long.
+fn overrun_next(harness: &mut Harness<'static, Panel>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !overrun(&mut harness.state_mut().state) {
+        assert!(std::time::Instant::now() < deadline, "nothing was evaluated");
+        harness.step();
+    }
+}
+
+#[test]
+fn a_watch_that_takes_too_long_says_so_and_has_a_button_that_evaluates_it() {
+    let (mut harness, _program) = panel();
+    harness.state_mut().watches = vec!["a()".to_string()];
+    overrun_next(&mut harness);
+    wait_for(&mut harness, "a(): a() in 1 (int[])");
+    assert!(harness.query_by_label("▶").is_none());
+
+    harness.get_by_label("Outer  (Outer.java:4)").click();
+    wait_for(&mut harness, t().debug.slow_watch_skipped);
+    harness.run_steps(5);
+    assert!(harness.query_by_label("a(): a() in 2 (int[])").is_none());
+    harness.get_by_label("▶").click();
+    wait_for(&mut harness, "a(): a() in 2 (int[])");
+    assert!(harness.query_by_label("▶").is_none());
+
+    harness.state_mut().watches.push("endless()".to_string());
+    overrun_next(&mut harness);
+    wait_for(&mut harness, t().debug.slow_watch_running);
+    assert!(harness.query_by_label("▶").is_none(), "it is being evaluated");
 }
 
 /// The panel with these watches, their values there.

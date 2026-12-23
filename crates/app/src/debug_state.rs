@@ -20,6 +20,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 use fg_core::{Breakpoint, Breakpoints};
 use fg_extension::{DebugAdapterContribution, DebugAttach, Registry};
@@ -178,8 +179,8 @@ impl PausedFrame {
     }
 
     /// Asks the adapter for the next thing there is to show, once it is done
-    /// with the last one.
-    fn ask_next(&mut self, session: &mut DapSession, var_fetch: &mut VarFetch, watches: &[String]) {
+    /// with the last one; `watch`, if any, after everything else.
+    fn ask_next(&mut self, session: &mut DapSession, var_fetch: &mut VarFetch, watch: Option<&str>) {
         if self.is_asking(var_fetch) {
             return;
         }
@@ -209,20 +210,18 @@ impl PausedFrame {
                 return;
             }
         }
-        let watch = || watches.iter().find(|watch| !self.watched.contains_key(*watch) || self.outdated.contains(*watch));
-        let (expression, context) = match asked {
-            Some(expression) => (expression, "repl"),
-            None => match watch() {
-                Some(expression) => (expression, "watch"),
-                None => return,
-            },
+        let (expression, context) = match (asked, watch) {
+            (Some(expression), _) => (expression.as_str(), "repl"),
+            (None, Some(expression)) => (expression, "watch"),
+            (None, None) => return,
         };
         let args = json!({ "expression": expression, "frameId": frame.id, "context": context });
         if let Ok(rx) = session.send_request("evaluate", args) {
             self.evaluating = Some(Evaluation {
-                expression: expression.clone(),
+                expression: expression.to_string(),
                 is_watch: asked.is_none(),
                 frame: self.selected,
+                since: Instant::now(),
                 rx,
             });
         }
@@ -230,7 +229,7 @@ impl PausedFrame {
 
     /// Takes in what the expression being evaluated came to, once it is there.
     fn poll_evaluation(&mut self) {
-        let Some(Evaluation { expression, is_watch, frame, rx }) = &self.evaluating else {
+        let Some(Evaluation { expression, is_watch, frame, rx, .. }) = &self.evaluating else {
             return;
         };
         let value = match rx.try_recv() {
@@ -347,7 +346,28 @@ struct Evaluation {
     is_watch: bool,
     /// The index in `PausedFrame::stack` of the frame it is evaluated in.
     frame: usize,
+    since: Instant,
     rx: Receiver<DapResult>,
+}
+
+impl Evaluation {
+    fn is_overdue(&self) -> bool {
+        self.since.elapsed() >= WATCH_TIME_LIMIT
+    }
+}
+
+/// How long a watch may take and still be evaluated at every pause. One that
+/// takes longer cannot be cut short: a JVM accepts JDWP's `Stop` during an
+/// evaluation, but an endless loop runs on.
+const WATCH_TIME_LIMIT: Duration = Duration::from_secs(5);
+
+/// Where a watch over `WATCH_TIME_LIMIT` stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlowWatch {
+    /// It is not over yet, and the program cannot go on until it is.
+    Running,
+    /// It is evaluated only when asked for (`DebugState::evaluate_watch`).
+    Skipped,
 }
 
 /// Completions the adapter is looking for.
@@ -454,6 +474,12 @@ pub struct DebugState {
     notices: Vec<String>,
     /// The lines log points printed, until `take_output`.
     output: Vec<String>,
+    /// What was still being evaluated when the user told the program to go on:
+    /// java-debug holds that back until it is over.
+    left_running: Option<Evaluation>,
+    /// The watches that once took longer than `WATCH_TIME_LIMIT`. Kept from one
+    /// session to the next, or one that never returns would block them all.
+    slow_watches: HashSet<String>,
 }
 
 impl Default for DebugState {
@@ -465,6 +491,8 @@ impl Default for DebugState {
             completes: false,
             notices: Vec::new(),
             output: Vec::new(),
+            left_running: None,
+            slow_watches: HashSet::new(),
         }
     }
 }
@@ -577,6 +605,7 @@ impl DebugState {
     /// behind even if the adapter never answers.
     pub fn stop(&mut self) {
         self.run = None;
+        self.left_running = None;
         if let Phase::Attached { mut session, .. }
         | Phase::AwaitingConfigurationDone { mut session, .. }
         | Phase::Attaching { mut session, .. }
@@ -623,9 +652,37 @@ impl DebugState {
                 paused,
                 stack_trace_rx,
                 var_fetch,
-            } => poll_attached(registry, session, paused, stack_trace_rx, var_fetch, &mut self.notices, &mut self.output),
+            } => {
+                let told = Told { notices: &mut self.notices, output: &mut self.output, left_running: &mut self.left_running };
+                poll_attached(registry, session, paused, stack_trace_rx, var_fetch, told)
+            }
             other @ (Phase::Idle | Phase::Failed(_)) => other,
         };
+        self.notice_slow_evaluation();
+    }
+
+    /// Remembers a watch that takes too long, and says so once an expression
+    /// that does keeps the program from going on.
+    fn notice_slow_evaluation(&mut self) {
+        let in_pause = match &self.phase {
+            Phase::Attached { paused: Some(frame), .. } => frame.evaluating.as_ref(),
+            _ => None,
+        };
+        for evaluation in in_pause.into_iter().chain(&self.left_running) {
+            if evaluation.is_watch && evaluation.is_overdue() && !self.slow_watches.contains(&evaluation.expression) {
+                self.slow_watches.insert(evaluation.expression.clone());
+            }
+        }
+        if let Some(evaluation) = self.left_running.take() {
+            if !matches!(evaluation.rx.try_recv(), Err(TryRecvError::Empty)) {
+                return;
+            }
+            if evaluation.is_overdue() {
+                self.notices.push(fg_i18n::msg::debug_still_evaluating(&evaluation.expression));
+            } else {
+                self.left_running = Some(evaluation);
+            }
+        }
     }
 
     fn poll_requesting_port(
@@ -768,7 +825,7 @@ impl DebugState {
         if let Phase::Attached { session, paused: Some(frame), var_fetch, .. } = &mut self.phase {
             frame.asked = Some((expression, None));
             frame.to_complete = None;
-            frame.ask_next(session, var_fetch, &[]);
+            frame.ask_next(session, var_fetch, None);
         }
     }
 
@@ -787,7 +844,7 @@ impl DebugState {
             && let Phase::Attached { session, paused: Some(frame), var_fetch, .. } = &mut self.phase
         {
             frame.to_complete = Some((typed.to_string(), rest.to_string()));
-            frame.ask_next(session, var_fetch, &[]);
+            frame.ask_next(session, var_fetch, None);
         }
     }
 
@@ -799,14 +856,37 @@ impl DebugState {
     /// What a watched expression came to in the selected frame, once that is
     /// known.
     pub fn watched(&self, expression: &str) -> Option<&Evaluated> {
-        self.paused_frame()?.watched.get(expression)
+        let frame = self.paused_frame()?;
+        // A slow one's old value would stay: nothing evaluates it again.
+        let is_stale = frame.outdated.contains(expression) && self.slow_watches.contains(expression);
+        frame.watched.get(expression).filter(|_| !is_stale)
+    }
+
+    /// Whether a watch without a value is one that takes too long to be
+    /// evaluated at every pause.
+    pub fn slow_watch(&self, expression: &str) -> Option<SlowWatch> {
+        self.slow_watches.get(expression)?;
+        let evaluating = self.paused_frame()?.evaluating.as_ref();
+        let is_running = evaluating.is_some_and(|evaluating| evaluating.is_watch && evaluating.expression == expression);
+        Some(if is_running { SlowWatch::Running } else { SlowWatch::Skipped })
+    }
+
+    /// Evaluates a watch that took too long once more; it is again one like the
+    /// others if it no longer does.
+    pub fn evaluate_watch(&mut self, expression: &str) {
+        self.slow_watches.remove(expression);
     }
 
     /// Evaluates those of `watches` whose value is not known yet, one after
-    /// another. Called once a frame, like `sync_breakpoints`.
+    /// another, except the slow ones. Called once a frame, like
+    /// `sync_breakpoints`.
     pub fn sync_watches(&mut self, watches: &[String]) {
         if let Phase::Attached { session, paused: Some(frame), var_fetch, .. } = &mut self.phase {
-            frame.ask_next(session, var_fetch, watches);
+            let is_due = |watch: &&String| {
+                (!frame.watched.contains_key(*watch) || frame.outdated.contains(*watch)) && !self.slow_watches.contains(*watch)
+            };
+            let watch = watches.iter().find(is_due).map(String::as_str);
+            frame.ask_next(session, var_fetch, watch);
         }
     }
 
@@ -870,7 +950,7 @@ impl DebugState {
             rx: None,
         });
         children.wanted = children.rx.is_none();
-        frame.ask_next(session, var_fetch, &[]);
+        frame.ask_next(session, var_fetch, None);
     }
 
     /// Whether the debug toolbar's Continue/Step buttons should be enabled
@@ -921,6 +1001,7 @@ impl DebugState {
         let Some(frame) = paused.take() else { return };
         *stack_trace_rx = None;
         *var_fetch = VarFetch::Idle;
+        self.left_running = frame.evaluating;
         let _ = session.send_request(command, json!({ "threadId": frame.thread_id }));
     }
 
@@ -1125,14 +1206,20 @@ fn poll_awaiting_configuration_done(session: DapSession, rx: Receiver<DapResult>
     }
 }
 
+/// What `poll_attached` leaves for `DebugState`.
+struct Told<'a> {
+    notices: &'a mut Vec<String>,
+    output: &'a mut Vec<String>,
+    left_running: &'a mut Option<Evaluation>,
+}
+
 fn poll_attached(
     registry: &Registry,
     mut session: DapSession,
     mut paused: Option<Box<PausedFrame>>,
     mut stack_trace_rx: Option<(i64, Receiver<DapResult>)>,
     mut var_fetch: VarFetch,
-    notices: &mut Vec<String>,
-    output: &mut Vec<String>,
+    told: Told,
 ) -> Phase {
     for (event, body) in session.poll_events() {
         match event.as_str() {
@@ -1156,16 +1243,18 @@ fn poll_attached(
             // again either way, so any in-flight stack-trace/variables
             // lookup for the frame it was just paused at is now stale.
             "continued" => {
-                paused = None;
+                if let Some(evaluating) = paused.take().and_then(|frame| frame.evaluating) {
+                    *told.left_running = Some(evaluating);
+                }
                 stack_trace_rx = None;
                 var_fetch = VarFetch::Idle;
             }
             "output" if body.get("category").and_then(Value::as_str) != Some("telemetry") => {
                 let text = body.get("output").and_then(Value::as_str).unwrap_or_default();
-                output.extend(text.lines().map(str::to_string));
+                told.output.extend(text.lines().map(str::to_string));
             }
             // java-debug's own event, not DAP's.
-            "usernotification" => notices.extend(body.get("message").and_then(Value::as_str).map(str::to_string)),
+            "usernotification" => told.notices.extend(body.get("message").and_then(Value::as_str).map(str::to_string)),
             _ => {}
         }
     }
@@ -1173,7 +1262,10 @@ fn poll_attached(
         match rx.try_recv() {
             Ok(reply) => {
                 let stack = reply.map(|body| parse_call_stack(&body, registry)).unwrap_or_default();
-                paused = Some(Box::new(PausedFrame::new(*thread_id, stack)));
+                let last = paused.replace(Box::new(PausedFrame::new(*thread_id, stack)));
+                if let Some(evaluating) = last.and_then(|frame| frame.evaluating) {
+                    *told.left_running = Some(evaluating);
+                }
                 stack_trace_rx = None;
             }
             Err(TryRecvError::Disconnected) => stack_trace_rx = None,
@@ -1187,7 +1279,7 @@ fn poll_attached(
         }
         frame.poll_evaluation();
         frame.poll_completions();
-        frame.ask_next(&mut session, &mut var_fetch, &[]);
+        frame.ask_next(&mut session, &mut var_fetch, None);
     }
     Phase::Attached {
         session,
