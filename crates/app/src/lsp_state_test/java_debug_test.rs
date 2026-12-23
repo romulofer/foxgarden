@@ -8,7 +8,7 @@
 //! `FOXGARDEN_JDTLS_JAVA_HOME` set as for the others.
 
 use super::*;
-use crate::debug_state::{DebugState, DebugStatus};
+use crate::debug_state::{DebugState, DebugStatus, VariableEntry};
 use crate::panels::build_panel::BuildState;
 
 const POM: &str = r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -174,6 +174,36 @@ impl Session {
         self.wait("the variables", |s| !s.debug.variables().is_empty());
         let shown = self.debug.variables().iter().any(|group| group.variables.iter().any(|v| v.name == name));
         assert!(shown, "{name} should be among the paused frame's variables");
+    }
+
+    /// The library source the program paused in, as fetched from the language
+    /// server, from the paused line on and whole.
+    fn library_source_paused_in(&mut self) -> (String, String) {
+        self.wait("the pause", |s| s.debug.is_paused());
+        let name = self.debug.call_stack()[0].name.clone();
+        let location = self.debug.take_new_pause().unwrap_or_else(|| panic!("{name} has no source"));
+        let uri = location.virtual_uri.expect("a library's source is a virtual document");
+        let mut source = crate::goto_definition::GotoDefinitionState::default();
+        source.open_virtual_document(&uri, location.line, &mut self.lsp);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            self.frame();
+            if let Some(crate::goto_definition::Target::Ready { path, byte_offset }) = source.poll(&mut self.lsp, None) {
+                assert_eq!(path, location.path);
+                let text = std::fs::read_to_string(path).unwrap();
+                return (text[byte_offset..].to_string(), text);
+            }
+            assert!(source.wants_repaint() && Instant::now() < deadline, "{uri} was not fetched");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn children_of(&mut self, variable: &VariableEntry) -> Vec<VariableEntry> {
+        self.debug.load_children(variable.clone());
+        self.wait("its contents", |s| s.debug.children(variable).is_some_and(|children| !children.is_loading()));
+        let children = self.debug.children(variable).unwrap();
+        assert_eq!(children.error, None);
+        children.entries.clone()
     }
 
     /// The loop's `i` once `LOOP` has paused in its body.
@@ -353,6 +383,96 @@ fn java_debug_against_a_real_server_prints_a_closed_files_log_point_without_paus
         assert!(output.contains(&format!("say \"{i}\", 5% of {}\n", i + 10)), "{output}");
     }
     assert!(session.debug.take_notices().is_empty());
+}
+
+/// 0-indexed line 9 calls into the JDK and then into `GREETER_LIBRARY`. The
+/// first `greet` has its class loaded by then: stepping into a call that loads
+/// its class stops in the class loader.
+const LIBRARY_TEST: &str = r#"package com.example;
+
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class LibraryTest {
+    @Test void steps() {
+        var numbers = new ArrayList<>(List.of(10, 20, org.library.Greeter.greet(1)));
+        org.library.Greeter.greet(numbers.size());
+    }
+}
+"#;
+
+/// Compiled into a jar without its source.
+const GREETER_LIBRARY: &str = "package org.library;\npublic class Greeter {\n    public static int greet(int times) {\n        int answer = times * 7;\n        return answer;\n    }\n}\n";
+
+/// Puts `greeter.jar` in `dir`.
+fn build_greeter_library(jdk: &std::path::Path, dir: &std::path::Path) {
+    test_support::write_file(dir, "Greeter.java", GREETER_LIBRARY);
+    let run = |program: &str, args: &[&str]| {
+        let status = std::process::Command::new(jdk.join("bin").join(program)).args(args).current_dir(dir).status();
+        assert!(status.is_ok_and(|status| status.success()), "{program} failed");
+    };
+    run("javac", &["--release", "17", "-g", "-d", "classes", "Greeter.java"]);
+    run("jar", &["--create", "--file", "greeter.jar", "-C", "classes", "."]);
+}
+
+/// Whether the library has its source attached (the JDK) or is decompiled (the
+/// jar). The paused line is right only in the first: java-debug would give the
+/// decompiled text's own line (`debugSupportOnDecompiledSource`), but then each
+/// pause waits up to 10 s per library on the stack for its source to download.
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_shows_a_librarys_source_and_what_a_list_holds() {
+    // The JDK whose source is shown has to be the one the test runs on.
+    let jdk = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").expect("FOXGARDEN_JDTLS_JAVA_HOME names a JDK 21");
+    let settings = serde_json::json!({ "settings": { "java.jdk": jdk } }).to_string();
+    let library = test_support::tempdir();
+    build_greeter_library(std::path::Path::new(&jdk), library.path());
+    let dependency = format!(
+        "<dependencies><dependency><groupId>org.library</groupId><artifactId>greeter</artifactId><version>1</version>\
+         <scope>system</scope><systemPath>{}</systemPath></dependency>",
+        library.path().join("greeter.jar").display()
+    );
+    let pom = POM.replace("<dependencies>", &dependency);
+    let mut session = Session::open(
+        "maven",
+        &[
+            ("pom.xml", &pom),
+            (".foxgarden/project.json", &settings),
+            ("src/test/java/com/example/LibraryTest.java", LIBRARY_TEST),
+        ],
+        "src/test/java/com/example/LibraryTest.java",
+        9,
+    );
+    let port = session.debug_port();
+    session.build.start_debug_test(session.dir.path(), &session.tool, "com.example.LibraryTest#steps", port).unwrap();
+    session.wait_for_pause_at(9);
+
+    session.wait_for_variable("numbers");
+    let mut shown = session.debug.variables().iter().flat_map(|group| &group.variables);
+    let numbers = shown.find(|variable| variable.name == "numbers").unwrap().clone();
+    assert_eq!(numbers.indexed, 3);
+    let elements = session.children_of(&numbers);
+    assert_eq!(elements.len(), 3);
+    assert!(elements[1].lazy, "{elements:?}");
+    let resolved = session.children_of(&elements[1]);
+    assert!(resolved.len() == 1 && resolved[0].value.contains("20") && resolved[0].name == "1", "{resolved:?}");
+    let fields = session.children_of(&resolved[0]);
+    assert!(fields.iter().any(|field| field.name == "value" && field.value == "20"), "{fields:?}");
+
+    session.debug.step_into();
+    let (from_line, _) = session.library_source_paused_in();
+    assert!(from_line.trim_start().starts_with("return size;"), "{from_line:.80}");
+    session.debug.step_out();
+    session.wait_for_pause_at(9);
+    session.debug.step_into();
+    let (_, decompiled) = session.library_source_paused_in();
+    assert!(decompiled.contains("= times * 7;"), "{decompiled}");
+
+    // The caller, a frame down, has its variables too.
+    session.debug.select_frame(1);
+    session.wait_for_variable("numbers");
+    session.continue_to_the_end();
 }
 
 /// A test run that starts a JVM per class: each is attached to in its turn.

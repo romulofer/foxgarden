@@ -4,88 +4,174 @@
 //! made — there's nothing useful to show a panel like this once no session
 //! exists, so a persisted visibility flag would only ever show it empty.
 
-use std::path::{Path, PathBuf};
-
+use eframe::egui;
+use eframe::egui::collapsing_header::{CollapsingState, paint_default_icon};
 use fg_i18n::t;
 
-use crate::debug_state::DebugState;
+use crate::debug_state::{DebugState, SourceLocation, VariableEntry};
 
-/// Draws the call stack and local variables for whatever `state` is
-/// currently paused at (both sections read "not paused" while running but
-/// not stopped, and are empty while genuinely idle/starting). Returns the
-/// file/line to jump to if a call-stack frame row was clicked — same
-/// deferred-conversion contract `build_panel::show`'s own click return
-/// already established, since a 0-indexed `line` here still needs the
+/// How much of a value its row shows: a string or a `toString()` can be of any
+/// length. Its tooltip has more of it.
+const SHOWN_CHARS: usize = 200;
+const TOOLTIP_CHARS: usize = 4_000;
+
+/// Draws the call stack and the selected frame's variables for whatever
+/// `state` is currently paused at (both sections read "not paused" while
+/// running but not stopped, and are empty while genuinely idle/starting). A
+/// click on a frame selects it and returns where it is, for the editor to go
+/// there — same deferred-conversion contract `build_panel::show`'s own click
+/// return already established, since a 0-indexed `line` here still needs the
 /// caller's own open-tab byte-offset conversion.
-pub fn show(ui: &mut egui::Ui, state: &DebugState) -> Option<(PathBuf, usize)> {
-    let mut clicked = None;
+pub fn show(ui: &mut egui::Ui, state: &mut DebugState) -> Option<SourceLocation> {
+    // Its rows are cut to the width there is, so without this the side panel
+    // would shrink around them.
+    ui.take_available_width();
     if !state.is_paused() {
         ui.label(t().debug.not_paused);
         return None;
     }
 
     ui.strong(t().debug.call_stack);
+    let mut clicked = None;
     egui::ScrollArea::vertical()
         .id_salt("debug_call_stack")
         .max_height(200.0)
         .show(ui, |ui| {
-            for frame in state.call_stack() {
-                let label = match &frame.file {
-                    Some(file) => format!("{}  ({}:{})", frame.name, file_label(file), frame.line + 1),
+            for (index, frame) in state.call_stack().iter().enumerate() {
+                let label = match &frame.location {
+                    Some(location) => format!("{}  ({}:{})", frame.name, frame.source_name, location.line + 1),
                     None => frame.name.clone(),
                 };
-                if frame.file.is_some() {
-                    let response = ui
-                        .push_id(frame.id, |ui| {
-                            ui.add(egui::Label::new(&label).sense(egui::Sense::click()))
-                        })
-                        .inner;
-                    if response.hovered() {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                    }
-                    if response.clicked() {
-                        clicked = Some((frame.file.clone().unwrap(), frame.line));
-                    }
-                } else {
-                    ui.label(&label);
+                let row = egui::Button::selectable(index == state.selected_frame(), label).truncate();
+                if ui.push_id(frame.id, |ui| ui.add(row)).inner.clicked() {
+                    clicked = Some((index, frame.location.clone()));
                 }
             }
         });
 
     ui.separator();
     ui.strong(t().debug.variables);
+    // The variables to `DebugState::load_children` of.
+    let mut wanted = Vec::new();
     egui::ScrollArea::vertical().id_salt("debug_variables").show(ui, |ui| {
         let groups = state.variables();
         if groups.is_empty() {
-            ui.weak(t().debug.loading);
+            ui.weak(if state.variables_loading() { t().debug.loading } else { t().debug.none });
         }
         for group in groups {
             egui::CollapsingHeader::new(&group.name)
                 .default_open(true)
                 .show(ui, |ui| {
-                    if group.variables.is_empty() {
-                        ui.weak(t().debug.none);
-                    }
-                    for variable in &group.variables {
-                        ui.horizontal(|ui| {
-                            ui.monospace(&variable.name);
-                            ui.weak(":");
-                            ui.monospace(&variable.value);
-                            if !variable.kind.is_empty() {
-                                ui.weak(format!("({})", variable.kind));
-                            }
-                        });
-                    }
+                    // By name, so what is expanded stays so from one pause to
+                    // the next.
+                    let id = egui::Id::new("debug_variable").with(&group.name);
+                    show_variables(ui, state, &group.variables, id, &mut wanted);
                 });
         }
     });
+    for variable in wanted {
+        state.load_children(variable);
+    }
 
-    clicked
+    let (index, location) = clicked?;
+    state.select_frame(index);
+    location
 }
 
-fn file_label(path: &Path) -> String {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("")
-        .to_string()
+fn show_variables(
+    ui: &mut egui::Ui,
+    state: &DebugState,
+    variables: &[VariableEntry],
+    id: egui::Id,
+    wanted: &mut Vec<VariableEntry>,
+) {
+    if variables.is_empty() {
+        ui.weak(t().debug.none);
+    }
+    for variable in variables {
+        if variable.reference == 0 {
+            show_variable(ui, variable);
+            continue;
+        }
+        let id = id.with(&variable.name);
+        let mut expanded = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+        let mut variable = variable;
+        if variable.lazy {
+            let value = state.children(variable);
+            let Some(resolved) = value.and_then(|value| value.entries.first()) else {
+                // Drawn closed even when it was open at the last pause: what
+                // opens it runs the program's code, so that takes a click.
+                let mut closed = CollapsingState::load_with_default_open(ui.ctx(), id.with("lazy"), false);
+                let label = ui.horizontal(|ui| {
+                    closed.show_toggle_button(ui, paint_default_icon);
+                    show_variable(ui, variable)
+                });
+                if closed.is_open() || label.inner.clicked() {
+                    expanded.set_open(true);
+                    expanded.store(ui.ctx());
+                    wanted.push(variable.clone());
+                }
+                if let Some(error) = value.and_then(|value| value.error.as_ref()) {
+                    ui.weak(error);
+                }
+                continue;
+            };
+            variable = resolved;
+        }
+        let header = ui.horizontal(|ui| {
+            expanded.show_toggle_button(ui, paint_default_icon);
+            if show_variable(ui, variable).clicked() {
+                expanded.toggle(ui);
+            }
+        });
+        let children = state.children(variable);
+        if expanded.is_open() && children.is_none() {
+            wanted.push(variable.clone());
+        }
+        expanded.show_body_indented(&header.response, ui, |ui| {
+            let Some(children) = children else {
+                ui.weak(t().debug.loading);
+                return;
+            };
+            if !children.entries.is_empty() || !(children.is_loading() || children.error.is_some()) {
+                show_variables(ui, state, &children.entries, id, wanted);
+            }
+            if let Some(error) = &children.error {
+                ui.weak(error);
+            }
+            if children.is_loading() {
+                ui.weak(t().debug.loading);
+            } else if children.entries.len() < variable.indexed && ui.button(t().debug.show_more).clicked() {
+                wanted.push(variable.clone());
+            }
+        });
+    }
 }
+
+/// `name: value (type)` on one line, cut to the panel's width.
+fn show_variable(ui: &mut egui::Ui, variable: &VariableEntry) -> egui::Response {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let strong = egui::TextFormat::simple(font.clone(), ui.visuals().text_color());
+    let weak = egui::TextFormat::simple(font, ui.visuals().weak_text_color());
+    let mut text = egui::text::LayoutJob::default();
+    text.append(&variable.name, 0.0, strong.clone());
+    text.append(": ", 0.0, weak.clone());
+    text.append(&cut(&variable.value, SHOWN_CHARS), 0.0, strong);
+    if !variable.kind.is_empty() {
+        text.append(&format!(" ({})", variable.kind), 0.0, weak);
+    }
+    let response = ui.add(egui::Label::new(text).truncate().show_tooltip_when_elided(false).sense(egui::Sense::click()));
+    response.on_hover_text(cut(&variable.value, TOOLTIP_CHARS))
+}
+
+/// The first `chars` characters of `text`, with `…` in place of the rest.
+fn cut(text: &str, chars: usize) -> std::borrow::Cow<'_, str> {
+    match text.char_indices().nth(chars) {
+        Some((end, _)) => format!("{}…", &text[..end]).into(),
+        None => text.into(),
+    }
+}
+
+#[cfg(test)]
+#[path = "debug_panel_test.rs"]
+mod debug_panel_test;

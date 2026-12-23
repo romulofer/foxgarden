@@ -43,6 +43,10 @@ fn parse_stopped_thread_id_is_none_without_one() {
     );
 }
 
+fn on_disk(path: &Path, line: usize) -> SourceLocation {
+    SourceLocation { path: path.to_path_buf(), virtual_uri: None, line }
+}
+
 #[test]
 fn parse_call_stack_keeps_every_frame_including_ones_without_a_file() {
     let body = serde_json::json!({
@@ -51,23 +55,19 @@ fn parse_call_stack_keeps_every_frame_including_ones_without_a_file() {
             { "id": 2, "name": "decompiled", "line": 3, "column": 1, "source": { "name": "Foo.class", "sourceReference": 42 } },
         ],
     });
-    let stack = parse_call_stack(&body);
+    let stack = parse_call_stack(&body, test_support::languages());
     assert_eq!(stack.len(), 2);
     assert_eq!(stack[0].id, 1);
     assert_eq!(stack[0].name, "main");
-    assert_eq!(
-        stack[0].file,
-        Some(PathBuf::from("/projects/demo-app/src/main/java/com/example/Main.java"))
-    );
-    assert_eq!(stack[0].line, 11);
+    assert_eq!(stack[0].source_name, "Main.java");
+    assert_eq!(stack[0].location, Some(on_disk(Path::new("/projects/demo-app/src/main/java/com/example/Main.java"), 11)));
     assert_eq!(stack[1].id, 2);
-    assert_eq!(stack[1].file, None);
-    assert_eq!(stack[1].line, 2);
+    assert_eq!(stack[1].location, None);
 }
 
 #[test]
 fn parse_call_stack_is_empty_for_no_frames() {
-    assert!(parse_call_stack(&serde_json::json!({ "stackFrames": [] })).is_empty());
+    assert!(parse_call_stack(&serde_json::json!({ "stackFrames": [] }), test_support::languages()).is_empty());
 }
 
 #[test]
@@ -101,20 +101,25 @@ fn parse_variables_reads_name_value_and_type() {
     assert_eq!(variables[0].kind, "int");
     assert_eq!(variables[1].name, "self");
     assert_eq!(variables[1].value, "Foo@1 (id=2)");
+    assert_eq!((variables[0].reference, variables[1].reference), (0, 5));
 }
 
 #[test]
-fn library_and_native_frames_stay_in_the_stack_without_a_file() {
+fn a_library_frame_is_where_its_fetched_source_is_saved_and_a_native_one_nowhere() {
+    let uri = "jdt://contents/java.base/java.util/ArrayList.class?=x";
     let body = serde_json::json!({
         "stackFrames": [
-            { "id": 1, "name": "ArrayList.add(E)", "line": 10, "source": { "name": "ArrayList.class", "path": "jdt://contents/java.base/java.util/ArrayList.class?=x" } },
+            { "id": 1, "name": "ArrayList.add(E)", "line": 10, "source": { "name": "ArrayList.java", "path": uri } },
             { "id": 2, "name": "Object.wait0(long)", "line": -1, "presentationHint": "subtle" },
+            { "id": 3, "name": "Other.f()", "line": 2, "source": { "name": "Other", "path": "unknown://contents/Other" } },
         ],
     });
-    let stack = parse_call_stack(&body);
-    assert_eq!(stack.len(), 2);
-    assert!(stack.iter().all(|frame| frame.file.is_none()));
-    assert_eq!((stack[0].line, stack[1].line), (9, 0));
+    let stack = parse_call_stack(&body, test_support::languages());
+    let library = stack[0].location.as_ref().unwrap();
+    assert_eq!((library.virtual_uri.as_deref(), library.line), (Some(uri), 9));
+    assert_eq!(library.path, crate::goto_definition::virtual_cache_path(uri, "java").unwrap());
+    assert!(stack[1..].iter().all(|frame| frame.location.is_none()));
+    assert_eq!(stack.len(), 3);
 }
 
 fn plain<const N: usize>(lines: [usize; N]) -> Breakpoints {
@@ -207,9 +212,17 @@ fn breakpoints_to_resend_includes_a_file_whose_breakpoints_were_all_cleared() {
     );
 }
 
+const ELEMENTS: u64 = 5;
+const FIELDS: u64 = 6;
+const SCOPES: u64 = 100;
+/// Plus the scope's own reference: no two variables of a pause share one.
+const LAZY: u64 = 1_000;
+
 /// An adapter that accepts every request, sending what it was asked, one
 /// session after another. The program stops as soon as it is set up, in the
 /// first of `frames`, and ends when continued; with none, it ends at once.
+/// Frame `n` has two variables: `in_frame_n`, an array of 250 elements, and
+/// `lazy`, whose value has to be asked for.
 fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -221,7 +234,21 @@ fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
             let mut send = |message: Value| crate::lsp_client::write_message(&mut writer, &message).is_ok();
             while let Ok(Some(request)) = crate::lsp_client::read_message(&mut reader) {
                 let command = request["command"].as_str().unwrap().to_string();
-                let body = json!({ "stackFrames": frames, "scopes": [] });
+                let number = |key: &str| request["arguments"][key].as_u64().unwrap_or(0);
+                let variables: Vec<Value> = match number("variablesReference") {
+                    0 => Vec::new(),
+                    ELEMENTS => (number("start")..number("start") + number("count"))
+                        .map(|i| json!({ "name": i.to_string(), "value": format!("element {i}"), "variablesReference": 0 }))
+                        .collect(),
+                    lazy if lazy >= LAZY => vec![json!({ "name": "", "value": "Foo@1 \"a foo\"", "variablesReference": FIELDS })],
+                    FIELDS => vec![json!({ "name": "field", "value": "1", "variablesReference": 0 })],
+                    scope => vec![
+                        json!({ "name": format!("in_frame_{}", scope - SCOPES), "value": "int[250]", "type": "int[]", "variablesReference": ELEMENTS, "indexedVariables": 250 }),
+                        json!({ "name": "lazy", "value": "Foo@1", "variablesReference": LAZY + scope, "presentationHint": { "lazy": true } }),
+                    ],
+                };
+                let scope = json!({ "name": "Local", "variablesReference": SCOPES + number("frameId") });
+                let body = json!({ "stackFrames": frames, "scopes": [scope], "variables": variables });
                 send(json!({ "seq": 1, "type": "response", "request_seq": request["seq"], "success": true, "command": command, "body": body }));
                 match command.as_str() {
                     "attach" => send(json!({ "seq": 2, "type": "event", "event": "initialized" })),
@@ -290,9 +317,9 @@ fn each_program_that_arrives_is_attached_to_with_the_breakpoints_of_that_moment(
 
 #[test]
 fn an_adapter_that_cannot_be_reached_fails_the_session_once() {
-    // A port just given back: nobody listens there.
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let mut state = awaiting_program(port);
+    // Nobody can listen on port 0; one just given back could be another test's
+    // by now.
+    let mut state = awaiting_program(0);
     let _program = std::net::TcpStream::connect(("127.0.0.1", state.run.as_ref().unwrap().relay.port())).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while state.is_running() {
@@ -306,7 +333,7 @@ fn an_adapter_that_cannot_be_reached_fails_the_session_once() {
     assert!(state.can_start());
 }
 
-fn poll_until(state: &mut DebugState, what: &str, done: impl Fn(&DebugState) -> bool) {
+pub(crate) fn poll_until(state: &mut DebugState, what: &str, done: impl Fn(&DebugState) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !done(state) {
         state.poll(test_support::languages(), std::iter::empty());
@@ -315,7 +342,7 @@ fn poll_until(state: &mut DebugState, what: &str, done: impl Fn(&DebugState) -> 
     }
 }
 
-fn paused_in(frames: Value) -> (DebugState, std::net::TcpStream) {
+pub(crate) fn paused_in(frames: Value) -> (DebugState, std::net::TcpStream) {
     let (port, _asked) = agreeable_adapter(frames);
     let mut state = awaiting_program(port);
     let program = std::net::TcpStream::connect(("127.0.0.1", state.run.as_ref().unwrap().relay.port())).unwrap();
@@ -330,7 +357,7 @@ fn a_pause_is_handed_to_the_editor_once() {
         paused_in(json!([{ "id": 1, "name": "main", "line": 4, "source": { "path": file.display().to_string() } }]));
 
     assert_eq!(state.paused_location(), Some((file.as_path(), 3)));
-    assert_eq!(state.take_new_pause(), Some((file.clone(), 3)));
+    assert_eq!(state.take_new_pause(), Some(on_disk(&file, 3)));
     assert_eq!(state.take_new_pause(), None);
     assert_eq!(state.paused_location(), Some((file.as_path(), 3)), "still highlighted");
 }
@@ -345,4 +372,39 @@ fn a_pause_in_code_without_a_source_file_can_be_continued() {
     assert_eq!(state.call_stack()[0].name, "ArrayList.add(E)");
     state.continue_();
     poll_until(&mut state, "the program's end", |state| matches!(state.phase, Phase::AwaitingProgram));
+}
+
+#[test]
+fn another_frames_variables_are_shown_once_it_is_selected() {
+    let (mut state, _program) = paused_in(json!([{ "id": 1, "name": "inner" }, { "id": 2, "name": "outer" }]));
+    let shown = |state: &DebugState| state.variables().first().map(|group| group.variables[0].name.clone());
+    poll_until(&mut state, "the top frame's variables", |state| shown(state).as_deref() == Some("in_frame_1"));
+
+    state.select_frame(1);
+    assert!(state.variables_loading() && state.variables().is_empty());
+    poll_until(&mut state, "the other frame's variables", |state| shown(state).as_deref() == Some("in_frame_2"));
+    assert_eq!(state.selected_frame(), 1);
+    assert!(!state.variables_loading());
+
+    state.select_frame(2);
+    assert_eq!(state.selected_frame(), 1, "there is no third frame");
+}
+
+#[test]
+fn a_long_arrays_elements_are_loaded_a_hundred_at_a_time() {
+    let (mut state, _program) = paused_in(json!([{ "id": 1, "name": "main" }]));
+    poll_until(&mut state, "the variables", |state| !state.variables().is_empty());
+    let array = state.variables()[0].variables[0].clone();
+    assert!(state.children(&array).is_none(), "nothing is asked for before it is expanded");
+    let loaded = |state: &DebugState| {
+        let children = state.children(&array).unwrap();
+        (!children.is_loading()).then_some(children.entries.len())
+    };
+    for expected in [100, 200, 250] {
+        state.load_children(array.clone());
+        state.load_children(array.clone());
+        poll_until(&mut state, "the elements", |state| loaded(state).is_some());
+        assert_eq!(loaded(&state), Some(expected));
+    }
+    assert_eq!(state.children(&array).unwrap().entries[249].value, "element 249");
 }

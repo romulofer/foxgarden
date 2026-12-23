@@ -121,7 +121,11 @@ enum Phase {
 struct PausedFrame {
     thread_id: i64,
     stack: Vec<StackFrameSummary>,
+    /// The frame of `stack` whose variables are shown, the top one at first.
+    selected: usize,
     variables: Vec<VariableGroup>,
+    /// What the variables the user expanded hold, by `VariableEntry::reference`.
+    children: HashMap<i64, Children>,
     /// Distinguishes "the `scopes`/`variables` chain hasn't started yet"
     /// from "it finished and genuinely found zero groups" — both leave
     /// `variables` empty, but only the first should trigger a fetch.
@@ -131,23 +135,34 @@ struct PausedFrame {
 }
 
 impl PausedFrame {
-    fn location(&self) -> Option<(&Path, usize)> {
-        let top = self.stack.first()?;
-        Some((top.file.as_deref()?, top.line))
+    fn location(&self) -> Option<&SourceLocation> {
+        self.stack.first()?.location.as_ref()
     }
 }
 
+/// A line of a file the editor can show. `line` is 0-indexed (converted from
+/// DAP's own 1-indexed `line`, matching `Document::breakpoints`' own
+/// convention) so it can be compared directly against a `Document`'s own line
+/// numbers with no further adjustment at any call site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceLocation {
+    /// For a library class, the file its source is saved in once fetched
+    /// (`goto_definition::virtual_cache_path`): it may not exist yet.
+    pub path: PathBuf,
+    /// The virtual document `path` holds, for a library class.
+    pub virtual_uri: Option<String>,
+    pub line: usize,
+}
+
 /// One frame of a real `stackTrace` response, for the call-stack panel
-/// (`PLAN.md` Track 23 Phase 3) — `file` is `None` for a frame with no real
-/// source path (e.g. a synthetic/decompiled frame). `line` is 0-indexed
-/// (converted from DAP's own 1-indexed `line`, matching `Document::
-/// breakpoints`' own convention) so it can be compared directly against a
-/// `Document`'s own line numbers with no further adjustment at any call site.
+/// (`PLAN.md` Track 23 Phase 3) — `location` is `None` for a frame with no
+/// source to show (e.g. a synthetic frame).
 pub struct StackFrameSummary {
     pub id: i64,
     pub name: String,
-    pub file: Option<PathBuf>,
-    pub line: usize,
+    /// The source file's name as the adapter gives it, e.g. `ArrayList.java`.
+    pub source_name: String,
+    pub location: Option<SourceLocation>,
 }
 
 /// One DAP `scopes` entry (e.g. "Locals", "Arguments") together with the
@@ -160,11 +175,39 @@ pub struct VariableGroup {
 /// One real `variables` response entry — `value`/`kind` are already
 /// formatted strings straight from the adapter (java-debug's own `value`/
 /// `type` fields), not further parsed here.
+#[derive(Debug, Clone)]
 pub struct VariableEntry {
     pub name: String,
     pub value: String,
     pub kind: String,
+    /// What to ask for its fields or elements with; `0` when it has none.
+    pub reference: i64,
+    /// How many elements it has, for an array or a collection.
+    pub indexed: usize,
+    /// `value` does not say much yet: `reference` gives one variable, the same
+    /// one with its real value. Getting it runs the program's own code (a
+    /// `toString()`), so it is asked for only when the user wants it.
+    pub lazy: bool,
 }
+
+/// The fields or elements of an expanded variable.
+pub struct Children {
+    of: VariableEntry,
+    pub entries: Vec<VariableEntry>,
+    /// Why the adapter gave no (more) entries.
+    pub error: Option<String>,
+    rx: Option<Receiver<DapResult>>,
+}
+
+impl Children {
+    pub fn is_loading(&self) -> bool {
+        self.rx.is_some()
+    }
+}
+
+/// How many elements of an array or a collection are asked for at a time: the
+/// adapter would otherwise send all of them, however many.
+const ELEMENTS_PER_REQUEST: usize = 100;
 
 /// The `scopes`/`variables` fetch chain that follows a paused frame
 /// resolving (`PLAN.md` Track 23 Phase 3) — a second, later chain than
@@ -375,7 +418,7 @@ impl DebugState {
                 paused,
                 stack_trace_rx,
                 var_fetch,
-            } => poll_attached(session, paused, stack_trace_rx, var_fetch, &mut self.notices, &mut self.output),
+            } => poll_attached(registry, session, paused, stack_trace_rx, var_fetch, &mut self.notices, &mut self.output),
             other @ (Phase::Idle | Phase::Failed(_)) => other,
         };
     }
@@ -458,21 +501,28 @@ impl DebugState {
         match &self.phase {
             Phase::Attached {
                 paused: Some(frame), ..
-            } => frame.location(),
+            } => frame.location().map(|location| (location.path.as_path(), location.line)),
             _ => None,
         }
     }
 
     /// Where the debuggee just paused, once per pause: what the editor should
-    /// bring up. `None` for a pause in code with no source file.
-    pub fn take_new_pause(&mut self) -> Option<(PathBuf, usize)> {
+    /// bring up. `None` for a pause in code with no source to show.
+    pub fn take_new_pause(&mut self) -> Option<SourceLocation> {
         let Phase::Attached { paused: Some(frame), .. } = &mut self.phase else {
             return None;
         };
         if std::mem::replace(&mut frame.shown, true) {
             return None;
         }
-        frame.location().map(|(file, line)| (file.to_path_buf(), line))
+        frame.location().cloned()
+    }
+
+    fn paused_frame(&self) -> Option<&PausedFrame> {
+        match &self.phase {
+            Phase::Attached { paused, .. } => paused.as_ref(),
+            _ => None,
+        }
     }
 
     /// The full call stack of the frame the debuggee is currently paused
@@ -480,25 +530,69 @@ impl DebugState {
     /// paused but the `stackTrace` response hasn't resolved yet (both are
     /// the same "nothing to show" case to a caller).
     pub fn call_stack(&self) -> &[StackFrameSummary] {
-        match &self.phase {
-            Phase::Attached {
-                paused: Some(frame), ..
-            } => &frame.stack,
-            _ => &[],
-        }
+        self.paused_frame().map_or(&[], |frame| &frame.stack)
     }
 
-    /// The current pause's local variables, grouped by DAP scope (e.g.
+    /// Which frame of `call_stack` `variables` belongs to.
+    pub fn selected_frame(&self) -> usize {
+        self.paused_frame().map_or(0, |frame| frame.selected)
+    }
+
+    /// Shows the variables of another frame of `call_stack`.
+    pub fn select_frame(&mut self, index: usize) {
+        let Phase::Attached { paused: Some(frame), var_fetch, .. } = &mut self.phase else {
+            return;
+        };
+        if index == frame.selected || index >= frame.stack.len() {
+            return;
+        }
+        frame.selected = index;
+        frame.variables.clear();
+        frame.variables_fetched = false;
+        *var_fetch = VarFetch::Idle;
+    }
+
+    /// The selected frame's local variables, grouped by DAP scope (e.g.
     /// "Locals", "Arguments") — `PLAN.md` Track 23 Phase 3. Empty until the
     /// `scopes`/`variables` chain kicked off after the pause itself
     /// resolves finishes fetching.
     pub fn variables(&self) -> &[VariableGroup] {
-        match &self.phase {
-            Phase::Attached {
-                paused: Some(frame), ..
-            } => &frame.variables,
-            _ => &[],
+        self.paused_frame().map_or(&[], |frame| &frame.variables)
+    }
+
+    /// Whether `variables` is still being fetched.
+    pub fn variables_loading(&self) -> bool {
+        self.paused_frame().is_some_and(|frame| !frame.variables_fetched)
+    }
+
+    /// What `variable` holds, once `load_children` has asked for it.
+    pub fn children(&self, variable: &VariableEntry) -> Option<&Children> {
+        self.paused_frame()?.children.get(&variable.reference)
+    }
+
+    /// Asks for the fields or elements of `variable`: the first of them, or
+    /// those after the ones already there. A no-op while a request for them is
+    /// in flight.
+    pub fn load_children(&mut self, variable: VariableEntry) {
+        let Phase::Attached { session, paused: Some(frame), .. } = &mut self.phase else {
+            return;
+        };
+        let (reference, indexed) = (variable.reference, variable.indexed);
+        let children = frame.children.entry(reference).or_insert_with(|| Children {
+            of: variable,
+            entries: Vec::new(),
+            error: None,
+            rx: None,
+        });
+        if children.rx.is_some() {
+            return;
         }
+        let mut args = json!({ "variablesReference": reference });
+        if indexed > ELEMENTS_PER_REQUEST {
+            args["start"] = json!(children.entries.len());
+            args["count"] = json!(ELEMENTS_PER_REQUEST.min(indexed.saturating_sub(children.entries.len())));
+        }
+        children.rx = session.send_request("variables", args).ok();
     }
 
     /// Whether the debug toolbar's Continue/Step buttons should be enabled
@@ -750,6 +844,7 @@ fn poll_awaiting_configuration_done(session: DapSession, rx: Receiver<DapResult>
 }
 
 fn poll_attached(
+    registry: &Registry,
     mut session: DapSession,
     mut paused: Option<PausedFrame>,
     mut stack_trace_rx: Option<(i64, Receiver<DapResult>)>,
@@ -795,10 +890,12 @@ fn poll_attached(
     if let Some((thread_id, rx)) = &stack_trace_rx {
         match rx.try_recv() {
             Ok(reply) => {
-                let stack = reply.map(|body| parse_call_stack(&body)).unwrap_or_default();
+                let stack = reply.map(|body| parse_call_stack(&body, registry)).unwrap_or_default();
                 paused = Some(PausedFrame {
                     thread_id: *thread_id,
+                    selected: 0,
                     variables: Vec::new(),
+                    children: HashMap::new(),
                     variables_fetched: stack.is_empty(),
                     stack,
                     shown: false,
@@ -818,14 +915,17 @@ fn poll_attached(
         // finished, no more requests needed".
         if matches!(var_fetch, VarFetch::Idle)
             && !frame.variables_fetched
-            && let Some(top) = frame.stack.first()
+            && let Some(selected) = frame.stack.get(frame.selected)
         {
-            match session.send_request("scopes", json!({ "frameId": top.id })) {
+            match session.send_request("scopes", json!({ "frameId": selected.id })) {
                 Ok(rx) => var_fetch = VarFetch::AwaitingScopes { rx },
                 Err(_) => frame.variables_fetched = true,
             }
         }
         var_fetch = poll_var_fetch(&mut session, var_fetch, frame);
+        for children in frame.children.values_mut() {
+            poll_children(children);
+        }
     }
     Phase::Attached {
         session,
@@ -833,6 +933,28 @@ fn poll_attached(
         stack_trace_rx,
         var_fetch,
     }
+}
+
+fn poll_children(children: &mut Children) {
+    let Some(rx) = &children.rx else { return };
+    children.error = match rx.try_recv() {
+        Ok(Ok(body)) => {
+            let mut entries = parse_variables(&body);
+            if children.of.lazy {
+                // java-debug sends only the value again.
+                for entry in &mut entries {
+                    entry.name.clone_from(&children.of.name);
+                    entry.kind.clone_from(&children.of.kind);
+                }
+            }
+            children.entries.extend(entries);
+            None
+        }
+        Ok(Err(message)) => Some(message),
+        Err(TryRecvError::Disconnected) => Some("the debug adapter closed the connection".to_string()),
+        Err(TryRecvError::Empty) => return,
+    };
+    children.rx = None;
 }
 
 /// Advances the `scopes`/`variables` chain by exactly one step, writing the
@@ -921,12 +1043,11 @@ fn parse_stopped_thread_id(body: &Value) -> Option<i64> {
 }
 
 /// A `stackTrace` response's full frame list, for the call-stack panel
-/// (`PLAN.md` Track 23 Phase 3). A frame with no real file source is kept
-/// (`file: None`) rather than dropped, since a native/synthetic frame still
-/// belongs in the stack the user sees, it just isn't a click-to-jump target.
-/// Neither is a library class, whose `path` is a `jdt://` URI, nor a native
-/// method, whose line is negative.
-fn parse_call_stack(body: &Value) -> Vec<StackFrameSummary> {
+/// (`PLAN.md` Track 23 Phase 3). A frame with no source is kept (`location:
+/// None`) rather than dropped, since a native/synthetic frame still belongs in
+/// the stack the user sees, it just isn't a jump target. A library class's
+/// `path` is the URI of a virtual document of the language server's.
+fn parse_call_stack(body: &Value, registry: &Registry) -> Vec<StackFrameSummary> {
     let Some(frames) = body.get("stackFrames").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -936,20 +1057,35 @@ fn parse_call_stack(body: &Value) -> Vec<StackFrameSummary> {
             let id = frame.get("id")?.as_i64()?;
             let name = frame.get("name")?.as_str()?.to_string();
             let line = frame.get("line").and_then(Value::as_u64).unwrap_or(0);
-            let file = frame
-                .get("source")
-                .and_then(|s| s.get("path"))
-                .and_then(Value::as_str)
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute());
+            let source = |key: &str| frame.get("source").and_then(|source| source.get(key)).and_then(Value::as_str);
+            let location = source("path").and_then(|path| {
+                let (path, virtual_uri) = match virtual_document_path(path, registry) {
+                    Some(saved_as) => (saved_as, Some(path.to_string())),
+                    None => (PathBuf::from(path), None),
+                };
+                let line = line.saturating_sub(1) as usize;
+                path.is_absolute().then_some(SourceLocation { path, virtual_uri, line })
+            });
             Some(StackFrameSummary {
                 id,
                 name,
-                file,
-                line: line.saturating_sub(1) as usize,
+                source_name: source("name").unwrap_or_default().to_string(),
+                location,
             })
         })
         .collect()
+}
+
+/// The file `uri`'s text is saved in once fetched; `None` when no language
+/// server has documents of that scheme.
+fn virtual_document_path(uri: &str, registry: &Registry) -> Option<PathBuf> {
+    let (scheme, _) = uri.split_once("://")?;
+    let documents = registry
+        .language_servers()
+        .iter()
+        .filter_map(|server| server.virtual_documents.as_ref())
+        .find(|documents| documents.uri_scheme == scheme)?;
+    crate::goto_definition::virtual_cache_path(uri, &documents.file_extension).ok()
 }
 
 /// A `scopes` response, reduced to `(name, variablesReference)` pairs —
@@ -981,8 +1117,7 @@ fn parse_scopes(body: &Value) -> Vec<(String, i64)> {
 
 /// A `variables` response's own entries — `value`/`type` are already
 /// adapter-formatted display strings, used as-is (java-debug's own `value`
-/// for an object is already e.g. `"Foo@1 (id=2)"`, not a reference this app
-/// would need to resolve further for Phase 3's stated scope).
+/// for an object is already e.g. `"Foo@1 (id=2)"`).
 fn parse_variables(body: &Value) -> Vec<VariableEntry> {
     let Some(variables) = body.get("variables").and_then(Value::as_array) else {
         return Vec::new();
@@ -1001,11 +1136,14 @@ fn parse_variables(body: &Value) -> Vec<VariableEntry> {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
-            Some(VariableEntry { name, value, kind })
+            let reference = variable.get("variablesReference").and_then(Value::as_i64).unwrap_or(0);
+            let indexed = variable.get("indexedVariables").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let lazy = variable.pointer("/presentationHint/lazy").and_then(Value::as_bool).unwrap_or(false);
+            Some(VariableEntry { name, value, kind, reference, indexed, lazy })
         })
         .collect()
 }
 
 #[cfg(test)]
 #[path = "debug_state_test.rs"]
-mod debug_state_test;
+pub(crate) mod debug_state_test;

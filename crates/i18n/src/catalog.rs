@@ -630,6 +630,8 @@ pub struct Debug {
     pub loading: &'static str,
     /// A scope that resolved to no variables.
     pub none: &'static str,
+    /// Under the first elements of a long array: loads the next ones.
+    pub show_more: &'static str,
     /// The breakpoint gutter's right-click menu.
     pub add_breakpoint: &'static str,
     pub remove_breakpoint: &'static str,
@@ -1030,6 +1032,7 @@ pub const PT_BR: Strings = Strings {
         variables: "Variáveis",
         loading: "(carregando…)",
         none: "(nenhuma)",
+        show_more: "Mostrar mais…",
         add_breakpoint: "Adicionar Breakpoint",
         remove_breakpoint: "Remover Breakpoint",
         add_conditional_breakpoint: "Adicionar Breakpoint Condicional…",
@@ -1489,6 +1492,7 @@ pub const EN_US: Strings = Strings {
         variables: "Variables",
         loading: "(loading…)",
         none: "(none)",
+        show_more: "Show more…",
         add_breakpoint: "Add Breakpoint",
         remove_breakpoint: "Remove Breakpoint",
         add_conditional_breakpoint: "Add Conditional Breakpoint…",

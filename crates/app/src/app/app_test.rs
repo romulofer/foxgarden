@@ -253,6 +253,25 @@ fn breakpoints_survive_a_restart_in_open_and_closed_files() {
 }
 
 #[test]
+fn a_librarys_source_is_read_only_again_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = test_support::placeholder_java_file(dir.path(), "Own.java");
+    let uri = "jdt://contents/lib.jar/org.library/ReadOnlyAfterRestart.class?=x";
+    let library = crate::goto_definition::virtual_cache_path(uri, "java").unwrap();
+    std::fs::create_dir_all(library.parent().unwrap()).unwrap();
+    std::fs::write(&library, "class ReadOnlyAfterRestart {}\n").unwrap();
+
+    let mut storage = FakeStorage::default();
+    storage.set_string(OPEN_TABS_KEY, format!("{}\n{}", own.display(), library.display()));
+    let mut restored = test_support::editor_state();
+    restore_session(&storage, &mut restored, &mut Vec::new(), &mut None);
+    std::fs::remove_file(&library).unwrap();
+
+    let read_only: Vec<bool> = restored.open_tabs.iter().map(|doc| doc.read_only).collect();
+    assert_eq!(read_only, [false, true]);
+}
+
+#[test]
 fn restore_session_skips_tabs_whose_file_no_longer_exists() {
     let dir = tempfile::tempdir().unwrap();
     let kept = test_support::placeholder_java_file(dir.path(), "Kept.java");

@@ -953,8 +953,9 @@ fn restore_session(
             match state.open_tab(path) {
                 Ok(index) => {
                     if index == parsers.len() {
-                        let parser = tabs::open_parser_for(&mut state.open_tabs[index]);
-                        parsers.push(parser);
+                        let doc = &mut state.open_tabs[index];
+                        doc.read_only = crate::goto_definition::is_virtual_document(doc.path());
+                        parsers.push(tabs::open_parser_for(doc));
                     }
                 }
                 Err(err) => crate::errors::report(last_error, msg::failed_to_reopen_tab(&err.to_string())),
@@ -2387,9 +2388,9 @@ impl eframe::App for FoxGardenApp {
         // Set by `debug_panel::show` the frame a clickable call-stack frame
         // row is clicked (`PLAN.md` Track 23 Phase 3) — resolved the same
         // way `build_click` is below, just with an already-0-indexed line
-        // (`debug_state::StackFrameSummary::line`) instead of a compiler's
+        // (`debug_state::SourceLocation::line`) instead of a compiler's
         // 1-based one, so no `line_col_to_byte` column argument is needed.
-        let mut debug_click: Option<(PathBuf, usize)> = None;
+        let mut debug_click: Option<debug_state::SourceLocation> = None;
         let mut search_action: Option<crate::panels::search_panel::SearchAction> = None;
         let mut problem_click: Option<crate::panels::problems::ProblemClick> = None;
         // Compared against `self.source_control_visible` after `menu_bar::
@@ -2517,9 +2518,10 @@ impl eframe::App for FoxGardenApp {
             if self.debug_state.is_running() {
                 egui::Panel::right("debug_panel")
                     .resizable(true)
+                    .min_size(200.0)
                     .default_size(280.0)
                     .show(ui, |ui| {
-                        debug_click = debug_panel::show(ui, &self.debug_state);
+                        debug_click = debug_panel::show(ui, &mut self.debug_state);
                     });
             }
 
@@ -2767,11 +2769,19 @@ impl eframe::App for FoxGardenApp {
         }
 
         // A call-stack frame row's own `line` (`debug_state::
-        // StackFrameSummary::line`) is already 0-indexed, unlike `build_
+        // SourceLocation::line`) is already 0-indexed, unlike `build_
         // click`'s compiler-reported one above — `line_col_to_byte` still
         // wants 1-based input, so `+ 1` undoes that before conversion.
         // A program that just paused brings up where, the same way.
-        if let Some((path, line)) = debug_click.or_else(|| self.debug_state.take_new_pause()) {
+        // A library class's source is fetched first, unless a tab has it.
+        let debug_location = debug_click.or_else(|| self.debug_state.take_new_pause());
+        if let Some(debug_state::SourceLocation { path, virtual_uri: Some(uri), line }) = &debug_location
+            && self.state.find_tab(path).is_none()
+        {
+            self.goto_definition.open_virtual_document(uri, *line, &mut self.lsp);
+        } else if let Some(debug_state::SourceLocation { path, line, .. }) = debug_location {
+            // An earlier pause's source must not open over this one.
+            self.goto_definition.cancel();
             open_path(
                 &mut self.state,
                 &mut self.parsers,

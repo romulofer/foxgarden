@@ -49,7 +49,7 @@ pub enum Target {
 enum Stage {
     Locating(Receiver<Result<serde_json::Value, ResponseError>>),
     FetchingSource {
-        uri: Uri,
+        uri: String,
         range: lsp_types::Range,
         /// The file extension the fetched text is saved under, so it opens
         /// in the right language.
@@ -87,6 +87,26 @@ impl GotoDefinitionState {
     pub fn request(&mut self, doc: &mut Document, byte_offset: usize, lsp: &mut LspState) {
         self.fallback = Some(Fallback { path: doc.path.clone(), source: doc.buffer.to_string(), byte_offset });
         self.stage = lsp.request_definition(doc, byte_offset).map(Stage::Locating);
+    }
+
+    /// Fetches the virtual document `uri` to open it at `line` (0-indexed), as
+    /// a definition found there would be. In place of any request in flight.
+    pub fn open_virtual_document(&mut self, uri: &str, line: usize, lsp: &mut LspState) {
+        self.fallback = None;
+        let start = lsp_types::Position { line: line as u32, character: 0 };
+        let extension = uri.split_once(':').and_then(|(scheme, _)| lsp.virtual_document_extension(scheme));
+        self.stage = extension.zip(lsp.request_virtual_document(uri)).map(|(extension, rx)| Stage::FetchingSource {
+            uri: uri.to_string(),
+            range: lsp_types::Range { start, end: start },
+            extension,
+            rx,
+        });
+    }
+
+    /// Drops whatever request is in flight: something else took the editor
+    /// elsewhere.
+    pub fn cancel(&mut self) {
+        *self = Self::default();
     }
 
     /// Whether a reply (either stage) could still land — same unprompted-
@@ -157,7 +177,7 @@ impl GotoDefinitionState {
         let (uri, range) = first_location(value)?;
         if let Some(extension) = lsp.virtual_document_extension(uri.scheme()?.as_str()) {
             let rx = lsp.request_virtual_document(uri.as_str())?;
-            self.stage = Some(Stage::FetchingSource { uri, range, extension, rx });
+            self.stage = Some(Stage::FetchingSource { uri: uri.as_str().to_string(), range, extension, rx });
             None
         } else {
             Some(Target::File {
@@ -203,9 +223,9 @@ fn first_location(value: serde_json::Value) -> Option<(Uri, lsp_types::Range)> {
 /// text right here — unlike the `Target::File` case, there's no separate
 /// buffer to wait on, since the text this converts against *is* what gets
 /// written to disk.
-fn handle_source(uri: &Uri, range: lsp_types::Range, extension: &str, value: serde_json::Value) -> Option<Target> {
+fn handle_source(uri: &str, range: lsp_types::Range, extension: &str, value: serde_json::Value) -> Option<Target> {
     let content = value.as_str()?;
-    let path = virtual_cache_path(uri.as_str(), extension).ok()?;
+    let path = virtual_cache_path(uri, extension).ok()?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).ok()?;
     }
@@ -214,26 +234,35 @@ fn handle_source(uri: &Uri, range: lsp_types::Range, extension: &str, value: ser
     Some(Target::Ready { path, byte_offset })
 }
 
+fn virtual_cache_dir() -> Option<PathBuf> {
+    ProjectDirs::from("", "", "foxgarden").map(|dirs| dirs.cache_dir().join("virtual-documents"))
+}
+
+/// Whether `path` holds a library's source rather than a file of the user's:
+/// it is only ever shown read-only.
+pub fn is_virtual_document(path: &Path) -> bool {
+    virtual_cache_dir().is_some_and(|dir| path.starts_with(dir))
+}
+
 /// A stable filesystem path for `uri`'s decompiled source — the same URI
 /// always maps to the same path, so re-visiting a type already looked up
 /// this run (or a previous one) reuses the cached file instead of asking
-/// the server to produce it again. Named from the URI's own trailing
-/// segment, minus its extension (falls back to `"Source"` if that can't be found) purely for a
+/// the server to produce it again. Named from the trailing segment of the
+/// URI's path, minus its extension (falls back to `"Source"` if that can't be found) purely for a
 /// human glancing at the cache directory or an editor tab title; the hash
 /// suffix — not the name — is what actually guarantees no two distinct URIs
 /// collide (two different JARs can each contain a class of the same simple
 /// name).
-fn virtual_cache_path(uri: &str, extension: &str) -> Result<PathBuf, String> {
-    let dir = ProjectDirs::from("", "", "foxgarden")
-        .map(|dirs| dirs.cache_dir().join("virtual-documents"))
-        .ok_or_else(|| "couldn't determine a cache directory for this platform".to_string())?;
+pub fn virtual_cache_path(uri: &str, extension: &str) -> Result<PathBuf, String> {
+    let dir = virtual_cache_dir().ok_or_else(|| "couldn't determine a cache directory for this platform".to_string())?;
     let mut hasher = DefaultHasher::new();
     uri.hash(&mut hasher);
     let hash = hasher.finish();
     let name = uri
-        .rsplit('/')
+        // A real jdt.ls puts whole paths in the query.
+        .split(['?', '#'])
         .next()
-        .map(|segment| segment.split(['?', '#']).next().unwrap_or(segment))
+        .and_then(|location| location.rsplit('/').next())
         .map(|segment| segment.rsplit_once('.').map_or(segment, |(stem, _)| stem))
         .filter(|segment| !segment.is_empty())
         .unwrap_or("Source");

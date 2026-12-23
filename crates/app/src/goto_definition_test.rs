@@ -1,5 +1,4 @@
 
-use std::str::FromStr;
 
 use super::*;
 
@@ -72,13 +71,13 @@ fn virtual_cache_path_differs_for_two_uris_with_the_same_trailing_class_name() {
 
 #[test]
 fn handle_source_writes_the_reply_text_and_resolves_the_byte_offset() {
-    let uri = Uri::from_str("jdt://contents/rt.jar/java.lang/String.class?=handle_source_test").unwrap();
+    let uri = "jdt://contents/rt.jar/java.lang/String.class?=handle_source_test";
     let range = lsp_types::Range {
         start: lsp_types::Position { line: 0, character: 6 },
         end: lsp_types::Position { line: 0, character: 6 },
     };
     let value = serde_json::json!("class String {}");
-    let target = handle_source(&uri, range, "java", value).expect("decodes a plain string reply");
+    let target = handle_source(uri, range, "java", value).expect("decodes a plain string reply");
     let Target::Ready { path, byte_offset } = target else {
         panic!("expected Target::Ready")
     };
@@ -121,4 +120,11 @@ fn without_a_project_the_fallback_finds_nothing() {
     state.request(&mut doc, 14, &mut lsp);
     assert!(state.poll(&mut lsp, None).is_none());
     assert!(!state.wants_repaint());
+}
+
+#[test]
+fn a_library_class_is_saved_under_its_name_although_the_uris_query_has_paths_too() {
+    let uri = "jdt://contents/java.base/java.util/ArrayList.java?=live/%5C/usr%5C/lib%5C/jrt-fs.jar%60java.base=/true=/%3Cjava.util%28ArrayList.class";
+    let path = virtual_cache_path(uri, "java").unwrap();
+    assert!(path.file_name().unwrap().to_str().unwrap().starts_with("ArrayList-"), "{path:?}");
 }
