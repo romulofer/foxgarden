@@ -797,6 +797,15 @@ impl Registry {
         self.extensions[*owner].debug_attach_arguments(adapter_id, attach)
     }
 
+    /// A log point's `message` as `adapter_id` must be sent it, according to
+    /// the extension that owns it.
+    pub fn debug_log_message(&self, adapter_id: &str, message: &str) -> String {
+        let owner = self.debug_adapters.iter().find(|(adapter, _)| adapter.adapter_id == adapter_id);
+        owner
+            .and_then(|(_, owner)| self.extensions[*owner].debug_log_message(adapter_id, message))
+            .unwrap_or_else(|| message.to_string())
+    }
+
     pub fn grammar(&self, language_id: &str) -> Option<&GrammarContribution> {
         self.languages.get(language_id)?.grammar.as_ref()
     }

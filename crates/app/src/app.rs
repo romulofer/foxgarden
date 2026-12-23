@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use fg_core::{EditorState, Language};
@@ -65,6 +65,8 @@ const OPEN_TABS_KEY: &str = "open_tabs";
 /// The path of whichever tab was focused at last exit, so restoring session
 /// doesn't just reopen the same tabs but land on the first one arbitrarily.
 const ACTIVE_TAB_KEY: &str = "active_tab";
+/// Every file's breakpoints, of any project, as a JSON object by path.
+const BREAKPOINTS_KEY: &str = "breakpoints";
 
 const EDITOR_FONT_KEY: &str = "editor_font";
 const FONT_SIZE_KEY: &str = "font_size";
@@ -652,6 +654,7 @@ fn close_tabs_under(state: &mut EditorState, parsers: &mut Vec<Option<Incrementa
             parsers.remove(index);
         }
     }
+    state.move_closed_breakpoints(path, None);
 }
 
 /// Repoints every open tab under `old` to the equivalent path under `new`,
@@ -668,6 +671,7 @@ fn close_tabs_under(state: &mut EditorState, parsers: &mut Vec<Option<Incrementa
 /// empty-suffix case is handled separately, without going through `join` at
 /// all.
 fn handle_rename(state: &mut EditorState, parsers: &mut [Option<IncrementalParser>], old: &Path, new: &Path) {
+    state.move_closed_breakpoints(old, Some(new));
     // Split-borrowed so the loop below can read the language registry
     // while holding `open_tabs` mutably — they are separate fields, but
     // only an explicit destructure tells the borrow checker that.
@@ -719,6 +723,8 @@ fn reload_tab_from_disk(
     diff_root: Option<PathBuf>,
 ) {
     let doc = &mut state.open_tabs[index];
+    let old_text = doc.buffer.to_string();
+    crate::widgets::editor::move_breakpoints(doc, &old_text, &syntax::diff_edit(&old_text, new_content));
     doc.buffer.replace(Rope::from_str(new_content));
     doc.saved_buffer = doc.buffer.rope().clone();
     doc.detected_indent = fg_core::detect_indent(new_content);
@@ -930,6 +936,11 @@ fn restore_session(
         }
     }
 
+    // Before the tabs, each of which takes its own.
+    if let Some(breakpoints) = storage.get_string(BREAKPOINTS_KEY) {
+        state.closed_breakpoints = serde_json::from_str(&breakpoints).unwrap_or_default();
+    }
+
     if let Some(open_tabs) = storage.get_string(OPEN_TABS_KEY) {
         for path_str in open_tabs.lines() {
             let path = PathBuf::from(path_str);
@@ -988,6 +999,14 @@ fn persist_session(storage: &mut dyn eframe::Storage, state: &EditorState, recen
         .map(|doc| doc.path().to_string_lossy().into_owned())
         .unwrap_or_default();
     storage.set_string(ACTIVE_TAB_KEY, active_tab);
+
+    let open = state.open_tabs.iter().map(|doc| (&doc.path, &doc.breakpoints));
+    let breakpoints: BTreeMap<_, _> = open
+        .chain(&state.closed_breakpoints)
+        .filter(|(_, breakpoints)| !breakpoints.is_empty())
+        .map(|(path, breakpoints)| (path.to_string_lossy(), breakpoints))
+        .collect();
+    storage.set_string(BREAKPOINTS_KEY, serde_json::to_string(&breakpoints).unwrap_or_default());
 }
 
 /// Restores the font family/size, theme choice, and indentation style saved
@@ -3040,11 +3059,17 @@ impl eframe::App for FoxGardenApp {
             .observe(&self.state.languages, self.state.project.as_ref().map(|p| p.root.as_path()));
         self.config_properties.poll();
         self.build_state.poll();
-        self.debug_state.poll(&self.state.languages, &self.state.open_tabs);
+        self.debug_state.poll(&self.state.languages, self.state.breakpoints());
         if !self.build_state.is_debug_running() {
             self.debug_state.finish();
         }
-        self.debug_state.sync_breakpoints(self.state.open_tabs.iter());
+        self.debug_state.sync_breakpoints(&self.state.languages, self.state.breakpoints());
+        for line in self.debug_state.take_output() {
+            self.build_state.push_line(line);
+        }
+        for notice in self.debug_state.take_notices() {
+            self.toasts.push(notice);
+        }
         if let Some(err) = self.debug_state.take_failure() {
             // Its program would otherwise wait forever for a debugger.
             self.stop_debugging();

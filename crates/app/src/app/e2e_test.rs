@@ -52,6 +52,7 @@
 mod accessibility_test;
 mod common_test;
 
+mod breakpoint_test;
 mod completion_test;
 mod diagnostics_test;
 mod editing_test;

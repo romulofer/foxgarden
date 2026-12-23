@@ -100,6 +100,7 @@ pub(crate) fn save_document(
     crate::widgets::editor::follow_save(ctx, &doc.path, &old_text, &new_text);
     if let Some(parser) = parser.as_mut() {
         let edit = syntax::diff_edit(&old_text, &new_text);
+        crate::widgets::editor::move_breakpoints(doc, &old_text, &edit);
         parser.reparse(&new_text, edit);
         doc.diagnostics = syntax::syntax_errors(parser.tree().expect("just reparsed"));
     }
@@ -393,9 +394,11 @@ pub fn show(
         && let Some(index) = state.find_tab(path)
     {
         let doc = &mut state.open_tabs[index];
+        let old_text = doc.buffer.to_string();
         // Restoring a version is an edit like any other: Ctrl+Z goes back to
         // the text it replaced.
-        crate::widgets::editor::record_undo_step(ui.ctx(), &doc.path, &doc.buffer.to_string());
+        crate::widgets::editor::record_undo_step(ui.ctx(), &doc.path, &old_text);
+        crate::widgets::editor::move_breakpoints(doc, &old_text, &syntax::diff_edit(&old_text, &content));
         doc.buffer.replace(Rope::from_str(&content));
         doc.lsp_version += 1;
         doc.lsp_sync_pending = true;
@@ -484,6 +487,7 @@ pub fn show(
             // Ctrl+F's bar, above the scroll area so it stays put while the
             // text scrolls; drawn first so Ctrl+F/F3 never reach the editor.
             editor::find_bar(ui, doc, parser, pane, requests_for_pane.find);
+            editor::breakpoint_dialog(ui, doc, pane);
 
             // `.both()`, not `.vertical()`: with `ViewSettings::word_wrap` off, a
             // long line can run past the viewport width (the editor's own

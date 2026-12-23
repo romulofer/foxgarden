@@ -227,6 +227,32 @@ fn persisted_session_round_trips_open_tabs_and_active_tab() {
 }
 
 #[test]
+fn breakpoints_survive_a_restart_in_open_and_closed_files() {
+    use fg_core::{Breakpoint, Breakpoints};
+    let dir = tempfile::tempdir().unwrap();
+    let a = test_support::placeholder_java_file(dir.path(), "A.java");
+    let closed = dir.path().join("Closed.java");
+    let kinds = Breakpoints::from([
+        (2, Breakpoint::Always),
+        (3, Breakpoint::When("a == \"b\"".to_string())),
+        (4, Breakpoint::OnHit(7)),
+        (5, Breakpoint::Log("é {x}\n".to_string())),
+    ]);
+    let mut state = test_support::editor_state();
+    state.open_tab(a).unwrap();
+    state.open_tabs[0].breakpoints = Breakpoints::from([(0, Breakpoint::OnHit(2))]);
+    state.closed_breakpoints.insert(closed.clone(), kinds.clone());
+
+    let mut storage = FakeStorage::default();
+    persist_session(&mut storage, &state, &[]);
+    let mut restored = test_support::editor_state();
+    restore_session(&storage, &mut restored, &mut Vec::new(), &mut None);
+
+    assert_eq!(restored.open_tabs[0].breakpoints, state.open_tabs[0].breakpoints);
+    assert_eq!(restored.closed_breakpoints, [(closed, kinds)].into());
+}
+
+#[test]
 fn restore_session_skips_tabs_whose_file_no_longer_exists() {
     let dir = tempfile::tempdir().unwrap();
     let kept = test_support::placeholder_java_file(dir.path(), "Kept.java");

@@ -12,6 +12,7 @@
 //! case-conversion are the only things used outside this module.
 
 mod auto_edit;
+mod breakpoint_dialog;
 mod breakpoint_gutter;
 mod code_action;
 mod codegen;
@@ -41,6 +42,8 @@ mod text_offset;
 mod widget;
 
 pub use auto_edit::CaseConversion;
+pub use breakpoint_dialog::show as breakpoint_dialog;
+pub(crate) use breakpoint_gutter::move_breakpoints;
 pub use code_action::{CodeActionGutter, QuickFix};
 pub use find::{show_bar as find_bar, single_line_selection, unescape_replacement, FindMode};
 pub use codegen::{

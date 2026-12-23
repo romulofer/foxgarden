@@ -331,3 +331,69 @@ fn split_editor_is_a_no_op_when_already_split() {
 
     assert_eq!(state.pane_active(1), Some(1), "an already-split editor is left as-is");
 }
+
+fn breakpoint_on(line: usize) -> Breakpoints {
+    Breakpoints::from([(line, crate::Breakpoint::OnHit(2))])
+}
+
+#[test]
+fn a_files_breakpoints_outlive_its_tab_however_it_is_opened_again() {
+    let (dir, mut state) = state_with_tabs(&["A.java"]);
+    let path = dir.path().join("A.java");
+    state.open_tabs[0].breakpoints = breakpoint_on(0);
+
+    state.close_tab(0);
+    assert_eq!(state.closed_breakpoints[&path], breakpoint_on(0));
+    state.open_tab(path.clone()).unwrap();
+    assert_eq!(state.open_tabs[0].breakpoints, breakpoint_on(0));
+    assert!(state.closed_breakpoints.is_empty(), "an open file's are its document's alone");
+
+    // The tab closed first still holds the one removed since.
+    state.open_tabs[0].breakpoints.clear();
+    state.close_tab(0);
+    state.reopen_last_closed_tab().unwrap();
+    state.close_tab(0);
+    state.reopen_last_closed_tab().unwrap();
+    assert!(state.open_tabs[0].breakpoints.is_empty());
+}
+
+#[test]
+fn a_breakpoint_past_the_end_of_a_file_cut_short_while_closed_is_dropped() {
+    let (dir, mut state) = state_with_tabs(&["A.java"]);
+    state.close_tab(0);
+    let mut breakpoints = breakpoint_on(0);
+    breakpoints.extend(breakpoint_on(500));
+    state.closed_breakpoints.insert(dir.path().join("A.java"), breakpoints);
+
+    state.open_tab(dir.path().join("A.java")).unwrap();
+    assert_eq!(state.open_tabs[0].breakpoints, breakpoint_on(0));
+}
+
+#[test]
+fn a_debugger_hears_of_open_files_and_of_the_projects_closed_ones() {
+    let (dir, mut state) = state_with_tabs(&["A.java"]);
+    let (open, closed) = (dir.path().join("A.java"), dir.path().join("B.java"));
+    state.closed_breakpoints.insert(closed.clone(), breakpoint_on(3));
+    state.closed_breakpoints.insert(PathBuf::from("/elsewhere/C.java"), breakpoint_on(3));
+    let known = |state: &EditorState| state.breakpoints().map(|(path, _)| path.to_path_buf()).collect::<Vec<_>>();
+
+    assert_eq!(known(&state), std::slice::from_ref(&open), "no project is open");
+    state.open_project(dir.path().to_path_buf()).unwrap();
+    assert_eq!(known(&state), [open, closed]);
+}
+
+#[test]
+fn closed_files_breakpoints_follow_a_rename_and_go_with_a_deletion() {
+    let mut state = EditorState::new();
+    for path in ["/p/a/A.java", "/p/a/B.java", "/p/ab/C.java"] {
+        state.closed_breakpoints.insert(PathBuf::from(path), breakpoint_on(1));
+    }
+    let paths = |state: &EditorState| state.closed_breakpoints.keys().map(|p| p.display().to_string()).collect::<Vec<_>>();
+
+    state.move_closed_breakpoints(Path::new("/p/a"), Some(Path::new("/p/z")));
+    assert_eq!(paths(&state), ["/p/ab/C.java", "/p/z/A.java", "/p/z/B.java"]);
+    state.move_closed_breakpoints(Path::new("/p/z/A.java"), Some(Path::new("/p/z/D.java")));
+    assert_eq!(paths(&state), ["/p/ab/C.java", "/p/z/B.java", "/p/z/D.java"]);
+    state.move_closed_breakpoints(Path::new("/p/z"), None);
+    assert_eq!(paths(&state), ["/p/ab/C.java"]);
+}

@@ -1210,6 +1210,7 @@ fn the_first_registered_debug_adapter_starts_sessions_and_its_owner_writes_the_a
     assert_eq!(registry.debug_adapter().unwrap().adapter_id, "elvish-dap");
     assert_eq!(registry.debug_attach_arguments("elvish-dap", &attach).as_deref(), Some("{\"port\":5005}"));
     assert!(registry.debug_attach_arguments("other", &attach).is_none());
+    assert_eq!(registry.debug_log_message("elvish-dap", "i is {i}"), "i is {i}", "unchanged unless it says otherwise");
 }
 
 fn runtime(id: &str) -> RuntimeContribution {

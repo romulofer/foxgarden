@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use fg_extension::Registry;
 
+use crate::breakpoints::Breakpoints;
 use crate::document::{Document, OpenDocumentError};
 use crate::project::Project;
 
@@ -93,6 +95,9 @@ pub struct EditorState {
     /// onto this (capped at `MAX_CLOSED_TABS`, dropping the oldest);
     /// `reopen_last_closed_tab` pops off it.
     pub closed_tabs: Vec<Document>,
+    /// The breakpoints of files that have no tab, of any project; an open
+    /// one's are its `Document::breakpoints`. No file is in both.
+    pub closed_breakpoints: BTreeMap<PathBuf, Breakpoints>,
     /// The terminal panel's own sessions — entirely independent of
     /// `open_tabs`/`active_tab` (see `TerminalTab`'s own doc comment).
     pub terminal_tabs: Vec<TerminalTab>,
@@ -230,10 +235,37 @@ impl EditorState {
 
         let mut document = Document::open(path, &self.languages)?;
         document.project_root = self.project.as_ref().map(|project| project.root.clone());
+        document.breakpoints = self.closed_breakpoints.remove(&document.path).unwrap_or_default();
+        // The file may have been cut short since.
+        let lines = document.buffer.len_lines();
+        document.breakpoints.retain(|line, _| *line < lines);
         self.open_tabs.push(document);
         let index = self.open_tabs.len() - 1;
         self.set_focused_active(Some(index));
         Ok(index)
+    }
+
+    /// Every file's breakpoints a debugger should know of: each open tab's, none
+    /// included, and those of the project's closed files.
+    pub fn breakpoints(&self) -> impl Iterator<Item = (&Path, &Breakpoints)> {
+        let root = self.project.as_ref().map(|project| project.root.as_path());
+        let open = self.open_tabs.iter().map(|doc| (doc.path.as_path(), &doc.breakpoints));
+        let closed = self.closed_breakpoints.iter().map(|(path, breakpoints)| (path.as_path(), breakpoints));
+        open.chain(closed.filter(move |(path, _)| root.is_some_and(|root| path.starts_with(root))))
+    }
+
+    /// Takes the breakpoints of the closed files at or under `old` to `new`,
+    /// where they were moved, or drops them with `None`: they were deleted.
+    pub fn move_closed_breakpoints(&mut self, old: &Path, new: Option<&Path>) {
+        let under: Vec<PathBuf> = self.closed_breakpoints.keys().filter(|path| path.starts_with(old)).cloned().collect();
+        for path in under {
+            let breakpoints = self.closed_breakpoints.remove(&path);
+            if let (Some(new), Some(breakpoints), Ok(suffix)) = (new, breakpoints, path.strip_prefix(old)) {
+                // Joining an empty suffix would add a trailing separator.
+                let moved = if suffix.as_os_str().is_empty() { new.to_path_buf() } else { new.join(suffix) };
+                self.closed_breakpoints.insert(moved, breakpoints);
+            }
+        }
     }
 
     pub fn focus_tab(&mut self, index: usize) {
@@ -262,6 +294,9 @@ impl EditorState {
             self.active_tab = split.active[split.focused];
         }
 
+        if !document.breakpoints.is_empty() {
+            self.closed_breakpoints.insert(document.path.clone(), document.breakpoints.clone());
+        }
         self.closed_tabs.push(document);
         if self.closed_tabs.len() > MAX_CLOSED_TABS {
             self.closed_tabs.remove(0); // drop the oldest
@@ -274,13 +309,14 @@ impl EditorState {
     /// a duplicate. Returns the newly active tab's index, or `None` if
     /// there's nothing left to reopen.
     pub fn reopen_last_closed_tab(&mut self) -> Option<usize> {
-        let document = self.closed_tabs.pop()?;
+        let mut document = self.closed_tabs.pop()?;
 
         if let Some(index) = self.find_tab(document.path()) {
             self.set_focused_active(Some(index));
             return Some(index);
         }
 
+        document.breakpoints = self.closed_breakpoints.remove(&document.path).unwrap_or_default();
         self.open_tabs.push(document);
         let index = self.open_tabs.len() - 1;
         self.set_focused_active(Some(index));

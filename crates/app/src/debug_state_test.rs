@@ -1,4 +1,6 @@
 
+use fg_core::Breakpoint;
+
 use super::*;
 
 #[test]
@@ -115,13 +117,60 @@ fn library_and_native_frames_stay_in_the_stack_without_a_file() {
     assert_eq!((stack[0].line, stack[1].line), (9, 0));
 }
 
+fn plain<const N: usize>(lines: [usize; N]) -> Breakpoints {
+    lines.into_iter().map(|line| (line, Breakpoint::default())).collect()
+}
+
+fn conditional(line: usize, condition: &str) -> Breakpoints {
+    Breakpoints::from([(line, Breakpoint::When(condition.to_string()))])
+}
+
+#[test]
+fn each_kind_of_breakpoint_is_told_to_the_adapter_and_changing_one_sends_the_file_again() {
+    let mut breakpoints = conditional(4, "i == 3");
+    breakpoints.extend(plain([2]));
+    breakpoints.insert(5, Breakpoint::OnHit(3));
+    breakpoints.insert(6, Breakpoint::Log("i is {i}".to_string()));
+    assert_eq!(
+        set_breakpoints_args(Path::new("/a/Main.java"), &breakpoints, &|message| format!("<{message}>")),
+        json!({ "source": { "path": "/a/Main.java" }, "breakpoints": [
+            { "line": 3 },
+            { "line": 5, "condition": "i == 3" },
+            { "line": 6, "hitCondition": "3" },
+            { "line": 7, "logMessage": "<i is {i}>" },
+        ] })
+    );
+
+    let last_sent = HashMap::from([(PathBuf::from("/a/Main.java"), conditional(4, "i == 3"))]);
+    let resent = |now: Breakpoints| breakpoints_to_resend(&last_sent, [(Path::new("/a/Main.java"), &now)].into_iter()).len();
+    assert_eq!(resent(conditional(4, "i == 3")), 0);
+    assert_eq!(resent(conditional(4, "i == 4")), 1);
+    assert_eq!(resent(plain([4])), 1);
+}
+
+#[test]
+fn a_breakpoint_with_another_hit_count_is_taken_away_before_it_is_sent_again() {
+    let counted = |line, count| Breakpoints::from([(line, Breakpoint::OnHit(count))]);
+    let with_plain = |mut breakpoints: Breakpoints| {
+        breakpoints.extend(plain([9]));
+        breakpoints
+    };
+    let sent = with_plain(counted(4, 2));
+    assert_eq!(without_recounted(&sent, &with_plain(counted(4, 3))), Some(plain([9])));
+    assert_eq!(without_recounted(&sent, &plain([4, 9])), Some(plain([9])));
+    assert_eq!(without_recounted(&plain([4]), &counted(4, 3)), Some(plain([])));
+    // Another line, or a change of anything else, needs nothing of the sort.
+    assert_eq!(without_recounted(&sent, &with_plain(counted(5, 2))), None);
+    assert_eq!(without_recounted(&plain([4]), &conditional(4, "true")), None);
+}
+
 #[test]
 fn breakpoints_to_resend_includes_a_file_with_a_new_or_changed_set() {
     let mut last_sent = HashMap::new();
-    last_sent.insert(PathBuf::from("/a/Main.java"), HashSet::from([3]));
-    let unchanged = HashSet::from([3]);
-    let changed = HashSet::from([5, 6]);
-    let brand_new = HashSet::from([1]);
+    last_sent.insert(PathBuf::from("/a/Main.java"), plain([3]));
+    let unchanged = plain([3]);
+    let changed = plain([5, 6]);
+    let brand_new = plain([1]);
     let current = vec![
         (Path::new("/a/Main.java"), &unchanged),
         (Path::new("/a/Other.java"), &changed),
@@ -132,8 +181,8 @@ fn breakpoints_to_resend_includes_a_file_with_a_new_or_changed_set() {
     assert_eq!(
         to_send,
         vec![
-            (PathBuf::from("/a/New.java"), HashSet::from([1])),
-            (PathBuf::from("/a/Other.java"), HashSet::from([5, 6])),
+            (PathBuf::from("/a/New.java"), plain([1])),
+            (PathBuf::from("/a/Other.java"), plain([5, 6])),
         ]
     );
 }
@@ -141,7 +190,7 @@ fn breakpoints_to_resend_includes_a_file_with_a_new_or_changed_set() {
 #[test]
 fn breakpoints_to_resend_excludes_a_file_that_never_had_breakpoints_and_still_doesnt() {
     let last_sent = HashMap::new();
-    let empty = HashSet::new();
+    let empty = Breakpoints::new();
     let current = vec![(Path::new("/a/Untouched.java"), &empty)];
     assert!(breakpoints_to_resend(&last_sent, current.into_iter()).is_empty());
 }
@@ -149,12 +198,12 @@ fn breakpoints_to_resend_excludes_a_file_that_never_had_breakpoints_and_still_do
 #[test]
 fn breakpoints_to_resend_includes_a_file_whose_breakpoints_were_all_cleared() {
     let mut last_sent = HashMap::new();
-    last_sent.insert(PathBuf::from("/a/Main.java"), HashSet::from([3]));
-    let empty = HashSet::new();
+    last_sent.insert(PathBuf::from("/a/Main.java"), plain([3]));
+    let empty = Breakpoints::new();
     let current = vec![(Path::new("/a/Main.java"), &empty)];
     assert_eq!(
         breakpoints_to_resend(&last_sent, current.into_iter()),
-        vec![(PathBuf::from("/a/Main.java"), HashSet::new())]
+        vec![(PathBuf::from("/a/Main.java"), Breakpoints::new())]
     );
 }
 
@@ -197,6 +246,8 @@ fn awaiting_program(adapter_port: u16) -> DebugState {
         phase: Phase::AwaitingProgram,
         run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter: Some((adapter, adapter_port)) }),
         last_sent_breakpoints: HashMap::new(),
+        notices: Vec::new(),
+        output: Vec::new(),
     }
 }
 
@@ -207,16 +258,16 @@ fn each_program_that_arrives_is_attached_to_with_the_breakpoints_of_that_moment(
     let (_dir, mut doc) = test_support::temp_document("A.java", "class A {\n}\n");
     let relay_port = state.run.as_ref().unwrap().relay.port();
 
-    state.poll(test_support::languages(), std::slice::from_ref(&doc));
+    state.poll(test_support::languages(), [(doc.path.as_path(), &doc.breakpoints)].into_iter());
     assert!(matches!(state.status(), DebugStatus::Starting(_)), "nothing to attach to yet");
 
     for line in [0, 1] {
-        doc.breakpoints = HashSet::from([line]);
+        doc.breakpoints = plain([line]);
         let _program = std::net::TcpStream::connect(("127.0.0.1", relay_port)).unwrap();
         let mut commands = Vec::new();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while commands.last().is_none_or(|(command, _)| command != "configurationDone") {
-            state.poll(test_support::languages(), std::slice::from_ref(&doc));
+            state.poll(test_support::languages(), [(doc.path.as_path(), &doc.breakpoints)].into_iter());
             assert!(state.is_running(), "{:?}", state.status());
             commands.extend(asked.try_iter());
             assert!(std::time::Instant::now() < deadline, "stuck after {commands:?}");
@@ -226,7 +277,7 @@ fn each_program_that_arrives_is_attached_to_with_the_breakpoints_of_that_moment(
         assert_eq!(names, ["initialize", "attach", "setBreakpoints", "configurationDone"]);
         assert_eq!(commands[2].1["breakpoints"], json!([{ "line": line + 1 }]));
         while !matches!(state.phase, Phase::AwaitingProgram) {
-            state.poll(test_support::languages(), std::slice::from_ref(&doc));
+            state.poll(test_support::languages(), [(doc.path.as_path(), &doc.breakpoints)].into_iter());
             assert!(std::time::Instant::now() < deadline, "the program's end was missed");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -245,7 +296,7 @@ fn an_adapter_that_cannot_be_reached_fails_the_session_once() {
     let _program = std::net::TcpStream::connect(("127.0.0.1", state.run.as_ref().unwrap().relay.port())).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while state.is_running() {
-        state.poll(test_support::languages(), &[]);
+        state.poll(test_support::languages(), std::iter::empty());
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -258,7 +309,7 @@ fn an_adapter_that_cannot_be_reached_fails_the_session_once() {
 fn poll_until(state: &mut DebugState, what: &str, done: impl Fn(&DebugState) -> bool) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !done(state) {
-        state.poll(test_support::languages(), &[]);
+        state.poll(test_support::languages(), std::iter::empty());
         assert!(std::time::Instant::now() < deadline, "{what} never came: {:?}", state.status());
         std::thread::sleep(std::time::Duration::from_millis(5));
     }

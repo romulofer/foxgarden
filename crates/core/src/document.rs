@@ -121,11 +121,11 @@ pub struct Document {
     /// "a fresh run's results always supersede the previous one" rule
     /// `analyzer_diagnostics`'s own apply-results already established.
     pub coverage_lines: Vec<LineCoverage>,
-    /// Lines with a user-toggled breakpoint (`PLAN.md` Track 23 Phase 2) —
-    /// membership only, same session-only shape `folded_lines` already
-    /// establishes (a fresh open always starts with none, nothing here is
-    /// persisted).
-    pub breakpoints: HashSet<usize>,
+    /// The lines with a breakpoint (`PLAN.md` Track 23 Phase 2) and what each
+    /// does. Every edit of the buffer moves them along
+    /// (`crate::move_breakpoints`); `EditorState` keeps them while the file has
+    /// no tab.
+    pub breakpoints: crate::Breakpoints,
     /// The open project's own root, if this document lives under one — set
     /// by `EditorState::open_tab` right after `Document::open` (which has
     /// no project context of its own to draw on), not by `open` itself.
@@ -195,7 +195,7 @@ impl Document {
             read_only: false,
             folded_lines: HashSet::new(),
             coverage_lines: Vec::new(),
-            breakpoints: HashSet::new(),
+            breakpoints: crate::Breakpoints::new(),
             project_root: None,
         })
     }

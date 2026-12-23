@@ -74,6 +74,8 @@ class CalcTest {
 struct Session {
     dir: tempfile::TempDir,
     doc: Document,
+    /// Breakpoints of a file that has no tab.
+    closed: Option<(std::path::PathBuf, fg_core::Breakpoints)>,
     settings: LspSettings,
     lsp: LspState,
     debug: DebugState,
@@ -92,7 +94,7 @@ impl Session {
             std::fs::write(path, content).unwrap();
         }
         let mut doc = Document::open(dir.path().join(open), test_support::languages()).expect("open the fixture");
-        doc.breakpoints.insert(breakpoint);
+        doc.breakpoints.insert(breakpoint, fg_core::Breakpoint::default());
         let mut settings = LspSettings {
             enabled: true,
             ..Default::default()
@@ -112,6 +114,7 @@ impl Session {
         Self {
             dir,
             doc,
+            closed: None,
             settings,
             lsp,
             debug: DebugState::default(),
@@ -131,8 +134,13 @@ impl Session {
         let docs = std::slice::from_mut(&mut self.doc);
         let _ = self.lsp.sync(&self.settings, Some(self.dir.path()), docs, test_support::languages(), &noop_waker());
         self.build.poll();
-        self.debug.poll(test_support::languages(), docs);
-        self.debug.sync_breakpoints(docs.iter());
+        let closed = self.closed.iter().map(|(path, breakpoints)| (path.as_path(), breakpoints));
+        let breakpoints = closed.chain([(self.doc.path.as_path(), &self.doc.breakpoints)]);
+        self.debug.poll(test_support::languages(), breakpoints.clone());
+        self.debug.sync_breakpoints(test_support::languages(), breakpoints);
+        for line in self.debug.take_output() {
+            self.build.push_line(line);
+        }
         if !self.build.is_debug_running() {
             self.debug.finish();
         }
@@ -166,6 +174,14 @@ impl Session {
         self.wait("the variables", |s| !s.debug.variables().is_empty());
         let shown = self.debug.variables().iter().any(|group| group.variables.iter().any(|v| v.name == name));
         assert!(shown, "{name} should be among the paused frame's variables");
+    }
+
+    /// The loop's `i` once `LOOP` has paused in its body.
+    fn turn_paused_in(&mut self) -> String {
+        self.wait_for_pause_at(4);
+        self.wait_for_variable("i");
+        let mut shown = self.debug.variables().iter().flat_map(|group| &group.variables);
+        shown.find(|v| v.name == "i").unwrap().value.clone()
     }
 
     fn continue_to_the_end(&mut self) {
@@ -233,6 +249,110 @@ fn debug_one_test(tool: &str, build_files: &[(&str, &str)]) {
     session.continue_to_the_end();
     let output = session.build.output();
     assert!(output.contains("Tests: 1 total, 1 passed"), "{output}");
+}
+
+/// A loop whose body is 0-indexed line 4.
+const LOOP: &str = r#"package com.example;
+public class Main {
+    public static void main(String[] args) {
+        for (int i = 0; i < 5; i++) {
+            System.out.println("turn " + i);
+        }
+    }
+}
+"#;
+
+/// Also that java-debug evaluates a condition although the attach arguments
+/// name no project, and that a condition changed while paused counts.
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_pauses_only_when_a_breakpoints_condition_holds() {
+    let mut session = Session::open(
+        "maven",
+        &[("pom.xml", POM), ("src/main/java/com/example/Main.java", LOOP)],
+        "src/main/java/com/example/Main.java",
+        4,
+    );
+    let set = |session: &mut Session, condition: &str| {
+        session.doc.breakpoints.insert(4, fg_core::Breakpoint::When(condition.to_string()));
+    };
+    set(&mut session, "i == 2");
+    let port = session.debug_port();
+    let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
+    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+
+    assert_eq!(session.turn_paused_in(), "2");
+    assert!(session.debug.take_notices().is_empty());
+
+    // One that cannot be evaluated pauses at once and says why.
+    set(&mut session, "nowhere > 1");
+    session.frame();
+    session.debug.continue_();
+    assert_eq!(session.turn_paused_in(), "3");
+    let notices = session.debug.take_notices();
+    assert!(notices.iter().any(|notice| notice.contains("nowhere")), "{notices:?}");
+
+    set(&mut session, "i > 100");
+    session.frame();
+    session.continue_to_the_end();
+    assert!(session.build.output().contains("turn 4"), "{}", session.build.output());
+}
+
+/// Also that a count changed while paused counts, from there on.
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_pauses_only_on_a_breakpoints_hit_count() {
+    let mut session = Session::open(
+        "maven",
+        &[("pom.xml", POM), ("src/main/java/com/example/Main.java", LOOP)],
+        "src/main/java/com/example/Main.java",
+        4,
+    );
+    session.doc.breakpoints.insert(4, fg_core::Breakpoint::OnHit(2));
+    let port = session.debug_port();
+    let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
+    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    assert_eq!(session.turn_paused_in(), "1");
+
+    session.doc.breakpoints.insert(4, fg_core::Breakpoint::OnHit(3));
+    session.frame();
+    session.debug.continue_();
+    assert_eq!(session.turn_paused_in(), "4");
+    session.continue_to_the_end();
+}
+
+/// The log point is in a file that has no tab.
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_prints_a_closed_files_log_point_without_pausing() {
+    const GREETER: &str = "package com.example;\npublic class Greeter {\n    static void greet(int i) {\n        System.out.println(\"hello\");\n    }\n}\n";
+    let main = LOOP.replace("System.out.println(\"turn \" + i);", "Greeter.greet(i);");
+    let mut session = Session::open(
+        "maven",
+        &[
+            ("pom.xml", POM),
+            ("src/main/java/com/example/Main.java", &main),
+            ("src/main/java/com/example/Greeter.java", GREETER),
+        ],
+        "src/main/java/com/example/Main.java",
+        4,
+    );
+    session.doc.breakpoints = [(4, fg_core::Breakpoint::OnHit(5))].into();
+    let log = fg_core::Breakpoint::Log("say \"{i}\", 5% of {i + 10}".to_string());
+    let greeter = session.dir.path().join("src/main/java/com/example/Greeter.java");
+    session.closed = Some((greeter, [(3, log)].into()));
+    let port = session.debug_port();
+    let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
+    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+
+    // The first pause there is: none of the log point's came before it.
+    assert_eq!(session.turn_paused_in(), "4");
+    session.continue_to_the_end();
+    let output = session.build.output();
+    for i in 0..5 {
+        assert!(output.contains(&format!("say \"{i}\", 5% of {}\n", i + 10)), "{output}");
+    }
+    assert!(session.debug.take_notices().is_empty());
 }
 
 /// A test run that starts a JVM per class: each is attached to in its turn.

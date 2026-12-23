@@ -388,6 +388,39 @@ msg! {
 }
 
 msg! {
+    /// Names a line's place in the breakpoint gutter, and heads the dialog
+    /// that edits it.
+    breakpoint_on_line(line: usize) {
+        pt: "Breakpoint na linha {line}",
+        en: "Breakpoint on line {line}",
+    }
+}
+
+msg! {
+    /// Tooltip of a breakpoint that has a condition.
+    pauses_when(condition: &str) {
+        pt: "Pausa quando: {condition}",
+        en: "Pauses when: {condition}",
+    }
+}
+
+msg! {
+    /// Tooltip of a breakpoint that has a hit count.
+    pauses_on_hit(count: u32) {
+        pt: "Pausa na vez de número {count}",
+        en: "Pauses on hit number {count}",
+    }
+}
+
+msg! {
+    /// Tooltip of a log point.
+    logs_message(message: &str) {
+        pt: "Imprime: {message}",
+        en: "Logs: {message}",
+    }
+}
+
+msg! {
     /// A Docker action's own `Command::spawn` failing (`docker` missing
     /// from `PATH`, e.g.) — not the build/run itself failing, which
     /// instead shows up as ordinary lines in the build output panel

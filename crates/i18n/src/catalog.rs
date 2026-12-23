@@ -630,6 +630,20 @@ pub struct Debug {
     pub loading: &'static str,
     /// A scope that resolved to no variables.
     pub none: &'static str,
+    /// The breakpoint gutter's right-click menu.
+    pub add_breakpoint: &'static str,
+    pub remove_breakpoint: &'static str,
+    pub add_conditional_breakpoint: &'static str,
+    pub add_log_point: &'static str,
+    pub edit_breakpoint: &'static str,
+    /// The breakpoint dialog: what kinds there are, and the hint inside the
+    /// field of each.
+    pub condition: &'static str,
+    pub hit_count: &'static str,
+    pub log_message: &'static str,
+    pub condition_hint: &'static str,
+    pub hit_count_hint: &'static str,
+    pub log_message_hint: &'static str,
 }
 
 /// Brazilian Portuguese — the primary language.
@@ -1016,6 +1030,17 @@ pub const PT_BR: Strings = Strings {
         variables: "Variáveis",
         loading: "(carregando…)",
         none: "(nenhuma)",
+        add_breakpoint: "Adicionar Breakpoint",
+        remove_breakpoint: "Remover Breakpoint",
+        add_conditional_breakpoint: "Adicionar Breakpoint Condicional…",
+        add_log_point: "Adicionar Ponto de Log…",
+        edit_breakpoint: "Editar Breakpoint…",
+        condition: "Condição",
+        hit_count: "Contagem",
+        log_message: "Mensagem de log",
+        condition_hint: "pausa só quando for verdadeira; vazio: pausa sempre",
+        hit_count_hint: "pausa só na n-ésima vez; vazio: pausa sempre",
+        log_message_hint: "imprime sem pausar, ex.: i vale {i}",
     },
     runtimes: Runtimes {
         none_registered: "Nenhum registrado ainda.",
@@ -1464,6 +1489,17 @@ pub const EN_US: Strings = Strings {
         variables: "Variables",
         loading: "(loading…)",
         none: "(none)",
+        add_breakpoint: "Add Breakpoint",
+        remove_breakpoint: "Remove Breakpoint",
+        add_conditional_breakpoint: "Add Conditional Breakpoint…",
+        add_log_point: "Add Log Point…",
+        edit_breakpoint: "Edit Breakpoint…",
+        condition: "Condition",
+        hit_count: "Hit count",
+        log_message: "Log message",
+        condition_hint: "pauses only when true; empty: always pauses",
+        hit_count_hint: "pauses the nth time only; empty: always pauses",
+        log_message_hint: "prints without pausing, e.g. i is {i}",
     },
     runtimes: Runtimes {
         none_registered: "None registered yet.",

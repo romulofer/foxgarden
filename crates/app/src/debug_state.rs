@@ -17,11 +17,11 @@
 //! indexing a real project, a build and a program starting all take real
 //! wall-clock time no UI thread should ever wait on directly.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use fg_core::Document;
+use fg_core::{Breakpoint, Breakpoints};
 use fg_extension::{DebugAdapterContribution, DebugAttach, Registry};
 use serde_json::{Value, json};
 
@@ -64,7 +64,7 @@ enum Phase {
         session: DapSession,
         rx: Receiver<DapResult>,
         attach_args: Value,
-        initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>,
+        initial_breakpoints: Vec<(PathBuf, Breakpoints)>,
     },
     /// `attach` has been sent; waiting for *both* its own response and the
     /// adapter's `initialized` event (order between the two is not fixed by
@@ -82,7 +82,7 @@ enum Phase {
         attach_rx: Receiver<DapResult>,
         attach_done: bool,
         initialized_event_seen: bool,
-        initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>,
+        initial_breakpoints: Vec<(PathBuf, Breakpoints)>,
         breakpoints_sent: bool,
     },
     /// `configurationDone` sent; waiting on its response. The program is
@@ -203,7 +203,11 @@ pub struct DebugState {
     /// since the last send, rather than the whole open-tabs list every
     /// frame. Reset to empty on every `start` (a fresh session has told the
     /// adapter nothing yet, even if the previous session had).
-    last_sent_breakpoints: HashMap<PathBuf, HashSet<usize>>,
+    last_sent_breakpoints: HashMap<PathBuf, Breakpoints>,
+    /// What the adapter asked to tell the user, until `take_notices`.
+    notices: Vec<String>,
+    /// The lines log points printed, until `take_output`.
+    output: Vec<String>,
 }
 
 impl Default for DebugState {
@@ -212,6 +216,8 @@ impl Default for DebugState {
             phase: Phase::Idle,
             run: None,
             last_sent_breakpoints: HashMap::new(),
+            notices: Vec::new(),
+            output: Vec::new(),
         }
     }
 }
@@ -258,6 +264,18 @@ impl DebugState {
                 None
             }
         }
+    }
+
+    /// What the adapter has asked to tell the user since the last call, such as
+    /// a breakpoint's condition it could not evaluate (it pauses there then).
+    pub fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
+    }
+
+    /// The lines log points have printed since the last call. The adapter
+    /// sends them itself: they are not in the program's own output.
+    pub fn take_output(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.output)
     }
 
     /// Whether the Run menu's `Debug Project` button should show as busy
@@ -322,12 +340,12 @@ impl DebugState {
 
     /// Advances whatever step is currently in flight — called once a frame,
     /// same "poll everything non-blocking" shape `LspState::sync` already
-    /// uses for its own handshakes. `docs` are the open documents, whose
-    /// breakpoints a program that just arrived starts with.
-    pub fn poll(&mut self, registry: &Registry, docs: &[Document]) {
+    /// uses for its own handshakes. `breakpoints` are those a program that just
+    /// arrived starts with, by file (`EditorState::breakpoints`).
+    pub fn poll<'a>(&mut self, registry: &Registry, breakpoints: impl Iterator<Item = (&'a Path, &'a Breakpoints)>) {
         self.phase = match std::mem::replace(&mut self.phase, Phase::Idle) {
             Phase::RequestingPort { rx, adapter } => self.poll_requesting_port(rx, adapter),
-            Phase::AwaitingProgram => self.poll_awaiting_program(registry, docs),
+            Phase::AwaitingProgram => self.poll_awaiting_program(registry, breakpoints),
             Phase::AwaitingInitializeResponse {
                 session,
                 rx,
@@ -349,6 +367,7 @@ impl DebugState {
                 initial_breakpoints,
                 breakpoints_sent,
                 &mut self.last_sent_breakpoints,
+                &log_message_for(registry, &self.run),
             ),
             Phase::AwaitingConfigurationDone { session, rx } => poll_awaiting_configuration_done(session, rx),
             Phase::Attached {
@@ -356,7 +375,7 @@ impl DebugState {
                 paused,
                 stack_trace_rx,
                 var_fetch,
-            } => poll_attached(session, paused, stack_trace_rx, var_fetch),
+            } => poll_attached(session, paused, stack_trace_rx, var_fetch, &mut self.notices, &mut self.output),
             other @ (Phase::Idle | Phase::Failed(_)) => other,
         };
     }
@@ -392,7 +411,11 @@ impl DebugState {
     }
 
     /// Attaches to the next program that has connected to the relay, if any.
-    fn poll_awaiting_program(&mut self, registry: &Registry, docs: &[Document]) -> Phase {
+    fn poll_awaiting_program<'a>(
+        &mut self,
+        registry: &Registry,
+        breakpoints: impl Iterator<Item = (&'a Path, &'a Breakpoints)>,
+    ) -> Phase {
         let Some(Run { relay, adapter: Some((adapter, adapter_port)) }) = &self.run else {
             return Phase::Idle;
         };
@@ -410,10 +433,9 @@ impl DebugState {
         else {
             return Phase::Failed(format!("the {} debug adapter gave no usable attach arguments", adapter.adapter_id));
         };
-        let initial_breakpoints = docs
-            .iter()
-            .filter(|doc| !doc.breakpoints.is_empty())
-            .map(|doc| (doc.path.clone(), doc.breakpoints.clone()))
+        let initial_breakpoints = breakpoints
+            .filter(|(_, breakpoints)| !breakpoints.is_empty())
+            .map(|(path, breakpoints)| (path.to_path_buf(), breakpoints.clone()))
             .collect();
         match DapSession::connect(*adapter_port) {
             Ok(mut session) => match session.send_request(
@@ -530,7 +552,7 @@ impl DebugState {
         let _ = session.send_request(command, json!({ "threadId": frame.thread_id }));
     }
 
-    /// Re-sends `setBreakpoints` for every open document whose breakpoint
+    /// Re-sends `setBreakpoints` for every file whose breakpoint
     /// set has changed since it was last sent (`PLAN.md` Track 23 Phase
     /// 2) — a no-op outside `Attached` (nothing to send to), and a no-op
     /// per-file when nothing about that file's own set changed
@@ -538,17 +560,20 @@ impl DebugState {
     /// `app.rs`, same "cheap enough to recompute every frame, no dirty
     /// flag needed" shape `folding`'s own fresh-every-frame recomputation
     /// already establishes.
-    pub fn sync_breakpoints<'a>(&mut self, docs: impl Iterator<Item = &'a Document>) {
-        let current: Vec<(&'a Path, &'a HashSet<usize>)> = docs.map(|d| (d.path.as_path(), &d.breakpoints)).collect();
-        let to_send = breakpoints_to_resend(&self.last_sent_breakpoints, current.into_iter());
-        if to_send.is_empty() {
-            return;
-        }
+    pub fn sync_breakpoints<'a>(
+        &mut self,
+        registry: &Registry,
+        current: impl Iterator<Item = (&'a Path, &'a Breakpoints)>,
+    ) {
+        let log_message = log_message_for(registry, &self.run);
         let Phase::Attached { session, .. } = &mut self.phase else {
             return;
         };
-        for (path, lines) in to_send {
-            let _ = session.send_request("setBreakpoints", set_breakpoints_args(&path, &lines));
+        for (path, lines) in breakpoints_to_resend(&self.last_sent_breakpoints, current) {
+            if let Some(kept) = self.last_sent_breakpoints.get(&path).and_then(|sent| without_recounted(sent, &lines)) {
+                let _ = session.send_request("setBreakpoints", set_breakpoints_args(&path, &kept, &log_message));
+            }
+            let _ = session.send_request("setBreakpoints", set_breakpoints_args(&path, &lines, &log_message));
             self.last_sent_breakpoints.insert(path, lines);
         }
     }
@@ -557,15 +582,40 @@ impl DebugState {
 /// `setBreakpoints`' own DAP request arguments for one source file. Each
 /// line is sent one-past its own value because `initialize`'s own
 /// `linesStartAt1: true` (Phase 1) makes DAP line numbers 1-indexed, while
-/// `lines` (from `Document::breakpoints`) stays 0-indexed like every other
-/// line-number field in this codebase.
-fn set_breakpoints_args(path: &Path, lines: &HashSet<usize>) -> Value {
-    let mut sorted: Vec<usize> = lines.iter().copied().collect();
-    sorted.sort_unstable();
-    json!({
-        "source": { "path": path.display().to_string() },
-        "breakpoints": sorted.iter().map(|line| json!({ "line": line + 1 })).collect::<Vec<_>>(),
-    })
+/// `Document::breakpoints` stays 0-indexed like every other line-number field
+/// in this codebase. `log_message` is `log_message_for` the adapter.
+fn set_breakpoints_args(path: &Path, breakpoints: &Breakpoints, log_message: &dyn Fn(&str) -> String) -> Value {
+    let sent: Vec<Value> = breakpoints
+        .iter()
+        .map(|(line, breakpoint)| match breakpoint {
+            Breakpoint::Always => json!({ "line": line + 1 }),
+            Breakpoint::When(condition) => json!({ "line": line + 1, "condition": condition }),
+            Breakpoint::OnHit(count) => json!({ "line": line + 1, "hitCondition": count.to_string() }),
+            Breakpoint::Log(message) => json!({ "line": line + 1, "logMessage": log_message(message) }),
+        })
+        .collect();
+    json!({ "source": { "path": path.display().to_string() }, "breakpoints": sent })
+}
+
+/// How `run`'s adapter must be sent a log point's message.
+fn log_message_for<'a>(registry: &'a Registry, run: &'a Option<Run>) -> impl Fn(&str) -> String + 'a {
+    let adapter = run.as_ref().and_then(|run| run.adapter.as_ref());
+    let adapter_id = adapter.map_or("", |(adapter, _)| adapter.adapter_id.as_str());
+    move |message| registry.debug_log_message(adapter_id, message)
+}
+
+/// `now` without the breakpoints `sent` had on the same line with another hit
+/// count; `None` when there are none. java-debug cannot change the count of a
+/// breakpoint it has (JDI takes no filter for a request already enabled), so
+/// such a one has to be taken away before it is sent again.
+fn without_recounted(sent: &Breakpoints, now: &Breakpoints) -> Option<Breakpoints> {
+    let count = |breakpoint: &Breakpoint| match breakpoint {
+        Breakpoint::OnHit(count) => Some(*count),
+        _ => None,
+    };
+    let mut kept = now.clone();
+    kept.retain(|line, breakpoint| sent.get(line).is_none_or(|sent| count(sent) == count(breakpoint)));
+    (kept.len() < now.len()).then_some(kept)
 }
 
 /// Pure diffing logic behind `DebugState::sync_breakpoints`, split out so
@@ -578,9 +628,9 @@ fn set_breakpoints_args(path: &Path, lines: &HashSet<usize>) -> Value {
 /// for every open, breakpoint-free tab every frame would be pure noise the
 /// adapter never needed telling.
 fn breakpoints_to_resend<'a>(
-    last_sent: &HashMap<PathBuf, HashSet<usize>>,
-    current: impl Iterator<Item = (&'a Path, &'a HashSet<usize>)>,
-) -> Vec<(PathBuf, HashSet<usize>)> {
+    last_sent: &HashMap<PathBuf, Breakpoints>,
+    current: impl Iterator<Item = (&'a Path, &'a Breakpoints)>,
+) -> Vec<(PathBuf, Breakpoints)> {
     current
         .filter(|(path, lines)| {
             let previously_sent = last_sent.get(*path);
@@ -594,7 +644,7 @@ fn poll_awaiting_initialize(
     session: DapSession,
     rx: Receiver<DapResult>,
     attach_args: Value,
-    initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>,
+    initial_breakpoints: Vec<(PathBuf, Breakpoints)>,
 ) -> Phase {
     match rx.try_recv() {
         Ok(Ok(_capabilities)) => attach(session, attach_args, initial_breakpoints),
@@ -609,7 +659,7 @@ fn poll_awaiting_initialize(
     }
 }
 
-fn attach(mut session: DapSession, attach_args: Value, initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>) -> Phase {
+fn attach(mut session: DapSession, attach_args: Value, initial_breakpoints: Vec<(PathBuf, Breakpoints)>) -> Phase {
     match session.send_request("attach", attach_args) {
         Ok(attach_rx) => Phase::Attaching {
             session,
@@ -629,9 +679,10 @@ fn poll_attaching(
     attach_rx: Receiver<DapResult>,
     mut attach_done: bool,
     mut initialized_event_seen: bool,
-    initial_breakpoints: Vec<(PathBuf, HashSet<usize>)>,
+    initial_breakpoints: Vec<(PathBuf, Breakpoints)>,
     mut breakpoints_sent: bool,
-    last_sent_breakpoints: &mut HashMap<PathBuf, HashSet<usize>>,
+    last_sent_breakpoints: &mut HashMap<PathBuf, Breakpoints>,
+    log_message: &dyn Fn(&str) -> String,
 ) -> Phase {
     for (event, _body) in session.poll_events() {
         if event == "initialized" {
@@ -644,7 +695,7 @@ fn poll_attaching(
     // against resending on every later poll of this same phase).
     if initialized_event_seen && !breakpoints_sent {
         for (path, lines) in &initial_breakpoints {
-            let _ = session.send_request("setBreakpoints", set_breakpoints_args(path, lines));
+            let _ = session.send_request("setBreakpoints", set_breakpoints_args(path, lines, log_message));
             last_sent_breakpoints.insert(path.clone(), lines.clone());
         }
         breakpoints_sent = true;
@@ -703,6 +754,8 @@ fn poll_attached(
     mut paused: Option<PausedFrame>,
     mut stack_trace_rx: Option<(i64, Receiver<DapResult>)>,
     mut var_fetch: VarFetch,
+    notices: &mut Vec<String>,
+    output: &mut Vec<String>,
 ) -> Phase {
     for (event, body) in session.poll_events() {
         match event.as_str() {
@@ -730,6 +783,12 @@ fn poll_attached(
                 stack_trace_rx = None;
                 var_fetch = VarFetch::Idle;
             }
+            "output" if body.get("category").and_then(Value::as_str) != Some("telemetry") => {
+                let text = body.get("output").and_then(Value::as_str).unwrap_or_default();
+                output.extend(text.lines().map(str::to_string));
+            }
+            // java-debug's own event, not DAP's.
+            "usernotification" => notices.extend(body.get("message").and_then(Value::as_str).map(str::to_string)),
             _ => {}
         }
     }

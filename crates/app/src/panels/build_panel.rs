@@ -493,6 +493,12 @@ impl BuildState {
         }
     }
 
+    /// Adds a line the running program did not print itself, such as a log
+    /// point's.
+    pub fn push_line(&mut self, text: String) {
+        self.rows.push(BuildRow { text, problem: None });
+    }
+
     /// Everything the panel shows, one row a line.
     #[cfg(test)]
     pub fn output(&self) -> String {

@@ -489,6 +489,7 @@ fn write_edit(doc: &mut Document, parser: &mut Option<IncrementalParser>, old_te
     doc.lsp_sync_pending = true;
     if let Some(parser) = parser.as_mut() {
         let edit = syntax::diff_edit(old_text, new_text);
+        breakpoint_gutter::move_breakpoints(doc, old_text, &edit);
         parser.reparse(new_text, edit);
         doc.diagnostics = syntax::syntax_errors(parser.tree().expect("just reparsed"));
     }
@@ -2877,8 +2878,8 @@ pub fn show(
         breakpoint_gutter::show_breakpoint_gutter(
             ui,
             &shell_out.base,
-            &mut doc.breakpoints,
-            &id_salt,
+            doc,
+            widget_id,
             gutter_left,
             dark_mode,
         );

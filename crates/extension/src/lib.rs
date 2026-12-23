@@ -556,6 +556,13 @@ pub trait Extension: Send + Sync {
         None
     }
 
+    /// A log point's `message`, whose `{expression}`s the adapter replaces by
+    /// their values, as debug adapter `adapter_id` must be sent it for the rest
+    /// to be printed as typed. `None` — the default — sends it unchanged.
+    fn debug_log_message(&self, _adapter_id: &str, _message: &str) -> Option<String> {
+        None
+    }
+
     /// The process that performs `task` for build tool `tool_id`, or `None`
     /// when this extension does not own that tool, or owns it but has no
     /// support for that particular task (coverage being the realistic case).
