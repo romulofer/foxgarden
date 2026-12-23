@@ -2053,7 +2053,7 @@ pub fn show(
         if typed_dot
             && let Some(cursor_char) = shell_out.caret.map(|c| c.primary)
             && let Some(language) = doc.language
-            && let Some(tree) = parser.as_ref().and_then(|p| p.tree())
+            && let Some(parser) = parser.as_mut()
         {
             let before_dot_char = cursor_char.saturating_sub(1);
             let word_range = word_before_cursor(&old_text, before_dot_char);
@@ -2061,9 +2061,10 @@ pub fn show(
                 let receiver_start = char_to_byte(&old_text, word_range.start);
                 let receiver_end = char_to_byte(&old_text, word_range.end);
                 let receiver = old_text[receiver_start..receiver_end].to_string();
-                let local_candidates =
-                    dot_completion_candidates(language, tree, &old_text, receiver_end, &receiver, project);
                 let anchor_byte = char_to_byte(&old_text, cursor_char);
+                let (tree, completed) = with_a_member_named(parser, &old_text, anchor_byte);
+                let local_candidates =
+                    dot_completion_candidates(language, &tree, &completed, receiver_end, &receiver, project);
                 // `request_completion` is `None` for a language with no
                 // running language server, so it needs no gate of its own.
                 let lsp_rx = lsp.request_completion(doc, anchor_byte, crate::lsp_state::CompletionTrigger::Character("."));
@@ -3158,6 +3159,19 @@ fn server_popup(
     let mut state = CompletionState::open(anchor_byte, Vec::new());
     state.set_pending_lsp(rx, cursor_byte);
     Some(state)
+}
+
+/// `text` as it will be once the member after the `.` ending at `byte` has a
+/// name, and its tree. A `.` with nothing after it can break the parse of the
+/// whole class around it (`this.` right before the method's `}`), which would
+/// then have no members to offer. `text` must be what `parser` last parsed.
+fn with_a_member_named(parser: &mut IncrementalParser, text: &str, byte: usize) -> (Tree, String) {
+    let mut completed = text.to_string();
+    if !text[byte..].starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+        completed.insert(byte, 'x');
+    }
+    let tree = parser.parse_aside(&completed, syntax::diff_edit(text, &completed));
+    (tree, completed)
 }
 
 /// Dot-completion's candidates — the one entry point the trigger above

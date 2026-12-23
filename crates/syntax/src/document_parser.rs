@@ -61,6 +61,17 @@ impl IncrementalParser {
         self.tree = self.parser.parse(source, self.tree.as_ref());
         self.tree.as_ref().expect("parse must succeed")
     }
+
+    /// The tree of `source`, a text that differs from the last parsed one by
+    /// `edit`, without taking it for the document's: for asking what the file
+    /// would hold with something added to it.
+    pub fn parse_aside(&mut self, source: &str, edit: InputEdit) -> Tree {
+        let mut tree = self.tree.clone();
+        if let Some(tree) = tree.as_mut() {
+            tree.edit(&edit);
+        }
+        self.parser.parse(source, tree.as_ref()).expect("parse must succeed")
+    }
 }
 
 /// Converts a byte offset in `text` into a tree-sitter `Point` (row/column),

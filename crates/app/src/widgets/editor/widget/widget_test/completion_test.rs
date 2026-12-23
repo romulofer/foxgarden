@@ -922,3 +922,48 @@ fn a_dot_opens_its_popup_over_one_still_waiting_for_the_server() {
     let state = completion.expect("the member popup is open");
     assert!(visible_labels(&state, &text, caret + 1).iter().any(|label| label == "count"));
 }
+
+/// A `.` with nothing after it yet breaks the parse, up to the whole class
+/// when a `}` follows. The members are offered all the same.
+#[test]
+fn a_dot_offers_the_members_whatever_follows_it() {
+    for body in [
+        "this|",
+        "this|\n",
+        "this|\n        count = 1;",
+        "this|\n        int b = 1;",
+        "this|\n        run();",
+        "this|\n        return;",
+        "this|\n        if (true) {}",
+        "run(this|);",
+        "run(this|, 1);",
+        "if (this|) {}",
+        "int b = this|",
+        "for (int i = 0; i < this|; i++) {}",
+        "Runnable r = () -> { this| };",
+    ] {
+        let source = format!("class Foo {{\n    int count;\n    void a() {{\n        {body}\n    }}\n    void run() {{}}\n}}\n");
+        let caret = source.find('|').unwrap();
+
+        let (text, completion) = type_in_foo_java(&source, ".", &[], None);
+
+        let labels = completion.map(|state| visible_labels(&state, &text, caret + 1)).unwrap_or_default();
+        for member in ["count", "a", "run"] {
+            assert!(labels.iter().any(|label| label == member), "{member} is missing after {body:?}: {labels:?}");
+        }
+    }
+}
+
+#[test]
+fn a_kotlin_dot_offers_the_members_right_before_a_closing_brace() {
+    let source = "class Foo {\n    val count: Int = 1\n    fun a() {\n        this.\n    }\n    fun run() {}\n}\n";
+    let byte = source.find("this.").unwrap() + "this.".len();
+    let mut parser = parsed(Language::Kotlin, source).unwrap();
+
+    let (tree, completed) = with_a_member_named(&mut parser, source, byte);
+    let items = dot_completion_candidates(Language::Kotlin, &tree, &completed, byte - 1, "this", None)
+        .expect("this. should resolve inside its own class");
+
+    let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+    assert_eq!(labels, ["count", "a", "run"]);
+}
