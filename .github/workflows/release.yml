@@ -58,6 +58,14 @@ jobs:
         with:
           repository: romulofer/svelte-foxgarden
           path: svelte-foxgarden
+      - uses: actions/checkout@v4
+        with:
+          repository: romulofer/lua-foxgarden
+          path: lua-foxgarden
+      - uses: actions/checkout@v4
+        with:
+          repository: romulofer/love2d-foxgarden
+          path: love2d-foxgarden
 
       # eframe (winit) needs X11/Wayland/xkbcommon dev headers to build, and
       # rfd's Linux backend needs GTK3 for its native file-open/save
