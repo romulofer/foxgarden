@@ -385,3 +385,17 @@ fn a_dot_after_a_lambda_offers_what_it_returns() {
 
     assert!(app.active_tab_text().contains(".first().name"), "{}", app.active_tab_text());
 }
+
+#[test]
+fn a_dot_after_a_java_value_offers_the_getters_lombok_adds() {
+    let order = "import lombok.Data;\n\n@Data\nclass Order {\n    private String customer;\n}\n";
+    let before = "class Shop {\n    void run(Order order) {\n        ";
+    let shop = format!("{before}\n    }}\n}}\n");
+    let mut app = E2e::launch(&[("Order.java", order), ("Shop.java", &shop)]);
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "order.getc");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("order.getCustomer"), "{}", app.active_tab_text());
+}

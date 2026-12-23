@@ -1184,6 +1184,36 @@ fn a_dot_after_a_java_lambda_offers_what_it_returns() {
     }
 }
 
+/// No file declares any of what is offered.
+#[test]
+fn a_dot_offers_what_lombok_adds_to_a_class() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Entity.java", "import lombok.Getter;\n@Getter\nclass Entity {\n    private Long id;\n}\n"),
+        ("Order.java", "import lombok.*;\n@Data @Builder\nclass Order extends Entity {\n    private Customer customer;\n}\n"),
+        ("Customer.java", "@lombok.Value\nclass Customer {\n    String name;\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let shop = "class Shop {\n    void run(Order order) {\n        BODY\n    }\n}\n";
+
+    for (body, expected) in [
+        ("order@.", &["getCustomer", "setCustomer", "getId"][..]),
+        ("order.getCustomer()@.", &["getName"]),
+        ("Order@.", &["builder", "OrderBuilder"]),
+        ("Order.builder()@.", &["customer", "build"]),
+        ("Order.builder().customer(null).build()@.", &["getCustomer", "setCustomer", "getId"]),
+        ("Order.OrderBuilder builder = null; builder@.", &["customer", "build"]),
+    ] {
+        let mut offered = offered_after(Language::Java, shop, body, &project).unwrap_or_default();
+        let mut expected = expected.to_vec();
+        offered.sort();
+        expected.sort();
+        assert_eq!(offered, expected, "{body}");
+    }
+}
+
 #[test]
 fn a_dot_after_a_kotlin_lambda_offers_what_it_returns() {
     let dir = tempfile::tempdir().unwrap();
