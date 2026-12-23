@@ -1,4 +1,5 @@
 use fg_i18n::{msg, t};
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::Path;
@@ -8,7 +9,7 @@ use std::sync::Arc;
 use egui::{Event, FontId, Key};
 use fg_core::{Diagnostic, Document, Language, Project};
 use ropey::Rope;
-use syntax::{IncrementalParser, MemberKind, MemberView, ReceiverType, Tree, TypeMember};
+use syntax::{IncrementalParser, MemberKind, MemberStep, MemberView, ReceiverType, Tree, TypeMember};
 
 use super::auto_edit::{
     CaseConversion, apply_auto_indent, apply_auto_pair, apply_auto_pair_delete, convert_selection_case,
@@ -3208,28 +3209,15 @@ fn dot_completion_candidates(
     receiver: &str,
     project: Option<&Project>,
 ) -> Option<Vec<CompletionItem>> {
-    let mut resolved = syntax::receiver_type(tree, source, language, cursor_byte, receiver)?;
-    let types = TypeLookup { language, project };
+    let found = syntax::receiver_type(tree, source, language, cursor_byte, receiver)?;
     let edited = Rc::new(ParsedFile {
         tree: tree.clone(),
         source: source.to_string(),
     });
-    let mut steps = VecDeque::from(std::mem::take(&mut resolved.steps));
-    let mut place = types.place_of(&resolved, &edited)?;
+    let types = TypeLookup::new(language, project, edited.clone());
     let mut steps_left = MAX_MEMBER_STEPS;
-    while let Some(step) = steps.pop_front() {
-        steps_left = steps_left.checked_sub(1)?;
-        // Declared by the type itself, else by the nearest supertype.
-        let (mut member_type, file) = types.up_from(place).find_map(|place| {
-            let found = syntax::member_type(&place.file.tree, &place.file.source, language, &place.type_name, &step)?;
-            Some((found, place.file))
-        })?;
-        for step in std::mem::take(&mut member_type.steps).into_iter().rev() {
-            steps.push_front(step);
-        }
-        place = types.place_of(&member_type, &file)?;
-        resolved = member_type;
-    }
+    let (resolved, place) = types.follow(found, &edited, &mut steps_left)?;
+    let place = place?;
 
     let mut members = types.members(&place, resolved.view);
     let inherited_view = match resolved.view {
@@ -3249,8 +3237,9 @@ fn dot_completion_candidates(
 }
 
 /// How many members are followed to a receiver's type. Bounded, as two can each
-/// be given the other's value.
-const MAX_MEMBER_STEPS: usize = 64;
+/// be given the other's value, and a lambda's value is followed again for each
+/// one after it.
+const MAX_MEMBER_STEPS: usize = 256;
 
 /// How far up from a type its inherited members are looked for.
 const MAX_SUPERTYPE_LEVELS: usize = 8;
@@ -3270,15 +3259,69 @@ struct TypePlace {
 struct TypeLookup<'a> {
     language: Language,
     project: Option<&'a Project>,
+    /// The files gone through, by the name of the type each was looked up for,
+    /// `None` when the project has none. The one being edited comes first.
+    files: RefCell<Vec<(String, Option<Rc<ParsedFile>>)>>,
 }
 
-impl TypeLookup<'_> {
-    /// Where the type an answer about `asked` names is.
+impl<'a> TypeLookup<'a> {
+    fn new(language: Language, project: Option<&'a Project>, edited: Rc<ParsedFile>) -> Self {
+        Self {
+            language,
+            project,
+            files: RefCell::new(vec![(String::new(), Some(edited))]),
+        }
+    }
+
+    /// The type at the end of `found.steps`, and where it is when the project
+    /// has it. `found` is an answer about `asked`. `None` when a member on the
+    /// way is not found.
+    fn follow(
+        &self,
+        mut found: ReceiverType,
+        asked: &Rc<ParsedFile>,
+        steps_left: &mut usize,
+    ) -> Option<(ReceiverType, Option<TypePlace>)> {
+        // Each with the file it is written in.
+        let written_in = |file: &Rc<ParsedFile>, steps: &mut Vec<MemberStep>| {
+            std::mem::take(steps).into_iter().map(|step| (step, file.clone())).collect::<VecDeque<_>>()
+        };
+        let mut steps = written_in(asked, &mut found.steps);
+        let mut place = self.place_of(&found, asked);
+        while let Some((mut step, file)) = steps.pop_front() {
+            *steps_left = steps_left.checked_sub(1)?;
+            let returns = step.returns.take().and_then(|returns| self.follow(*returns, &file, steps_left));
+            step.returns = returns.map(|(returns, _)| Box::new(returns));
+            // Declared by the type itself, else by the nearest supertype.
+            let (mut member_type, declared_in) = self.up_from(place?).find_map(|place| {
+                let ParsedFile { tree, source } = &*place.file;
+                let found = syntax::member_type(tree, source, self.language, &place.type_name, &step)?;
+                Some((found, place.file))
+            })?;
+            let mut first = written_in(&declared_in, &mut member_type.steps);
+            first.append(&mut steps);
+            steps = first;
+            place = self.place_of(&member_type, &declared_in);
+            found = member_type;
+        }
+        Some((found, place))
+    }
+
+    /// Where the type an answer about `asked` names is: a project file named
+    /// after it, else one already gone through, as `List<Line>` may have been
+    /// read next to `Line`.
     fn place_of(&self, found: &ReceiverType, asked: &Rc<ParsedFile>) -> Option<TypePlace> {
         let file = if found.in_this_file {
             asked.clone()
         } else {
-            self.parse_type_source(&found.source_name)?
+            self.parse_type_source(&found.source_name).or_else(|| {
+                let declares = |file: &Rc<ParsedFile>| {
+                    let type_name = found.type_name.clone();
+                    let place = TypePlace { type_name, file: file.clone() };
+                    !self.members(&place, MemberView::Inside).is_empty()
+                };
+                self.files.borrow().iter().filter_map(|(_, file)| file.as_ref()).find(|file| declares(file)).cloned()
+            })?
         };
         Some(TypePlace {
             type_name: found.type_name.clone(),
@@ -3310,8 +3353,17 @@ impl TypeLookup<'_> {
         Some(TypePlace { file, ..beside })
     }
 
-    /// The parse of the project file `type_name` is declared in.
+    /// The parse of the project file named after `type_name`.
     fn parse_type_source(&self, type_name: &str) -> Option<Rc<ParsedFile>> {
+        let known = self.files.borrow().iter().find(|(name, _)| name == type_name).map(|(_, file)| file.clone());
+        known.unwrap_or_else(|| {
+            let file = self.read_type_source(type_name);
+            self.files.borrow_mut().push((type_name.to_string(), file.clone()));
+            file
+        })
+    }
+
+    fn read_type_source(&self, type_name: &str) -> Option<Rc<ParsedFile>> {
         let path = codegen::find_type_source(&self.project?.tree, type_name, self.language)?;
         let source = std::fs::read_to_string(&path).ok()?;
         let mut parser = IncrementalParser::new(self.language)?;

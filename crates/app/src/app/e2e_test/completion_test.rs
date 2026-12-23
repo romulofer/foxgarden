@@ -370,3 +370,18 @@ fn a_dot_after_it_offers_what_the_list_holds() {
 
     assert!(app.active_tab_text().contains("it.total"), "{}", app.active_tab_text());
 }
+
+#[test]
+fn a_dot_after_a_lambda_offers_what_it_returns() {
+    let order = "class Order(val customer: Customer)\n";
+    let customer = "class Customer(val name: String)\n";
+    let before = "class Shop(val orders: List<Order>) {\n    fun run() {\n        ";
+    let shop = format!("{before}\n    }}\n}}\n");
+    let mut app = E2e::launch(&[("Order.kt", order), ("Customer.kt", customer), ("Shop.kt", &shop)]);
+    app.click_tree("Shop.kt");
+
+    app.type_into_active_tab(before.chars().count(), "orders.map { it.customer }.first().n");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains(".first().name"), "{}", app.active_tab_text());
+}

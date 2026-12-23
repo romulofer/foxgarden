@@ -1079,6 +1079,7 @@ fn a_dot_asks_for_members_after_whatever_can_have_them() {
 /// The property's type is told by another file, and so is that one's.
 #[test]
 fn a_dot_after_a_variable_set_to_a_chain_offers_its_members() {
+    test_support::install_grammars();
     let dir = tempfile::tempdir().unwrap();
     for (name, source) in [
         ("Store", "class Store(val clerk: Clerk) {\n    val first = clerk.color\n    val left = Loop().right\n}\n"),
@@ -1105,6 +1106,7 @@ fn a_dot_after_a_variable_set_to_a_chain_offers_its_members() {
 /// `Order` there, a repository's entity here.
 #[test]
 fn a_dot_after_a_loop_or_lambda_variable_offers_what_the_collection_holds() {
+    test_support::install_grammars();
     let dir = tempfile::tempdir().unwrap();
     for (name, source) in [
         ("Store.java", "import java.util.List;\nclass Store {\n    List<Line> lines() { return null; }\n    static class Line { int amount; }\n}\n"),
@@ -1133,4 +1135,88 @@ fn a_dot_after_a_loop_or_lambda_variable_offers_what_the_collection_holds() {
     assert_eq!(offered("orders.findById(1L).ifPresent(x -> x.);"), total);
     assert_eq!(offered("var x = orders.findAll().get(0); x."), total);
     assert_eq!(offered("store.unknown().forEach(x -> x.);"), None);
+}
+
+/// What the `.` after the `@` in `body`, put in place of `BODY` in `shop`,
+/// offers when it was just typed: nothing follows it yet.
+fn offered_after(language: Language, shop: &str, body: &str, project: &fg_core::Project) -> Option<Vec<String>> {
+    test_support::install_grammars();
+    let source = shop.replace("BODY", body);
+    let dot = source.find("@.").unwrap() + 1;
+    let source = source.replacen("@.", ".", 1);
+    let receiver = source[..dot - 1].rsplit(|c: char| !c.is_alphanumeric()).next().unwrap().to_string();
+    let mut parser = IncrementalParser::new(language).unwrap();
+    parser.parse(&source);
+    let (tree, completed) = with_a_member_named(&mut parser, &source, dot);
+    let items = dot_completion_candidates(language, &tree, &completed, dot - 1, &receiver, Some(project))?;
+    Some(labels(&items))
+}
+
+/// Each type on the way is in a file of its own.
+#[test]
+fn a_dot_after_a_java_lambda_offers_what_it_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Order.java", "import java.util.List;\nclass Order {\n    Customer customer;\n    List<Line> lines;\n    Customer getCustomer() { return customer; }\n    static class Line { int amount; }\n}\n"),
+        ("Customer.java", "class Customer {\n    String name;\n    Order last;\n}\n"),
+        ("Mapper.java", "class Mapper {\n    Dto toDto(Order order) { return null; }\n}\n"),
+        ("Dto.java", "record Dto(int total) { }\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let shop = "import java.util.List;\nclass Shop {\n    List<Order> orders;\n    Mapper mapper;\n    void run() {\n        BODY\n    }\n}\n";
+    // The first by name.
+    let offered = |body: &str| offered_after(Language::Java, shop, body, &project).map(|names| names[0].clone());
+
+    for (body, expected) in [
+        ("orders.stream().map(o -> o.customer).findFirst().get()@.", Some("last")),
+        ("orders.stream().map(Order::getCustomer).filter(c -> c@.)", Some("last")),
+        ("orders.stream().map(o -> o.customer).map(c -> c.last).toList().get(0)@.", Some("customer")),
+        ("orders.stream().flatMap(o -> o.lines.stream()).filter(l -> l@.)", Some("amount")),
+        ("orders.stream().map(mapper::toDto).toList().get(0)@.", Some("total")),
+        ("orders.stream().map(Dto::new).toList().get(0)@.", Some("total")),
+        ("var byCustomer = orders.stream().collect(Collectors.groupingBy(Order::getCustomer)); byCustomer.forEach((c, all) -> c@.);", Some("last")),
+        ("orders.stream().collect(Collectors.groupingBy(o -> o@.))", Some("customer")),
+        ("orders.stream().map(o -> 1).findFirst().get()@.", None),
+    ] {
+        assert_eq!(offered(body).as_deref(), expected, "{body}");
+    }
+}
+
+#[test]
+fn a_dot_after_a_kotlin_lambda_offers_what_it_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        // `Line` has no file of its own.
+        ("Order.kt", "class Order(val customer: Customer, val lines: List<Line>) {\n    val names = lines.map { it.product }\n}\n\nclass Line(val product: Product)\n"),
+        ("Customer.kt", "class Customer(val name: String, val last: Order)\n"),
+        ("Product.kt", "class Product(val price: Int)\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    // Nor has `Dto`, which the edited file declares.
+    let shop = "class Shop(val orders: List<Order>) {\n    fun run() {\n        BODY\n    }\n}\n\nclass Dto(val total: Int)\n";
+    // The first by name.
+    let offered = |body: &str| offered_after(Language::Kotlin, shop, body, &project).map(|names| names[0].clone());
+
+    for (body, expected) in [
+        ("orders.map { it.customer }.first()@.", Some("last")),
+        ("orders.map(Order::customer).forEach { it@. }", Some("last")),
+        ("orders.flatMap { it.lines }.forEach { it@. }", Some("product")),
+        ("orders.first().lines.map { it.product }.forEach { it@. }", Some("price")),
+        ("orders.first().names.first()@.", Some("price")),
+        ("orders.map { Dto(1) }.first()@.", Some("total")),
+        ("orders.first().customer.last.lines.map { Dto(1) }.first()@.", Some("total")),
+        ("orders.groupBy { it.customer }.forEach { (customer, all) -> customer@. }", Some("last")),
+        ("orders.first().let { it.customer }@.", Some("last")),
+        ("orders.first().customer.apply { this@. }", Some("last")),
+        ("orders.first().apply { customer@. }", Some("last")),
+        ("with(orders.first().customer) { last@. }", Some("customer")),
+        ("orders.map { it.customer }.map { it.last }.map { it.customer }.map { it.last }.map { it.customer }.first()@.", Some("last")),
+        ("orders.map { it.nothing }.first()@.", None),
+    ] {
+        assert_eq!(offered(body).as_deref(), expected, "{body}");
+    }
 }

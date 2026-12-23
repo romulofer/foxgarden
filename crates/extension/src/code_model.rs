@@ -89,6 +89,12 @@ pub struct MemberStep {
     pub name: String,
     /// How many arguments it is called with; `None` when it is not called.
     pub arguments: Option<usize>,
+    /// What the function it is given returns, when the member's own type comes
+    /// from that: `customer`'s type in `orders.map { it.customer }`. The core
+    /// follows its `steps` before it asks for the member
+    /// (`Extension::member_type`), so none are left then; it is `None` for a
+    /// type that was not found.
+    pub returns: Option<Box<ReceiverType>>,
 }
 
 /// What the receiver written before a `.` resolves to, or a member's type.
