@@ -6,8 +6,10 @@
 //! like are the extension's; this module only turns them into completion
 //! items and splices the edit.
 
+use std::path::Path;
+
 use fg_core::Language;
-use syntax::{Tree, annotation_candidates, import_edit};
+use syntax::{ImportEdit, Scope, Tree, annotation_candidates, import_edit};
 
 use super::completion::{CompletionItem, CompletionKind};
 
@@ -64,4 +66,41 @@ pub(super) fn apply_with_import(
     final_text.insert_str(edit.byte, &edit.text);
     let cursor_shift = edit.text.chars().count();
     (final_text, cursor_after_label + cursor_shift)
+}
+
+/// The import of the annotation whose name was typed in full and ends at
+/// `name_end` in `text`, the file at `path`: typing `(` or a space after it
+/// passes the popup by. `None` when nothing is to be imported, or when it is
+/// not certain what: several annotations have that name, or a file beside this
+/// one does.
+pub(super) fn import_of_typed_annotation(
+    text: &str,
+    tree: &Tree,
+    language: Language,
+    path: &Path,
+    name_end: usize,
+) -> Option<ImportEdit> {
+    let before = &text[..name_end];
+    let name = &before[before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_').len()..];
+    let at = (name_end - name.len()).checked_sub(1)?;
+    if name.is_empty() || text.as_bytes()[at] != b'@' {
+        return None;
+    }
+    let mut named = annotation_candidates(language).into_iter().filter(|candidate| candidate.name == name);
+    let (Some(candidate), None) = (named.next(), named.next()) else {
+        return None;
+    };
+    let declared_beside = path.with_file_name(name).with_extension(path.extension()?).exists();
+    if declared_beside || in_comment_or_string(text, tree, language, at) {
+        return None;
+    }
+    import_edit(tree, text, language, &candidate.qualified_name).filter(|edit| edit.byte <= at)
+}
+
+/// Whether the character at `byte` is part of a comment or a string: an `@`
+/// there starts no annotation.
+pub(super) fn in_comment_or_string(text: &str, tree: &Tree, language: Language, byte: usize) -> bool {
+    syntax::highlight_spans(tree, text, language).iter().any(|(range, scope)| {
+        range.contains(&byte) && matches!(scope, Scope::Comment | Scope::DocComment | Scope::String)
+    })
 }

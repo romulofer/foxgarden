@@ -6,7 +6,7 @@ use std::sync::Arc;
 use egui::{Event, FontId, Key};
 use fg_core::{Diagnostic, Document, Language, Project};
 use ropey::Rope;
-use syntax::{IncrementalParser, MemberKind, MemberView, Scope, Tree, TypeMember};
+use syntax::{IncrementalParser, MemberKind, MemberView, Tree, TypeMember};
 
 use super::auto_edit::{
     CaseConversion, apply_auto_indent, apply_auto_pair, apply_auto_pair_delete, convert_selection_case,
@@ -1816,8 +1816,13 @@ pub fn show(
     // frame, not just the one the trigger fired on) would close it one
     // frame after it opened, before `poll_lsp` (called much later, near
     // painting) ever got a chance to merge the response in.
+    //
+    // A `.` or an `@` ends the word such a popup waits on, so the reply can no
+    // longer show anything: left open, it kept their own popups from opening.
+    let ends_the_word = text_changed_this_frame
+        && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if s == "." || s == "@")));
     if let Some(state) = completion.as_ref()
-        && !state.has_pending_lsp()
+        && (ends_the_word || !state.has_pending_lsp())
     {
         let cursor_byte = shell_out.caret.map(|c| char_to_byte(&old_text, c.primary));
         if !cursor_byte.is_some_and(|b| !state.visible(&old_text, b).is_empty()) {
@@ -2094,20 +2099,35 @@ pub fn show(
         {
             let anchor_byte = char_to_byte(&old_text, cursor_char);
             let at_byte = anchor_byte.saturating_sub(1);
-            let inside_comment_or_string =
-                syntax::highlight_spans(tree, &old_text, language)
-                    .iter()
-                    .any(|(range, scope)| {
-                        range.contains(&at_byte) && matches!(scope, Scope::Comment | Scope::DocComment | Scope::String)
-                    });
-
-            if !inside_comment_or_string {
+            if !import_completion::in_comment_or_string(&old_text, tree, language, at_byte) {
                 let candidates = import_completion::import_candidates(language);
                 if !candidates.is_empty() {
                     *completion = Some(CompletionState::open(anchor_byte, candidates));
                 }
             }
         }
+    }
+
+    // An annotation typed to its end, then `(` or a space, gets the import it
+    // would have got from the popup. An edit of its own, so one undo takes
+    // back only the import.
+    if !multi_cursor_active_at_start
+        && !doc.read_only
+        && text_changed_this_frame
+        && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if s == "(" || s == " ")))
+        && let Some(cursor_char) = shell_out.caret.map(|c| c.primary)
+        && let Some(language) = doc.language
+        && let Some(tree) = parser.as_ref().and_then(|p| p.tree())
+        && let Some(name_end) = char_to_byte(&old_text, cursor_char).checked_sub(1)
+        && let Some(edit) =
+            import_completion::import_of_typed_annotation(&old_text, tree, language, &doc.path, name_end)
+    {
+        let mut imported = old_text.clone();
+        imported.insert_str(edit.byte, &edit.text);
+        apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &imported);
+        manual_caret = Some(Caret::at(cursor_char + edit.text.chars().count()));
+        old_text = imported;
+        *completion = None;
     }
 
     // Completes the Alt+Click interception begun above `shell_out`: place a

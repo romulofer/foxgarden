@@ -832,3 +832,93 @@ fn an_import_resolved_after_accepting_goes_in_without_moving_the_caret_off_its_t
 
     assert_eq!(doc.buffer.to_string(), format!("import {{ getTasks }} from './api';\n{before}getTasks(1023);\n"));
 }
+
+/// Types `typed` one character a frame into `Foo.java`, where `|` is in
+/// `source`, and returns the file's text and what is left of `completion`.
+fn type_in_foo_java(source: &str, typed: &str, beside: &[&str], mut completion: Option<CompletionState>) -> (String, Option<CompletionState>) {
+    let caret = source.find('|').expect("the source marks the caret");
+    let source = source.replace('|', "");
+    let (dir, mut doc) = open_fixture(&source, "Foo.java");
+    for name in beside {
+        test_support::write_file(dir.path(), name, "");
+    }
+    let mut parser = parsed(Language::Java, &source);
+    typing_session(
+        &mut doc,
+        &mut parser,
+        None,
+        &mut completion,
+        &mut crate::panels::config_properties::ConfigPropertiesState::default(),
+        &mut crate::lsp_state::LspState::default(),
+        &mut FindReferencesState::default(),
+        &mut RenameBox::default(),
+        &mut CodeActionGutter::default(),
+        caret,
+        typed.chars().map(|c| vec![egui::Event::Text(c.to_string())]).collect(),
+    );
+    (doc.buffer.to_string(), completion)
+}
+
+const REQUEST_MAPPING: &str = "import org.springframework.web.bind.annotation.RequestMapping;";
+
+/// Typing the whole name leaves the popup nothing to do, and `(` or a space
+/// goes on without accepting it.
+#[test]
+fn an_annotation_typed_to_its_end_gets_its_import() {
+    let source = "package a;\n\n|\nclass Foo {}\n";
+
+    let (text, _) = type_in_foo_java(source, "@RequestMapping(1", &[], None);
+    assert_eq!(text, format!("package a;\n\n{REQUEST_MAPPING}\n\n@RequestMapping(1)\nclass Foo {{}}\n"));
+
+    let (text, _) = type_in_foo_java("package a;\n\nclass Foo {\n    void a(|) {}\n}\n", "@RequestBody B", &[], None);
+    assert!(text.contains("import org.springframework.web.bind.annotation.RequestBody;"), "{text}");
+    assert!(text.contains("void a(@RequestBody B)"), "the caret moves along with the text: {text}");
+}
+
+#[test]
+fn an_annotation_typed_to_its_end_is_imported_only_when_it_is_springs() {
+    let source = "package a;\n\n|\nclass Foo {}\n";
+    let unchanged = |source: &str, typed: &str, beside: &[&str]| {
+        let (text, _) = type_in_foo_java(source, typed, beside, None);
+        assert!(!text.contains("import org.springframework.web.bind.annotation.RequestMapping;"), "{text}");
+    };
+
+    unchanged(source, "@RequestMappin(", &[]);
+    unchanged(source, "RequestMapping(", &[]);
+    unchanged(source, "// @RequestMapping (", &[]);
+    unchanged(source, "@RequestMapping(", &["RequestMapping.java"]);
+    unchanged("import org.springframework.web.bind.annotation.*;\n\n|\nclass Foo {}\n", "@RequestMapping(", &[]);
+    unchanged("import b.RequestMapping;\n\n|\nclass Foo {}\n", "@RequestMapping(", &[]);
+}
+
+/// The popup of a word already finished, still waiting for the server, used
+/// to keep the `@` one from opening until the reply landed.
+#[test]
+fn an_at_sign_opens_its_popup_over_one_still_waiting_for_the_server() {
+    let source = "package a;\n\nclass Foo {\n    int abc;|\n}\n";
+    let mut waiting = CompletionState::open(source.find("abc").unwrap(), Vec::new());
+    let (_tx, rx) = std::sync::mpsc::channel();
+    waiting.set_pending_lsp(rx, source.find(';').unwrap());
+
+    let (text, completion) = type_in_foo_java(source, " @RequestMapp", &[], Some(waiting));
+
+    let state = completion.expect("the annotation popup is open");
+    let caret = text.find("@RequestMapp").unwrap() + "@RequestMapp".len();
+    assert_eq!(visible_labels(&state, &text, caret), ["RequestMapping"]);
+}
+
+/// The same for a `.` typed right after a word, before the reply its own
+/// popup asked for.
+#[test]
+fn a_dot_opens_its_popup_over_one_still_waiting_for_the_server() {
+    let source = "class Foo {\n    int count;\n    void a() {\n        this|;\n    }\n}\n";
+    let caret = source.find('|').unwrap();
+    let mut waiting = CompletionState::open(caret - "this".len(), Vec::new());
+    let (_tx, rx) = std::sync::mpsc::channel();
+    waiting.set_pending_lsp(rx, caret);
+
+    let (text, completion) = type_in_foo_java(source, ".", &[], Some(waiting));
+
+    let state = completion.expect("the member popup is open");
+    assert!(visible_labels(&state, &text, caret + 1).iter().any(|label| label == "count"));
+}
