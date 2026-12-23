@@ -967,3 +967,17 @@ fn a_kotlin_dot_offers_the_members_right_before_a_closing_brace() {
     let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
     assert_eq!(labels, ["count", "a", "run"]);
 }
+
+/// Kotlin need not write a property's type: it is listed all the same, with
+/// the type its literal tells or none.
+#[test]
+fn kotlin_members_without_a_declared_type_are_offered() {
+    let source = "class Foo {\n    val count = 1\n    val name = find()\n    fun run() = find()\n}\n";
+    let tree = kotlin_tree_of(source);
+
+    let items = dot_completion_candidates(Language::Kotlin, &tree, source, source.find("run").unwrap(), "this", None)
+        .expect("this. should resolve inside its own class");
+
+    let shown: Vec<_> = items.iter().map(|item| (item.label.as_str(), item.detail.as_deref())).collect();
+    assert_eq!(shown, [("count", Some("Int")), ("name", None), ("run", None)]);
+}

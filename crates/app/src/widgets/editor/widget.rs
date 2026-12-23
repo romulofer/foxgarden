@@ -3242,7 +3242,7 @@ fn member_as_item(member: TypeMember) -> CompletionItem {
     CompletionItem {
         label: member.name,
         kind,
-        detail: Some(member.type_text),
+        detail: Some(member.type_text).filter(|text| !text.is_empty()),
         has_params,
     }
 }

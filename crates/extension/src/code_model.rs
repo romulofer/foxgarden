@@ -30,7 +30,7 @@ pub struct TypeMember {
     pub kind: MemberKind,
     /// A field's declared type or a method's return type, in the language's
     /// own notation — shown to the user as written, never interpreted by
-    /// the core.
+    /// the core. Empty when the file does not tell it.
     pub type_text: String,
     /// A method's parameters as `(type, name)`, in declaration order. Empty
     /// for a field.
