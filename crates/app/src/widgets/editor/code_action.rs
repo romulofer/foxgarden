@@ -30,6 +30,8 @@
 //!
 //! An extension's own fixes (`syntax::project_fixes`: a missing dependency
 //! added to the build file) are listed first, before the server has answered.
+//! One for a name used without an import waits for that answer: a server that
+//! can import the name has it on the classpath, so nothing is missing.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -57,11 +59,37 @@ struct Offer {
     fix: QuickFix,
 }
 
+impl Offer {
+    /// The name a project fix would import besides changing the project.
+    fn imported_name(&self) -> Option<&str> {
+        match &self.fix {
+            QuickFix::Project { fix, .. } => fix.import.as_deref(),
+            QuickFix::Edit(_) => None,
+        }
+    }
+
+    /// Whether a server's edit writes the qualified `name`: it imports it, or
+    /// qualifies the use.
+    fn writes(&self, name: &str) -> bool {
+        match &self.fix {
+            QuickFix::Edit(edit) => crate::workspace_edit::inserted_texts(edit).iter().any(|text| {
+                text.match_indices(name)
+                    .any(|(at, _)| !text[at + name.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+            }),
+            QuickFix::Project { .. } => false,
+        }
+    }
+}
+
 /// What a picked offer changes, for `app.rs` to apply.
 #[derive(Clone)]
 pub enum QuickFix {
     Edit(lsp_types::WorkspaceEdit),
-    Project(syntax::ProjectFix),
+    Project {
+        fix: syntax::ProjectFix,
+        /// The file with the problem, which `ProjectFix::import` is for.
+        source_file: PathBuf,
+    },
 }
 
 struct Tracked {
@@ -70,11 +98,21 @@ struct Tracked {
     version: i32,
     pending: Option<Receiver<Result<serde_json::Value, ResponseError>>>,
     offers: Vec<Offer>,
+    /// Project fixes that also import a name, not shown until the server's
+    /// reply says whether it could import that name itself.
+    held_back: Vec<Offer>,
     /// Set once the lightbulb itself is clicked — the picker popup stays
     /// open until a title is picked or focus moves elsewhere, same
     /// "click outside/Escape closes it" shape `RenameBox`'s own popup
     /// uses.
     open: bool,
+}
+
+impl Tracked {
+    /// Shows the project fixes that waited for the server, first as ever.
+    fn release_held_back(&mut self) {
+        self.offers.splice(0..0, self.held_back.drain(..));
+    }
 }
 
 /// One slot for whichever tab is currently focused — same "one field, not
@@ -100,6 +138,13 @@ impl CodeActionGutter {
     /// once a frame, right after this widget's own `paint`.
     pub fn take_confirmed(&mut self) -> Option<QuickFix> {
         self.confirmed.take()
+    }
+
+    /// What the picker would list, once the server has answered.
+    #[cfg(test)]
+    pub(crate) fn settled_offers(&self) -> Option<Vec<(&str, &QuickFix)>> {
+        let tracked = self.tracked.as_ref().filter(|tracked| tracked.pending.is_none())?;
+        Some(tracked.offers.iter().map(|offer| (offer.title.as_str(), &offer.fix)).collect())
     }
 
     /// Drops whatever's tracked — used on a tab switch, same "a different
@@ -130,7 +175,7 @@ impl CodeActionGutter {
     /// that line's own active diagnostic (`doc.lsp_diagnostics` only — the
     /// Checkstyle/PMD/SpotBugs sources have no language server behind them
     /// to ask) changes, and polls whatever's already in flight.
-    pub(super) fn update(&mut self, doc: &mut Document, caret_line: usize, lsp: &mut LspState) {
+    pub(crate) fn update(&mut self, doc: &mut Document, caret_line: usize, lsp: &mut LspState) {
         let Some(diagnostic) = diagnostic_on_line(doc, caret_line) else {
             self.tracked = None;
             return;
@@ -140,14 +185,17 @@ impl CodeActionGutter {
             .as_ref()
             .is_some_and(|t| t.doc_path == doc.path && t.line == caret_line && t.version == doc.lsp_version);
         if !stays {
-            let offers = project_offers(doc, &diagnostic);
             let pending = lsp.request_code_action(doc, &diagnostic);
+            let (held_back, offers) = project_offers(doc, &diagnostic)
+                .into_iter()
+                .partition(|offer| pending.is_some() && offer.imported_name().is_some());
             self.tracked = Some(Tracked {
                 doc_path: doc.path.clone(),
                 line: caret_line,
                 version: doc.lsp_version,
                 pending,
                 offers,
+                held_back,
                 open: false,
             });
         }
@@ -155,13 +203,22 @@ impl CodeActionGutter {
         if let Some(rx) = &tracked.pending {
             match rx.try_recv() {
                 Ok(Ok(value)) => {
-                    tracked.offers.extend(offers_from_response(value));
+                    let from_server = offers_from_response(value);
+                    tracked.held_back.retain(|offer| {
+                        !offer.imported_name().is_some_and(|name| from_server.iter().any(|offer| offer.writes(name)))
+                    });
+                    tracked.release_held_back();
+                    tracked.offers.extend(from_server);
                     tracked.pending = None;
                 }
                 // A rejected request or a server that exited mid-request
                 // both degrade the same way every other best-effort LSP
-                // path in this app does: no lightbulb, nothing surfaced.
-                Ok(Err(_)) | Err(TryRecvError::Disconnected) => tracked.pending = None,
+                // path in this app does: no lightbulb of the server's,
+                // nothing surfaced.
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                    tracked.release_held_back();
+                    tracked.pending = None;
+                }
                 Err(TryRecvError::Empty) => {}
             }
         }
@@ -272,7 +329,10 @@ fn project_offers(doc: &Document, diagnostic: &fg_core::Diagnostic) -> Vec<Offer
             let title = LocalizedText::pick(&fix.title, fg_i18n::lang().tag())?.to_string();
             Some(Offer {
                 title,
-                fix: QuickFix::Project(fix),
+                fix: QuickFix::Project {
+                    fix,
+                    source_file: doc.path.clone(),
+                },
             })
         })
         .collect()

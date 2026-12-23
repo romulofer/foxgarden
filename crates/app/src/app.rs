@@ -1896,7 +1896,12 @@ impl FoxGardenApp {
 
     /// Applies a quick fix that changes one of the project's own files, and
     /// says so: that file is often not the one on screen.
-    fn apply_project_fix(&mut self, ctx: &egui::Context, fix: &syntax::ProjectFix) -> Result<(), String> {
+    fn apply_project_fix(
+        &mut self,
+        ctx: &egui::Context,
+        fix: &syntax::ProjectFix,
+        source_file: &Path,
+    ) -> Result<(), String> {
         let applied = crate::workspace_edit::apply_project_fix(
             ctx,
             fix,
@@ -1905,13 +1910,14 @@ impl FoxGardenApp {
             &mut self.last_error,
             &self.save_options,
         )?;
+        crate::workspace_edit::add_import_of(ctx, fix, source_file, &mut self.state, &mut self.parsers)?;
+        ctx.request_repaint();
         let name = fix.file.file_name().unwrap_or_default().to_string_lossy();
         match applied {
-            ProjectFixOutcome::Unchanged => return Ok(()),
+            ProjectFixOutcome::Unchanged => {}
             ProjectFixOutcome::Saved => self.toasts.push_done(msg::file_updated(&name)),
             ProjectFixOutcome::LeftUnsaved => self.toasts.push_done(msg::file_updated_unsaved(&name)),
         }
-        ctx.request_repaint();
         Ok(())
     }
 
@@ -3409,7 +3415,7 @@ impl eframe::App for FoxGardenApp {
             Some(QuickFix::Edit(edit)) => {
                 crate::workspace_edit::apply(ui.ctx(), edit, &mut self.state, &mut self.parsers).map(|_| ())
             }
-            Some(QuickFix::Project(fix)) => self.apply_project_fix(ui.ctx(), &fix),
+            Some(QuickFix::Project { fix, source_file }) => self.apply_project_fix(ui.ctx(), &fix, &source_file),
             None => Ok(()),
         };
         if let Err(err) = applied {

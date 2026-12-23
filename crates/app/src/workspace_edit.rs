@@ -69,6 +69,15 @@ fn edits_by_file(edit: &lsp_types::WorkspaceEdit) -> Vec<(PathBuf, Vec<lsp_types
         .collect()
 }
 
+/// Every text `edit` would write, whichever file it goes to.
+pub(crate) fn inserted_texts(edit: &lsp_types::WorkspaceEdit) -> Vec<String> {
+    edits_by_file(edit)
+        .into_iter()
+        .flat_map(|(_, edits)| edits)
+        .map(|edit| edit.new_text)
+        .collect()
+}
+
 fn as_text_edit(edit: &lsp_types::OneOf<lsp_types::TextEdit, lsp_types::AnnotatedTextEdit>) -> lsp_types::TextEdit {
     match edit {
         lsp_types::OneOf::Left(edit) => edit.clone(),
@@ -175,6 +184,30 @@ pub(crate) fn apply_project_fix(
     } else {
         ProjectFixOutcome::Saved
     })
+}
+
+/// Imports `fix.import`, if it has one, into the file the problem is in. Left
+/// unsaved, like any other quick fix's edit.
+pub(crate) fn add_import_of(
+    ctx: &egui::Context,
+    fix: &syntax::ProjectFix,
+    source_file: &Path,
+    state: &mut EditorState,
+    parsers: &mut [Option<IncrementalParser>],
+) -> Result<(), String> {
+    let Some(name) = &fix.import else { return Ok(()) };
+    let Some(index) = state.find_tab(source_file) else { return Ok(()) };
+    let text = state.open_tabs[index].buffer.to_string();
+    let edit = state.open_tabs[index].language.zip(parsers[index].as_ref().and_then(|parser| parser.tree()));
+    let Some(edit) = edit.and_then(|(language, tree)| syntax::import_edit(tree, &text, language, name)) else {
+        return Ok(());
+    };
+    rewrite_file(ctx, source_file, state, parsers, |text| {
+        let mut text = text.to_string();
+        text.insert_str(edit.byte, &edit.text);
+        Ok(text)
+    })
+    .map(|_| ())
 }
 
 /// Applies every edit in `edits` to `text`, returning the result. Converts

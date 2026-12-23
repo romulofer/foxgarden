@@ -151,3 +151,26 @@ fn a_project_fix_saves_an_open_tab_only_when_it_had_no_other_edits() {
         }
     }
 }
+
+#[test]
+fn a_project_fix_with_an_import_adds_it_to_the_file_with_the_problem() {
+    test_support::install_grammars();
+    let dir = test_support::tempdir();
+    test_support::write_file(dir.path(), "pom.xml", POM);
+    let source = "package a;\n\n@Data\nclass Task {}\n";
+    let file = test_support::write_file(dir.path(), "Task.java", source);
+    let mut doc = Document::open(file.clone(), test_support::languages()).unwrap();
+    let at = source.find("Data").unwrap();
+    let fix = syntax::project_fixes(doc.language.unwrap(), dir.path(), &file, source, at).remove(0);
+    let mut parsers = vec![tabs::open_parser_for(&mut doc)];
+    let mut state = EditorState::default();
+    state.open_tabs.push(doc);
+
+    assert_eq!(fix_project(&mut state, &mut parsers, &fix), ProjectFixOutcome::Saved);
+    let imported = "package a;\n\nimport lombok.Data;\n\n@Data\nclass Task {}\n";
+    for _ in 0..2 {
+        add_import_of(&egui::Context::default(), &fix, &file, &mut state, &mut parsers).unwrap();
+        assert_eq!(state.open_tabs[0].buffer.to_string(), imported);
+    }
+    assert!(state.open_tabs[0].is_dirty(), "the source file is the user's to save");
+}

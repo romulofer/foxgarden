@@ -412,6 +412,11 @@ pub struct ProjectFix {
     pub title: Vec<LocalizedText>,
     /// The file `Extension::apply_project_fix` rewrites.
     pub file: PathBuf,
+    /// The qualified name the file with the problem has to import as well, for
+    /// a name used there without an import (`Extension::import_edit` writes
+    /// it). Such a fix is offered only when the language server has no import
+    /// of that name to offer: when it has, the project does not lack anything.
+    pub import: Option<String>,
 }
 
 /// A named job an extension offers for the open project beyond the build

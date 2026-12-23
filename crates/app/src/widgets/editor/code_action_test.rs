@@ -60,6 +60,7 @@ fn tracked_with_offers(offers: Vec<Offer>) -> CodeActionGutter {
             version: 0,
             pending: None,
             offers,
+            held_back: Vec::new(),
             open: false,
         }),
         confirmed: None,
@@ -148,7 +149,7 @@ fn an_unresolved_import_offers_to_add_its_dependency_before_the_server_answers()
     let tracked = gutter.tracked.as_mut().unwrap();
     assert_eq!(tracked.offers.len(), 1);
     assert!(tracked.offers[0].title.contains("lombok"), "{}", tracked.offers[0].title);
-    assert!(matches!(&tracked.offers[0].fix, QuickFix::Project(fix) if fix.file == dir.path().join("pom.xml")));
+    assert!(matches!(&tracked.offers[0].fix, QuickFix::Project { fix, .. } if fix.file == dir.path().join("pom.xml")));
 
     let (tx, rx) = std::sync::mpsc::channel();
     tracked.pending = Some(rx);
@@ -165,4 +166,60 @@ fn a_warning_on_an_import_offers_no_dependency() {
     let mut gutter = CodeActionGutter::default();
     gutter.update(&mut doc, 0, &mut LspState::default());
     assert!(gutter.tracked.unwrap().offers.is_empty());
+}
+
+/// `document_missing_lombok` with `@Data` alone, and a gutter whose request
+/// for it is still in flight.
+fn gutter_waiting_with_an_import() -> (tempfile::TempDir, Document, CodeActionGutter, ReplySender) {
+    let (dir, mut doc) = document_missing_lombok(fg_core::Severity::Error);
+    doc.buffer.replace(ropey::Rope::from_str("@Data\nclass Task {}\n"));
+    doc.lsp_diagnostics[0].range = 1..5;
+    let mut gutter = CodeActionGutter::default();
+    gutter.update(&mut doc, 0, &mut LspState::default());
+    let tracked = gutter.tracked.as_mut().unwrap();
+    assert_eq!(tracked.offers.len(), 1, "without a server to ask it is offered at once");
+    assert_eq!(tracked.offers[0].imported_name(), Some("lombok.Data"));
+
+    tracked.held_back = std::mem::take(&mut tracked.offers);
+    let (tx, rx) = std::sync::mpsc::channel();
+    tracked.pending = Some(rx);
+    (dir, doc, gutter, tx)
+}
+
+type ReplySender = std::sync::mpsc::Sender<Result<serde_json::Value, ResponseError>>;
+
+fn import_action(name: &str) -> serde_json::Value {
+    let start = serde_json::json!({ "line": 0, "character": 0 });
+    serde_json::json!([{
+        "title": "Import it",
+        "edit": { "changes": { "file:///a/Task.java": [
+            { "range": { "start": start, "end": start }, "newText": format!("import {name};\n\n") }
+        ] } }
+    }])
+}
+
+#[test]
+fn a_dependency_with_an_import_is_offered_once_the_server_has_no_such_import() {
+    for reply in [import_action("lombok.DataSource"), serde_json::Value::Null] {
+        let (_dir, mut doc, mut gutter, tx) = gutter_waiting_with_an_import();
+        gutter.update(&mut doc, 0, &mut LspState::default());
+        assert!(gutter.tracked.as_ref().unwrap().offers.is_empty(), "nothing before the reply");
+        tx.send(Ok(reply)).unwrap();
+        gutter.update(&mut doc, 0, &mut LspState::default());
+        assert!(matches!(gutter.tracked.as_ref().unwrap().offers[0].fix, QuickFix::Project { .. }));
+    }
+
+    let (_dir, mut doc, mut gutter, tx) = gutter_waiting_with_an_import();
+    drop(tx);
+    gutter.update(&mut doc, 0, &mut LspState::default());
+    assert_eq!(gutter.tracked.unwrap().offers.len(), 1, "a server that went away answers nothing");
+}
+
+#[test]
+fn a_dependency_whose_name_the_server_can_import_is_not_offered() {
+    let (_dir, mut doc, mut gutter, tx) = gutter_waiting_with_an_import();
+    tx.send(Ok(import_action("lombok.Data"))).unwrap();
+    gutter.update(&mut doc, 0, &mut LspState::default());
+    let titles: Vec<&str> = gutter.tracked.as_ref().unwrap().offers.iter().map(|offer| offer.title.as_str()).collect();
+    assert_eq!(titles, ["Import it"]);
 }
