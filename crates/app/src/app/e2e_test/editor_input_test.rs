@@ -351,3 +351,32 @@ fn undoing_a_deleted_newline_restores_the_text_exactly() {
 
     assert_eq!(app.active_tab_text(), BODY_JAVA);
 }
+
+/// The empty space under a file shorter than the editor belongs to it: a click
+/// there focuses the editor and puts the caret at the end of the text.
+#[test]
+fn a_click_below_the_last_line_puts_the_caret_at_the_end_of_the_text() {
+    let mut app = E2e::launch(&[("notes.txt", "first line\nlast")]);
+    app.click_tree("notes.txt");
+    app.type_into_active_tab(0, "");
+    let first_line = app.caret_rect();
+    app.press(egui::Modifiers::NONE, egui::Key::Escape);
+
+    app.click_at(first_line.left_top() + egui::vec2(2.0, 200.0), egui::Modifiers::NONE);
+    app.type_text("!");
+
+    assert_eq!(app.active_tab_text(), "first line\nlast!");
+}
+
+/// A selection dragged up from the empty space starts at the end of the text.
+#[test]
+fn a_drag_from_below_the_last_line_selects_from_the_end_of_the_text() {
+    let mut app = E2e::launch(&[("notes.txt", "first line\nlast")]);
+    app.click_tree("notes.txt");
+    app.type_into_active_tab(0, "");
+    let first_line = app.caret_rect();
+
+    app.drag(first_line.left_top() + egui::vec2(2.0, 200.0), first_line.center());
+
+    assert_eq!(app.active_selection(), 0.."first line\nlast".len());
+}

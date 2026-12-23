@@ -230,6 +230,10 @@ pub fn char_offset_for_pos(out: &TextAreaOutput, buffer: &Rope, pos: egui::Pos2)
     if *logical >= buffer.len_lines() {
         return buffer.len_chars();
     }
+    // Below the last line there is no column to aim at: the end of the text.
+    if *logical + 1 == buffer.len_lines() && raw_row >= out.row_offsets[idx] + galley.rows.len().max(1) {
+        return buffer.len_chars();
+    }
     // How far into *this entry's own* (possibly multi-row, once wrapped)
     // galley the click landed — `galley.cursor_from_pos` needs a position
     // relative to the galley's own top, not the viewport's.
@@ -342,6 +346,9 @@ pub fn show(
 
     if pre.response.clicked() || pre.response.drag_started() {
         ui.memory_mut(|m| m.request_focus(id));
+    }
+    if pre.response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
     }
     let has_focus = had_focus_at_frame_start || pre.response.clicked() || pre.response.drag_started();
 

@@ -162,7 +162,7 @@ pub(super) fn layout_visible(
     // TextEdit::multiline(..).id(widget_id)` used to make it — callers
     // (Alt+Click's rect lookup, tests) depend on that exact identity.
     let (_, rect) = ui.allocate_space(egui::vec2(width, content_height(total_rows, row_height)));
-    let response = ui.interact(rect, id, Sense::click_and_drag());
+    let response = sense_to_viewport_bottom(ui, id, rect);
     let content_origin = rect.min;
 
     // How far the content's top has scrolled above the viewport's top.
@@ -183,6 +183,19 @@ pub(super) fn layout_visible(
         row_galleys,
         row_offsets,
     }
+}
+
+/// Senses the pointer over `rect` and over the empty space from its bottom to
+/// the viewport's, so that a click or a drag below the last line reaches a
+/// file shorter than the viewport too. Only the sensing grows: nothing more is
+/// allocated (the scroll range stays the text's), and the response's `rect`
+/// stays the text's own, which is what the overlays measure against.
+fn sense_to_viewport_bottom(ui: &egui::Ui, id: egui::Id, rect: egui::Rect) -> egui::Response {
+    let mut sensed = rect;
+    sensed.max.y = rect.bottom().max(ui.clip_rect().bottom());
+    let mut response = ui.interact(sensed, id, Sense::click_and_drag());
+    response.rect = rect;
+    response
 }
 
 /// Shapes just `rows` (a **visual** row range) against `buffer`, with no
@@ -330,7 +343,7 @@ pub(super) fn layout_visible_wrapped(
     // Same stable-`id` reasoning as `layout_visible`'s own allocate/interact
     // split (see its doc comment).
     let (_, rect) = ui.allocate_space(egui::vec2(width, content_height(total_rows, row_height)));
-    let response = ui.interact(rect, id, Sense::click_and_drag());
+    let response = sense_to_viewport_bottom(ui, id, rect);
     let content_origin = rect.min;
 
     let clip = ui.clip_rect();

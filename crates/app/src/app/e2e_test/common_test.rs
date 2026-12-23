@@ -457,6 +457,26 @@ impl E2e {
         self.settle();
     }
 
+    /// Drags the primary button from `from` to `to`, a frame per event.
+    pub(super) fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for event in [
+            egui::Event::PointerMoved(from),
+            button(from, true),
+            egui::Event::PointerMoved(to),
+            button(to, false),
+        ] {
+            self.harness.event(event);
+            self.harness.step();
+        }
+        self.settle();
+    }
+
     /// Turns the mouse wheel `lines` notches (positive is away from the user)
     /// with `modifiers` held, then lets egui's wheel smoothing play out.
     pub(super) fn wheel(&mut self, modifiers: egui::Modifiers, lines: f32) {
