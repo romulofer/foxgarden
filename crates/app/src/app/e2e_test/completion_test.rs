@@ -200,3 +200,17 @@ fn this_in_a_kotlin_companion_object_offers_the_companions_members() {
 
     assert!(app.active_tab_text().contains("this.create()"), "{}", app.active_tab_text());
 }
+
+/// Typing `this` opens a popup of one row; the members after the `.` need more.
+#[test]
+fn a_popup_that_follows_a_shorter_one_shows_all_its_rows() {
+    let before = "class Shop {\n    int a, b, c, d, e, f;\n    void run() {\n";
+    let source = format!("{before}{}    }}\n}}\n", "\n".repeat(12));
+    let mut app = E2e::launch(&[("Shop.java", &source)]);
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "this.");
+
+    let popup = app.completion_popup_rect().expect("the popup must be open");
+    assert!(popup.height() > 7.0 * 18.0, "7 members in {popup:?}");
+}

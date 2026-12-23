@@ -398,7 +398,11 @@ pub(crate) fn show_list(
                 // an explicit `set_min_width`, just content-sized here
                 // rather than a fixed modal width.
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                egui::ScrollArea::vertical().max_height(max_height).show(ui, |ui| {
+                // The `Area` offers the size of the popup shown before, one
+                // row perhaps; without a minimum the list could not grow past
+                // egui's 64 points. It still shrinks to fewer rows.
+                let list = egui::ScrollArea::vertical().max_height(max_height).min_scrolled_height(max_height);
+                list.show(ui, |ui| {
                     for (i, row) in rows.enumerate() {
                         let response = ui.selectable_label(i == selected, row);
                         if i == selected && scroll_to_selected {
