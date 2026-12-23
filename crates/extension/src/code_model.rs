@@ -41,6 +41,9 @@ pub struct TypeMember {
     /// A field that cannot be reassigned once set. Always `false` for a
     /// method.
     pub read_only: bool,
+    /// Every value has it, whatever its type (Java's `hashCode`): listed after
+    /// the others.
+    pub is_common: bool,
 }
 
 /// Which of a type's members a question is about. The extension decides
@@ -112,6 +115,9 @@ pub struct ReceiverType {
     /// types of that source (`List<Order>`) counts too: the extension that
     /// names it knows its members.
     pub in_this_file: bool,
+    /// The names a [`crate::TypeLibrary`] may know the type by, the likeliest
+    /// first, each with its type arguments. Empty for a type of the project.
+    pub library_names: Vec<String>,
     /// The members to follow from this type to the receiver's own, first to
     /// last: `bar` for `foo.bar.`, when `type_name` is `foo`'s type. Each may
     /// be declared in another file, so the core asks for one at a time

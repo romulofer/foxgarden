@@ -651,6 +651,28 @@ impl ExtensionHandle {
         self.extension.supertype(language_id, tree, source, type_name)
     }
 
+    /// Every type `type_name` extends or implements.
+    pub fn supertypes(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, type_name: &str) -> Vec<ReceiverType> {
+        self.extension.supertypes(language_id, tree, source, type_name)
+    }
+
+    /// The type `written` stands for in `source`.
+    pub fn written_type(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        written: &str,
+        view: MemberView,
+    ) -> Option<ReceiverType> {
+        self.extension.written_type(language_id, tree, source, written, view)
+    }
+
+    /// The types of the project's libraries.
+    pub fn type_library(&self, project_root: &Path, classpath: &[PathBuf]) -> Option<Arc<dyn crate::TypeLibrary>> {
+        self.extension.type_library(project_root, classpath)
+    }
+
     /// `type_name`'s own members as `view` sees them.
     pub fn type_members(
         &self,

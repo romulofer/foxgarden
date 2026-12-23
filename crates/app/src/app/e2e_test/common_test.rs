@@ -112,6 +112,12 @@ impl E2e {
         self.settle();
     }
 
+    /// Has `library` tell of the project's library types: opening the real one
+    /// takes a thread, and finds what this machine has.
+    pub(super) fn set_type_library(&mut self, library: std::sync::Arc<dyn fg_extension::TypeLibrary>) {
+        self.harness.state_mut().config_properties.type_library.set_library(library);
+    }
+
     /// Runs frames until nothing more is requested. `run_ok` rather than
     /// `run`: a frame that leaves an animation or a background poll running
     /// (the caret blink, an in-flight `git diff`) would make `run` panic on

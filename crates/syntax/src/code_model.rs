@@ -37,6 +37,24 @@ pub fn supertype(tree: &Tree, source: &str, language: Language, type_name: &str)
         .find_map(|extension| extension.supertype(language.id(), tree, source, type_name))
 }
 
+/// Every type `type_name` extends or implements (`Extension::supertypes`).
+pub fn supertypes(tree: &Tree, source: &str, language: Language, type_name: &str) -> Vec<ReceiverType> {
+    providers()
+        .extensions
+        .iter()
+        .map(|extension| extension.supertypes(language.id(), tree, source, type_name))
+        .find(|supertypes| !supertypes.is_empty())
+        .unwrap_or_default()
+}
+
+/// The type `written` stands for in `source` (`Extension::written_type`).
+pub fn written_type(tree: &Tree, source: &str, language: Language, written: &str, view: MemberView) -> Option<ReceiverType> {
+    providers()
+        .extensions
+        .iter()
+        .find_map(|extension| extension.written_type(language.id(), tree, source, written, view))
+}
+
 /// `type_name`'s own members as `view` sees them, in source order.
 pub fn type_members(tree: &Tree, source: &str, language: Language, type_name: &str, view: MemberView) -> Vec<TypeMember> {
     providers()

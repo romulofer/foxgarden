@@ -27,6 +27,7 @@ pub(super) fn import_candidates(language: Language) -> Vec<CompletionItem> {
             kind: CompletionKind::Annotation,
             detail: Some(candidate.qualified_name),
             has_params: false,
+            is_common: false,
         })
         .collect()
 }

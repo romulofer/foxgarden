@@ -53,6 +53,9 @@ pub struct CompletionItem {
     /// `insert_completion` places the cursor between `()` if so, right
     /// after otherwise. Ignored for every other kind.
     pub has_params: bool,
+    /// Whether every value has it (`TypeMember::is_common`): listed after the
+    /// others.
+    pub is_common: bool,
 }
 
 /// Per-tab completion-popup state — `None` (via the caller's
@@ -524,8 +527,8 @@ fn is_same_annotation(annotation: &CompletionItem, item: &CompletionItem) -> boo
 /// Case-insensitive prefix filter over `candidates`, ordered
 /// by: exact-case prefix match before a case-insensitive-only match, then
 /// the name typed in full, then the annotations an extension knows before
-/// whatever a server adds to them, then shorter labels before longer ones,
-/// then alphabetical — a stable, predictable order with no frequency/recency
+/// whatever a server adds to them, then the members every value has after a
+/// type's own, then shorter labels before longer ones, then alphabetical — a stable, predictable order with no frequency/recency
 /// scoring.
 pub(super) fn filter_and_rank<'a>(candidates: &'a [CompletionItem], prefix: &str) -> Vec<&'a CompletionItem> {
     let prefix_lower = prefix.to_lowercase();
@@ -540,6 +543,7 @@ pub(super) fn filter_and_rank<'a>(candidates: &'a [CompletionItem], prefix: &str
             .cmp(&a_exact)
             .then_with(|| (b.label == prefix).cmp(&(a.label == prefix)))
             .then_with(|| (b.kind == CompletionKind::Annotation).cmp(&(a.kind == CompletionKind::Annotation)))
+            .then_with(|| a.is_common.cmp(&b.is_common))
             .then_with(|| a.label.len().cmp(&b.label.len()))
             .then_with(|| a.label.cmp(&b.label))
     });
@@ -675,6 +679,7 @@ fn completion_item_from_lsp(item: lsp_types::CompletionItem) -> (CompletionItem,
         kind,
         detail: item.detail,
         has_params,
+        is_common: false,
     };
     (item, insertion)
 }

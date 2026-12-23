@@ -29,6 +29,7 @@ mod terminal;
 mod tied_child;
 mod toasts;
 mod tool_manager;
+mod type_library;
 mod widgets;
 mod workspace_edit;
 

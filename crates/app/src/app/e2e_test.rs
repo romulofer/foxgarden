@@ -30,6 +30,10 @@
 //!   somewhere specific. Every keystroke after that is a real event
 //!   through the app's real input pipeline.
 //!
+//! One test also gives the app a library of types
+//! (`E2e::set_type_library`): opening the real one takes a background thread
+//! and finds whatever JDK the machine has.
+//!
 //! And four areas are deliberately left to unit tests rather than covered
 //! here, each because driving it from a frame loop would assert on a race
 //! rather than on behavior:

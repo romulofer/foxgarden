@@ -17,6 +17,8 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use fg_core::{BuildToolHandle, ConfigProperty, ExtensionHandle};
 use fg_extension::Registry;
 
+use crate::type_library::TypeLibraryState;
+
 /// One project's own scanned properties, plus whichever project root
 /// they're for — a fresh `open_project` (a different root) must invalidate
 /// a previous project's stale results rather than silently keep serving
@@ -36,6 +38,8 @@ pub struct ConfigPropertiesState {
     /// same reason as `extensions`. `None` inside means no tool claims that
     /// root, so there is no classpath to scan.
     build_tool: Option<(PathBuf, Option<BuildToolHandle>)>,
+    /// The other thing the project's libraries tell the editor.
+    pub type_library: TypeLibraryState,
 }
 
 impl ConfigPropertiesState {
@@ -64,7 +68,7 @@ impl ConfigPropertiesState {
     /// anything the user asked for directly, so it's exactly the kind of
     /// job the bar exists to make visible.
     pub fn scanning(&self) -> bool {
-        self.scan_rx.is_some()
+        self.scan_rx.is_some() || self.type_library.loading()
     }
 
     /// Picks up what a scan needs from the registry — called every frame
@@ -72,6 +76,7 @@ impl ConfigPropertiesState {
     /// are taken once (nothing is registered after startup), and the build
     /// tool is detected again only when `project_root` changes.
     pub fn observe(&mut self, languages: &Registry, project_root: Option<&Path>) {
+        self.type_library.observe(languages, project_root);
         if self.extensions.is_none() {
             self.extensions = Some(languages.handles());
         }
@@ -122,6 +127,7 @@ impl ConfigPropertiesState {
     /// "poll every frame regardless of whether anything's actually
     /// running" shape `static_analysis::poll_checkstyle`/`poll_pmd` use.
     pub fn poll(&mut self) {
+        self.type_library.poll();
         let Some(rx) = self.scan_rx.as_ref() else { return };
         match rx.try_recv() {
             Ok(properties) => {

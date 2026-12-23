@@ -21,7 +21,7 @@ mod sticky;
 pub use brackets::bracket_match;
 pub use code_model::{
     debug_variable_path, enclosing_type, file_icon, generate_code, generates_code, is_debuggable, is_source_root_dir, is_workspace_edit_command, comment_tokens, language_keywords, language_snippets, member_type, receiver_type,
-    source_file_extensions, supertype, type_members, types_with_fields,
+    source_file_extensions, supertype, supertypes, type_members, types_with_fields, written_type,
 };
 pub use counterparts::{counterpart_lines, counterparts, definitions, file_diagnostics};
 pub use server_diagnostics::is_spurious_server_diagnostic;

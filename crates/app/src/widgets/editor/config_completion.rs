@@ -45,6 +45,7 @@ pub(super) fn properties_completion_candidates(properties: &[ConfigProperty]) ->
             kind: CompletionKind::Property,
             detail: property_detail(p),
             has_params: false,
+            is_common: false,
         })
         .collect()
 }
@@ -86,6 +87,7 @@ pub(super) fn yaml_completion_candidates(
             kind: CompletionKind::Property,
             detail: if is_leaf_here { property_detail(p) } else { None },
             has_params: false,
+            is_common: false,
         });
     }
 

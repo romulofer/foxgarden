@@ -44,6 +44,7 @@ mod save_actions;
 mod servers;
 mod tooling;
 mod tree_walk;
+mod type_library;
 
 pub use analyzers::{
     AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerInstall, AnalyzerPackaging, AnalyzerRun, LatestRelease,
@@ -65,6 +66,7 @@ pub use runtimes::{RuntimeContribution, RuntimeHandle, RuntimeInstall};
 pub use save_actions::{SaveActionContribution, SaveEdit, apply_save_edits};
 pub use servers::{ArchiveKind, CompanionFile, LatestVersionSource, ServerInstall, ServerInstallHandle};
 pub use tree_walk::{Walk, walk_tree};
+pub use type_library::TypeLibrary;
 pub use tooling::{
     AnalyzerHandle, BuildProblem, BuildTask, BuildToolContribution, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty,
     CoverageReport, Counterpart, ExtensionHandle, FileDiagnostic, HttpRoute, ProjectFix, ProjectTask, ProjectTaskHandle, TaskTestResult, ProjectRelease, LocalizedText, RunKind, RunTarget, ScaffoldContribution, ScaffoldSpec,
@@ -422,6 +424,10 @@ pub struct Contributions {
     /// has a grammar for. Several extensions may name the same language —
     /// two web frameworks on one language is ordinary — and each is asked.
     pub http_route_languages: Vec<LanguageId>,
+    /// Languages whose library types this extension tells the members of
+    /// (`Extension::type_library`), which only a project with files in one of
+    /// them has opened.
+    pub type_library_languages: Vec<LanguageId>,
     /// How the editor debugs a language — what decides which files get a
     /// breakpoint gutter and how a session is started.
     pub debug_adapters: Vec<DebugAdapterContribution>,
@@ -843,6 +849,13 @@ pub trait Extension: Send + Sync {
         None
     }
 
+    /// Every type `type_name` (declared in `source`) extends or implements, the
+    /// one [`Self::supertype`] names first, and the one every type has in common
+    /// last. None has steps.
+    fn supertypes(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _type_name: &str) -> Vec<ReceiverType> {
+        Vec::new()
+    }
+
     /// `type_name`'s own members as `view` sees them, in source order —
     /// only what the declaration in `source` itself declares, never
     /// inherited ones (the core walks to the supertype itself, through
@@ -889,6 +902,29 @@ pub trait Extension: Send + Sync {
         _type_name: &str,
         _step: &MemberStep,
     ) -> Option<ReceiverType> {
+        None
+    }
+
+    /// The type `written` stands for in `source`, seen as `view`: an answer of
+    /// [`TypeLibrary::member_type`], which names the library's types in full and
+    /// the others as `source` does.
+    fn written_type(
+        &self,
+        _language_id: &str,
+        _tree: &tree_sitter::Tree,
+        _source: &str,
+        _written: &str,
+        _view: MemberView,
+    ) -> Option<ReceiverType> {
+        None
+    }
+
+    /// The types of the libraries of the project at `project_root`: the
+    /// language's own and those in `classpath`, what the project's build tool
+    /// resolved (`analysis_classpath`), empty while that is not known. Called
+    /// off the UI thread, as it opens every one of them, and only for the
+    /// languages in `Contributions::type_library_languages`.
+    fn type_library(&self, _project_root: &Path, _classpath: &[PathBuf]) -> Option<std::sync::Arc<dyn TypeLibrary>> {
         None
     }
 

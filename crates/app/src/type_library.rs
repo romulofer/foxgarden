@@ -1,0 +1,170 @@
+//! The library types of the open project (`fg_extension::TypeLibrary`), which
+//! dot-completion lists the members of when no language server does. Opened on
+//! a thread at the first edit of a file: the language's own types take
+//! milliseconds, those of the project's dependencies as long as the build tool
+//! takes to name them, so they come second.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::SystemTime;
+
+use fg_core::{BuildToolHandle, ExtensionHandle, Language};
+use fg_extension::{LanguageId, Registry, TypeLibrary};
+
+/// What `TypeLibraryState` needs from the registry, taken by `observe`.
+struct Sources {
+    extensions: Vec<ExtensionHandle>,
+    build_tool: Option<BuildToolHandle>,
+    /// The languages with library types.
+    languages: Vec<LanguageId>,
+    /// The files that say which libraries the project has.
+    files: Vec<PathBuf>,
+}
+
+/// When each of `Sources::files` was last changed.
+type Stamp = Vec<Option<SystemTime>>;
+
+pub struct TypeLibraryState {
+    /// Whether to open libraries at all. Not in tests: what they would find is
+    /// this machine's.
+    is_enabled: bool,
+    root: Option<PathBuf>,
+    sources: Option<Sources>,
+    library: Option<Arc<dyn TypeLibrary>>,
+    loading: Option<Receiver<Arc<dyn TypeLibrary>>>,
+    /// The files as they were when a library was last asked for.
+    own_types: Option<Stamp>,
+    /// The same, for one with the dependencies.
+    dependencies: Option<Stamp>,
+}
+
+impl Default for TypeLibraryState {
+    fn default() -> Self {
+        Self {
+            is_enabled: !cfg!(test),
+            root: None,
+            sources: None,
+            library: None,
+            loading: None,
+            own_types: None,
+            dependencies: None,
+        }
+    }
+}
+
+impl TypeLibraryState {
+    /// Told of the open project, once a frame. Another one than before takes
+    /// the library with it.
+    pub fn observe(&mut self, languages: &Registry, project_root: Option<&Path>) {
+        if self.root.as_deref() == project_root {
+            return;
+        }
+        *self = Self {
+            is_enabled: self.is_enabled,
+            root: project_root.map(Path::to_path_buf),
+            sources: project_root.map(|root| {
+                let files = [fg_extension::PROJECT_CONFIG_FILE].into_iter().chain(languages.build_tool_marker_files());
+                let ids = languages.languages().map(|registered| registered.language.id.clone());
+                let with_types = ids.filter(|id| languages.has_type_library(id));
+                Sources {
+                    extensions: languages.handles(),
+                    build_tool: languages.detect_build_tool(root),
+                    languages: with_types.collect(),
+                    files: files.map(|file| root.join(file)).collect(),
+                }
+            }),
+            ..Self::default()
+        };
+    }
+
+    /// The library as far as it is known.
+    pub fn library(&self) -> Option<Arc<dyn TypeLibrary>> {
+        self.library.clone()
+    }
+
+    /// Whether it is being opened.
+    pub fn loading(&self) -> bool {
+        self.loading.is_some()
+    }
+
+    /// Opens the library if it was not yet, for a file in `language` just edited.
+    /// `with_dependencies` when no language server will tell of them: asking
+    /// the build tool is too much for nothing.
+    pub fn ensure_opened(&mut self, language: Language, with_dependencies: bool) {
+        self.poll();
+        if !self.sources.as_ref().is_some_and(|sources| sources.languages.iter().any(|id| id == language.id())) {
+            return;
+        }
+        if self.own_types.is_none() || (with_dependencies && self.dependencies.is_none()) {
+            self.open(with_dependencies);
+        }
+    }
+
+    /// `ensure_opened`, and again if the project's libraries may have changed
+    /// since. Reads the time of a few files.
+    pub fn refresh(&mut self, language: Language, with_dependencies: bool) {
+        self.ensure_opened(language, with_dependencies);
+        let opened = if with_dependencies { &self.dependencies } else { &self.own_types };
+        if opened.is_some() && *opened != self.stamp() {
+            self.open(with_dependencies);
+        }
+    }
+
+    fn stamp(&self) -> Option<Stamp> {
+        let changed = |file: &PathBuf| std::fs::metadata(file).and_then(|metadata| metadata.modified()).ok();
+        self.sources.as_ref().map(|sources| sources.files.iter().map(changed).collect())
+    }
+
+    fn open(&mut self, with_dependencies: bool) {
+        let (Some(root), Some(sources)) = (self.root.clone(), self.sources.as_ref()) else { return };
+        if !self.is_enabled || self.loading.is_some() {
+            return;
+        }
+        let extensions = sources.extensions.clone();
+        let build_tool = sources.build_tool.clone().filter(|_| with_dependencies);
+        let is_first = self.library.is_none();
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let open = |classpath: &[PathBuf]| extensions.iter().find_map(|extension| extension.type_library(&root, classpath));
+            // Until a changed build file resolves, the last answer is better.
+            if (is_first || build_tool.is_none())
+                && let Some(library) = open(&[])
+            {
+                let _ = tx.send(library);
+            }
+            let classpath = build_tool.map(|tool| tool.analysis_classpath(&root)).unwrap_or_default();
+            if !classpath.is_empty()
+                && let Some(library) = open(&classpath)
+            {
+                let _ = tx.send(library);
+            }
+        });
+        self.loading = Some(rx);
+        self.own_types = self.stamp();
+        if with_dependencies {
+            self.dependencies = self.stamp();
+        }
+    }
+
+    /// Takes in what the thread has opened so far.
+    pub fn poll(&mut self) {
+        while let Some(rx) = &self.loading {
+            match rx.try_recv() {
+                Ok(library) => self.library = Some(library),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => self.loading = None,
+            }
+        }
+    }
+
+    /// As if `library` had been opened, and nothing else to open.
+    #[cfg(test)]
+    pub fn set_library(&mut self, library: Arc<dyn TypeLibrary>) {
+        self.library = Some(library);
+    }
+}
+
+#[cfg(test)]
+#[path = "type_library_test.rs"]
+mod type_library_test;

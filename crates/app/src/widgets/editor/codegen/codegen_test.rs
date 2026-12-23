@@ -13,6 +13,7 @@ fn field(name: &str, java_type: &str, is_final: bool) -> TypeMember {
         type_text: java_type.to_string(),
         params: Vec::new(),
         read_only: is_final,
+        is_common: false,
     }
 }
 
@@ -23,6 +24,7 @@ fn method(name: &str, return_type: &str) -> TypeMember {
         type_text: return_type.to_string(),
         params: Vec::new(),
         read_only: false,
+        is_common: false,
     }
 }
 

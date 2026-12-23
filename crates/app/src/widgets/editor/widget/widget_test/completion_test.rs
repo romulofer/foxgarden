@@ -22,6 +22,18 @@ fn labels(items: &[CompletionItem]) -> Vec<String> {
     out
 }
 
+/// Without a library: what the project's own files tell.
+fn dot_completion_candidates(
+    language: Language,
+    tree: &Tree,
+    source: &str,
+    cursor_byte: usize,
+    receiver: &str,
+    project: Option<&fg_core::Project>,
+) -> Option<Vec<CompletionItem>> {
+    super::super::dot_completion_candidates(language, tree, source, cursor_byte, receiver, project, None)
+}
+
 #[test]
 fn this_dot_offers_every_member_of_the_enclosing_class_unfiltered() {
     let source = "class Foo {\n    private int x;\n    private static final int MAX = 1;\n    private void helper() {\n    }\n    public void run() {\n    }\n}\n";
@@ -1265,4 +1277,88 @@ fn a_dot_after_a_kotlin_lambda_offers_what_it_returns() {
     ] {
         assert_eq!(offered(body).as_deref(), expected, "{body}");
     }
+}
+
+/// Knows `java.lang.String`, `java.lang.Object`, `java.util.List`,
+/// `java.time.LocalDate` and `org.data.Repository`, whatever their arguments.
+struct FakeLibrary;
+
+impl FakeLibrary {
+    fn told(type_name: &str) -> &'static [(&'static str, &'static str)] {
+        match type_name.split('<').next().unwrap() {
+            "java.lang.String" => &[("trim", "java.lang.String"), ("length", "int")],
+            "java.lang.Object" => &[("hashCode", "int")],
+            "java.util.List" => &[("size", "int"), ("reversed", "java.util.List<E>")],
+            "java.time.LocalDate" => &[("getMonth", "java.time.Month"), ("atStartOfDay", "java.time.LocalDateTime")],
+            "org.data.Repository" => &[("save", "E"), ("day", "java.time.LocalDate")],
+            _ => &[],
+        }
+    }
+}
+
+impl fg_extension::TypeLibrary for FakeLibrary {
+    fn has_type(&self, type_name: &str) -> bool {
+        !Self::told(type_name).is_empty()
+    }
+
+    fn members(&self, _language_id: &str, type_name: &str, view: MemberView) -> Option<Vec<TypeMember>> {
+        let told = Self::told(type_name).iter().filter(|_| view != MemberView::Static);
+        let members = told.map(|(name, type_text)| TypeMember {
+            name: name.to_string(),
+            kind: MemberKind::Method,
+            type_text: type_text.to_string(),
+            params: Vec::new(),
+            read_only: false,
+            is_common: type_name == "java.lang.Object",
+        });
+        Some(members.collect())
+    }
+
+    fn member_type(&self, _language_id: &str, type_name: &str, step: &MemberStep) -> Option<(String, MemberView)> {
+        let (_, type_text) = Self::told(type_name).iter().find(|(name, _)| *name == step.name)?;
+        let argument = type_name.split_once('<').map_or("?", |(_, rest)| rest.trim_end_matches('>'));
+        Some((type_text.replace('E', argument), MemberView::Outside))
+    }
+}
+
+/// Each type on the way is the project's or a library's.
+#[test]
+fn a_dot_offers_the_members_of_a_librarys_type() {
+    test_support::install_grammars();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Order.java", "import java.time.LocalDate;\nclass Order extends Entity {\n    String name;\n    LocalDate day;\n}\n"),
+        ("Entity.java", "class Entity {\n    long id;\n    public int hashCode() { return 1; }\n}\n"),
+        ("Orders.java", "import org.data.Repository;\ninterface Orders extends Marker, Repository<Order> {\n    int count();\n}\n"),
+        ("Marker.java", "interface Marker {\n    int marked();\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let offered = |body: &str, library: Option<&dyn fg_extension::TypeLibrary>| {
+        let source = format!("import java.util.List;\nclass Shop {{\n    List<Order> all;\n    void run(Order order, Orders orders) {{\n        {body}.x;\n    }}\n}}\n");
+        let receiver = body.rsplit(|c: char| !c.is_alphanumeric()).next().unwrap();
+        let end = source.find(".x;").unwrap();
+        let items = super::super::dot_completion_candidates(Language::Java, &tree_of(&source), &source, end, receiver, Some(&project), library)?;
+        let state = CompletionState::open(0, items);
+        Some(state.visible("", 0).into_iter().map(|item| item.label.clone()).collect::<Vec<_>>())
+    };
+
+    for (body, expected) in [
+        ("order", &["id", "day", "name", "hashCode"][..]),
+        ("order.name", &["trim", "length"]),
+        ("order.name.trim()", &["trim", "length"]),
+        // `Shop` does not import it.
+        ("order.day", &["getMonth", "atStartOfDay"]),
+        ("all", &["size", "reversed"]),
+        ("all.reversed().get(0)", &["id", "day", "name", "hashCode"]),
+        ("orders", &["day", "save", "count", "marked", "hashCode"]),
+        ("orders.save(order)", &["id", "day", "name", "hashCode"]),
+        ("orders.day()", &["getMonth", "atStartOfDay"]),
+        ("this", &["all", "run", "hashCode"]),
+    ] {
+        assert_eq!(offered(body, Some(&FakeLibrary)).unwrap_or_default(), expected, "{body}");
+    }
+    assert_eq!(offered("order.name.length()", Some(&FakeLibrary)), None);
+    assert_eq!(offered("order.name", None), None);
 }

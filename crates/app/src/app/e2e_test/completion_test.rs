@@ -399,3 +399,48 @@ fn a_dot_after_a_java_value_offers_the_getters_lombok_adds() {
 
     assert!(app.active_tab_text().contains("order.getCustomer"), "{}", app.active_tab_text());
 }
+
+/// Knows `java.lang.String`.
+struct Strings;
+
+impl fg_extension::TypeLibrary for Strings {
+    fn has_type(&self, type_name: &str) -> bool {
+        type_name == "java.lang.String"
+    }
+
+    fn members(&self, _language_id: &str, type_name: &str, _view: fg_extension::MemberView) -> Option<Vec<fg_extension::TypeMember>> {
+        let member = |name: &str, is_common| fg_extension::TypeMember {
+            name: name.to_string(),
+            kind: fg_extension::MemberKind::Method,
+            type_text: "String".to_string(),
+            params: Vec::new(),
+            read_only: false,
+            is_common,
+        };
+        self.has_type(type_name).then(|| vec![member("wait", true), member("concat", false)])
+    }
+
+    fn member_type(
+        &self,
+        _language_id: &str,
+        type_name: &str,
+        _step: &fg_extension::MemberStep,
+    ) -> Option<(String, fg_extension::MemberView)> {
+        self.has_type(type_name).then(|| (type_name.to_string(), fg_extension::MemberView::Outside))
+    }
+}
+
+#[test]
+fn a_dot_after_a_string_offers_what_the_jdk_gives_it() {
+    let before = "class Shop {\n    private String name;\n    void run() {\n        ";
+    let mut app = E2e::launch(&[("Shop.java", &format!("{before}\n    }}\n}}\n"))]);
+    app.set_type_library(std::sync::Arc::new(Strings));
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "name.concat(name).");
+
+    // What every object has comes after the string's own.
+    assert!(app.shows_containing("concat") && app.shows_containing("wait"));
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("name.concat(name).concat"), "{}", app.active_tab_text());
+}
