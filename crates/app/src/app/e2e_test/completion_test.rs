@@ -201,6 +201,35 @@ fn this_in_a_kotlin_companion_object_offers_the_companions_members() {
     assert!(app.active_tab_text().contains("this.create()"), "{}", app.active_tab_text());
 }
 
+/// The type is declared in another file, and its name alone is before the `.`.
+#[test]
+fn a_type_name_and_a_dot_offer_its_static_members() {
+    let color = "enum Color {\n    GREEN;\n    int own;\n}\n";
+    let before = "class Shop {\n    void run() {\n";
+    let shop = format!("{before}    }}\n}}\n");
+    let mut app = E2e::launch(&[("Color.java", color), ("Shop.java", &shop)]);
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "Color.");
+    assert!(!app.shows_containing("own"), "only a value has it");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("Color.GREEN"), "{}", app.active_tab_text());
+}
+
+#[test]
+fn this_in_a_kotlin_extension_offers_the_extended_types_members() {
+    let before = "class Shop {\n    val stock = 1\n}\nclass Other {\n    val another = 1\n    fun Shop.count() {\n";
+    let source = format!("{before}    }}\n}}\n");
+    let mut app = E2e::launch(&[("Shop.kt", &source)]);
+    app.click_tree("Shop.kt");
+
+    app.type_into_active_tab(before.chars().count(), "this.");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("this.stock"), "{}", app.active_tab_text());
+}
+
 /// Typing `this` opens a popup of one row; the members after the `.` need more.
 #[test]
 fn a_popup_that_follows_a_shorter_one_shows_all_its_rows() {

@@ -49,6 +49,9 @@ pub enum MemberView {
     Inside,
     /// Seen from outside, through a value of the type.
     Outside,
+    /// Seen through the type's own name (`Foo.`): what it has without a
+    /// value of it, such as static members and enum constants.
+    Static,
     /// The methods a subtype may override — the candidates "Override
     /// Method" offers.
     Overridable,
@@ -79,8 +82,8 @@ pub struct ReceiverType {
     /// The type's simple name — what its source file is named after.
     pub type_name: String,
     pub view: MemberView,
-    /// Declared in the file being edited (the type the cursor sits in),
-    /// rather than in a project file named after it.
+    /// Declared in the file being edited, rather than in a project file named
+    /// after it.
     pub in_this_file: bool,
 }
 

@@ -3180,12 +3180,13 @@ fn with_a_member_named(parser: &mut IncrementalParser, text: &str, byte: usize) 
 /// Dot-completion's candidates — the one entry point the trigger above
 /// calls. The word before the `.` is resolved by whichever extension models
 /// `language` (`syntax::receiver_type`): the type the cursor sits in for
-/// `this`, its supertype for `super`, a variable's declared type otherwise.
-/// That type's members then come from this file, or from the project file
-/// named after the type (`codegen::find_type_source`), plus — for a value
-/// of another type — one level of inherited members found the same way.
-/// Anything unresolvable is `None`: don't open the popup, not an error. A
-/// language no extension models never resolves at all.
+/// `this`, its supertype for `super`, a variable's declared type, or a type
+/// named itself (its static members). That type's members then come from this
+/// file, or from the project file named after the type
+/// (`codegen::find_type_source`), plus, for a value of another type, one level
+/// of inherited members found the same way. Anything unresolvable, or without
+/// members, is `None`: don't open the popup, not an error. A language no
+/// extension models never resolves at all.
 fn dot_completion_candidates(
     language: Language,
     tree: &Tree,
@@ -3195,22 +3196,24 @@ fn dot_completion_candidates(
     project: Option<&Project>,
 ) -> Option<Vec<CompletionItem>> {
     let resolved = syntax::receiver_type(tree, source, language, cursor_byte, receiver)?;
-    if resolved.in_this_file {
-        return Some(members_as_items(tree, source, language, &resolved.type_name, resolved.view));
-    }
-
-    let project = project?;
-    let (type_tree, type_source) = parse_type_source(project, &resolved.type_name, language)?;
-    let mut items = members_as_items(&type_tree, &type_source, language, &resolved.type_name, resolved.view);
+    let elsewhere;
+    let (type_tree, type_source) = if resolved.in_this_file {
+        (tree, source)
+    } else {
+        elsewhere = parse_type_source(project?, &resolved.type_name, language)?;
+        (&elsewhere.0, elsewhere.1.as_str())
+    };
+    let mut items = members_as_items(type_tree, type_source, language, &resolved.type_name, resolved.view);
 
     if resolved.view == MemberView::Outside
-        && let Some(super_name) = syntax::supertype(&type_tree, &type_source, language, &resolved.type_name)
+        && let Some(project) = project
+        && let Some(super_name) = syntax::supertype(type_tree, type_source, language, &resolved.type_name)
         && let Some((super_tree, super_source)) = parse_type_source(project, &super_name, language)
     {
         items.extend(members_as_items(&super_tree, &super_source, language, &super_name, MemberView::Outside));
     }
 
-    Some(items)
+    Some(items).filter(|items| !items.is_empty())
 }
 
 /// The parse of the project file `type_name` is declared in, with its text.
