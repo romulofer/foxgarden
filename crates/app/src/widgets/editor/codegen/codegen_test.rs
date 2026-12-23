@@ -292,6 +292,25 @@ fn find_type_source_uses_the_languages_own_extensions() {
 }
 
 #[test]
+fn find_type_source_of_any_prefers_the_first_language() {
+    test_support::install_grammars();
+    let tree = dir(
+        "/root",
+        vec![file("/root/Base.java"), file("/root/Base.txt"), dir("/root/pkg", vec![file("/root/pkg/Base.kt"), file("/root/pkg/Other.kt")])],
+    );
+    let find = |name: &str, languages: &[Language]| {
+        let (path, language) = find_type_source_of_any(&tree, name, languages)?;
+        Some((path.to_str().unwrap().to_string(), language))
+    };
+    let (java, kotlin) = (Language::Java, Language::Kotlin);
+    assert_eq!(find("Base", &[java, kotlin]), Some(("/root/Base.java".to_string(), java)));
+    assert_eq!(find("Base", &[kotlin, java]), Some(("/root/pkg/Base.kt".to_string(), kotlin)));
+    assert_eq!(find("Other", &[java, kotlin]), Some(("/root/pkg/Other.kt".to_string(), kotlin)));
+    assert_eq!(find("Other", &[java]), None);
+    assert_eq!(find("Nowhere", &[java, kotlin]), None);
+}
+
+#[test]
 fn apply_override_dialog_generates_only_checked_methods() {
     let text = "class Foo extends Bar {\n}\n";
     let insertion_byte = text.rfind('}').unwrap();

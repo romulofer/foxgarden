@@ -1362,3 +1362,72 @@ fn a_dot_offers_the_members_of_a_librarys_type() {
     assert_eq!(offered("order.name.length()", Some(&FakeLibrary)), None);
     assert_eq!(offered("order.name", None), None);
 }
+
+/// A project of both languages: each file's members in the words of the one
+/// being edited, also through a type of the other language on the way.
+#[test]
+fn a_dot_goes_through_the_other_languages_files() {
+    test_support::install_grammars();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        (
+            "Order.java",
+            "import java.time.LocalDate;\nimport java.util.List;\npublic class Order extends Entity {\n    private Customer customer;\n    public Customer getCustomer() { return customer; }\n    public LocalDate getDay() { return null; }\n    public String getName() { return null; }\n    public List<Line> getLines() { return null; }\n    public static Order create() { return null; }\n}\n",
+        ),
+        ("Line.java", "public class Line {\n    public Order getOrder() { return null; }\n}\n"),
+        ("Entity.kt", "open class Entity(val id: Long) {\n    var note: String = \"\"\n}\n"),
+        (
+            "Customer.kt",
+            "class Customer(val last: Order) {\n    val untyped = last.customer\n    val seen = last.day\n    companion object {\n        fun nobody(): Customer = TODO()\n    }\n}\n",
+        ),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let offered = |language: Language, source: String| {
+        let mut parser = IncrementalParser::new(language).unwrap();
+        let tree = parser.parse(&source).clone();
+        let end = source.find(".x").unwrap();
+        let receiver = source[..end].rsplit(|c: char| !c.is_alphanumeric()).next().unwrap();
+        let library: Option<&dyn fg_extension::TypeLibrary> = Some(&FakeLibrary);
+        let items = super::super::dot_completion_candidates(language, &tree, &source, end, receiver, Some(&project), library)?;
+        Some(labels(&items.into_iter().filter(|item| !item.is_common).collect::<Vec<_>>()))
+    };
+    let kotlin = |body: &str| offered(Language::Kotlin, format!("class Shop {{\n    fun run(order: Order, customer: Customer) {{\n        {body}.x\n    }}\n}}\n"));
+    let java = |body: &str| offered(Language::Java, format!("class Shop {{\n    void run(Order order, Customer customer) {{\n        {body}.x;\n    }}\n}}\n"));
+
+    let of_order: &[&str] = &["customer", "day", "id", "lines", "name", "note"];
+    let of_customer: &[&str] = &["last", "seen", "untyped"];
+    for (body, expected) in [
+        ("order", of_order),
+        ("order.customer", of_customer),
+        ("order.getCustomer()", of_customer),
+        ("order.customer.last", of_order),
+        ("order.customer.untyped", of_customer),
+        ("order.lines.first().order", of_order),
+        ("order.lines.map { it.order }.first()", of_order),
+        ("Order", &["create"]),
+        ("Order.create()", of_order),
+        // `Shop` does not import it.
+        ("order.day", &["atStartOfDay", "getMonth"]),
+    ] {
+        assert_eq!(kotlin(body).unwrap_or_default(), expected, "{body}");
+    }
+
+    let of_order: &[&str] = &["getCustomer", "getDay", "getId", "getLines", "getName", "getNote", "setNote"];
+    let of_customer: &[&str] = &["getLast", "getSeen", "getUntyped"];
+    for (body, expected) in [
+        ("customer", of_customer),
+        ("customer.getLast()", of_order),
+        // Its value is written in Kotlin.
+        ("customer.getUntyped()", of_customer),
+        ("customer.getSeen()", &["atStartOfDay", "getMonth"]),
+        ("order.getNote()", &["length", "trim"]),
+        ("Customer", &["Companion"]),
+        ("Customer.Companion", &["nobody"]),
+        ("Customer.Companion.nobody()", of_customer),
+        ("customer.last", &[]),
+    ] {
+        assert_eq!(java(body).unwrap_or_default(), expected, "{body}");
+    }
+}

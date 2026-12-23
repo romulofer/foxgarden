@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock, RwLockReadGuard};
 
+use fg_core::Language;
 use fg_extension::{ExtensionHandle, Registry, Snippet};
 
 #[derive(Default)]
@@ -21,6 +22,9 @@ pub(crate) struct Providers {
     /// Each registered language's file extensions, keyed by language id —
     /// what `code_model` needs to find the file a type is declared in.
     pub(crate) file_extensions: HashMap<String, Vec<String>>,
+    /// The other languages whose types each one's files use, those installed
+    /// alone.
+    pub(crate) languages_read: HashMap<String, Vec<Language>>,
     /// Each language's live templates and reserved words, gathered once at
     /// installation from every extension that has any: word completion asks
     /// for them on a keystroke, and they never change afterwards.
@@ -104,6 +108,9 @@ impl Providers {
             }
             self.snippets.insert(id.clone(), snippets);
             self.keywords.insert(id.clone(), keywords);
+            let read = self.extensions.iter().flat_map(|extension| extension.languages_read_by(id));
+            let read = read.filter_map(|other| Some(Language::new(registry.language(&other)?.static_id)));
+            self.languages_read.insert(id.clone(), read.collect());
         }
     }
 }

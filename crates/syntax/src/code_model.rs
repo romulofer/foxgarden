@@ -55,12 +55,26 @@ pub fn written_type(tree: &Tree, source: &str, language: Language, written: &str
         .find_map(|extension| extension.written_type(language.id(), tree, source, written, view))
 }
 
-/// `type_name`'s own members as `view` sees them, in source order.
-pub fn type_members(tree: &Tree, source: &str, language: Language, type_name: &str, view: MemberView) -> Vec<TypeMember> {
+/// The other languages whose types a file of `language` uses
+/// (`Extension::languages_read_by`).
+pub fn languages_read_by(language: Language) -> Vec<Language> {
+    providers().languages_read.get(language.id()).cloned().unwrap_or_default()
+}
+
+/// `type_name`'s own members as `view` sees them, in source order, as a file of
+/// the language `reader` writes them.
+pub fn type_members(
+    tree: &Tree,
+    source: &str,
+    language: Language,
+    type_name: &str,
+    view: MemberView,
+    reader: Language,
+) -> Vec<TypeMember> {
     providers()
         .extensions
         .iter()
-        .map(|extension| extension.type_members(language.id(), tree, source, type_name, view))
+        .map(|extension| extension.type_members(reader.id(), language.id(), tree, source, type_name, view))
         .find(|members| !members.is_empty())
         .unwrap_or_default()
 }
@@ -76,13 +90,20 @@ pub fn receiver_type(tree: &Tree, source: &str, language: Language, byte: usize,
         .find_map(|extension| extension.receiver_type(language.id(), tree, source, byte, receiver))
 }
 
-/// The type of the member `step` that `type_name` itself declares in `source`
-/// (`Extension::member_type`).
-pub fn member_type(tree: &Tree, source: &str, language: Language, type_name: &str, step: &MemberStep) -> Option<ReceiverType> {
+/// The type of the member `step`, written in a file of the language `reader`,
+/// that `type_name` itself declares in `source` (`Extension::member_type`).
+pub fn member_type(
+    tree: &Tree,
+    source: &str,
+    language: Language,
+    type_name: &str,
+    step: &MemberStep,
+    reader: Language,
+) -> Option<ReceiverType> {
     providers()
         .extensions
         .iter()
-        .find_map(|extension| extension.member_type(language.id(), tree, source, type_name, step))
+        .find_map(|extension| extension.member_type(reader.id(), language.id(), tree, source, type_name, step))
 }
 
 /// The names that lead a debugger paused at `paused_byte` to the variable

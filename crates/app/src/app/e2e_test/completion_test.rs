@@ -444,3 +444,38 @@ fn a_dot_after_a_string_offers_what_the_jdk_gives_it() {
     app.press(egui::Modifiers::NONE, egui::Key::Enter);
     assert!(app.active_tab_text().contains("name.concat(name).concat"), "{}", app.active_tab_text());
 }
+
+#[test]
+fn a_dot_in_a_kotlin_file_offers_a_java_types_getters_as_properties() {
+    let before = "class Shop {\n    fun run(order: Order) {\n        ";
+    let order = "public class Order {\n    private Customer customer;\n    public Customer getCustomer() { return customer; }\n}\n";
+    let mut app = E2e::launch(&[
+        ("Customer.kt", "class Customer(val last: Order)\n"),
+        ("Order.java", order),
+        ("Shop.kt", &format!("{before}\n    }}\n}}\n")),
+    ]);
+    app.click_tree("Shop.kt");
+
+    app.type_into_active_tab(before.chars().count(), "order.cust");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("order.customer\n"), "{}", app.active_tab_text());
+
+    app.type_into_active_tab(before.chars().count() + "order.customer".len(), ".la");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("order.customer.last\n"), "{}", app.active_tab_text());
+}
+
+#[test]
+fn a_dot_in_a_java_file_offers_a_kotlin_types_properties_as_getters() {
+    let before = "class Shop {\n    void run(Customer customer) {\n        ";
+    let mut app = E2e::launch(&[
+        ("Customer.kt", "class Customer(val last: Order)\n"),
+        ("Shop.java", &format!("{before}\n    }}\n}}\n")),
+    ]);
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "customer.getl");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("customer.getLast()"), "{}", app.active_tab_text());
+}

@@ -501,6 +501,36 @@ pub fn find_type_source(node: &FileNode, type_name: &str, language: Language) ->
     find_source_file_by_stem(node, type_name, &syntax::source_file_extensions(language))
 }
 
+/// `find_type_source` in several languages, a file of the first of `languages`
+/// that has one before the others', and which it is. The tree is gone through
+/// once: most names asked for are a library's, which no file has.
+pub fn find_type_source_of_any(
+    node: &FileNode,
+    type_name: &str,
+    languages: &[Language],
+) -> Option<(std::path::PathBuf, Language)> {
+    fn visit<'a>(node: &'a FileNode, type_name: &str, extensions: &[Vec<String>], best: &mut Option<(usize, &'a std::path::Path)>) {
+        if node.kind == FileKind::Dir {
+            for child in &node.children {
+                if best.is_some_and(|(rank, _)| rank == 0) {
+                    return;
+                }
+                visit(child, type_name, extensions, best);
+            }
+        } else if node.path.file_stem().and_then(|stem| stem.to_str()) == Some(type_name)
+            && let Some(extension) = node.path.extension().and_then(|extension| extension.to_str())
+            && let Some(rank) = extensions.iter().position(|of_language| of_language.iter().any(|known| known == extension))
+            && best.is_none_or(|(known, _)| rank < known)
+        {
+            *best = Some((rank, &node.path));
+        }
+    }
+    let extensions: Vec<Vec<String>> = languages.iter().map(|language| syntax::source_file_extensions(*language)).collect();
+    let mut best = None;
+    visit(node, type_name, &extensions, &mut best);
+    best.map(|(rank, path)| (path.to_path_buf(), languages[rank]))
+}
+
 /// State for the "Override Method" picker: every inherited, not-already-
 /// overridden method found on the superclass, each with a checkbox.
 /// Unlike `GenerateAccessorsDialog`/`GenerateMethodDialog`, there's no

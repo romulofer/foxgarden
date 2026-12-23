@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::{CodeGeneration, Extension, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember};
+use crate::{CodeGeneration, Extension, LanguageId, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember};
 
 /// A registered build tool's stable identifier — `"maven"`, `"gradle"`.
 /// Lowercase by convention, and the key everything else matches on.
@@ -673,16 +673,22 @@ impl ExtensionHandle {
         self.extension.type_library(project_root, classpath)
     }
 
-    /// `type_name`'s own members as `view` sees them.
+    /// The other languages whose types a `language_id` file uses.
+    pub fn languages_read_by(&self, language_id: &str) -> Vec<LanguageId> {
+        self.extension.languages_read_by(language_id)
+    }
+
+    /// `type_name`'s own members as `view` sees them, as `reader` writes them.
     pub fn type_members(
         &self,
+        reader: &str,
         language_id: &str,
         tree: &tree_sitter::Tree,
         source: &str,
         type_name: &str,
         view: MemberView,
     ) -> Vec<TypeMember> {
-        self.extension.type_members(language_id, tree, source, type_name, view)
+        self.extension.type_members(reader, language_id, tree, source, type_name, view)
     }
 
     /// What is written before a `.` resolves to.
@@ -697,16 +703,18 @@ impl ExtensionHandle {
         self.extension.receiver_type(language_id, tree, source, byte, receiver)
     }
 
-    /// The type of the member `step` that `type_name` declares in `source`.
+    /// The type of the member `step`, as `reader` writes it, that `type_name`
+    /// declares in `source`.
     pub fn member_type(
         &self,
+        reader: &str,
         language_id: &str,
         tree: &tree_sitter::Tree,
         source: &str,
         type_name: &str,
         step: &MemberStep,
     ) -> Option<ReceiverType> {
-        self.extension.member_type(language_id, tree, source, type_name, step)
+        self.extension.member_type(reader, language_id, tree, source, type_name, step)
     }
 
     /// Whether this extension generates code for `language_id`.

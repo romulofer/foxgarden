@@ -17,9 +17,24 @@ fn the_shipped_extension_answers_for_java() {
     assert_eq!(supertype(&tree, source, Language::Java, "Foo").as_deref(), Some("Base"));
     assert_eq!(receiver_type(&tree, source, Language::Java, byte, "bar").unwrap().type_name, "Bar");
 
-    let members = type_members(&tree, source, Language::Java, "Foo", MemberView::Inside);
+    let members = type_members(&tree, source, Language::Java, "Foo", MemberView::Inside, Language::Java);
     let kinds: Vec<(&str, MemberKind)> = members.iter().map(|m| (m.name.as_str(), m.kind)).collect();
     assert_eq!(kinds, [("x", MemberKind::Field), ("run", MemberKind::Method)]);
+}
+
+#[test]
+fn a_type_is_told_in_the_words_of_the_language_that_reads_it() {
+    assert_eq!(languages_read_by(Language::Java), [Language::Kotlin]);
+    assert_eq!(languages_read_by(Language::Kotlin), [Language::Java]);
+    assert!(languages_read_by(Language::Yaml).is_empty());
+
+    let source = "class Foo {\n    public Bar getBar() { return null; }\n}\n";
+    let tree = parsed(Language::Java, source);
+    let named = |reader| type_members(&tree, source, Language::Java, "Foo", MemberView::Outside, reader)[0].name.clone();
+    assert_eq!((named(Language::Java), named(Language::Kotlin)), ("getBar".to_string(), "bar".to_string()));
+    let step = MemberStep { name: "bar".to_string(), arguments: None, returns: None };
+    let told = |reader| member_type(&tree, source, Language::Java, "Foo", &step, reader).map(|found| found.type_name);
+    assert_eq!((told(Language::Java), told(Language::Kotlin)), (None, Some("Bar".to_string())));
 }
 
 #[test]
@@ -56,7 +71,7 @@ fn a_language_nobody_models_gets_no_answers() {
     let tree = parsed(Language::Yaml, source);
     assert_eq!(enclosing_type(&tree, source, Language::Yaml, 0), None);
     assert_eq!(receiver_type(&tree, source, Language::Yaml, 0, "this"), None);
-    assert!(type_members(&tree, source, Language::Yaml, "key", MemberView::Inside).is_empty());
+    assert!(type_members(&tree, source, Language::Yaml, "key", MemberView::Inside, Language::Yaml).is_empty());
 }
 
 #[test]

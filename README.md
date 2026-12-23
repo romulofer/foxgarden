@@ -65,7 +65,7 @@ real language servers, and more can be added from disk. 🚀
 - Auto-indent, auto-closing pairs, wrap-selection, smart Home; indentation (tabs or 2/4 spaces) detected per file
 - Comment toggle (`Ctrl+/`), join lines (`Ctrl+J`), move the selected lines (`Alt+↑/↓`), duplicate a line (`Alt+Shift+↑/↓`)
 - Sort / unique / case-conversion, expand-selection by syntax node (`Ctrl+W`)
-- Code completion (word, keyword, dot, live templates), code folding. Without a language server, a dot also lists the members of the JDK's and the dependencies' types (`orders.` on a `List`, `log.` of `@Slf4j`), with the type arguments filled in
+- Code completion (word, keyword, dot, live templates), code folding. Without a language server, a dot also lists the members of the JDK's and the dependencies' types (`orders.` on a `List`, `log.` of `@Slf4j`), with the type arguments filled in, and Java and Kotlin files of one project complete each other's types (`order.day` in Kotlin for Java's `getDay()`, and the other way round). In a Kotlin file it also lists the standard library's functions that extend the type (`orders.filter`, `name.isNotBlank`)
 - HTML tags, attributes and their values completed from the first character, and tags that close themselves
 - Occurrence & bracket-pair highlighting, auto-save
 
@@ -263,7 +263,7 @@ com realce e language servers de verdade, e outras podem ser carregadas do disco
 - Auto-indentação, fechamento automático de pares, envolver seleção, Home inteligente; indentação (tabs ou 2/4 espaços) detectada por arquivo
 - Alternar comentário (`Ctrl+/`), juntar linhas (`Ctrl+J`), mover as linhas selecionadas (`Alt+↑/↓`), duplicar uma linha (`Alt+Shift+↑/↓`)
 - Ordenar / únicas / conversão de caixa, expandir seleção por nó de sintaxe (`Ctrl+W`)
-- Completar código (palavra, keyword, ponto, live templates), dobramento de código. Sem language server, o ponto também lista os membros dos tipos do JDK e das dependências (`orders.` em um `List`, `log.` do `@Slf4j`), com os argumentos de tipo preenchidos
+- Completar código (palavra, keyword, ponto, live templates), dobramento de código. Sem language server, o ponto também lista os membros dos tipos do JDK e das dependências (`orders.` em um `List`, `log.` do `@Slf4j`), com os argumentos de tipo preenchidos, e os arquivos Java e Kotlin de um mesmo projeto completam os tipos uns dos outros (`order.day` em Kotlin para o `getDay()` do Java, e vice-versa). Em um arquivo Kotlin ele também lista as funções da biblioteca padrão que estendem o tipo (`orders.filter`, `name.isNotBlank`)
 - Tags, atributos e valores de HTML completados desde o primeiro caractere, e tags que se fecham sozinhas
 - Destaque de ocorrências e de pares de parênteses, salvamento automático
 

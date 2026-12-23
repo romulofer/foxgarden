@@ -2439,6 +2439,7 @@ pub fn show(
                                         language,
                                         &super_name,
                                         MemberView::Overridable,
+                                        language,
                                     );
                                     let already_here = syntax::type_members(
                                         tree,
@@ -2446,6 +2447,7 @@ pub fn show(
                                         language,
                                         &class_name,
                                         MemberView::Overridable,
+                                        language,
                                     );
                                     let candidates: Vec<_> = inherited
                                         .into_iter()
@@ -3197,7 +3199,8 @@ fn ends_a_receiver(before: &str) -> bool {
 /// supertype for `super`, a variable's declared type, or a type named itself
 /// (its static members), then the type of each member that follows. The last
 /// type's members come from this file, from the project file named after the
-/// type (`codegen::find_type_source`) or from `library`, plus, for a value, the
+/// type (`codegen::find_type_source_of_any`), be it in another language that
+/// `language` reads, or from `library`, plus, for a value, the
 /// inherited ones found the same way. Anything unresolvable, or without members, is
 /// `None`: don't open the popup, not an error. A language no extension models
 /// never resolves at all.
@@ -3212,6 +3215,7 @@ fn dot_completion_candidates(
 ) -> Option<Vec<CompletionItem>> {
     let found = syntax::receiver_type(tree, source, language, cursor_byte, receiver)?;
     let edited = Rc::new(ParsedFile {
+        language,
         tree: tree.clone(),
         source: source.to_string(),
     });
@@ -3247,6 +3251,7 @@ const MAX_MEMBER_STEPS: usize = 256;
 const MAX_SUPERTYPES: usize = 32;
 
 struct ParsedFile {
+    language: Language,
     tree: Tree,
     source: String,
 }
@@ -3274,7 +3279,8 @@ impl TypePlace {
 /// Finds the types dot-completion goes through in the project's files and its
 /// libraries.
 struct TypeLookup<'a> {
-    language: Language,
+    /// Of the file being edited, whose words the members are listed in.
+    reader: Language,
     project: Option<&'a Project>,
     library: Option<&'a dyn TypeLibrary>,
     /// The files gone through, by the name of the type each was looked up for,
@@ -3284,13 +3290,13 @@ struct TypeLookup<'a> {
 
 impl<'a> TypeLookup<'a> {
     fn new(
-        language: Language,
+        reader: Language,
         project: Option<&'a Project>,
         library: Option<&'a dyn TypeLibrary>,
         edited: Rc<ParsedFile>,
     ) -> Self {
         Self {
-            language,
+            reader,
             project,
             library,
             files: RefCell::new(vec![(String::new(), Some(edited))]),
@@ -3323,7 +3329,7 @@ impl<'a> TypeLookup<'a> {
                 Box::new(returns)
             });
             // Declared by the type itself, else by the nearest supertype.
-            let (mut member_type, declared_in) = self.up_from(places).find_map(|place| self.member_type(&place, &step))?;
+            let (mut member_type, declared_in) = self.up_from(places).find_map(|place| self.member_type(&place, &step, file.language))?;
             let mut first = written_in(&declared_in, &mut member_type.steps);
             first.append(&mut steps);
             steps = first;
@@ -3333,16 +3339,16 @@ impl<'a> TypeLookup<'a> {
         Some((found, places))
     }
 
-    /// The type of the member `step` that `place` tells of, and the file that
-    /// answer is about.
-    fn member_type(&self, place: &TypePlace, step: &MemberStep) -> Option<(ReceiverType, Rc<ParsedFile>)> {
+    /// The type of the member `step`, written in a file of the language
+    /// `reader`, that `place` tells of, and the file that answer is about.
+    fn member_type(&self, place: &TypePlace, step: &MemberStep, reader: Language) -> Option<(ReceiverType, Rc<ParsedFile>)> {
         let found = match place {
             TypePlace::Source { type_name, file } => {
-                (syntax::member_type(&file.tree, &file.source, self.language, type_name, step)?, file)
+                (syntax::member_type(&file.tree, &file.source, file.language, type_name, step, reader)?, file)
             }
             TypePlace::Library { type_name, file } => {
-                let (written, view) = self.library?.member_type(self.language.id(), type_name, step)?;
-                (syntax::written_type(&file.tree, &file.source, self.language, &written, view)?, file)
+                let (written, view) = self.library?.member_type(reader.id(), type_name, step)?;
+                (syntax::written_type(&file.tree, &file.source, file.language, &written, view)?, file)
             }
         };
         Some((found.0, found.1.clone()))
@@ -3373,9 +3379,11 @@ impl<'a> TypeLookup<'a> {
 
     fn members(&self, place: &TypePlace, view: MemberView) -> Vec<TypeMember> {
         match place {
-            TypePlace::Source { type_name, file } => syntax::type_members(&file.tree, &file.source, self.language, type_name, view),
+            TypePlace::Source { type_name, file } => {
+                syntax::type_members(&file.tree, &file.source, file.language, type_name, view, self.reader)
+            }
             TypePlace::Library { type_name, .. } => {
-                let members = self.library.and_then(|library| library.members(self.language.id(), type_name, view));
+                let members = self.library.and_then(|library| library.members(self.reader.id(), type_name, view));
                 members.unwrap_or_default()
             }
         }
@@ -3390,7 +3398,7 @@ impl<'a> TypeLookup<'a> {
         std::iter::from_fn(move || {
             let place = next.pop_front().or_else(|| of_libraries.pop_front())?;
             if let TypePlace::Source { type_name, file } = &place {
-                let supertypes = syntax::supertypes(&file.tree, &file.source, self.language, type_name);
+                let supertypes = syntax::supertypes(&file.tree, &file.source, file.language, type_name);
                 for supertype in supertypes.iter().flat_map(|supertype| self.places_of(supertype, file)) {
                     if seen.iter().any(|known| known.is(&supertype)) {
                         continue;
@@ -3416,11 +3424,13 @@ impl<'a> TypeLookup<'a> {
     }
 
     fn read_type_source(&self, type_name: &str) -> Option<Rc<ParsedFile>> {
-        let path = codegen::find_type_source(&self.project?.tree, type_name, self.language)?;
+        let mut languages = vec![self.reader];
+        languages.extend(syntax::languages_read_by(self.reader));
+        let (path, language) = codegen::find_type_source_of_any(&self.project?.tree, type_name, &languages)?;
         let source = std::fs::read_to_string(&path).ok()?;
-        let mut parser = IncrementalParser::new(self.language)?;
+        let mut parser = IncrementalParser::new(language)?;
         let tree = parser.parse(&source).clone();
-        Some(Rc::new(ParsedFile { tree, source }))
+        Some(Rc::new(ParsedFile { language, tree, source }))
     }
 }
 

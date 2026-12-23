@@ -856,12 +856,23 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
+    /// The other languages whose types a `language_id` file uses like its own,
+    /// so that a type may be declared in a project file of any of them.
+    fn languages_read_by(&self, _language_id: &str) -> Vec<LanguageId> {
+        Vec::new()
+    }
+
     /// `type_name`'s own members as `view` sees them, in source order —
     /// only what the declaration in `source` itself declares, never
     /// inherited ones (the core walks to the supertype itself, through
     /// `supertype`).
+    ///
+    /// They are named and typed as a file of the language `reader` writes
+    /// them: `language_id` itself, or one that reads its types
+    /// ([`Self::languages_read_by`]).
     fn type_members(
         &self,
+        _reader: &str,
         _language_id: &str,
         _tree: &tree_sitter::Tree,
         _source: &str,
@@ -894,8 +905,12 @@ pub trait Extension: Send + Sync {
     /// that of the value it is given. `None` when it declares no such member
     /// itself (the core asks its supertypes next) or the file does not tell
     /// the type.
+    ///
+    /// `step` is written in a file of the language `reader`, as in
+    /// [`Self::type_members`]; the answer is about `source`.
     fn member_type(
         &self,
+        _reader: &str,
         _language_id: &str,
         _tree: &tree_sitter::Tree,
         _source: &str,
