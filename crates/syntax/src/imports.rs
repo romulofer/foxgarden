@@ -24,6 +24,15 @@ pub fn annotation_candidates(language: Language) -> Vec<ImportCandidate> {
         .unwrap_or_default()
 }
 
+/// Which of several candidates of one name the annotation whose `@` is at the
+/// byte `at` of `source` is. `None` when how it is written does not tell.
+pub fn annotation_meant(source: &str, language: Language, at: usize) -> Option<ImportCandidate> {
+    providers()
+        .extensions
+        .iter()
+        .find_map(|extension| extension.annotation_meant(language.id(), source, at))
+}
+
 /// The edit that makes `qualified_name` resolve in `source`. `None` when it
 /// already does, and for languages no extension imports for.
 pub fn import_edit(tree: &Tree, source: &str, language: Language, qualified_name: &str) -> Option<ImportEdit> {

@@ -35,7 +35,7 @@ pub use grammars::{GrammarError, install as install_grammars};
 mod injection;
 pub use highlight::{Scope, highlight_spans, highlight_spans_in};
 pub use http_routes::http_routes;
-pub use imports::{annotation_candidates, doc_stub, import_edit, module_path_site};
+pub use imports::{annotation_candidates, annotation_meant, doc_stub, import_edit, module_path_site};
 pub use markup::{closing_tag, completion_site};
 pub use project_fixes::{apply_project_fix, project_fixes};
 pub use providers::install as install_extension_providers;

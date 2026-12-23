@@ -1027,6 +1027,14 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
+    /// Which of several `annotation_candidates` of one name the annotation
+    /// typed in `source` is, told by how it is written. Its `@` is at the
+    /// byte `at`, and what follows its name may not be typed yet. `None` when
+    /// nothing tells, and then none is imported.
+    fn annotation_meant(&self, _language_id: &str, _source: &str, _at: usize) -> Option<ImportCandidate> {
+        None
+    }
+
     /// The edit that makes `qualified_name` resolve in `source`, whose parse
     /// `tree` the editor built: an `import` at its alphabetical place among
     /// the file's own, or after the `package` line when it has none. `None`

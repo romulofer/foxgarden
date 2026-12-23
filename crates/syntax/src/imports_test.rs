@@ -14,6 +14,17 @@ fn the_shipped_extension_offers_annotations_for_java_and_kotlin_only() {
 }
 
 #[test]
+fn an_annotation_two_libraries_have_is_told_apart_by_the_extension() {
+    let meant = |source, language| annotation_meant(source, language, 0).map(|c| c.qualified_name);
+    assert_eq!(meant("@Value class A {}", Language::Java).as_deref(), Some("lombok.Value"));
+    assert_eq!(
+        meant("@Value(\"${port}\") int port;", Language::Java).as_deref(),
+        Some("org.springframework.beans.factory.annotation.Value")
+    );
+    assert_eq!(meant("@Value class A {}", Language::Yaml), None);
+}
+
+#[test]
 fn import_edit_comes_from_the_extension_that_owns_the_language() {
     let source = "package com.example;\n\nclass Foo {}\n";
     let tree = parsed(Language::Java, source);
