@@ -82,7 +82,16 @@ pub struct TypeFields {
     pub fields: Vec<TypeMember>,
 }
 
-/// What the receiver written before a `.` resolves to.
+/// A member named on the way to a `.`, as `bar` and `baz` are in
+/// `foo.bar.baz(1).`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberStep {
+    pub name: String,
+    /// How many arguments it is called with; `None` when it is not called.
+    pub arguments: Option<usize>,
+}
+
+/// What the receiver written before a `.` resolves to, or a member's type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiverType {
     /// The type, as `Extension::type_members` and `Extension::supertype` know
@@ -92,9 +101,14 @@ pub struct ReceiverType {
     /// declared inside another, the outermost type's.
     pub source_name: String,
     pub view: MemberView,
-    /// Declared in the file being edited, rather than in a project file named
-    /// after `source_name`.
+    /// Declared in the source that was asked about, rather than in a project
+    /// file named after `source_name`.
     pub in_this_file: bool,
+    /// The members to follow from this type to the receiver's own, first to
+    /// last: `bar` for `foo.bar.`, when `type_name` is `foo`'s type. Each may
+    /// be declared in another file, so the core asks for one at a time
+    /// (`Extension::member_type`). Empty when `type_name` is the answer.
+    pub steps: Vec<MemberStep>,
 }
 
 /// One piece of code the user asked the editor to generate.

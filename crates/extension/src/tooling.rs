@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::{CodeGeneration, Extension, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember};
+use crate::{CodeGeneration, Extension, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember};
 
 /// A registered build tool's stable identifier — `"maven"`, `"gradle"`.
 /// Lowercase by convention, and the key everything else matches on.
@@ -663,7 +663,7 @@ impl ExtensionHandle {
         self.extension.type_members(language_id, tree, source, type_name, view)
     }
 
-    /// What the word before a `.` resolves to.
+    /// What is written before a `.` resolves to.
     pub fn receiver_type(
         &self,
         language_id: &str,
@@ -673,6 +673,18 @@ impl ExtensionHandle {
         receiver: &str,
     ) -> Option<ReceiverType> {
         self.extension.receiver_type(language_id, tree, source, byte, receiver)
+    }
+
+    /// The type of the member `step` that `type_name` declares in `source`.
+    pub fn member_type(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        type_name: &str,
+        step: &MemberStep,
+    ) -> Option<ReceiverType> {
+        self.extension.member_type(language_id, tree, source, type_name, step)
     }
 
     /// Whether this extension generates code for `language_id`.

@@ -303,3 +303,42 @@ fn this_offers_the_members_of_a_superclass_in_another_file() {
 
     assert!(app.active_tab_text().contains("this.shelf"), "{}", app.active_tab_text());
 }
+
+/// From one file to the next, with the calls accepted from the popup too.
+#[test]
+fn a_dot_after_a_call_offers_what_its_type_has() {
+    let clerk = "class Clerk {\n    int badge;\n}\n";
+    let store = "class Store {\n    Clerk hire() { return null; }\n}\n";
+    let before = "class Shop {\n    Store store;\n    void run() {\n";
+    let shop = format!("{before}    }}\n}}\n");
+    let mut app = E2e::launch(&[("Clerk.java", clerk), ("Store.java", store), ("Shop.java", &shop)]);
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "this.store.");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("this.store.hire()"), "{}", app.active_tab_text());
+
+    let after_call = before.chars().count() + "this.store.hire()".len();
+    app.type_into_active_tab(after_call, ".");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("this.store.hire().badge"), "{}", app.active_tab_text());
+}
+
+#[test]
+fn a_dot_on_a_line_of_its_own_and_a_safe_call_offer_members() {
+    let before = "class Shop(val next: Shop?) {\n    val stock = 1\n    fun run() {\n";
+    let source = format!("{before}    }}\n}}\n");
+    let mut app = E2e::launch(&[("Shop.kt", &source)]);
+    app.click_tree("Shop.kt");
+
+    app.type_into_active_tab(before.chars().count(), "next?.s");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("next?.stock"), "{}", app.active_tab_text());
+
+    let before = format!("{before}next\n    ");
+    let mut app = E2e::launch(&[("Shop.kt", &format!("{before}\n    }}\n}}\n"))]);
+    app.click_tree("Shop.kt");
+    app.type_into_active_tab(before.chars().count(), ".s");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("next\n    .stock"), "{}", app.active_tab_text());
+}

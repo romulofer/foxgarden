@@ -1030,3 +1030,48 @@ fn a_type_that_extends_itself_is_listed_once() {
     let items = dot_completion_candidates(Language::Java, &tree, source, source.find("run").unwrap(), "this", None).unwrap();
     assert_eq!(labels(&items), ["a", "b", "run"]);
 }
+
+/// Every type on the way is in a file of its own, one member comes from a
+/// supertype, and an overload is told apart by its arguments.
+#[test]
+fn a_dot_after_a_chain_offers_the_last_types_members() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Base", "class Base {\n    protected Shop shop;\n}\n"),
+        ("Shop", "class Shop extends Store {\n    Color color;\n}\n"),
+        ("Store", "class Store {\n    Clerk clerk(int id) { return null; }\n    Shop clerk() { return null; }\n}\n"),
+        ("Clerk", "class Clerk {\n    String badge;\n}\n"),
+        ("Color", "enum Color {\n    RED;\n    int shade;\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(format!("{name}.java")), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let offered = |receiver: &str| {
+        let source = format!("class Till extends Base {{\n    void run() {{\n        {receiver}.x;\n    }}\n}}\n");
+        let word: String = receiver.chars().rev().take_while(|c| c.is_alphanumeric()).collect();
+        let word: String = word.chars().rev().collect();
+        let end = source.find(".x;").unwrap();
+        let items = dot_completion_candidates(Language::Java, &tree_of(&source), &source, end, &word, Some(&project));
+        items.map(|items| labels(&items).into_iter().collect::<Vec<String>>())
+    };
+    let some = |labels: &[&str]| Some(labels.iter().map(|label| label.to_string()).collect::<Vec<_>>());
+
+    assert_eq!(offered("shop"), some(&["clerk", "clerk", "color"]), "a field of the superclass");
+    assert_eq!(offered("shop.color"), some(&["shade"]));
+    assert_eq!(offered("this.shop.clerk(1)"), some(&["badge"]));
+    assert_eq!(offered("shop.clerk().color"), some(&["shade"]));
+    assert_eq!(offered("Color.RED"), some(&["shade"]));
+    assert_eq!(offered("new Clerk()"), some(&["badge"]));
+    assert_eq!(offered("shop.clerk(1).badge"), None, "the JDK's String is in no project file");
+    assert_eq!(offered("shop.nothing"), None);
+}
+
+#[test]
+fn a_dot_asks_for_members_after_whatever_can_have_them() {
+    for before in ["foo", "foo()", "foo[0]", "\"text\"", "foo?", "foo!!", "map { }", "foo()\n        ", "}\n    "] {
+        assert!(ends_a_receiver(before), "{before:?}");
+    }
+    for before in ["", "  ", "foo ", "1.", "(", "f(a, ", "a +\n    "] {
+        assert!(!ends_a_receiver(before), "{before:?}");
+    }
+}

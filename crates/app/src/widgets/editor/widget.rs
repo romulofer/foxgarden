@@ -1,12 +1,13 @@
 use fg_i18n::{msg, t};
 use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use egui::{Event, FontId, Key};
 use fg_core::{Diagnostic, Document, Language, Project};
 use ropey::Rope;
-use syntax::{IncrementalParser, MemberKind, MemberView, Tree, TypeMember};
+use syntax::{IncrementalParser, MemberKind, MemberView, ReceiverType, Tree, TypeMember};
 
 use super::auto_edit::{
     CaseConversion, apply_auto_indent, apply_auto_pair, apply_auto_pair_delete, convert_selection_case,
@@ -2029,8 +2030,8 @@ pub fn show(
         }
     }
 
-    // Dot-completion's own trigger: typing `.` right after a
-    // non-empty identifier run opens the popup anchored at the cursor
+    // Dot-completion's own trigger: typing `.` right after something with
+    // members (`ends_a_receiver`) opens the popup anchored at the cursor
     // (right after the dot — nothing typed yet, so every resolved member
     // shows unfiltered), same "checked after this frame's edit lands"
     // timing as the word-completion trigger just above (`parser`'s tree is
@@ -2059,13 +2060,11 @@ pub fn show(
             && let Some(language) = doc.language
             && let Some(parser) = parser.as_mut()
         {
-            let before_dot_char = cursor_char.saturating_sub(1);
-            let word_range = word_before_cursor(&old_text, before_dot_char);
-            if !word_range.is_empty() {
-                let receiver_start = char_to_byte(&old_text, word_range.start);
-                let receiver_end = char_to_byte(&old_text, word_range.end);
-                let receiver = old_text[receiver_start..receiver_end].to_string();
-                let anchor_byte = char_to_byte(&old_text, cursor_char);
+            let anchor_byte = char_to_byte(&old_text, cursor_char);
+            let receiver_end = anchor_byte.saturating_sub(1);
+            if ends_a_receiver(&old_text[..receiver_end]) {
+                let word_range = word_before_cursor(&old_text, cursor_char.saturating_sub(1));
+                let receiver = old_text[char_to_byte(&old_text, word_range.start)..receiver_end].to_string();
                 let (tree, completed) = with_a_member_named(parser, &old_text, anchor_byte);
                 let local_candidates =
                     dot_completion_candidates(language, &tree, &completed, receiver_end, &receiver, project);
@@ -3177,16 +3176,29 @@ fn with_a_member_named(parser: &mut IncrementalParser, text: &str, byte: usize) 
     (tree, completed)
 }
 
+/// Whether a `.` typed after `before` asks for the members of what is there: a
+/// name, a call, a string or an indexed value, or one of these followed by `?`
+/// or `!` (`foo?.`, `foo!!.`). It may be on a line of its own, below them.
+fn ends_a_receiver(before: &str) -> bool {
+    let trimmed = before.trim_end();
+    let blanks = &before[trimmed.len()..];
+    (blanks.is_empty() || blanks.contains('\n'))
+        && trimmed.ends_with(|c: char| {
+            c.is_alphanumeric() || matches!(c, '_' | ')' | ']' | '}' | '"' | '\'' | '`' | '?' | '!')
+        })
+}
+
 /// Dot-completion's candidates — the one entry point the trigger above
-/// calls. The word before the `.` is resolved by whichever extension models
-/// `language` (`syntax::receiver_type`): the type the cursor sits in for
-/// `this`, its supertype for `super`, a variable's declared type, or a type
-/// named itself (its static members). That type's members then come from this
-/// file, or from the project file named after the type
-/// (`codegen::find_type_source`), plus, for a value of another type, one level
-/// of inherited members found the same way. Anything unresolvable, or without
-/// members, is `None`: don't open the popup, not an error. A language no
-/// extension models never resolves at all.
+/// calls. What is written before the `.`, of which `receiver` is the last
+/// word, is resolved by whichever extension models `language`
+/// (`syntax::receiver_type`): the type the cursor sits in for `this`, its
+/// supertype for `super`, a variable's declared type, or a type named itself
+/// (its static members), then the type of each member that follows. The last
+/// type's members come from this file, or from the project file named after
+/// the type (`codegen::find_type_source`), plus, for a value, the inherited
+/// ones found the same way. Anything unresolvable, or without members, is
+/// `None`: don't open the popup, not an error. A language no extension models
+/// never resolves at all.
 fn dot_completion_candidates(
     language: Language,
     tree: &Tree,
@@ -3195,41 +3207,35 @@ fn dot_completion_candidates(
     receiver: &str,
     project: Option<&Project>,
 ) -> Option<Vec<CompletionItem>> {
-    let resolved = syntax::receiver_type(tree, source, language, cursor_byte, receiver)?;
-    // The parse of the project file the type is in; `None` for the edited one.
-    let mut file = if resolved.in_this_file {
-        None
-    } else {
-        Some(parse_type_source(project?, &resolved.source_name, language)?)
-    };
-    let (type_tree, type_source) = file.as_ref().map_or((tree, source), |(tree, source)| (tree, source.as_str()));
-    let mut members = syntax::type_members(type_tree, type_source, language, &resolved.type_name, resolved.view);
+    let mut resolved = syntax::receiver_type(tree, source, language, cursor_byte, receiver)?;
+    let types = TypeLookup { language, project };
+    let edited = Rc::new(ParsedFile {
+        tree: tree.clone(),
+        source: source.to_string(),
+    });
+    let steps = std::mem::take(&mut resolved.steps);
+    let mut place = types.place_of(&resolved, &edited)?;
+    for step in &steps {
+        // Declared by the type itself, else by the nearest supertype.
+        let (member_type, file) = types.up_from(place).find_map(|place| {
+            let found = syntax::member_type(&place.file.tree, &place.file.source, language, &place.type_name, step)?;
+            Some((found, place.file))
+        })?;
+        place = types.place_of(&member_type, &file)?;
+        resolved = member_type;
+    }
 
+    let mut members = types.members(&place, resolved.view);
     let inherited_view = match resolved.view {
         MemberView::Inside | MemberView::Inherited => Some(MemberView::Inherited),
         MemberView::Outside => Some(MemberView::Outside),
         MemberView::Static | MemberView::Overridable => None,
     };
     if let Some(view) = inherited_view {
-        let mut type_name = resolved.type_name;
-        // Bounded, as code being typed can make a type extend itself.
-        for _ in 0..MAX_SUPERTYPE_LEVELS {
-            let (type_tree, type_source) = file.as_ref().map_or((tree, source), |(tree, source)| (tree, source.as_str()));
-            let Some(super_name) = syntax::supertype(type_tree, type_source, language, &type_name) else {
-                break;
-            };
-            // Declared next to its subtype, else in a file of its own.
-            let mut inherited = syntax::type_members(type_tree, type_source, language, &super_name, view);
-            if inherited.is_empty()
-                && syntax::supertype(type_tree, type_source, language, &super_name).is_none()
-                && let Some(super_file) = project.and_then(|project| parse_type_source(project, &super_name, language))
-            {
-                inherited = syntax::type_members(&super_file.0, &super_file.1, language, &super_name, view);
-                file = Some(super_file);
-            }
+        for supertype in types.up_from(place).skip(1) {
+            let mut inherited = types.members(&supertype, view);
             inherited.retain(|member| !members.iter().any(|own| is_overridden_by(member, own)));
             members.extend(inherited);
-            type_name = super_name;
         }
     }
 
@@ -3239,20 +3245,76 @@ fn dot_completion_candidates(
 /// How far up from a type its inherited members are looked for.
 const MAX_SUPERTYPE_LEVELS: usize = 8;
 
+struct ParsedFile {
+    tree: Tree,
+    source: String,
+}
+
+/// A type and the file it is declared in.
+struct TypePlace {
+    type_name: String,
+    file: Rc<ParsedFile>,
+}
+
+/// Finds the types dot-completion goes through in the project's files.
+struct TypeLookup<'a> {
+    language: Language,
+    project: Option<&'a Project>,
+}
+
+impl TypeLookup<'_> {
+    /// Where the type an answer about `asked` names is.
+    fn place_of(&self, found: &ReceiverType, asked: &Rc<ParsedFile>) -> Option<TypePlace> {
+        let file = if found.in_this_file {
+            asked.clone()
+        } else {
+            self.parse_type_source(&found.source_name)?
+        };
+        Some(TypePlace {
+            type_name: found.type_name.clone(),
+            file,
+        })
+    }
+
+    fn members(&self, place: &TypePlace, view: MemberView) -> Vec<TypeMember> {
+        syntax::type_members(&place.file.tree, &place.file.source, self.language, &place.type_name, view)
+    }
+
+    /// `place`, then its supertypes from the nearest on. Bounded, as code being
+    /// typed can make a type extend itself.
+    fn up_from(&self, place: TypePlace) -> impl Iterator<Item = TypePlace> {
+        std::iter::successors(Some(place), |place| self.supertype_of(place)).take(MAX_SUPERTYPE_LEVELS + 1)
+    }
+
+    /// The supertype: declared next to its subtype, else in a file of its own.
+    fn supertype_of(&self, place: &TypePlace) -> Option<TypePlace> {
+        let supertype = |type_name: &str| syntax::supertype(&place.file.tree, &place.file.source, self.language, type_name);
+        let beside = TypePlace {
+            type_name: supertype(&place.type_name)?,
+            file: place.file.clone(),
+        };
+        if !self.members(&beside, MemberView::Inherited).is_empty() || supertype(&beside.type_name).is_some() {
+            return Some(beside);
+        }
+        let file = self.parse_type_source(&beside.type_name)?;
+        Some(TypePlace { file, ..beside })
+    }
+
+    /// The parse of the project file `type_name` is declared in.
+    fn parse_type_source(&self, type_name: &str) -> Option<Rc<ParsedFile>> {
+        let path = codegen::find_type_source(&self.project?.tree, type_name, self.language)?;
+        let source = std::fs::read_to_string(&path).ok()?;
+        let mut parser = IncrementalParser::new(self.language)?;
+        let tree = parser.parse(&source).clone();
+        Some(Rc::new(ParsedFile { tree, source }))
+    }
+}
+
 /// Whether `own`, of a subtype, takes the place of `inherited`. Parameters are
 /// told apart by their number alone: a type argument changes how they are
 /// written.
 fn is_overridden_by(inherited: &TypeMember, own: &TypeMember) -> bool {
     (inherited.kind, &inherited.name, inherited.params.len()) == (own.kind, &own.name, own.params.len())
-}
-
-/// The parse of the project file `type_name` is declared in, with its text.
-fn parse_type_source(project: &Project, type_name: &str, language: Language) -> Option<(Tree, String)> {
-    let path = codegen::find_type_source(&project.tree, type_name, language)?;
-    let source = std::fs::read_to_string(&path).ok()?;
-    let mut parser = IncrementalParser::new(language)?;
-    let tree = parser.parse(&source).clone();
-    Some((tree, source))
 }
 
 fn member_as_item(member: TypeMember) -> CompletionItem {

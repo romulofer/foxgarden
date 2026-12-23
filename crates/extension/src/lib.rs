@@ -51,7 +51,7 @@ pub use analyzers::{
 pub use arguments::split_arguments;
 pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
-    CodeGeneration, MemberKind, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
+    CodeGeneration, MemberKind, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
 };
 pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
@@ -858,10 +858,12 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
-    /// What `receiver` — the word written right before a `.` at `byte` —
-    /// resolves to: the type to list members of, and from which side.
-    /// `None` when it cannot be resolved syntactically, which closes
-    /// completion quietly rather than guessing.
+    /// What is written right before a `.` at `byte` resolves to: the type to
+    /// list members of, and from which side. `receiver` is its last word,
+    /// empty when it ends in something else, such as a call's `)`; the rest
+    /// is read from `source` (`ReceiverType::steps`). `None` when it cannot
+    /// be resolved syntactically, which closes completion quietly rather than
+    /// guessing.
     fn receiver_type(
         &self,
         _language_id: &str,
@@ -869,6 +871,21 @@ pub trait Extension: Send + Sync {
         _source: &str,
         _byte: usize,
         _receiver: &str,
+    ) -> Option<ReceiverType> {
+        None
+    }
+
+    /// The type of the member `step` that `type_name`'s declaration in
+    /// `source` has: a field's, what a method returns, or a type declared in
+    /// it. `None` when it declares no such member itself (the core asks its
+    /// supertypes next) or the file does not tell the type.
+    fn member_type(
+        &self,
+        _language_id: &str,
+        _tree: &tree_sitter::Tree,
+        _source: &str,
+        _type_name: &str,
+        _step: &MemberStep,
     ) -> Option<ReceiverType> {
         None
     }

@@ -16,7 +16,7 @@
 //! only list them twice.
 
 use fg_core::Language;
-use fg_extension::{CodeGeneration, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember};
+use fg_extension::{CodeGeneration, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember};
 use tree_sitter::Tree;
 
 use crate::providers::providers;
@@ -47,7 +47,8 @@ pub fn type_members(tree: &Tree, source: &str, language: Language, type_name: &s
         .unwrap_or_default()
 }
 
-/// What `receiver`, the word right before a `.` at `byte`, resolves to.
+/// What is written right before a `.` at `byte`, ending in the word
+/// `receiver`, resolves to (`Extension::receiver_type`).
 /// `None` for anything that cannot be resolved syntactically, and for every
 /// language no extension models.
 pub fn receiver_type(tree: &Tree, source: &str, language: Language, byte: usize, receiver: &str) -> Option<ReceiverType> {
@@ -55,6 +56,15 @@ pub fn receiver_type(tree: &Tree, source: &str, language: Language, byte: usize,
         .extensions
         .iter()
         .find_map(|extension| extension.receiver_type(language.id(), tree, source, byte, receiver))
+}
+
+/// The type of the member `step` that `type_name` itself declares in `source`
+/// (`Extension::member_type`).
+pub fn member_type(tree: &Tree, source: &str, language: Language, type_name: &str, step: &MemberStep) -> Option<ReceiverType> {
+    providers()
+        .extensions
+        .iter()
+        .find_map(|extension| extension.member_type(language.id(), tree, source, type_name, step))
 }
 
 /// The names that lead a debugger paused at `paused_byte` to the variable
