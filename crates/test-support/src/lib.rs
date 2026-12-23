@@ -14,6 +14,7 @@
 
 use std::sync::OnceLock;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 use fg_core::Document;
 use tempfile::TempDir;
@@ -116,6 +117,30 @@ pub fn languages() -> &'static fg_extension::Registry {
 /// with real content instead.
 pub fn placeholder_java_file(dir: &Path, name: &str) -> PathBuf {
     write_file(dir, name, &format!("class {name} {{}}"))
+}
+
+/// Runs `git` with `args` in `dir`, committing as `test <a@b.com>`, and panics
+/// with git's own message if it fails.
+///
+/// The identity goes in the `GIT_*` variables because git prefers them to
+/// `user.name`/`user.email`: with only a `git config`, a commit takes whatever
+/// identity the environment running the tests exports.
+pub fn git(dir: &Path, args: &[&str]) -> Output {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "test")
+        .env("GIT_AUTHOR_EMAIL", "a@b.com")
+        .env("GIT_COMMITTER_NAME", "test")
+        .env("GIT_COMMITTER_EMAIL", "a@b.com")
+        .output()
+        .expect("launch git");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
 }
 
 /// Whether process `pid` is alive: present and not a zombie (dead, waiting

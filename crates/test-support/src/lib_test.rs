@@ -24,6 +24,20 @@ fn temp_document_opens_the_file_it_just_wrote() {
 }
 
 #[test]
+fn git_commits_as_the_test_identity() {
+    let (dir, _path) = temp_file("f.txt", "hello\n");
+    git(dir.path(), &["init", "-q"]);
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-q", "-m", "init"]);
+
+    let log = git(dir.path(), &["log", "--format=%an <%ae>, %cn <%ce>"]);
+    assert_eq!(
+        String::from_utf8_lossy(&log.stdout).trim(),
+        "test <a@b.com>, test <a@b.com>"
+    );
+}
+
+#[test]
 fn placeholder_java_file_names_the_class_after_the_file() {
     let dir = tempdir();
     let path = placeholder_java_file(dir.path(), "A.java");

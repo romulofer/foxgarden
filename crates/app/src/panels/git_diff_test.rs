@@ -41,13 +41,7 @@ fn run_then_poll_applies_real_blame_lines_to_the_matching_open_tab() {
     let root = dir.path().to_path_buf();
     let file = root.join("A.java");
     std::fs::write(&file, "class A {}\n").unwrap();
-    let run = |args: &[&str]| {
-        std::process::Command::new("git")
-            .current_dir(&root)
-            .args(args)
-            .output()
-            .unwrap()
-    };
+    let run = |args: &[&str]| test_support::git(&root, args);
     run(&["init", "-q"]);
     run(&["config", "user.email", "a@b.com"]);
     run(&["config", "user.name", "test"]);
