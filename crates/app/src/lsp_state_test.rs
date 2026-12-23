@@ -1688,6 +1688,131 @@ fn java_names_without_an_import_get_a_missing_dependency_only_against_a_real_ser
     }
 }
 
+/// Names other libraries share, and static methods, in a project with only
+/// Spring Data's commons and Mockito. The server's own `@Id` comes before
+/// JPA's, `mock` gets no dependency since Mockito is declared, and
+/// `assertThat` is answered with the test starter and an `import static`,
+/// after which its error is gone.
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, Spring Boot 4.2.0 and its spring-data-commons, mockito-core and test starter in ~/.m2; run with --ignored"]
+fn java_shared_names_and_static_methods_get_a_missing_dependency_against_a_real_server() {
+    use crate::widgets::editor::{CodeActionGutter, QuickFix};
+
+    test_support::install_grammars();
+    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+    let dir = test_support::tempdir();
+    let root = dir.path();
+    let pom = test_support::write_file(
+        root,
+        "pom.xml",
+        concat!(
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n",
+            "  <modelVersion>4.0.0</modelVersion>\n",
+            "  <parent>\n",
+            "    <groupId>org.springframework.boot</groupId>\n",
+            "    <artifactId>spring-boot-starter-parent</artifactId>\n",
+            "    <version>4.2.0</version>\n",
+            "  </parent>\n",
+            "  <groupId>com.example</groupId>\n",
+            "  <artifactId>shared-names-fixture</artifactId>\n",
+            "  <version>1.0.0</version>\n",
+            "  <properties><java.version>21</java.version></properties>\n",
+            "  <dependencies>\n",
+            "    <dependency>\n",
+            "      <groupId>org.springframework.data</groupId>\n",
+            "      <artifactId>spring-data-commons</artifactId>\n",
+            "    </dependency>\n",
+            "    <dependency>\n",
+            "      <groupId>org.mockito</groupId>\n",
+            "      <artifactId>mockito-core</artifactId>\n",
+            "    </dependency>\n",
+            "  </dependencies>\n",
+            "</project>\n",
+        ),
+    );
+    let test_dir = root.join("src/test/java/com/example");
+    std::fs::create_dir_all(&test_dir).expect("create the fixture's source tree");
+    let source = concat!(
+        "package com.example;\n",
+        "\n",
+        "class TaskTest {\n",
+        "    @Id\n",
+        "    Long id;\n",
+        "    void a() {\n",
+        "        mock(String.class);\n",
+        "        assertThat(id);\n",
+        "    }\n",
+        "}\n",
+    );
+    let path = test_support::write_file(&test_dir, "TaskTest.java", source);
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    doc.project_root = Some(root.to_path_buf());
+    let mut settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("jdtls", &binary.display().to_string());
+    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+    let mut state = LspState::default();
+    sync_until_java_ready(&mut state, &settings, root, &mut doc, test_support::languages());
+
+    let sync = |state: &mut LspState, doc: &mut Document| {
+        let _ = state.sync(&settings, Some(root), std::slice::from_mut(doc), test_support::languages(), &noop_waker());
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let reported = |doc: &Document, name: &str| doc.lsp_diagnostics.iter().any(|d| d.message.contains(name));
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut gutter = CodeActionGutter::default();
+    // Asked again until `ready`: early answers come before the classpath is
+    // known.
+    type Ready<'a> = &'a dyn Fn(&[(String, QuickFix)]) -> bool;
+    let mut offers_on = |line: usize, name: &str, ready: Ready| loop {
+        sync(&mut state, &mut doc);
+        assert!(Instant::now() < deadline, "no answer for {name}: {:?}", doc.lsp_diagnostics);
+        if !reported(&doc, name) {
+            continue;
+        }
+        gutter.update(&mut doc, line, &mut state);
+        let Some(offers) = gutter.settled_offers() else { continue };
+        let offers: Vec<_> = offers.into_iter().map(|(title, fix)| (title.to_string(), fix.clone())).collect();
+        if ready(&offers) {
+            break offers;
+        }
+        gutter.clear();
+    };
+    let is_project = |(_, fix): &(String, QuickFix)| matches!(fix, QuickFix::Project { .. });
+
+    let offers = offers_on(3, "Id", &|offers| offers.iter().any(|(title, _)| title.contains("org.springframework.data")));
+    assert!(is_project(offers.last().unwrap()) && !is_project(&offers[0]));
+    assert!(offers.last().unwrap().0.ends_with("jakarta.persistence.Id"));
+
+    let offers = offers_on(6, "mock", &|offers| offers.iter().any(|(title, _)| title.contains("Create method 'mock")));
+    assert!(!offers.iter().any(is_project), "Mockito is declared by itself");
+
+    let offers = offers_on(7, "assertThat", &|offers| offers.iter().any(is_project));
+    let QuickFix::Project { fix, source_file } = &offers[0].1 else {
+        panic!("the dependency comes first: {}", offers[0].0)
+    };
+
+    let mut parsers = vec![crate::panels::tabs::open_parser_for(&mut doc)];
+    let mut editor = fg_core::EditorState::default();
+    editor.open_tabs.push(doc);
+    let ctx = egui::Context::default();
+    crate::workspace_edit::apply_project_fix(&ctx, fix, &mut editor, &mut parsers, &mut None, &Default::default()).unwrap();
+    crate::workspace_edit::add_import_of(&ctx, fix, source_file, &mut editor, &mut parsers).unwrap();
+    let mut doc = editor.open_tabs.remove(0);
+    let import = "import static org.assertj.core.api.Assertions.assertThat;";
+    assert!(doc.buffer.to_string().starts_with(&format!("package com.example;\n\n{import}\n")));
+    state.files_changed_on_disk(&ChangedFiles::from([(pom, false)]));
+    let deadline = Instant::now() + Duration::from_secs(90);
+    // The other names stay unresolved: an empty list could be a server not
+    // having looked yet.
+    while reported(&doc, "assertj") || reported(&doc, "assertThat") || !reported(&doc, "mock") {
+        sync(&mut state, &mut doc);
+        assert!(Instant::now() < deadline, "errors left after the fix: {:?}", doc.lsp_diagnostics);
+    }
+}
+
 /// Completing a type the file does not import yet (`ArrayLis`) must come
 /// back with the `import` as an additional edit: the popup applies it on
 /// accept, and jdt.ls only sends it up front when the client does not ask

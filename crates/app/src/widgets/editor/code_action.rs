@@ -31,7 +31,9 @@
 //! An extension's own fixes (`syntax::project_fixes`: a missing dependency
 //! added to the build file) are listed first, before the server has answered.
 //! One for a name used without an import waits for that answer: a server that
-//! can import the name has it on the classpath, so nothing is missing.
+//! can import the name has it on the classpath, so nothing is missing. When it
+//! can only import another one of the same simple name (Spring's `@Value`, not
+//! Lombok's), its offers come first.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -71,11 +73,26 @@ impl Offer {
     /// Whether a server's edit writes the qualified `name`: it imports it, or
     /// qualifies the use.
     fn writes(&self, name: &str) -> bool {
+        self.inserts(|text| {
+            text.match_indices(name)
+                .any(|(at, _)| !text[at + name.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+        })
+    }
+
+    /// Whether a server's edit imports something with `name`'s simple name.
+    fn imports_a_namesake_of(&self, name: &str) -> bool {
+        let simple_name = name.rsplit('.').next();
+        self.inserts(|text| {
+            text.lines()
+                .filter_map(|line| line.trim().strip_prefix("import "))
+                .any(|path| path.trim_end_matches(';').trim_end().rsplit('.').next() == simple_name)
+        })
+    }
+
+    /// Whether any text a server's edit inserts passes `test`.
+    fn inserts(&self, test: impl Fn(&str) -> bool) -> bool {
         match &self.fix {
-            QuickFix::Edit(edit) => crate::workspace_edit::inserted_texts(edit).iter().any(|text| {
-                text.match_indices(name)
-                    .any(|(at, _)| !text[at + name.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_'))
-            }),
+            QuickFix::Edit(edit) => crate::workspace_edit::inserted_texts(edit).iter().any(|text| test(text)),
             QuickFix::Project { .. } => false,
         }
     }
@@ -109,9 +126,25 @@ struct Tracked {
 }
 
 impl Tracked {
-    /// Shows the project fixes that waited for the server, first as ever.
-    fn release_held_back(&mut self) {
-        self.offers.splice(0..0, self.held_back.drain(..));
+    /// Takes in the server's offers and the project fixes that waited for
+    /// them. A project fix comes first, except one for a name the server
+    /// knows another of, and is dropped when the server knows that very one.
+    fn settle(&mut self, from_server: Vec<Offer>) {
+        let any = |test: &dyn Fn(&Offer) -> bool| from_server.iter().any(test);
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        for offer in self.held_back.drain(..) {
+            let Some(name) = offer.imported_name() else { continue };
+            if any(&|server| server.writes(name)) {
+                continue;
+            }
+            let shared = any(&|server| server.imports_a_namesake_of(name));
+            if shared { after.push(offer) } else { before.push(offer) }
+        }
+        self.offers.splice(0..0, before);
+        self.offers.extend(from_server);
+        self.offers.extend(after);
+        self.pending = None;
     }
 }
 
@@ -202,23 +235,12 @@ impl CodeActionGutter {
         let Some(tracked) = self.tracked.as_mut() else { return };
         if let Some(rx) = &tracked.pending {
             match rx.try_recv() {
-                Ok(Ok(value)) => {
-                    let from_server = offers_from_response(value);
-                    tracked.held_back.retain(|offer| {
-                        !offer.imported_name().is_some_and(|name| from_server.iter().any(|offer| offer.writes(name)))
-                    });
-                    tracked.release_held_back();
-                    tracked.offers.extend(from_server);
-                    tracked.pending = None;
-                }
+                Ok(Ok(value)) => tracked.settle(offers_from_response(value)),
                 // A rejected request or a server that exited mid-request
                 // both degrade the same way every other best-effort LSP
                 // path in this app does: no lightbulb of the server's,
                 // nothing surfaced.
-                Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
-                    tracked.release_held_back();
-                    tracked.pending = None;
-                }
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => tracked.settle(Vec::new()),
                 Err(TryRecvError::Empty) => {}
             }
         }

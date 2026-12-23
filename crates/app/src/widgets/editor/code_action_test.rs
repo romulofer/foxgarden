@@ -223,3 +223,14 @@ fn a_dependency_whose_name_the_server_can_import_is_not_offered() {
     let titles: Vec<&str> = gutter.tracked.as_ref().unwrap().offers.iter().map(|offer| offer.title.as_str()).collect();
     assert_eq!(titles, ["Import it"]);
 }
+
+#[test]
+fn a_dependency_comes_after_the_servers_import_of_a_namesake() {
+    let (_dir, mut doc, mut gutter, tx) = gutter_waiting_with_an_import();
+    tx.send(Ok(import_action("com.acme.Data"))).unwrap();
+    gutter.update(&mut doc, 0, &mut LspState::default());
+    let offers = &gutter.tracked.as_ref().unwrap().offers;
+    assert_eq!(offers.len(), 2);
+    assert_eq!(offers[0].title, "Import it");
+    assert!(matches!(offers[1].fix, QuickFix::Project { .. }));
+}
