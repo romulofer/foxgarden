@@ -404,14 +404,16 @@ pub struct Counterpart {
 
 /// A change to one of the project's own files (its build file, say) that would
 /// put right a problem reported in another: a dependency an `import` needs.
-/// Offered beside the language server's quick fixes.
+/// Offered beside the language server's quick fixes. Also an import alone, of
+/// a name the server knows no import for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectFix {
     /// Tells the extension's fixes apart; only the extension reads it.
     pub id: String,
     pub title: Vec<LocalizedText>,
-    /// The file `Extension::apply_project_fix` rewrites.
-    pub file: PathBuf,
+    /// The file `Extension::apply_project_fix` rewrites. `None` when the
+    /// project lacks nothing and `import` is all there is to do.
+    pub file: Option<PathBuf>,
     /// The qualified name the file with the problem has to import as well, for
     /// a name used there without an import (`Extension::import_edit` writes
     /// it). Such a fix is offered only when the language server has no import

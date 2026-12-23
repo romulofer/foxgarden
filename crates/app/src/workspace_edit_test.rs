@@ -174,3 +174,30 @@ fn a_project_fix_with_an_import_adds_it_to_the_file_with_the_problem() {
     }
     assert!(state.open_tabs[0].is_dirty(), "the source file is the user's to save");
 }
+
+/// The library is there already: only the import is missing.
+#[test]
+fn a_project_fix_without_a_file_only_imports() {
+    test_support::install_grammars();
+    let dir = test_support::tempdir();
+    let pom_text = POM.replacen("</project>", "<dependencies><dependency><groupId>org.mockito</groupId><artifactId>mockito-core</artifactId></dependency></dependencies></project>", 1);
+    let pom = test_support::write_file(dir.path(), "pom.xml", &pom_text);
+    let source = "package a;\n\nclass TaskTest {\n    void a() {\n        verify(b);\n    }\n}\n";
+    let test_dir = dir.path().join("src/test/java/a");
+    std::fs::create_dir_all(&test_dir).unwrap();
+    let file = test_support::write_file(&test_dir, "TaskTest.java", source);
+    let mut doc = Document::open(file.clone(), test_support::languages()).unwrap();
+    let at = source.find("verify").unwrap();
+    let fix = syntax::project_fixes(doc.language.unwrap(), dir.path(), &file, source, at).remove(0);
+    let mut parsers = vec![tabs::open_parser_for(&mut doc)];
+    let mut state = EditorState::default();
+    state.open_tabs.push(doc);
+
+    assert_eq!(fix_project(&mut state, &mut parsers, &fix), ProjectFixOutcome::Unchanged);
+    add_import_of(&egui::Context::default(), &fix, &file, &mut state, &mut parsers).unwrap();
+
+    let expected = source.replacen("package a;\n\n", "package a;\n\nimport static org.mockito.Mockito.verify;\n\n", 1);
+    assert_eq!(state.open_tabs[0].buffer.to_string(), expected);
+    assert_eq!(std::fs::read_to_string(&pom).unwrap(), pom_text);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), source, "the source file is the user's to save");
+}

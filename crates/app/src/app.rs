@@ -1913,7 +1913,7 @@ impl FoxGardenApp {
         )?;
         crate::workspace_edit::add_import_of(ctx, fix, source_file, &mut self.state, &mut self.parsers)?;
         ctx.request_repaint();
-        let name = fix.file.file_name().unwrap_or_default().to_string_lossy();
+        let name = fix.file.as_deref().and_then(Path::file_name).unwrap_or_default().to_string_lossy();
         match applied {
             ProjectFixOutcome::Unchanged => {}
             ProjectFixOutcome::Saved => self.toasts.push_done(msg::file_updated(&name)),

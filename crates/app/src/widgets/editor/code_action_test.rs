@@ -149,7 +149,7 @@ fn an_unresolved_import_offers_to_add_its_dependency_before_the_server_answers()
     let tracked = gutter.tracked.as_mut().unwrap();
     assert_eq!(tracked.offers.len(), 1);
     assert!(tracked.offers[0].title.contains("lombok"), "{}", tracked.offers[0].title);
-    assert!(matches!(&tracked.offers[0].fix, QuickFix::Project { fix, .. } if fix.file == dir.path().join("pom.xml")));
+    assert!(matches!(&tracked.offers[0].fix, QuickFix::Project { fix, .. } if fix.file == Some(dir.path().join("pom.xml"))));
 
     let (tx, rx) = std::sync::mpsc::channel();
     tracked.pending = Some(rx);

@@ -165,9 +165,12 @@ pub(crate) fn apply_project_fix(
     last_error: &mut Option<String>,
     save_options: &fg_core::SaveOptions,
 ) -> Result<ProjectFixOutcome, String> {
-    let open = state.find_tab(&fix.file);
+    let Some(file) = &fix.file else {
+        return Ok(ProjectFixOutcome::Unchanged);
+    };
+    let open = state.find_tab(file);
     let had_edits = open.is_some_and(|index| state.open_tabs[index].is_dirty());
-    let changed = rewrite_file(ctx, &fix.file, state, parsers, |text| {
+    let changed = rewrite_file(ctx, file, state, parsers, |text| {
         Ok(syntax::apply_project_fix(fix, text).unwrap_or_else(|| text.to_string()))
     })?;
     if !changed {

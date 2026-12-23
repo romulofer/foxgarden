@@ -1690,9 +1690,9 @@ fn java_names_without_an_import_get_a_missing_dependency_only_against_a_real_ser
 
 /// Names other libraries share, and static methods, in a project with only
 /// Spring Data's commons and Mockito. The server's own `@Id` comes before
-/// JPA's, `mock` gets no dependency since Mockito is declared, and
-/// `assertThat` is answered with the test starter and an `import static`,
-/// after which its error is gone.
+/// JPA's, `mock` is only imported since Mockito is declared, and `assertThat`
+/// is answered with the test starter and an `import static`, after which both
+/// errors are gone.
 #[test]
 #[ignore = "needs a real jdtls install, a JDK 21, Spring Boot 4.2.0 and its spring-data-commons, mockito-core and test starter in ~/.m2; run with --ignored"]
 fn java_shared_names_and_static_methods_get_a_missing_dependency_against_a_real_server() {
@@ -1787,7 +1787,12 @@ fn java_shared_names_and_static_methods_get_a_missing_dependency_against_a_real_
     assert!(offers.last().unwrap().0.ends_with("jakarta.persistence.Id"));
 
     let offers = offers_on(6, "mock", &|offers| offers.iter().any(|(title, _)| title.contains("Create method 'mock")));
-    assert!(!offers.iter().any(is_project), "Mockito is declared by itself");
+    let QuickFix::Project { fix: mock_import, .. } = &offers[0].1 else {
+        panic!("the import comes first: {}", offers[0].0)
+    };
+    assert_eq!((&mock_import.file, mock_import.import.as_deref()), (&None, Some("org.mockito.Mockito.mock")));
+    assert!(!is_project(&offers[1]), "Mockito is declared by itself");
+    let mock_import = mock_import.clone();
 
     let offers = offers_on(7, "assertThat", &|offers| offers.iter().any(is_project));
     let QuickFix::Project { fix, source_file } = &offers[0].1 else {
@@ -1798,16 +1803,18 @@ fn java_shared_names_and_static_methods_get_a_missing_dependency_against_a_real_
     let mut editor = fg_core::EditorState::default();
     editor.open_tabs.push(doc);
     let ctx = egui::Context::default();
-    crate::workspace_edit::apply_project_fix(&ctx, fix, &mut editor, &mut parsers, &mut None, &Default::default()).unwrap();
-    crate::workspace_edit::add_import_of(&ctx, fix, source_file, &mut editor, &mut parsers).unwrap();
+    for fix in [fix, &mock_import] {
+        crate::workspace_edit::apply_project_fix(&ctx, fix, &mut editor, &mut parsers, &mut None, &Default::default()).unwrap();
+        crate::workspace_edit::add_import_of(&ctx, fix, source_file, &mut editor, &mut parsers).unwrap();
+    }
     let mut doc = editor.open_tabs.remove(0);
-    let import = "import static org.assertj.core.api.Assertions.assertThat;";
+    let import = "import static org.assertj.core.api.Assertions.assertThat;\nimport static org.mockito.Mockito.mock;";
     assert!(doc.buffer.to_string().starts_with(&format!("package com.example;\n\n{import}\n")));
     state.files_changed_on_disk(&ChangedFiles::from([(pom, false)]));
     let deadline = Instant::now() + Duration::from_secs(90);
-    // The other names stay unresolved: an empty list could be a server not
-    // having looked yet.
-    while reported(&doc, "assertj") || reported(&doc, "assertThat") || !reported(&doc, "mock") {
+    // `@Id` stays unresolved: an empty list could be a server not having
+    // looked yet.
+    while ["assertj", "assertThat", "mock"].iter().any(|name| reported(&doc, name)) || !reported(&doc, "Id") {
         sync(&mut state, &mut doc);
         assert!(Instant::now() < deadline, "errors left after the fix: {:?}", doc.lsp_diagnostics);
     }
