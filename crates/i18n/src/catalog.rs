@@ -637,6 +637,7 @@ pub struct Debug {
     /// Shows the value of the expression just evaluated at every pause.
     pub add_watch: &'static str,
     pub remove_watch: &'static str,
+    pub edit_watch: &'static str,
     /// Under the first elements of a long array: loads the next ones.
     pub show_more: &'static str,
     /// The breakpoint gutter's right-click menu.
@@ -1043,6 +1044,7 @@ pub const PT_BR: Strings = Strings {
         evaluate_hint: "Avaliar uma expressão (Enter)",
         add_watch: "Observar a cada pausa",
         remove_watch: "Parar de observar",
+        edit_watch: "Editar",
         show_more: "Mostrar mais…",
         add_breakpoint: "Adicionar Breakpoint",
         remove_breakpoint: "Remover Breakpoint",
@@ -1507,6 +1509,7 @@ pub const EN_US: Strings = Strings {
         evaluate_hint: "Evaluate an expression (Enter)",
         add_watch: "Watch at every pause",
         remove_watch: "Stop watching",
+        edit_watch: "Edit",
         show_more: "Show more…",
         add_breakpoint: "Add Breakpoint",
         remove_breakpoint: "Remove Breakpoint",

@@ -1,5 +1,5 @@
-//! The debug panel's expression field, with what may come next offered as it
-//! is typed. What that is comes from the debug adapter (`DebugState::complete`),
+//! The debug panel's field for an expression, new or a watch being edited, with
+//! what may come next offered as it is typed. What that is comes from the debug adapter (`DebugState::complete`),
 //! which knows the paused frame; the names of the frame's own variables are
 //! added, as java-debug misses those of a method written in one line (it looks
 //! from the line after the paused one).
@@ -7,7 +7,6 @@
 use eframe::egui;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{Key, Modifiers};
-use fg_i18n::t;
 
 use super::debug_panel::cut;
 use crate::debug_state::{CompletionTarget, DebugState};
@@ -22,6 +21,8 @@ const DETAIL_CHARS: usize = 80;
 #[derive(Default)]
 pub struct ExpressionField {
     text: String,
+    /// Whether it is to take the focus when next shown.
+    opens: bool,
     /// The text up to the caret as it was when completions were asked for,
     /// while they are offered or on their way.
     asked: Option<String>,
@@ -32,9 +33,27 @@ pub struct ExpressionField {
 }
 
 impl ExpressionField {
-    /// Enter evaluates the expression, or takes the completion selected.
-    pub fn show(&mut self, ui: &mut egui::Ui, state: &mut DebugState) {
-        let id = egui::Id::new("debug_expression");
+    /// A field holding `text`, which takes the focus with the caret at its end
+    /// once it is shown.
+    pub fn opening(text: String) -> Self {
+        Self { text, opens: true, ..Self::default() }
+    }
+
+    /// The expression, without the spaces around it.
+    pub fn expression(&self) -> &str {
+        self.text.trim()
+    }
+
+    /// Whether Enter was pressed for the expression, and not to take the
+    /// completion selected. The field has no focus after that.
+    pub fn show(&mut self, ui: &mut egui::Ui, id: egui::Id, hint: &str, state: &mut DebugState) -> bool {
+        if std::mem::take(&mut self.opens) {
+            // Fresh, so that undo does not go back into what the field last held.
+            let mut state = egui::text_edit::TextEditState::default();
+            state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(self.text.chars().count()))));
+            state.store(ui.ctx(), id);
+            ui.memory_mut(|memory| memory.request_focus(id));
+        }
         // A click on the popup takes the focus from the field.
         let had_focus = ui.memory(|memory| memory.has_focus(id));
         let asks = had_focus && ui.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::Space));
@@ -45,29 +64,24 @@ impl ExpressionField {
         let output = egui::TextEdit::singleline(&mut self.text)
             .id(id)
             .font(egui::TextStyle::Monospace)
-            .hint_text(t().debug.evaluate_hint)
+            .hint_text(hint)
             .desired_width(f32::INFINITY)
             .show(ui);
         let response = output.response.response;
         if response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
-            // The next one is likely typed over this one.
-            response.request_focus();
             self.close();
-            if !self.text.trim().is_empty() {
-                state.evaluate(self.text.trim().to_string());
-            }
-            return;
+            return true;
         }
         // (Its state still has the caret in the frame the focus leaves.)
         let Some(cursor) = output.state.cursor.char_range().filter(|_| had_focus) else {
             self.close();
-            return;
+            return false;
         };
 
         let caret = cursor.primary.index.0;
         self.update(caret, response.changed(), asks, state);
         if self.offered.is_empty() {
-            return;
+            return false;
         }
         // Tab and Escape would otherwise take the focus away before the popup
         // gets to see them.
@@ -81,6 +95,7 @@ impl ExpressionField {
             self.accept(row, caret, ui.ctx(), id);
             response.request_focus();
         }
+        false
     }
 
     fn close(&mut self) {

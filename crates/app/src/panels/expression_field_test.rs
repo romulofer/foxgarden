@@ -56,6 +56,10 @@ fn the_caret_goes_between_the_parentheses_of_a_method_that_takes_something() {
     assert_eq!(accepted("é.ch", "(1)", &char_at), ("é.charAt(1)".to_string(), 8), "it has them already");
 }
 
+fn id() -> egui::Id {
+    egui::Id::new("debug_expression")
+}
+
 type Field = (DebugState, ExpressionField);
 
 fn field() -> (Harness<'static, Field>, std::net::TcpStream) {
@@ -66,11 +70,13 @@ fn field() -> (Harness<'static, Field>, std::net::TcpStream) {
             state.poll(test_support::languages(), std::iter::empty());
             // Something else that takes the focus, above what the popup covers.
             let _ = ui.button("elsewhere");
-            field.show(ui, state);
+            if field.show(ui, id(), "hint", state) {
+                state.evaluate(field.expression().to_string());
+            }
         },
         (state, ExpressionField::default()),
     );
-    harness.ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("debug_expression")));
+    harness.ctx.memory_mut(|memory| memory.request_focus(id()));
     harness.step();
     (harness, program)
 }
@@ -103,7 +109,7 @@ fn shown(harness: &Harness<'static, Field>) -> Vec<String> {
 }
 
 fn has_focus(harness: &Harness<'static, Field>) -> bool {
-    harness.ctx.memory(|memory| memory.has_focus(egui::Id::new("debug_expression")))
+    harness.ctx.memory(|memory| memory.has_focus(id()))
 }
 
 #[test]
@@ -134,7 +140,6 @@ fn what_may_come_next_shows_while_typing_and_enter_takes_it_before_it_evaluates(
 
     press(&mut harness, egui::Key::Enter);
     assert_eq!(harness.state().0.asked().unwrap().0, "items.charAt(0)");
-    assert!(has_focus(&harness));
 }
 
 #[test]

@@ -7,7 +7,7 @@ use crate::debug_state::debug_state_test::{paused_in, poll_until};
 
 struct Panel {
     state: DebugState,
-    field: ExpressionField,
+    inputs: ExpressionInputs,
     clicked: Option<SourceLocation>,
     watches: Vec<String>,
 }
@@ -24,11 +24,11 @@ fn panel() -> (Harness<'static, Panel>, std::net::TcpStream) {
         |ui, panel: &mut Panel| {
             panel.state.poll(test_support::languages(), std::iter::empty());
             panel.state.sync_watches(&panel.watches);
-            if let Some(location) = show(ui, &mut panel.state, &mut panel.field, &mut panel.watches) {
+            if let Some(location) = show(ui, &mut panel.state, &mut panel.inputs, &mut panel.watches) {
                 panel.clicked = Some(location);
             }
         },
-        Panel { state, field: ExpressionField::default(), clicked: None, watches: Vec::new() },
+        Panel { state, inputs: ExpressionInputs::default(), clicked: None, watches: Vec::new() },
     );
     (harness, program)
 }
@@ -122,6 +122,131 @@ fn a_typed_expression_shows_its_value_and_can_be_watched_and_not_any_more() {
     assert!(harness.query_by_label("size(): size() in 2 (int[])").is_none());
 }
 
+/// The panel with these watches, their values there.
+fn watching(watches: &[&str]) -> (Harness<'static, Panel>, std::net::TcpStream) {
+    let (mut harness, program) = panel();
+    harness.state_mut().watches = watches.iter().map(|watch| watch.to_string()).collect();
+    for watch in watches {
+        wait_for(&mut harness, &format!("{watch}: {watch} in 1 (int[])"));
+    }
+    (harness, program)
+}
+
+/// Starts editing the watch at `index` among those not being edited.
+fn edit(harness: &mut Harness<'static, Panel>, index: usize) {
+    harness.get_all_by_label("✏").nth(index).unwrap().click();
+    harness.run_steps(3);
+    assert!(is_editing(harness));
+}
+
+fn is_editing(harness: &Harness<'static, Panel>) -> bool {
+    let focused = harness.ctx.memory(|memory| memory.has_focus(watch_field_id()));
+    assert_eq!(harness.state().inputs.edit.is_some(), focused);
+    focused
+}
+
+fn type_text(harness: &mut Harness<'static, Panel>, text: &str) {
+    harness.event(egui::Event::Text(text.to_string()));
+    harness.step();
+}
+
+fn press(harness: &mut Harness<'static, Panel>, key: egui::Key) {
+    harness.key_press(key);
+    harness.run_steps(2);
+}
+
+#[test]
+fn a_watch_is_edited_in_its_place_and_enter_keeps_it() {
+    let (mut harness, _program) = watching(&["a()", "b()", "c()"]);
+    edit(&mut harness, 1);
+    assert!(harness.query_by_label("b(): b() in 1 (int[])").is_none());
+    type_text(&mut harness, " + 1");
+    assert_eq!(harness.state().watches, ["a()", "b()", "c()"], "not before Enter");
+    press(&mut harness, egui::Key::Enter);
+    assert!(!is_editing(&harness));
+    assert_eq!(harness.state().watches, ["a()", "b() + 1", "c()"]);
+    wait_for(&mut harness, "b() + 1: b() + 1 in 1 (int[])");
+}
+
+#[test]
+fn escape_or_nothing_typed_leaves_a_watch_as_it_was() {
+    let (mut harness, _program) = watching(&["a()"]);
+    edit(&mut harness, 0);
+    type_text(&mut harness, " + 1");
+    press(&mut harness, egui::Key::Escape);
+    assert!(!is_editing(&harness));
+    assert_eq!(harness.state().watches, ["a()"]);
+
+    // What was typed the last time is not there again.
+    edit(&mut harness, 0);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    harness.run_steps(2);
+    assert_eq!(harness.state().inputs.edit.as_ref().unwrap().field.expression(), "a()");
+    for _ in 0..3 {
+        press(&mut harness, egui::Key::Backspace);
+    }
+    press(&mut harness, egui::Key::Enter);
+    assert!(!is_editing(&harness));
+    assert_eq!(harness.state().watches, ["a()"]);
+}
+
+/// The other one above as well as below, so drawn before or after it.
+#[test]
+fn a_click_on_another_watch_keeps_what_was_typed_and_edits_that_one() {
+    let (mut harness, _program) = watching(&["a()", "b()"]);
+    edit(&mut harness, 1);
+    type_text(&mut harness, " + 1");
+    edit(&mut harness, 0);
+    assert_eq!(harness.state().watches, ["a()", "b() + 1"]);
+    type_text(&mut harness, " + 2");
+    edit(&mut harness, 0);
+    assert_eq!(harness.state().watches, ["a() + 2", "b() + 1"]);
+    assert_eq!(harness.state().inputs.edit.as_ref().unwrap().watch, "b() + 1");
+}
+
+/// As a step does, with the caret still in the field.
+#[test]
+fn a_program_that_goes_on_keeps_what_was_typed() {
+    let (mut harness, _program) = watching(&["a()"]);
+    edit(&mut harness, 0);
+    type_text(&mut harness, " + 1");
+    let paused = std::mem::take(&mut harness.state_mut().state);
+    harness.run_steps(3);
+    harness.state_mut().state = paused;
+    harness.run_steps(2);
+    assert!(!is_editing(&harness));
+    assert_eq!(harness.state().watches, ["a() + 1"]);
+}
+
+#[test]
+fn a_watch_edited_into_another_becomes_that_one() {
+    let (mut harness, _program) = watching(&["a()", "a() + 1"]);
+    edit(&mut harness, 0);
+    type_text(&mut harness, " + 1");
+    press(&mut harness, egui::Key::Enter);
+    assert_eq!(harness.state().watches, ["a() + 1"]);
+}
+
+/// Escape and Enter are the popup's first, as in the field above.
+#[test]
+fn a_watch_is_completed_while_it_is_edited() {
+    let (mut harness, _program) = watching(&["a()"]);
+    edit(&mut harness, 0);
+    type_text(&mut harness, " + ");
+    type_text(&mut harness, "i");
+    wait_for(&mut harness, "items : List");
+    press(&mut harness, egui::Key::Escape);
+    assert!(is_editing(&harness) && harness.query_by_label("items : List").is_none());
+
+    type_text(&mut harness, "t");
+    wait_for(&mut harness, "items : List");
+    harness.get_by_label("items : List").click();
+    harness.run_steps(3);
+    assert!(is_editing(&harness));
+    press(&mut harness, egui::Key::Enter);
+    assert_eq!(harness.state().watches, ["a() + items"]);
+}
+
 #[test]
 fn the_side_panel_keeps_its_width_whatever_it_shows() {
     let (paused, _program) = paused_in(json!([{ "id": 1, "name": "main" }]));
@@ -129,7 +254,7 @@ fn the_side_panel_keeps_its_width_whatever_it_shows() {
         let mut harness = Harness::new_ui_state(
             |ui, (state, width): &mut (DebugState, f32)| {
                 let panel = egui::Panel::right("debug").resizable(true).default_size(280.0);
-                *width = panel.show(ui, |ui| show(ui, state, &mut ExpressionField::default(), &mut Vec::new())).response.rect.width();
+                *width = panel.show(ui, |ui| show(ui, state, &mut ExpressionInputs::default(), &mut Vec::new())).response.rect.width();
             },
             (state, 0.0),
         );

@@ -16,6 +16,19 @@ use crate::debug_state::{DebugState, Evaluated, SourceLocation, VariableEntry};
 const SHOWN_CHARS: usize = 200;
 const TOOLTIP_CHARS: usize = 4_000;
 
+/// What is being typed in the panel.
+#[derive(Default)]
+pub struct ExpressionInputs {
+    field: ExpressionField,
+    edit: Option<WatchEdit>,
+}
+
+/// A watch being edited: a field in the place of its row.
+struct WatchEdit {
+    watch: String,
+    field: ExpressionField,
+}
+
 /// Draws the call stack and the selected frame's variables for whatever
 /// `state` is currently paused at (both sections read "not paused" while
 /// running but not stopped, and are empty while genuinely idle/starting). A
@@ -27,7 +40,7 @@ const TOOLTIP_CHARS: usize = 4_000;
 pub fn show(
     ui: &mut egui::Ui,
     state: &mut DebugState,
-    field: &mut ExpressionField,
+    inputs: &mut ExpressionInputs,
     watches: &mut Vec<String>,
 ) -> Option<SourceLocation> {
     // Its rows are cut to the width there is, so without this the side panel
@@ -62,11 +75,18 @@ pub fn show(
     if !state.call_stack().is_empty() {
         ui.separator();
         ui.strong(t().debug.expressions);
-        field.show(ui, state);
+        let id = egui::Id::new("debug_expression");
+        if inputs.field.show(ui, id, t().debug.evaluate_hint, state) {
+            // The next one is likely typed over this one.
+            ui.memory_mut(|memory| memory.request_focus(id));
+            if !inputs.field.expression().is_empty() {
+                state.evaluate(inputs.field.expression().to_string());
+            }
+        }
     }
     egui::ScrollArea::vertical().id_salt("debug_variables").show(ui, |ui| {
         if !state.call_stack().is_empty() {
-            show_expressions(ui, state, watches, &mut wanted);
+            show_expressions(ui, state, &mut inputs.edit, watches, &mut wanted);
         }
         ui.separator();
         ui.strong(t().debug.variables);
@@ -95,35 +115,93 @@ pub fn show(
 }
 
 /// The expression last evaluated, with a button that adds it to `watches`, and
-/// those, each with one that takes it away.
-fn show_expressions(ui: &mut egui::Ui, state: &DebugState, watches: &mut Vec<String>, wanted: &mut Vec<VariableEntry>) {
+/// those, each with one that takes it away and one that edits it.
+fn show_expressions(
+    ui: &mut egui::Ui,
+    state: &mut DebugState,
+    edit: &mut Option<WatchEdit>,
+    watches: &mut Vec<String>,
+    wanted: &mut Vec<VariableEntry>,
+) {
     if let Some((expression, value)) = state.asked() {
-        let button = (!watches.iter().any(|watch| watch == expression)).then_some(("+", t().debug.add_watch));
-        if show_expression(ui, state, expression, value, button, "asked", wanted) {
+        let watched = watches.iter().any(|watch| watch == expression);
+        let buttons: &[_] = if watched { &[] } else { &[("+", t().debug.add_watch)] };
+        if show_expression(ui, state, expression, value, buttons, "asked", wanted).is_some() {
             watches.push(expression.to_string());
         }
     }
-    watches.retain(|watch| {
-        let button = Some(("×", t().debug.remove_watch));
-        !show_expression(ui, state, watch, state.watched(watch), button, "watch", wanted)
-    });
+
+    let mut edited = None;
+    let mut clicked = None;
+    for (index, watch) in watches.iter().enumerate() {
+        if let Some(edit) = edit.as_mut().filter(|edit| edit.watch == *watch) {
+            if let Some(expression) = show_watch_edit(ui, state, edit) {
+                edited = Some((index, expression));
+            }
+            continue;
+        }
+        let buttons = [("×", t().debug.remove_watch), ("✏", t().debug.edit_watch)];
+        if let Some(button) = show_expression(ui, state, watch, state.watched(watch), &buttons, "watch", wanted) {
+            clicked = Some((watch.clone(), button));
+        }
+    }
+    // Only now: the click that starts one edit is also what ends another.
+    if let Some((index, expression)) = edited {
+        *edit = None;
+        if watches.iter().enumerate().any(|(other, watch)| other != index && *watch == expression) {
+            watches.remove(index);
+        } else {
+            watches[index] = expression;
+        }
+    }
+    match clicked {
+        Some((watch, 0)) => watches.retain(|other| *other != watch),
+        Some((watch, _)) => {
+            let field = ExpressionField::opening(watch.clone());
+            *edit = Some(WatchEdit { watch, field });
+        }
+        None => {}
+    }
 }
 
-/// One expression after `button` (what it reads and its tooltip), and whether
-/// that was clicked. `kind` tells the asked one from a watch of the same text.
+fn watch_field_id() -> egui::Id {
+    egui::Id::new("debug_watch_edit")
+}
+
+/// The field of a watch being edited, and what the watch is to be once that is
+/// over: Enter or a click elsewhere keeps what was typed, Escape does not.
+fn show_watch_edit(ui: &mut egui::Ui, state: &mut DebugState, edit: &mut WatchEdit) -> Option<String> {
+    let id = watch_field_id();
+    let entered = edit.field.show(ui, id, &edit.watch, state);
+    // It has none either when the program went on and paused again meanwhile.
+    if !entered && ui.memory(|memory| memory.has_focus(id)) {
+        return None;
+    }
+    let canceled = !entered && ui.input(|input| input.key_pressed(egui::Key::Escape));
+    let expression = Some(edit.field.expression()).filter(|expression| !canceled && !expression.is_empty());
+    Some(expression.unwrap_or(&edit.watch).to_string())
+}
+
+/// One expression after `buttons` (what each reads and its tooltip), and which
+/// of those was clicked. `kind` tells the asked one from a watch of the same text.
 fn show_expression(
     ui: &mut egui::Ui,
     state: &DebugState,
     expression: &str,
     value: Option<&Evaluated>,
-    button: Option<(&str, &str)>,
+    buttons: &[(&str, &str)],
     kind: &str,
     wanted: &mut Vec<VariableEntry>,
-) -> bool {
+) -> Option<usize> {
     let id = egui::Id::new("debug_expression").with((kind, expression));
     ui.push_id(id, |ui| {
         ui.horizontal_top(|ui| {
-            let clicked = button.is_some_and(|(text, tooltip)| ui.small_button(text).on_hover_text(tooltip).clicked());
+            let mut clicked = None;
+            for (index, (text, tooltip)) in buttons.iter().enumerate() {
+                if ui.small_button(*text).on_hover_text(*tooltip).clicked() {
+                    clicked = Some(index);
+                }
+            }
             ui.vertical(|ui| match value {
                 Some(Ok(value)) => show_variables(ui, state, std::slice::from_ref(value), id, wanted),
                 Some(Err(error)) => {

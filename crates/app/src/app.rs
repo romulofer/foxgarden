@@ -518,7 +518,7 @@ pub struct FoxGardenApp {
     /// `build_state`: no real process is ever worth trying to resume across
     /// a relaunch.
     debug_state: debug_state::DebugState,
-    expression_field: crate::panels::expression_field::ExpressionField,
+    expression_inputs: debug_panel::ExpressionInputs,
 }
 
 /// Opens `path` in a new tab (or focuses its existing tab, via
@@ -1529,7 +1529,7 @@ impl FoxGardenApp {
             profiler_state: crate::profiler_state::ProfilerState::default(),
             flame_graph: crate::widgets::flame_graph::FlameGraphState::default(),
             debug_state: debug_state::DebugState::default(),
-            expression_field: Default::default(),
+            expression_inputs: Default::default(),
             terminal_sessions: Vec::new(),
             menu_bar: MenuBarState::default(),
             quick_switcher: QuickSwitcherState::default(),
@@ -2541,7 +2541,7 @@ impl eframe::App for FoxGardenApp {
                     .show(ui, |ui| {
                         let root = self.state.project.as_ref().map(|project| project.root.clone()).unwrap_or_default();
                         let watches = self.state.watches.entry(root).or_default();
-                        debug_click = debug_panel::show(ui, &mut self.debug_state, &mut self.expression_field, watches);
+                        debug_click = debug_panel::show(ui, &mut self.debug_state, &mut self.expression_inputs, watches);
                     });
             }
 
