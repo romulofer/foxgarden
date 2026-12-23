@@ -549,7 +549,7 @@ sys.stdin.buffer.read()
         runtime_release: RuntimeReleaseCache::default(),
         server_root: ServerRootCache::default(),
         virtual_documents: HashMap::new(),
-        pending_resolve: None,
+        pending_resolves: Default::default(),
         problems: ProjectProblems::default(),
     };
 
@@ -2298,6 +2298,32 @@ fn typescript_completion_against_a_real_server_returns_the_receivers_own_members
     }
 }
 
+/// The item `label` of the completion at the end of `doc`, asked for until the
+/// server offers it.
+#[cfg(unix)]
+fn completion_item_at_the_end(state: &mut LspState, doc: &mut Document, label: &str) -> lsp_types::CompletionItem {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let end = doc.buffer.len_bytes();
+        let value = state
+            .request_completion(doc, end, crate::lsp_state::CompletionTrigger::Typing)
+            .expect("a Ready session accepts the request")
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the server answers")
+            .expect("the server replies");
+        let items = match serde_json::from_value(value).expect("a completion reply") {
+            Some(lsp_types::CompletionResponse::Array(items)) => items,
+            Some(lsp_types::CompletionResponse::List(list)) => list.items,
+            None => Vec::new(),
+        };
+        if let Some(item) = items.into_iter().find(|item| item.label == label) {
+            return item;
+        }
+        assert!(Instant::now() < deadline, "`{label}` is never offered");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
 /// A name exported by another file: the list says where it comes from, and
 /// only resolving the accepted item gives its `import`.
 #[cfg(unix)]
@@ -2318,24 +2344,7 @@ fn a_typescript_auto_import_against_a_real_server_comes_from_resolving_the_item(
     let mut state = LspState::default();
     sync_until_ready(&mut state, "typescript-language-server", &settings, root, &mut doc, test_support::languages());
     let deadline = Instant::now() + Duration::from_secs(60);
-    let item = loop {
-        let value = state
-            .request_completion(&mut doc, source.len(), crate::lsp_state::CompletionTrigger::Typing)
-            .expect("a Ready session accepts the request")
-            .recv_timeout(Duration::from_secs(60))
-            .expect("the server answers")
-            .expect("the server replies");
-        let items = match serde_json::from_value(value).expect("a completion reply") {
-            Some(lsp_types::CompletionResponse::Array(items)) => items,
-            Some(lsp_types::CompletionResponse::List(list)) => list.items,
-            None => Vec::new(),
-        };
-        if let Some(item) = items.into_iter().find(|item| item.label == "getTasksFromApi") {
-            break item;
-        }
-        assert!(Instant::now() < deadline, "the exported function is never offered");
-        std::thread::sleep(Duration::from_millis(200));
-    };
+    let item = completion_item_at_the_end(&mut state, &mut doc, "getTasksFromApi");
     assert!(item.additional_text_edits.is_none(), "the list itself carries no import");
 
     let before_word = &source[..source.len() - "getTasksFr".len()];
@@ -2350,6 +2359,49 @@ fn a_typescript_auto_import_against_a_real_server_comes_from_resolving_the_item(
     };
     assert!(resolved.new_text.starts_with("import { getTasksFromApi } from "), "{}", resolved.new_text);
     assert!(resolved.new_text.ends_with(&accepted), "{}", resolved.new_text);
+}
+
+/// Two items accepted before either import is in the buffer: both get theirs.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an npm install of the web language servers; set FOXGARDEN_NODE_MODULES and run with --ignored"]
+fn typescript_auto_imports_accepted_in_a_row_against_a_real_server_are_both_kept() {
+    let dir = project_with_node_modules();
+    let root = dir.path();
+    test_support::write_file(root, "tsconfig.json", "{}");
+    test_support::write_file(root, "api.ts", "export function getTasksFromApi(n: number) { return n; }\n");
+    test_support::write_file(root, "user.ts", "export const currentUserId = 1;\n");
+    let before_word = "const a = 1;\n\n";
+    let path = test_support::write_file(root, "main.ts", &format!("{before_word}getTasksFr"));
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    let settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    };
+    let mut state = LspState::default();
+    sync_until_ready(&mut state, "typescript-language-server", &settings, root, &mut doc, test_support::languages());
+
+    let first = completion_item_at_the_end(&mut state, &mut doc, "getTasksFromApi");
+    state.resolve_completion(&doc, &first, before_word);
+    let before_second = format!("{before_word}getTasksFromApi(");
+    doc.buffer.replace(ropey::Rope::from_str(&format!("{before_second}currentUs")));
+    doc.lsp_version += 1;
+    doc.lsp_sync_pending = true;
+    let second = completion_item_at_the_end(&mut state, &mut doc, "currentUserId");
+    state.resolve_completion(&doc, &second, &before_second);
+
+    let accepted = format!("{before_second}currentUserId)");
+    let mut text = accepted.clone();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !(text.contains("import { getTasksFromApi } from ") && text.contains("import { currentUserId } from ")) {
+        if let Some(resolved) = state.take_resolved_completion(&doc.path, &text) {
+            text = resolved.new_text;
+        }
+        assert!(Instant::now() < deadline, "an import never arrives: {text}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(text.ends_with(&accepted), "{text}");
+    assert_eq!(text.matches("import ").count(), 2, "{text}");
 }
 
 /// `PLAN.md`, "Found while testing 0.3.0": a repeated import, constant and

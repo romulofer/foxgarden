@@ -726,10 +726,10 @@ pub fn show(
     // to force.
     let mut manual_caret: Option<Caret> = None;
 
-    // The import of a completion item accepted a moment ago, when its server
-    // only gives it on request. Applied ahead of everything else this frame,
+    // The imports of completion items accepted a moment ago, when their server
+    // only gives them on request. Applied ahead of everything else this frame,
     // with every caret moved along, so typing goes on where it was.
-    if !doc.read_only
+    while !doc.read_only
         && let Some(resolved) = lsp.take_resolved_completion(&doc.path, &old_text)
     {
         apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &resolved.new_text);

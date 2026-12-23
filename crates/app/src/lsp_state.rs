@@ -31,7 +31,7 @@ use lsp_types::{
 };
 
 use crate::file_watch::ChangedFiles;
-use crate::completion_resolve::{PendingResolve, ResolvedEdit, take_resolved};
+use crate::completion_resolve::{PendingResolve, PendingResolves, ResolvedEdit};
 use crate::lsp_client::{LspSession, ResponseError, Waker};
 use crate::lsp_settings::LspSettings;
 
@@ -163,8 +163,8 @@ pub struct LspState {
     lang_to_server: HashMap<String, String>,
     /// URI scheme → the server that serves it, rebuilt each `sync` call.
     virtual_documents: HashMap<String, VirtualDocumentRoute>,
-    /// The last accepted completion item whose import is still to come.
-    pending_resolve: Option<PendingResolve>,
+    /// The accepted completion items whose import is still to come.
+    pending_resolves: PendingResolves,
     /// What the servers published, for the files no tab has open.
     problems: ProjectProblems,
 }
@@ -473,8 +473,7 @@ impl LspState {
     /// in place of the word that follows `before_word` in the buffer: the
     /// import it did not send with the list. `take_resolved_completion` hands
     /// over the reply. Nothing is flushed first, since `item` belongs to the
-    /// text the server already has. One import is waited for at a time: an
-    /// item accepted before the last one's reply takes its place.
+    /// text the server already has.
     pub fn resolve_completion(&mut self, doc: &Document, item: &lsp_types::CompletionItem, before_word: &str) {
         let server = doc.language.and_then(|lang| self.lang_to_server.get(lang.id()));
         let Some(Slot::Ready { session, resolves_completions: true, .. }) = server.and_then(|id| self.servers.get_mut(id)) else {
@@ -482,20 +481,21 @@ impl LspState {
         };
         let Ok(params) = serde_json::to_value(item) else { return };
         if let Ok(rx) = session.send_request(ResolveCompletionItem::METHOD, params) {
-            self.pending_resolve = Some(PendingResolve::new(&doc.path, before_word, rx));
+            self.pending_resolves.push(PendingResolve::new(&doc.path, before_word, rx));
         }
     }
 
     /// Stands in for a sent `resolve_completion`, for widget tests.
     #[cfg(test)]
-    pub fn set_pending_resolve(&mut self, pending: PendingResolve) {
-        self.pending_resolve = Some(pending);
+    pub fn push_pending_resolve(&mut self, pending: PendingResolve) {
+        self.pending_resolves.push(pending);
     }
 
-    /// The edits of the item last sent to `resolve_completion`, once they
-    /// have arrived, applied to `text` (the buffer of the file at `path`).
+    /// The edits of an item sent to `resolve_completion`, once they have
+    /// arrived, applied to `text` (the buffer of the file at `path`). Another
+    /// item's may have arrived too: ask again with the new text.
     pub fn take_resolved_completion(&mut self, path: &Path, text: &str) -> Option<ResolvedEdit> {
-        take_resolved(&mut self.pending_resolve, path, text)
+        self.pending_resolves.take_resolved(path, text)
     }
 
     /// Sends a `textDocument/hover` request at `byte_offset` in `doc` — same

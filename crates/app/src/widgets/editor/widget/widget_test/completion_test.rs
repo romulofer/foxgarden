@@ -804,7 +804,7 @@ fn an_import_resolved_after_accepting_goes_in_without_moving_the_caret_off_its_t
     let mut parser: Option<IncrementalParser> = None;
     let (tx, rx) = std::sync::mpsc::channel();
     let mut lsp = crate::lsp_state::LspState::default();
-    lsp.set_pending_resolve(crate::completion_resolve::PendingResolve::new(&doc.path, before, rx));
+    lsp.push_pending_resolve(crate::completion_resolve::PendingResolve::new(&doc.path, before, rx));
     let start = serde_json::json!({ "line": 0, "character": 0 });
     let mut reply = Some(serde_json::json!({
         "label": "getTasks",
