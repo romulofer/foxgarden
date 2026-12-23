@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use fg_core::Language;
-use syntax::{ImportEdit, Scope, Tree, annotation_candidates, import_edit};
+use syntax::{ImportEdit, Scope, Tree, annotation_candidates, annotation_meant, import_edit};
 
 use super::completion::{CompletionItem, CompletionKind};
 
@@ -69,10 +69,10 @@ pub(super) fn apply_with_import(
 }
 
 /// The import of the annotation whose name was typed in full and ends at
-/// `name_end` in `text`, the file at `path`: typing `(` or a space after it
-/// passes the popup by. `None` when nothing is to be imported, or when it is
-/// not certain what: several annotations have that name, or a file beside this
-/// one does.
+/// `name_end` in `text`, the file at `path`: typing `(`, a space or a new line
+/// after it passes the popup by. `None` when nothing is to be imported, or
+/// when it is not certain what: a file beside this one has that name, or
+/// several annotations do and the extension cannot tell which one is meant.
 pub(super) fn import_of_typed_annotation(
     text: &str,
     tree: &Tree,
@@ -87,8 +87,9 @@ pub(super) fn import_of_typed_annotation(
         return None;
     }
     let mut named = annotation_candidates(language).into_iter().filter(|candidate| candidate.name == name);
-    let (Some(candidate), None) = (named.next(), named.next()) else {
-        return None;
+    let candidate = match (named.next()?, named.next()) {
+        (only, None) => only,
+        (_, Some(_)) => annotation_meant(text, language, at)?,
     };
     let declared_beside = path.with_file_name(name).with_extension(path.extension()?).exists();
     if declared_beside || in_comment_or_string(text, tree, language, at) {

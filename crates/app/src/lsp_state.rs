@@ -181,6 +181,30 @@ pub enum CompletionTrigger<'a> {
     MoreOfIncompleteList,
 }
 
+/// How far a document's server is on its way to answering completion requests
+/// (`LspState::completion_server`). A later state can answer what an earlier
+/// one could not, which is when an open popup asks again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CompletionServer {
+    /// None runs for the document, nor is about to.
+    Absent,
+    /// It takes no request yet.
+    Starting,
+    /// It answers, but what it says of the project's libraries may be missing.
+    Importing,
+    /// It answers, and has said nothing about its project.
+    Ready,
+    /// It answers, and said that its project is imported.
+    ProjectReady,
+}
+
+impl CompletionServer {
+    /// Whether its answers are still to get better.
+    pub fn is_on_its_way(self) -> bool {
+        matches!(self, Self::Starting | Self::Importing)
+    }
+}
+
 impl LspState {
     /// Reconciles the desired sessions with the open project/documents and
     /// advances every non-blocking handshake/shutdown poll. Returned strings
@@ -652,6 +676,29 @@ impl LspState {
             .and_then(|lang| self.lang_to_server.get(lang.id()))
             .and_then(|server_id| self.servers.get(server_id))
             .is_some_and(|slot| matches!(slot, Slot::Ready { .. }))
+    }
+
+    /// How far `doc`'s server is on its way to answering
+    /// `request_completion`. Two map lookups and a path prefix, cheap enough
+    /// for every frame a popup is open.
+    pub fn completion_server(&self, doc: &Document) -> CompletionServer {
+        let slot = doc
+            .language
+            .and_then(|lang| self.lang_to_server.get(lang.id()))
+            .and_then(|server_id| self.servers.get(server_id));
+        match slot {
+            Some(Slot::Starting(RunningSession { config, .. })) if serves_path(config, &doc.path) => CompletionServer::Starting,
+            Some(Slot::Ready { config, status_message, service_ready, .. }) if serves_path(config, &doc.path) => {
+                if *service_ready {
+                    CompletionServer::ProjectReady
+                } else if status_message.is_some() {
+                    CompletionServer::Importing
+                } else {
+                    CompletionServer::Ready
+                }
+            }
+            _ => CompletionServer::Absent,
+        }
     }
 
     /// Sends a `textDocument/codeAction` request for `diagnostic`'s own
@@ -1904,4 +1951,4 @@ fn percent_decode(text: &str) -> String {
 
 #[cfg(test)]
 #[path = "lsp_state_test.rs"]
-mod lsp_state_test;
+pub(crate) mod lsp_state_test;

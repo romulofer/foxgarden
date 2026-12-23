@@ -337,10 +337,42 @@ fn an_incomplete_reply_asks_for_a_refresh_until_one_is_in_flight() {
     tx.send(Ok(serde_json::json!({ "isIncomplete": true, "items": [{ "label": "ArrayList" }] })))
         .unwrap();
     state.poll_lsp();
-    assert!(state.wants_lsp_refresh());
+    assert!(!state.wants_lsp_refresh(0), "it was the answer for this prefix");
+    assert!(state.wants_lsp_refresh(1));
     let (_tx2, rx2) = std::sync::mpsc::channel();
     state.set_pending_lsp(rx2, 0);
-    assert!(!state.wants_lsp_refresh(), "one request at a time");
+    assert!(!state.wants_lsp_refresh(1), "one request at a time");
+}
+
+fn annotation(path: &str) -> CompletionItem {
+    CompletionItem {
+        label: path.rsplit('.').next().unwrap().to_string(),
+        kind: CompletionKind::Annotation,
+        detail: Some(path.to_string()),
+        has_params: false,
+    }
+}
+
+#[test]
+fn a_known_annotation_is_not_listed_again_for_the_server_and_its_namesakes_are_kept() {
+    let mut state = CompletionState::open(0, vec![annotation("lombok.Data"), annotation("lombok.Value")]);
+    state.merge_candidates(vec![
+        lsp_item("Data", Some("lombok.Data")),
+        lsp_item("Value", None),
+        lsp_item("Value", Some("com.example.Value")),
+        lsp_item("DataAmount", Some("jdk.jfr.DataAmount")),
+    ]);
+    let details: Vec<&str> = state.visible("", 0).iter().filter_map(|c| c.detail.as_deref()).collect();
+    assert_eq!(details, ["lombok.Data", "lombok.Value", "com.example.Value", "jdk.jfr.DataAmount"]);
+    assert!(state.server_candidate(&annotation("lombok.Data")).is_none(), "accepted as the annotation it is");
+}
+
+#[test]
+fn known_annotations_rank_before_the_servers_items_but_after_the_name_typed_in_full() {
+    let items = [item("Company"), item("Com"), annotation("a.ComponentScan"), annotation("a.Component")];
+    let ranked = |prefix| -> Vec<&str> { filter_and_rank(&items, prefix).iter().map(|c| c.label.as_str()).collect() };
+    assert_eq!(ranked("Com"), ["Com", "Component", "ComponentScan", "Company"]);
+    assert_eq!(ranked("Comp"), ["Component", "ComponentScan", "Company"]);
 }
 
 #[test]
