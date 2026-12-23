@@ -837,8 +837,8 @@ pub trait Extension: Send + Sync {
     }
 
     /// The simple name of the one type `type_name` (declared in `source`)
-    /// extends or implements first — the one place "Override Method" and
-    /// `super.` completion look for inherited members.
+    /// extends or implements first — where "Override Method" and completion
+    /// look for inherited members.
     fn supertype(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _type_name: &str) -> Option<String> {
         None
     }

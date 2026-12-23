@@ -3196,24 +3196,54 @@ fn dot_completion_candidates(
     project: Option<&Project>,
 ) -> Option<Vec<CompletionItem>> {
     let resolved = syntax::receiver_type(tree, source, language, cursor_byte, receiver)?;
-    let elsewhere;
-    let (type_tree, type_source) = if resolved.in_this_file {
-        (tree, source)
+    // The parse of the project file the type is in; `None` for the edited one.
+    let mut file = if resolved.in_this_file {
+        None
     } else {
-        elsewhere = parse_type_source(project?, &resolved.source_name, language)?;
-        (&elsewhere.0, elsewhere.1.as_str())
+        Some(parse_type_source(project?, &resolved.source_name, language)?)
     };
-    let mut items = members_as_items(type_tree, type_source, language, &resolved.type_name, resolved.view);
+    let (type_tree, type_source) = file.as_ref().map_or((tree, source), |(tree, source)| (tree, source.as_str()));
+    let mut members = syntax::type_members(type_tree, type_source, language, &resolved.type_name, resolved.view);
 
-    if resolved.view == MemberView::Outside
-        && let Some(project) = project
-        && let Some(super_name) = syntax::supertype(type_tree, type_source, language, &resolved.type_name)
-        && let Some((super_tree, super_source)) = parse_type_source(project, &super_name, language)
-    {
-        items.extend(members_as_items(&super_tree, &super_source, language, &super_name, MemberView::Outside));
+    let inherited_view = match resolved.view {
+        MemberView::Inside | MemberView::Inherited => Some(MemberView::Inherited),
+        MemberView::Outside => Some(MemberView::Outside),
+        MemberView::Static | MemberView::Overridable => None,
+    };
+    if let Some(view) = inherited_view {
+        let mut type_name = resolved.type_name;
+        // Bounded, as code being typed can make a type extend itself.
+        for _ in 0..MAX_SUPERTYPE_LEVELS {
+            let (type_tree, type_source) = file.as_ref().map_or((tree, source), |(tree, source)| (tree, source.as_str()));
+            let Some(super_name) = syntax::supertype(type_tree, type_source, language, &type_name) else {
+                break;
+            };
+            // Declared next to its subtype, else in a file of its own.
+            let mut inherited = syntax::type_members(type_tree, type_source, language, &super_name, view);
+            if inherited.is_empty()
+                && syntax::supertype(type_tree, type_source, language, &super_name).is_none()
+                && let Some(super_file) = project.and_then(|project| parse_type_source(project, &super_name, language))
+            {
+                inherited = syntax::type_members(&super_file.0, &super_file.1, language, &super_name, view);
+                file = Some(super_file);
+            }
+            inherited.retain(|member| !members.iter().any(|own| is_overridden_by(member, own)));
+            members.extend(inherited);
+            type_name = super_name;
+        }
     }
 
-    Some(items).filter(|items| !items.is_empty())
+    Some(members.into_iter().map(member_as_item).collect()).filter(|items: &Vec<_>| !items.is_empty())
+}
+
+/// How far up from a type its inherited members are looked for.
+const MAX_SUPERTYPE_LEVELS: usize = 8;
+
+/// Whether `own`, of a subtype, takes the place of `inherited`. Parameters are
+/// told apart by their number alone: a type argument changes how they are
+/// written.
+fn is_overridden_by(inherited: &TypeMember, own: &TypeMember) -> bool {
+    (inherited.kind, &inherited.name, inherited.params.len()) == (own.kind, &own.name, own.params.len())
 }
 
 /// The parse of the project file `type_name` is declared in, with its text.
@@ -3223,21 +3253,6 @@ fn parse_type_source(project: &Project, type_name: &str, language: Language) -> 
     let mut parser = IncrementalParser::new(language)?;
     let tree = parser.parse(&source).clone();
     Some((tree, source))
-}
-
-/// `type_name`'s own members, as `view` sees them, as `CompletionItem`s —
-/// fields first, then methods, each in source order.
-fn members_as_items(
-    tree: &Tree,
-    source: &str,
-    language: Language,
-    type_name: &str,
-    view: MemberView,
-) -> Vec<CompletionItem> {
-    syntax::type_members(tree, source, language, type_name, view)
-        .into_iter()
-        .map(member_as_item)
-        .collect()
 }
 
 fn member_as_item(member: TypeMember) -> CompletionItem {

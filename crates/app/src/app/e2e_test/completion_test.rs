@@ -289,3 +289,17 @@ fn typing_goes_on_after_escape_dismisses_the_popup() {
 
     assert!(app.active_tab_text().contains("    invented"), "{}", app.active_tab_text());
 }
+
+#[test]
+fn this_offers_the_members_of_a_superclass_in_another_file() {
+    let base = "class Base {\n    protected int shelf;\n}\n";
+    let before = "class Shop extends Base {\n    void run() {\n";
+    let shop = format!("{before}    }}\n}}\n");
+    let mut app = E2e::launch(&[("Base.java", base), ("Shop.java", &shop)]);
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "this.s");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("this.shelf"), "{}", app.active_tab_text());
+}

@@ -47,9 +47,11 @@ pub struct TypeMember {
 /// what each one means in its language's own visibility rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemberView {
-    /// Seen from inside the type itself or a subtype of it — every member,
-    /// whatever its visibility.
+    /// Seen from inside the type itself — every member, whatever its
+    /// visibility.
     Inside,
+    /// Seen from inside a subtype of it — what it hands down.
+    Inherited,
     /// Seen from outside, through a value of the type.
     Outside,
     /// Seen through the type's own name (`Foo.`): what it has without a

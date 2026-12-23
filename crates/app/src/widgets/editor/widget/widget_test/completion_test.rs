@@ -39,7 +39,7 @@ fn super_dot_offers_the_superclasss_members_from_the_project_tree() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("Base.java"),
-        "public class Base {\n    private int baseField;\n    public void run() {\n    }\n}\n",
+        "public class Base {\n    protected int baseField;\n    private int secret;\n    public void run() {\n    }\n}\n",
     )
     .unwrap();
     let foo_source = "public class Foo extends Base {\n    public void go() {\n    }\n}\n";
@@ -87,7 +87,7 @@ fn a_local_variable_typed_as_another_project_class_offers_that_classs_public_mem
 }
 
 #[test]
-fn an_external_receivers_one_level_supertype_is_included() {
+fn an_external_receivers_supertype_is_included() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("Baz.java"),
@@ -998,4 +998,35 @@ fn a_kotlin_dot_in_an_object_without_a_name_offers_that_objects_members() {
         let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, ["count", "a"], "{opening}");
     }
+}
+
+/// Up through the same file and the project's, an overridden member once and a
+/// private one not at all.
+#[test]
+fn this_dot_offers_what_every_supertype_hands_down() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("Root.java"),
+        "public class Root {\n    protected int top;\n    private int secret;\n    void run() {}\n    void run(int times) {}\n}\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("Base.java"), "public class Base extends Root {\n}\n").unwrap();
+    let source = "class Outer {\n    static class Near extends Base { final void locked() {} }\n    static class Foo extends Near { void run() { } }\n}\n";
+    let tree = tree_of(source);
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let offered = |receiver: &str| {
+        let cursor = source.find("run").unwrap();
+        labels(&dot_completion_candidates(Language::Java, &tree, source, cursor, receiver, Some(&project)).unwrap())
+    };
+
+    assert_eq!(offered("this"), ["locked", "run", "run", "top"], "`run()` once, and `run(int)`");
+    assert_eq!(offered("super"), ["locked", "run", "run", "top"]);
+}
+
+#[test]
+fn a_type_that_extends_itself_is_listed_once() {
+    let source = "class A extends B { int a; void run() { } }\nclass B extends A { int b; }\n";
+    let tree = tree_of(source);
+    let items = dot_completion_candidates(Language::Java, &tree, source, source.find("run").unwrap(), "this", None).unwrap();
+    assert_eq!(labels(&items), ["a", "b", "run"]);
 }
