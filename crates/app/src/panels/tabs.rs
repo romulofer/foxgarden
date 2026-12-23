@@ -671,6 +671,20 @@ fn close_all_after(
     }
 }
 
+/// Closes the tabs of the project that was open before this one. An unsaved
+/// one is asked about, and stays if the answer is Cancel.
+pub fn close_tabs_of_other_projects(
+    state: &mut EditorState,
+    parsers: &mut Vec<Option<IncrementalParser>>,
+    pending_close: &mut Vec<PathBuf>,
+) {
+    for index in (0..state.open_tabs.len()).rev() {
+        if state.is_tab_of_another_project(index) {
+            request_close_tab(state, parsers, pending_close, index);
+        }
+    }
+}
+
 /// Whether the active tab should be scrolled into view this frame: true
 /// exactly on the frame the active tab changed, so the bar follows a tab
 /// switch (including one made from the quick switcher, with the tab bar
@@ -765,6 +779,12 @@ fn show_close_confirm(
                 }
             }
             if ui.button(t().tabs.discard).clicked() {
+                // Or its draft would be offered back the next time its
+                // project is opened.
+                let doc = &state.open_tabs[index];
+                if let Some(root) = &doc.project_root {
+                    let _ = fg_core::discard_draft(root, doc.path());
+                }
                 state.close_tab(index);
                 parsers.remove(index);
                 pending_close.remove(0);

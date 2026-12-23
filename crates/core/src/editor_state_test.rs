@@ -178,6 +178,41 @@ fn open_project_clears_closed_tabs_from_the_previous_project() {
 }
 
 #[test]
+fn a_tab_of_the_project_left_behind_cannot_be_reopened_in_the_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = test_support::placeholder_java_file(dir.path(), "A.java");
+    let other = tempfile::tempdir().unwrap();
+    let b = test_support::placeholder_java_file(other.path(), "B.java");
+    let mut state = EditorState::with_languages(fg_languages::builtin_registry());
+
+    state.open_project(dir.path().to_path_buf()).unwrap();
+    state.open_tab(a).unwrap();
+    assert!(!state.is_tab_of_another_project(0));
+    state.open_project(other.path().to_path_buf()).unwrap();
+    state.open_tab(b.clone()).unwrap();
+    assert!(state.is_tab_of_another_project(0));
+    assert!(!state.is_tab_of_another_project(1));
+
+    state.close_tab(0);
+    state.close_tab(0);
+
+    let closed: Vec<&Path> = state.closed_tabs.iter().map(Document::path).collect();
+    assert_eq!(closed, [b.as_path()]);
+}
+
+#[test]
+fn a_tab_opened_without_a_project_belongs_to_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = test_support::placeholder_java_file(dir.path(), "A.java");
+    let mut state = EditorState::with_languages(fg_languages::builtin_registry());
+
+    state.open_tab(a).unwrap();
+    state.open_project(dir.path().to_path_buf()).unwrap();
+
+    assert!(!state.is_tab_of_another_project(0));
+}
+
+#[test]
 fn new_terminal_tab_appends_and_focuses_it_independently_of_file_tabs() {
     let dir = tempfile::tempdir().unwrap();
     let a = test_support::placeholder_java_file(dir.path(), "A.java");

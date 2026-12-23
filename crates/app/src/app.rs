@@ -176,8 +176,9 @@ pub struct FoxGardenApp {
     /// Drafts found at startup, waiting for the user to say whether to
     /// restore them (`show_draft_restore_prompt`).
     pending_drafts: Vec<fg_core::Draft>,
-    /// The project root `pending_drafts` was last read for.
-    drafts_checked_for: Option<PathBuf>,
+    /// The project root the last frame saw: another one now means a project
+    /// was just opened.
+    last_seen_project: Option<PathBuf>,
     /// Project roots opened before, most recent first — offered on the
     /// welcome screen and persisted across restarts.
     recent_projects: Vec<PathBuf>,
@@ -1515,7 +1516,7 @@ impl FoxGardenApp {
             palette_tasks: None,
             drafts_written_at: 0.0,
             pending_drafts: Vec::new(),
-            drafts_checked_for: None,
+            last_seen_project: None,
             recent_projects,
             generate_dialog: None,
             generate_method_dialog: None,
@@ -2266,10 +2267,11 @@ impl eframe::App for FoxGardenApp {
         // `write_drafts` below, whose first run would otherwise discard the
         // drafts of every restored (still clean) tab before anyone saw them.
         if let Some(root) = &diff_root
-            && self.drafts_checked_for.as_ref() != Some(root)
+            && self.last_seen_project.as_ref() != Some(root)
         {
-            self.drafts_checked_for = Some(root.clone());
+            self.last_seen_project = Some(root.clone());
             self.pending_drafts = fg_core::pending_drafts(root);
+            tabs::close_tabs_of_other_projects(&mut self.state, &mut self.parsers, &mut self.pending_close);
         }
         if now - self.drafts_written_at >= DRAFT_INTERVAL_SECONDS {
             self.drafts_written_at = now;
@@ -3536,6 +3538,10 @@ impl eframe::App for FoxGardenApp {
         runtimes_ui::show_settings(ui, &mut self.runtimes_ui, &self.state.languages.runtimes(), &mut self.runtimes);
         extensions_ui::show(ui, &mut self.extensions_ui);
         new_project::show(ui, &mut self.new_project_wizard, &mut self.state);
+        // A project opened during this frame is acted on by the next one.
+        if self.state.project.as_ref().map(|project| &project.root) != self.last_seen_project.as_ref() {
+            ui.ctx().request_repaint();
+        }
 
         self.show_draft_restore_prompt(ui);
         drain_errors_into_toasts(&mut self.last_error, &mut self.toasts);

@@ -236,3 +236,87 @@ fn an_overflowing_tab_bar_gives_its_scroll_bar_its_own_row() {
         "the scroll bar takes its own row instead of covering the tabs"
     );
 }
+
+#[test]
+fn opening_another_project_closes_the_tabs_of_the_one_before() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA), ("Other.kt", "class Other\n")]);
+    app.click_tree("Main.java");
+    app.click_tree("Other.kt");
+    let other = test_support::tempdir();
+    test_support::write_file(other.path(), "Second.java", "class Second {\n}\n");
+
+    app.switch_project(other.path());
+
+    assert!(app.open_tab_names().is_empty());
+    assert!(app.app().parsers.is_empty(), "a closed tab takes its parser with it");
+    app.press(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::T);
+    assert!(app.open_tab_names().is_empty(), "nor do they come back with Ctrl+Shift+T");
+
+    app.click_tree("Second.java");
+    assert_eq!(app.open_tab_names(), ["Second.java"]);
+}
+
+#[test]
+fn opening_the_same_project_again_keeps_its_tabs() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.click_tree("Main.java");
+
+    let root = app.path("");
+    app.switch_project(&root);
+
+    assert_eq!(app.open_tab_names(), ["Main.java"]);
+}
+
+/// Only the clean tabs go by themselves. The unsaved one is asked about, and
+/// Save writes it into the project it came from.
+#[test]
+fn opening_another_project_asks_about_an_unsaved_tab_first() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA), ("Other.kt", "class Other\n")]);
+    app.click_tree("Other.kt");
+    app.click_tree("Main.java");
+    app.type_into_active_tab(MAIN_JAVA.chars().count(), "// edited");
+    let other = test_support::tempdir();
+
+    app.switch_project(other.path());
+
+    assert_eq!(app.open_tab_names(), ["Main.java"]);
+    assert!(app.shows(&msg::save_changes_before_closing("Main.java")));
+
+    app.click(t().common.save);
+    assert!(app.open_tab_names().is_empty());
+    assert_eq!(app.on_disk("Main.java"), format!("{MAIN_JAVA}// edited\n"));
+}
+
+#[test]
+fn cancelling_keeps_the_unsaved_tab_without_asking_again() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.click_tree("Main.java");
+    app.type_into_active_tab(MAIN_JAVA.chars().count(), "// edited");
+    let other = test_support::tempdir();
+    app.switch_project(other.path());
+
+    app.click(t().common.cancel);
+
+    assert_eq!(app.open_tab_names(), ["Main.java"]);
+    assert!(!app.shows(&msg::save_changes_before_closing("Main.java")));
+}
+
+/// Edits discarded on the way out are not offered back as unsaved work when
+/// their project is opened again.
+#[test]
+fn discarded_edits_are_not_offered_back_on_return() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.click_tree("Main.java");
+    app.type_into_active_tab(MAIN_JAVA.chars().count(), "// edited");
+    app.advance_time_past_the_draft_interval();
+    assert!(app.path(".foxgarden/drafts/Main.java.draft").is_file());
+    let first = app.path("");
+    let other = test_support::tempdir();
+    app.switch_project(other.path());
+
+    app.click(t().tabs.discard);
+    app.switch_project(&first);
+
+    assert!(!app.shows(&msg::unsaved_work_found(1)));
+    assert!(app.open_tab_names().is_empty());
+}

@@ -296,8 +296,20 @@ impl EditorState {
         }
     }
 
+    /// Whether the tab at `index` was opened in a project other than the one
+    /// open now. One opened with no project belongs to none.
+    pub fn is_tab_of_another_project(&self, index: usize) -> bool {
+        self.is_of_another_project(&self.open_tabs[index])
+    }
+
+    fn is_of_another_project(&self, document: &Document) -> bool {
+        let root = self.project.as_ref().map(|project| &project.root);
+        document.project_root.is_some() && document.project_root.as_ref() != root
+    }
+
     /// Removes the tab at `index`, pushing it onto `closed_tabs` (so
-    /// `reopen_last_closed_tab` can restore it later), and moves each pane's
+    /// `reopen_last_closed_tab` can restore it later) unless it is another
+    /// project's, and moves each pane's
     /// active tab to a sensible neighbor if the closed tab was its active
     /// one. Every pane's index (not just the focused one's) is adjusted for
     /// the removed slot, since `open_tabs` is a shared pool: a tab the
@@ -323,6 +335,10 @@ impl EditorState {
                 closed.follow(&document.saved_buffer.to_string());
             }
             self.closed_breakpoints.insert(document.path.clone(), closed);
+        }
+        if self.is_of_another_project(&document) {
+            // Not to come back in this one, as in `open_project`.
+            return;
         }
         self.closed_tabs.push(document);
         if self.closed_tabs.len() > MAX_CLOSED_TABS {

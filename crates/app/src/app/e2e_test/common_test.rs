@@ -589,6 +589,17 @@ impl E2e {
         self.settle();
     }
 
+    /// Opens the project at `root` in place of the one that is open, past the
+    /// native folder dialog no test can answer.
+    pub(super) fn switch_project(&mut self, root: &std::path::Path) {
+        self.harness
+            .state_mut()
+            .state
+            .open_project(root.to_path_buf())
+            .expect("open the other project");
+        self.settle();
+    }
+
     pub(super) fn on_disk(&self, name: &str) -> String {
         std::fs::read_to_string(self.path(name)).expect("read fixture file back")
     }
