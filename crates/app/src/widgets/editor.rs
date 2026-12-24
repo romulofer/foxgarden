@@ -25,6 +25,7 @@ mod find;
 mod folding;
 mod hover;
 mod multi_cursor;
+mod name_completion;
 mod painting;
 mod path_completion;
 mod peek;
@@ -65,4 +66,5 @@ pub use templates::{
 /// which reports a position the widget (not the document) owns.
 pub use text_area::peek_caret;
 pub use save_follow::follow_save;
+pub(crate) use save_follow::follow_rewrite;
 pub use widget::{EditorRequests, focus, jump_to, record_undo_step, select_range, show};

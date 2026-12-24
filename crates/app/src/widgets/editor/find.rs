@@ -27,6 +27,7 @@ use regex::{Regex, RegexBuilder};
 use syntax::IncrementalParser;
 
 use super::text_area::{self, Caret, TextAreaOutput};
+use crate::shortcut;
 use crate::style::{icons, theme};
 
 /// What a request to open the bar shows: the query alone, or the replace
@@ -495,7 +496,7 @@ pub fn show_bar(
             }
             if response.lost_focus() {
                 if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    step = Some(if ui.input(|i| i.modifiers.shift) {
+                    step = Some(if ui.input(|i| shortcut::pressed(i, Key::Enter, |held| held.shift)) {
                         Step::Previous
                     } else {
                         Step::Next

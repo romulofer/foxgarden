@@ -10,7 +10,7 @@ use egui::{Event, FontId, Key};
 use fg_core::{Diagnostic, Document, Language, Project};
 use fg_extension::TypeLibrary;
 use ropey::Rope;
-use syntax::{FreeMember, GivenValue, IncrementalParser, MemberKind, MemberStep, MemberView, ReceiverType, Tree, TypeMember};
+use syntax::{FreeMember, GivenValue, IncrementalParser, MemberKind, MemberStep, MemberView, ReceiverType, Tree, TypeMember, Visibility};
 
 use super::auto_edit::{
     CaseConversion, apply_auto_indent, apply_auto_pair, apply_auto_pair_delete, convert_selection_case,
@@ -24,6 +24,7 @@ use super::codegen::{
     generate_accessors, insert_at_class_end, insert_doc_stubs,
 };
 use super::completion::{CompletionItem, CompletionKind, CompletionState, insert_completion};
+use super::name_completion::Names;
 use super::context_menu;
 #[cfg(test)]
 use super::context_menu::synthetic_shortcut;
@@ -48,6 +49,7 @@ use super::path_completion;
 use super::templates::{self, UserTemplates, expand, find_expansion, word_before_cursor};
 use super::text_area::{self, Caret, HighlightSpan};
 use super::text_offset::{byte_to_char, char_to_byte};
+use crate::shortcut;
 use crate::free_members::FreeMembers;
 use crate::goto_definition::GotoDefinitionState;
 use crate::style::fonts::EditorFont;
@@ -758,7 +760,7 @@ pub fn show(
     // current word still acts as the initial filter prefix instead of every
     // candidate showing unfiltered.
     if !multi_cursor_active_at_start && !doc.read_only {
-        let ctrl_space_pressed = ui.input(|i| i.key_pressed(Key::Space) && i.modifiers.command);
+        let ctrl_space_pressed = ui.input(|i| shortcut::pressed(i, Key::Space, |held| held.command));
         let ctrl_space_caret = ctrl_space_pressed
             .then(|| text_area::peek_caret(ui.ctx(), widget_id).map(|c| c.primary))
             .flatten()
@@ -783,11 +785,22 @@ pub fn show(
                 .or_else(|| {
                     let anchor_byte = completion_word_start(site, &old_text, cursor_char);
                     let current_run = &old_text[anchor_byte..cursor_byte];
-                    let candidates = word_completion_candidates(&old_text, current_run, doc.language, custom_templates);
-                    let mut state = CompletionState::open(anchor_byte, candidates);
+                    let mut state = word_popup(&old_text, anchor_byte, current_run, doc.language, parser, custom_templates);
                     state.ask_server(doc, lsp, cursor_byte, crate::lsp_state::CompletionTrigger::Typing);
+                    follow_names(&mut state, doc, parser, lsp, config_properties, &old_text, cursor_byte);
                     Some(state)
                 });
+        }
+    }
+
+    // The keys of the open quick-fix picker, before anything else sees them.
+    if code_action_gutter.is_picking() {
+        let is_picker_key = |e: &Event| {
+            let Event::Key { key, pressed: true, modifiers, .. } = e else { return false };
+            modifiers.is_none() && matches!(key, Key::ArrowUp | Key::ArrowDown | Key::Enter | Key::Tab | Key::Escape)
+        };
+        if let Some(Event::Key { key, .. }) = take_event(ui, is_picker_key) {
+            code_action_gutter.press(key);
         }
     }
 
@@ -873,10 +886,6 @@ pub fn show(
                         .map(|item| (*item).clone());
 
                     if let Some(item) = selected_item {
-                        take_event(
-                            ui,
-                            |e| matches!(e, Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && modifiers.is_none()),
-                        );
                         let anchor_char = byte_to_char(&old_text, anchor_byte);
                         let cursor_char = byte_to_char(&old_text, cursor_byte);
 
@@ -929,6 +938,16 @@ pub fn show(
                             Some(state.accept(&old_text, cursor_byte, &item))
                         };
                         let asks_again = state.asks_again(&item);
+                        // Enter on a word typed in full is a new line, unless
+                        // the server may still send its import.
+                        let changes_nothing = expansion.as_ref().is_some_and(|(text, caret)| *text == old_text && *caret == cursor_char);
+                        let may_import = item.kind != CompletionKind::Keyword && state.unresolved(&item).is_some();
+                        if key == Key::Tab || !changes_nothing || asks_again || may_import {
+                            take_event(
+                                ui,
+                                |e| matches!(e, Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && modifiers.is_none()),
+                            );
+                        }
 
                         if let Some((new_text, new_cursor_char)) = expansion {
                             apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &new_text);
@@ -1099,6 +1118,7 @@ pub fn show(
 
         if tab_pressed {
             let prior_selection = text_area::peek_caret(ui.ctx(), widget_id).map(|c| c.range());
+            let dedent = ui.input(|i| shortcut::pressed(i, Key::Tab, |held| held.shift));
 
             if let Some(range) = prior_selection {
                 if !range.is_empty() {
@@ -1114,7 +1134,6 @@ pub fn show(
                     });
 
                     if removed.is_some() {
-                        let dedent = ui.input(|i| i.modifiers.shift);
                         let (indented, sel_start, sel_end) =
                             indent_selected_lines(&old_text, range.start, range.end, dedent, indent_settings);
                         apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &indented);
@@ -1124,7 +1143,7 @@ pub fn show(
                         });
                         old_text = indented;
                     }
-                } else if ui.input(|i| i.modifiers.shift) {
+                } else if dedent {
                     let removed = take_event(ui, |e| {
                         matches!(
                             e,
@@ -1255,7 +1274,7 @@ pub fn show(
     // not "go to this line's start," and must fall through untouched to
     // `text_area::shell`'s own `Key::Home` handling, which is what actually
     // knows how to do that.
-    if !multi_cursor_active_at_start && !ui.input(|i| i.modifiers.command) {
+    if !multi_cursor_active_at_start && !ui.input(|i| shortcut::pressed(i, Key::Home, |held| held.command)) {
         let home_pressed = ui.input(|i| {
             i.events.iter().any(|e| {
                 matches!(
@@ -1273,7 +1292,7 @@ pub fn show(
             let prior_caret = text_area::peek_caret(ui.ctx(), widget_id);
 
             if let Some(caret) = prior_caret {
-                let shift = ui.input(|i| i.modifiers.shift);
+                let shift = ui.input(|i| shortcut::pressed(i, Key::Home, |held| held.shift));
                 let removed = take_event(ui, |e| {
                     matches!(
                         e,
@@ -1353,10 +1372,10 @@ pub fn show(
     // selected reports that through `last_error` instead of silently
     // doing nothing.
     if !multi_cursor_active_at_start {
-        let command_shift_held = ui.input(|i| i.modifiers.command && i.modifiers.shift);
-        let keyboard_case_request = if command_shift_held && ui.input(|i| i.key_pressed(Key::U)) {
+        let command_shift = |key| ui.input(|i| shortcut::pressed(i, key, |held| held.command && held.shift));
+        let keyboard_case_request = if command_shift(Key::U) {
             Some(CaseConversion::Upper)
-        } else if command_shift_held && ui.input(|i| i.key_pressed(Key::L)) {
+        } else if command_shift(Key::L) {
             Some(CaseConversion::Lower)
         } else {
             None
@@ -1476,11 +1495,10 @@ pub fn show(
     // that: it's pure navigation, the same as Ctrl+D staying available on
     // a read-only file.
     if !multi_cursor_active_at_start {
-        let modifiers = ui.input(|i| i.modifiers);
-        let w_pressed = ui.input(|i| i.key_pressed(Key::W)) && modifiers.command;
+        let w_pressed = ui.input(|i| shortcut::pressed(i, Key::W, |held| held.command));
 
         if w_pressed {
-            let shrink = modifiers.shift;
+            let shrink = ui.input(|i| shortcut::pressed(i, Key::W, |held| held.command && held.shift));
             take_event(
                 ui,
                 |e| matches!(e, Event::Key { key: Key::W, pressed: true, modifiers, .. } if modifiers.command),
@@ -1833,6 +1851,7 @@ pub fn show(
     if let Some(state) = completion.as_mut() {
         state.poll_lsp();
         let cursor_byte = shell_out.caret.map_or(0, |c| char_to_byte(&old_text, c.primary));
+        follow_names(state, doc, parser, lsp, config_properties, &old_text, cursor_byte);
         let has_a_use = !state.visible(&old_text, cursor_byte).is_empty()
             || (!ends_the_word && state.may_still_fill(&old_text, cursor_byte, lsp.completion_server(doc)));
         if !has_a_use {
@@ -1935,13 +1954,13 @@ pub fn show(
             let anchor_byte = completion_word_start(site, &old_text, cursor_char);
             let current_run = &old_text[anchor_byte..cursor_byte];
             if current_run.chars().count() >= 2 {
-                let candidates = word_completion_candidates(&old_text, current_run, doc.language, custom_templates);
-                let mut state = CompletionState::open(anchor_byte, candidates);
+                let mut state = word_popup(&old_text, anchor_byte, current_run, doc.language, parser, custom_templates);
                 // The server knows what the buffer does not: types and
                 // members from other files and libraries, each with the
-                // `import` it needs. A language with no server is left with
-                // the local candidates alone.
+                // `import` it needs. Without one, `follow_names` finds the
+                // types.
                 state.ask_server(doc, lsp, cursor_byte, crate::lsp_state::CompletionTrigger::Typing);
+                follow_names(&mut state, doc, parser, lsp, config_properties, &old_text, cursor_byte);
                 *completion = Some(state);
             }
         }
@@ -2026,7 +2045,7 @@ pub fn show(
         let has_no_server = lsp.completion_server(doc) == crate::lsp_state::CompletionServer::Absent;
         config_properties.type_library.ensure_opened(language, has_no_server);
         if let Some(project) = project {
-            config_properties.free_members.refresh(language, project);
+            config_properties.free_members.refresh(language, project, !lsp.completion_server(doc).knows_the_project());
         }
     }
 
@@ -2184,8 +2203,7 @@ pub fn show(
         });
     }
 
-    let modifiers = ui.input(|i| i.modifiers);
-    let ctrl_d_pressed = ui.input(|i| i.key_pressed(Key::D)) && modifiers.command;
+    let ctrl_d_pressed = ui.input(|i| shortcut::pressed(i, Key::D, |held| held.command));
     if ctrl_d_pressed && let Some(primary_caret) = shell_out.caret {
         if primary_caret.is_collapsed() {
             let word = multi_cursor::word_range_at(&doc.buffer.to_string(), primary_caret.primary);
@@ -2205,7 +2223,7 @@ pub fn show(
             let mut claimed = doc.extra_selections.clone();
             claimed.push(needle_range.clone());
 
-            let case_sensitive = modifiers.shift;
+            let case_sensitive = ui.input(|i| shortcut::pressed(i, Key::D, |held| held.command && held.shift));
             if let Some(found) = multi_cursor::find_next_unclaimed_occurrence(
                 &text_now,
                 &needle,
@@ -2222,7 +2240,7 @@ pub fn show(
         }
     }
 
-    let ctrl_j_pressed = ui.input(|i| i.key_pressed(Key::J)) && modifiers.command;
+    let ctrl_j_pressed = ui.input(|i| shortcut::pressed(i, Key::J, |held| held.command));
     if ctrl_j_pressed && let Some(primary_caret) = shell_out.caret {
         let text_now = doc.buffer.to_string();
         if let Some((joined, new_cursor)) = join_lines(&text_now, primary_caret.primary) {
@@ -2284,7 +2302,7 @@ pub fn show(
     // picks which class (then which fields) — see
     // `codegen::GenerateAccessorsDialog`.
     let keyboard_requested_accessors =
-        (ui.input(|i| i.key_pressed(Key::G)) && modifiers.command && modifiers.shift).then_some(AccessorKind::Both);
+        ui.input(|i| shortcut::pressed(i, Key::G, |held| held.command && held.shift)).then_some(AccessorKind::Both);
     if let Some(kind) = generate_request.or(keyboard_requested_accessors) {
         let language = doc.language.filter(|&language| syntax::generates_code(language));
         if let Some(language) = language
@@ -2631,9 +2649,23 @@ pub fn show(
         code_action_gutter.clear();
     }
     // Alt+Enter (stripped from this frame's queue above) opens the picker for
-    // whatever offer `update` just resolved for the caret line, if any.
+    // whatever offer `update` just resolved for the caret line, if any, or else
+    // for the imports of the name at the caret.
     if alt_enter_quickfix {
-        code_action_gutter.open_picker();
+        *completion = None;
+        if !code_action_gutter.open_picker()
+            && !doc.read_only
+            && !lsp.completion_server(doc).knows_the_project()
+            && let Some(caret) = text_area::peek_caret(ui.ctx(), widget_id)
+        {
+            let name = super::multi_cursor::word_range_at(&old_text, caret.primary);
+            if !name.is_empty() {
+                code_action_gutter.look_for_imports(doc, doc.buffer.char_to_line(name.start), name);
+            }
+        }
+    }
+    if let Some(name) = code_action_gutter.looked_for() {
+        find_imports(code_action_gutter, doc, parser, project, lsp, config_properties, &old_text, name);
     }
 
     // While Ctrl is held over an identifier the Ctrl+Click below would
@@ -2680,7 +2712,7 @@ pub fn show(
     // click this exact frame) is this widget's own "read the persisted
     // caret regardless of what happened this frame" accessor — the same one
     // `alt_click_prior_primary` above already uses for the same reason.
-    if ui.input(|i| i.modifiers.alt && i.key_pressed(Key::F12))
+    if ui.input(|i|shortcut::pressed(i, Key::F12, |held| held.alt))
         && let Some(caret) = text_area::peek_caret(ui.ctx(), widget_id)
     {
         let text = doc.buffer.to_string();
@@ -2699,7 +2731,7 @@ pub fn show(
     // `textDocument/references` at the current caret and lists every hit
     // in a popup (`find_references.paint` below) — same caret-source
     // reasoning as Alt+F12's own Peek definition just above.
-    if ui.input(|i| i.modifiers.shift && i.key_pressed(Key::F12))
+    if ui.input(|i|shortcut::pressed(i, Key::F12, |held| held.shift))
         && let Some(caret) = text_area::peek_caret(ui.ctx(), widget_id)
     {
         let text = doc.buffer.to_string();
@@ -2804,8 +2836,8 @@ pub fn show(
     // at the ends. Before this, reaching a problem meant scrolling until a
     // squiggle appeared — which is only possible for someone who already
     // knows there is one and roughly where.
-    let next_diagnostic = ui.input(|i| i.key_pressed(Key::F8) && !i.modifiers.shift);
-    let previous_diagnostic = ui.input(|i| i.key_pressed(Key::F8) && i.modifiers.shift);
+    let next_diagnostic = ui.input(|i| shortcut::pressed(i, Key::F8, |held| !held.shift));
+    let previous_diagnostic = ui.input(|i| shortcut::pressed(i, Key::F8, |held| held.shift));
     if (next_diagnostic || previous_diagnostic) && !all_diagnostics.is_empty() {
         let caret = text_area::peek_caret(ui.ctx(), widget_id).map_or(0, |caret| caret.primary);
         let caret_byte = char_to_byte(&old_text, caret);
@@ -2902,14 +2934,18 @@ pub fn show(
     );
     folding::paint_collapsed_markers(ui, &shell_out.base, &folds, &doc.folded_lines, dark_mode);
     let code_action_id = egui::Id::new(("code_action_popup", widget_id));
-    code_action_gutter.paint(
+    let is_picked = code_action_gutter.paint(
         ui,
         code_action_id,
         &shell_out.base,
+        &doc.buffer,
         gutter_left + breakpoint_gutter_width,
         pane_rect,
         dark_mode,
     );
+    if is_picked {
+        ui.memory_mut(|mem| mem.request_focus(widget_id));
+    }
     if breakpoint_gutter_width > 0.0 {
         breakpoint_gutter::show_breakpoint_gutter(
             ui,
@@ -3087,6 +3123,33 @@ fn language_template_tables(
     }
 }
 
+/// The popup for the word `current_run`, which starts at `anchor_byte`. Where
+/// it names something new, the names its type suggests come first and no
+/// template fits.
+fn word_popup(
+    text: &str,
+    anchor_byte: usize,
+    current_run: &str,
+    language: Option<Language>,
+    parser: &Option<IncrementalParser>,
+    custom_templates: &UserTemplates,
+) -> CompletionState {
+    let mut candidates = word_completion_candidates(text, current_run, language, custom_templates);
+    let tree = parser.as_ref().and_then(|parser| parser.tree());
+    let new_names = tree.zip(language).and_then(|(tree, language)| syntax::declared_names(tree, text, language, anchor_byte));
+    let Some(new_names) = new_names else { return CompletionState::open_for_a_word(anchor_byte, candidates) };
+    candidates.retain(|item| item.kind != CompletionKind::Template && !new_names.contains(&item.label));
+    candidates.extend(new_names.into_iter().map(|label| CompletionItem {
+        label,
+        kind: CompletionKind::NewName,
+        detail: None,
+        has_params: false,
+        is_common: false,
+        import: None,
+    }));
+    CompletionState::open_for_a_new_name(anchor_byte, candidates)
+}
+
 /// Word-completion's real candidate source, fed into
 /// `CompletionState::open` by both the `Ctrl+Space` and just-typed-character
 /// triggers above: every distinct identifier-shaped token already in `text`
@@ -3141,6 +3204,56 @@ fn word_completion_candidates(
     }));
 
     candidates
+}
+
+/// Has `state`, the popup of a word, show what other files declare that starts
+/// like it, unless a language server tells of them.
+fn follow_names(
+    state: &mut CompletionState,
+    doc: &Document,
+    parser: &Option<IncrementalParser>,
+    lsp: &crate::lsp_state::LspState,
+    config_properties: &crate::panels::config_properties::ConfigPropertiesState,
+    text: &str,
+    cursor_byte: usize,
+) {
+    let Some(tree) = parser.as_ref().and_then(|parser| parser.tree()) else { return };
+    let Some(language) = doc.language.filter(|_| !lsp.completion_server(doc).knows_the_project()) else { return };
+    state.follow_names(text, cursor_byte, |word, byte| {
+        let library = config_properties.type_library.library();
+        let free_members = config_properties.free_members.found();
+        let names = Names { free_members: &free_members, library: library.as_deref(), path: &doc.path };
+        names.fitting(word, tree, text, language, byte)
+    });
+}
+
+/// Has `gutter` offer the imports of the `name` (in chars) in `text`, as far as
+/// what the project and its libraries declare has been read by now.
+#[expect(clippy::too_many_arguments, reason = "all of it is `show`'s own state, asked once per Alt+Enter")]
+fn find_imports(
+    gutter: &mut CodeActionGutter,
+    doc: &Document,
+    parser: &Option<IncrementalParser>,
+    project: Option<&fg_core::Project>,
+    lsp: &crate::lsp_state::LspState,
+    config_properties: &mut crate::panels::config_properties::ConfigPropertiesState,
+    text: &str,
+    name: std::ops::Range<usize>,
+) {
+    let has_no_server = lsp.completion_server(doc) == crate::lsp_state::CompletionServer::Absent;
+    let tree = parser.as_ref().and_then(|parser| parser.tree());
+    let Some((language, tree)) = doc.language.zip(tree) else { return gutter.set_imports(doc, Vec::new(), true) };
+    config_properties.type_library.ensure_opened(language, has_no_server);
+    if let Some(project) = project {
+        config_properties.free_members.refresh(language, project, true);
+    }
+    let library = config_properties.type_library.library();
+    let free_members = config_properties.free_members.found();
+    let names = Names { free_members: &free_members, library: library.as_deref(), path: &doc.path };
+    let range = char_to_byte(text, name.start)..char_to_byte(text, name.end);
+    let imports = names.imports_of(&text[range.clone()], tree, text, language, range.start);
+    let is_all = !config_properties.type_library.loading() && !config_properties.free_members.reading();
+    gutter.set_imports(doc, imports, is_all);
 }
 
 /// How the language's extension wants completion to work at `byte`, if the
@@ -3255,8 +3368,8 @@ fn dot_completion_candidates(
     // A type's own member is the one meant.
     let extending = extending.into_iter().filter(|(free, _)| !members.iter().any(|own| is_overridden_by(&free.member, own)));
     let extending: Vec<CompletionItem> =
-        extending.map(|(free, import)| CompletionItem { import, ..member_as_item(free.member) }).collect();
-    Some(members.into_iter().map(member_as_item).chain(extending).collect()).filter(|items: &Vec<_>| !items.is_empty())
+        extending.map(|(free, import)| CompletionItem { import, ..CompletionItem::of_member(free.member) }).collect();
+    Some(members.into_iter().map(CompletionItem::of_member).chain(extending).collect()).filter(|items: &Vec<_>| !items.is_empty())
 }
 
 /// Where the types a file uses are told, apart from the file itself.
@@ -3480,7 +3593,7 @@ impl<'a> TypeLookup<'a> {
                 syntax::free_members(self.known.path, &edited.tree, &edited.source, edited.language)
             })
         });
-        let of_others = self.known.free_members.of(language).filter(|(path, free)| *path != self.known.path && !free.is_private);
+        let of_others = self.known.free_members.of(language).filter(|(path, free)| *path != self.known.path && free.visibility != Visibility::File);
         own.into_iter().flatten().map(|free| (None, free)).chain(of_others.map(|(path, free)| (Some(path), free)))
     }
 
@@ -3610,22 +3723,6 @@ fn import_of(free: &FreeMember, reading: &ParsedFile) -> Option<String> {
 /// written.
 fn is_overridden_by(inherited: &TypeMember, own: &TypeMember) -> bool {
     (inherited.kind, &inherited.name, inherited.params.len()) == (own.kind, &own.name, own.params.len())
-}
-
-fn member_as_item(member: TypeMember) -> CompletionItem {
-    let (kind, has_params) = match member.kind {
-        MemberKind::Field => (CompletionKind::Field, false),
-        MemberKind::Method => (CompletionKind::Method, !member.params.is_empty()),
-        MemberKind::Type => (CompletionKind::Word, false),
-    };
-    CompletionItem {
-        label: member.name,
-        kind,
-        detail: Some(member.type_text).filter(|text| !text.is_empty()),
-        has_params,
-        is_common: member.is_common,
-        import: None,
-    }
 }
 
 /// Removes and returns the first event in this frame's input queue matching

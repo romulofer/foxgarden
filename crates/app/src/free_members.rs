@@ -1,6 +1,7 @@
-//! The functions and properties the files of the open project declare outside of
-//! any type (`syntax::FreeMember`), which dot-completion lists with the values
-//! of the type they extend. Nothing but reading the files tells where they are,
+//! The functions, properties and types the files of the open project declare
+//! outside of any type (`syntax::FreeMember`): dot-completion lists the first two
+//! with the values of the type they extend, word completion offers those that
+//! extend none (`name_completion`). Nothing but reading the files tells where they are,
 //! so that is done on a thread at the first edit, and again, for the files that
 //! changed, at the first edit after one did.
 
@@ -21,7 +22,9 @@ type Stamp = (Option<SystemTime>, u64);
 struct ReadFile {
     path: PathBuf,
     stamp: Stamp,
+    /// Functions and properties.
     members: Arc<Vec<FreeMember>>,
+    types: Arc<Vec<FreeMember>>,
 }
 
 /// Those of a project, as its files were on disk when they were last read.
@@ -31,10 +34,17 @@ pub struct FreeMembers {
 }
 
 impl FreeMembers {
-    /// Those declared in the files in `language`, each with its file.
+    /// The functions and properties declared in the files in `language`, each
+    /// with its file.
     pub fn of(&self, language: Language) -> impl Iterator<Item = (&Path, &FreeMember)> {
         let files = self.files.get(language.id()).into_iter().flatten();
         files.flat_map(|file| file.members.iter().map(|member| (file.path.as_path(), member)))
+    }
+
+    /// The types declared in the files in `language`, each with its file.
+    pub fn types_of(&self, language: Language) -> impl Iterator<Item = (&Path, &FreeMember)> {
+        let files = self.files.get(language.id()).into_iter().flatten();
+        files.flat_map(|file| file.types.iter().map(|type_| (file.path.as_path(), type_)))
     }
 
     /// Reads the files of `project` in `language`, at once.
@@ -45,13 +55,15 @@ impl FreeMembers {
     }
 }
 
+type ReadLanguages = Vec<(Language, Vec<ReadFile>)>;
+
 #[derive(Default)]
 pub struct FreeMembersState {
     root: Option<PathBuf>,
     found: Arc<FreeMembers>,
     /// The languages whose files have not changed since they were read.
     read: HashSet<Language>,
-    reading: Option<(Language, Receiver<Vec<ReadFile>>)>,
+    reading: Option<Receiver<ReadLanguages>>,
 }
 
 impl FreeMembersState {
@@ -81,28 +93,48 @@ impl FreeMembersState {
         self.found.clone()
     }
 
+    /// Whether files are being read.
+    pub fn reading(&self) -> bool {
+        self.reading.is_some()
+    }
+
     /// Reads the files of `project` in `language`, one of which was just edited,
-    /// unless none changed since they were last read.
-    pub fn refresh(&mut self, language: Language, project: &Project) {
+    /// unless none changed since they were last read. `with_types` when no
+    /// language server tells of the project's types yet: then those in the
+    /// languages it reads too.
+    pub fn refresh(&mut self, language: Language, project: &Project, with_types: bool) {
         self.poll();
-        if self.reading.is_some() || self.read.contains(&language) || !syntax::has_free_members(language) {
+        if self.reading.is_some() {
             return;
         }
-        self.read.insert(language);
-        let paths = source_files(language, project);
+        let mut languages = vec![language];
+        if with_types {
+            languages.extend(syntax::languages_read_by(language));
+        }
+        languages.retain(|language| {
+            let is_wanted = syntax::has_free_members(*language) || (with_types && syntax::has_declared_types(*language));
+            is_wanted && self.read.insert(*language)
+        });
+        if languages.is_empty() {
+            return;
+        }
+        let paths: Vec<_> = languages.into_iter().map(|language| (language, source_files(language, project))).collect();
         let found = self.found.clone();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let known = found.files.get(language.id()).map_or(&[][..], Vec::as_slice);
-            let _ = tx.send(read_files(language, paths, known));
+            let read = paths.into_iter().map(|(language, paths)| {
+                let known = found.files.get(language.id()).map_or(&[][..], Vec::as_slice);
+                (language, read_files(language, paths, known))
+            });
+            let _ = tx.send(read.collect());
         });
-        self.reading = Some((language, rx));
+        self.reading = Some(rx);
     }
 
     /// `refresh`, waiting for the thread.
     #[cfg(test)]
     pub fn read_now(&mut self, language: Language, project: &Project) {
-        self.refresh(language, project);
+        self.refresh(language, project, true);
         while self.reading.is_some() {
             std::thread::sleep(std::time::Duration::from_millis(1));
             self.poll();
@@ -111,11 +143,11 @@ impl FreeMembersState {
 
     /// Takes in what the thread has read.
     pub fn poll(&mut self) {
-        let Some((language, rx)) = &self.reading else { return };
+        let Some(rx) = &self.reading else { return };
         match rx.try_recv() {
             Ok(read) => {
                 let mut files = self.found.files.clone();
-                files.insert(language.id(), read);
+                files.extend(read.into_iter().map(|(language, read)| (language.id(), read)));
                 self.found = Arc::new(FreeMembers { files });
             }
             Err(TryRecvError::Empty) => return,
@@ -158,7 +190,8 @@ fn read_files(language: Language, paths: Vec<PathBuf>, known: &[ReadFile]) -> Ve
         } else {
             Vec::new()
         };
-        Some(ReadFile { path, stamp, members: Arc::new(members) })
+        let types = syntax::declared_types(&path, &source, language);
+        Some(ReadFile { path, stamp, members: Arc::new(members), types: Arc::new(types) })
     };
     paths.into_iter().filter_map(read).collect()
 }

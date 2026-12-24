@@ -8,6 +8,7 @@ use notify::Watcher;
 use ropey::Rope;
 use syntax::IncrementalParser;
 
+use crate::shortcut;
 use crate::auto_save::{AutoSaveMode, AutoSaveSettings, AutoSaveState};
 use crate::debug_state;
 use crate::file_watch::{self, ReconcileOutcome};
@@ -176,6 +177,9 @@ pub struct FoxGardenApp {
     /// Drafts found at startup, waiting for the user to say whether to
     /// restore them (`show_draft_restore_prompt`).
     pending_drafts: Vec<fg_core::Draft>,
+    /// The files with a draft, each after its project's root: a draft goes as
+    /// soon as its file is saved or its tab closed (`discard_settled_drafts`).
+    drafted: Vec<(PathBuf, PathBuf)>,
     /// The project root the last frame saw: another one now means a project
     /// was just opened.
     last_seen_project: Option<PathBuf>,
@@ -1516,6 +1520,7 @@ impl FoxGardenApp {
             palette_tasks: None,
             drafts_written_at: 0.0,
             pending_drafts: Vec::new(),
+            drafted: Vec::new(),
             last_seen_project: None,
             recent_projects,
             generate_dialog: None,
@@ -1652,7 +1657,8 @@ impl FoxGardenApp {
     /// user over, since the buffer they're typing into is unaffected. The
     /// worst case is the safety net not being there, which is where this
     /// app already was.
-    fn write_drafts(&self) {
+    fn write_drafts(&mut self) {
+        self.drafted.clear();
         for doc in &self.state.open_tabs {
             let Some(root) = &doc.project_root else {
                 continue;
@@ -1664,10 +1670,25 @@ impl FoxGardenApp {
             }
             if doc.is_dirty() {
                 let _ = fg_core::write_draft(root, doc.path(), &doc.buffer.to_string());
+                self.drafted.push((root.clone(), doc.path().to_path_buf()));
             } else {
                 let _ = fg_core::discard_draft(root, doc.path());
             }
         }
+    }
+
+    /// Deletes the draft of whatever is no longer unsaved in a tab. Left to
+    /// the next `write_drafts`, it would outlive an editor closed right after
+    /// saving, and be offered in place of the newer file.
+    fn discard_settled_drafts(&mut self) {
+        let open_tabs = &self.state.open_tabs;
+        self.drafted.retain(|(root, path)| {
+            let is_unsaved = open_tabs.iter().any(|doc| doc.path() == path.as_path() && doc.is_dirty());
+            if !is_unsaved {
+                let _ = fg_core::discard_draft(root, path);
+            }
+            is_unsaved
+        });
     }
 
     /// Offers to restore whatever unsaved work the last session left
@@ -1717,6 +1738,7 @@ impl FoxGardenApp {
                         doc.lsp_version += 1;
                         doc.lsp_sync_pending = true;
                         self.parsers[index] = tabs::open_parser_for(doc);
+                        self.drafted.extend(root.map(|root| (root, draft.file_path)));
                     }
                     None => continue,
                 }
@@ -2191,43 +2213,43 @@ impl eframe::App for FoxGardenApp {
         // them into a focused terminal session would *also* fire the app's
         // own global popup/panel toggle.
         let terminal_focused = terminal_panel::is_terminal_focused(ui.ctx());
-        if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::E) && i.modifiers.command && !i.modifiers.shift) {
+        if !terminal_focused && ui.input(|i| shortcut::pressed(i, egui::Key::E, |held| held.command && !held.shift)) {
             self.quick_switcher.toggle();
         }
-        if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::P) && i.modifiers.command && !i.modifiers.shift) {
+        if !terminal_focused && ui.input(|i| shortcut::pressed(i, egui::Key::P, |held| held.command && !held.shift)) {
             self.go_to_file.toggle();
         }
-        if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::P) && i.modifiers.command && i.modifiers.shift) {
+        if !terminal_focused && ui.input(|i| shortcut::pressed(i, egui::Key::P, |held| held.command && held.shift)) {
             self.command_palette.toggle();
         }
-        if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::F) && i.modifiers.command && i.modifiers.shift) {
+        if !terminal_focused && ui.input(|i| shortcut::pressed(i, egui::Key::F, |held| held.command && held.shift)) {
             self.open_find_in_files(ui.ctx());
         }
-        if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::M) && i.modifiers.command && i.modifiers.shift) {
+        if !terminal_focused && ui.input(|i| shortcut::pressed(i, egui::Key::M, |held| held.command && held.shift)) {
             self.bottom_dock.toggle(BottomTab::Problems);
         }
-        if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::E) && i.modifiers.command && i.modifiers.shift) {
+        if !terminal_focused && ui.input(|i| shortcut::pressed(i, egui::Key::E, |held| held.command && held.shift)) {
             self.http_routes
                 .toggle(self.state.project.as_ref().map(|p| &p.tree), &self.state.languages);
         }
         if !terminal_focused
-            && ui.input(|i| i.key_pressed(egui::Key::N) && i.modifiers.command)
+            && ui.input(|i| shortcut::pressed(i, egui::Key::N, |held| held.command))
             && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
         {
             self.side_panel.begin_new_file(root);
         }
-        if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::B) && i.modifiers.command && !i.modifiers.alt) {
+        if !terminal_focused && ui.input(|i| shortcut::pressed(i, egui::Key::B, |held| held.command && !held.alt)) {
             self.side_panel_visible = !self.side_panel_visible;
         }
         // Go to expect/actual, Ctrl+Alt+B as IntelliJ's "go to implementation".
-        if !terminal_focused && ui.input(|i| i.key_pressed(egui::Key::B) && i.modifiers.command && i.modifiers.alt) {
+        if !terminal_focused && ui.input(|i| shortcut::pressed(i, egui::Key::B, |held| held.command && held.alt)) {
             self.go_to_counterpart(ui.ctx());
         }
         // Split / unsplit the editor (`PLAN.md` Track 11), Ctrl+\ as in VS
         // Code. A no-op with no tab open — nothing to split into two panes.
         if !terminal_focused
             && self.state.active_tab.is_some()
-            && ui.input(|i| i.key_pressed(egui::Key::Backslash) && i.modifiers.command)
+            && ui.input(|i| shortcut::pressed(i, egui::Key::Backslash, |held| held.command))
         {
             if self.state.is_split() {
                 self.state.unsplit();
@@ -2238,7 +2260,7 @@ impl eframe::App for FoxGardenApp {
         // The session this may need is spawned by the one shared
         // `terminal_tab_was_showing` transition check further down, which
         // covers every other way of reaching the tab too.
-        if ui.input(|i| i.key_pressed(egui::Key::Backtick) && i.modifiers.command) {
+        if ui.input(|i| shortcut::pressed(i, egui::Key::Backtick, |held| held.command)) {
             self.bottom_dock.toggle(BottomTab::Terminal);
         }
 
@@ -3546,6 +3568,7 @@ impl eframe::App for FoxGardenApp {
         }
 
         self.show_draft_restore_prompt(ui);
+        self.discard_settled_drafts();
         drain_errors_into_toasts(&mut self.last_error, &mut self.toasts);
         self.toasts.show(ui);
     }
@@ -3582,7 +3605,9 @@ impl eframe::App for FoxGardenApp {
     /// `compose down` and waits for it here, before the process goes away.
     /// The debug session gets the same courtesy (its own launched debuggee
     /// VM is a real child that should not be left running detached).
+    /// What was typed since the last draft is kept as well.
     fn on_exit(&mut self) {
+        self.write_drafts();
         self.build_state.shutdown();
         self.debug_state.stop();
     }

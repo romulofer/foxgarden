@@ -36,6 +36,7 @@ mod code_model;
 mod editing;
 mod imports;
 mod info;
+mod name_match;
 mod profilers;
 mod project_settings;
 mod registry;
@@ -52,11 +53,13 @@ pub use analyzers::{
 pub use arguments::split_arguments;
 pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
-    CodeGeneration, FreeMember, GivenValue, MemberKind, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
+    CodeGeneration, FreeMember, GivenValue, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
+    Visibility, split_name,
 };
 pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
 pub use info::ExtensionInfo;
+pub use name_match::{NameMatch, match_name, may_skip_letters};
 pub use profilers::{ProfileEvent, ProfileRequest, ProfilerContribution, ProfilerHandle, ProfilerInstall};
 pub use project_settings::{
     PROJECT_CONFIG_FILE, PROJECT_SETTINGS_KEY, ProjectSettingContribution, ProjectSettingKind, ProjectSettingOption,
@@ -431,6 +434,9 @@ pub struct Contributions {
     /// Languages whose files declare functions outside of any type
     /// (`Extension::free_members`). Only their files are read for these.
     pub free_member_languages: Vec<LanguageId>,
+    /// Languages whose files are read for the types they declare
+    /// (`Extension::declared_types`), which completion offers in other files.
+    pub declared_type_languages: Vec<LanguageId>,
     /// How the editor debugs a language — what decides which files get a
     /// breakpoint gutter and how a session is started.
     pub debug_adapters: Vec<DebugAdapterContribution>,
@@ -935,6 +941,30 @@ pub trait Extension: Send + Sync {
     /// parse: most files of a project have none.
     fn may_have_free_members(&self, _language_id: &str, _source: &str) -> bool {
         true
+    }
+
+    /// The types `source`, the file at `path`, declares outside of any other,
+    /// each a [`FreeMember`] of the kind [`MemberKind::Type`] that extends none.
+    /// Called for every file of the languages in
+    /// `Contributions::declared_type_languages`, off the UI thread, and without
+    /// a tree: a project has thousands of files, and parsing one takes far
+    /// longer than finding these.
+    fn declared_types(&self, _language_id: &str, _path: &Path, _source: &str) -> Vec<FreeMember> {
+        Vec::new()
+    }
+
+    /// What the word that starts at `byte` may name of what other files
+    /// declare. `None` where it names nothing of theirs: in a comment or a
+    /// string, after a `.`, or where it is the name of a new declaration.
+    fn name_site(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Option<NameSite> {
+        None
+    }
+
+    /// The names for what the word that starts at `byte` declares, the
+    /// likeliest first: `order` for a variable of the type `Order`. Empty when
+    /// nothing tells of one, `None` where the word declares nothing.
+    fn declared_names(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Option<Vec<String>> {
+        None
     }
 
     /// Which of `types`, a type and those it extends, `member` extends: the

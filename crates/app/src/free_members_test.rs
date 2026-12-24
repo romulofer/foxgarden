@@ -30,10 +30,10 @@ fn the_files_are_read_once_and_again_when_one_changed() {
     assert_eq!(names(&state), ["other", "toDto"]);
 
     std::fs::write(&mappers, "fun Order.toOther() = 1\n").unwrap();
-    state.refresh(Language::Kotlin, &project(dir.path()));
+    state.refresh(Language::Kotlin, &project(dir.path()), false);
     assert!(state.reading.is_none(), "nothing told of the change");
     state.files_changed([dir.path().join("notes.txt")].iter());
-    state.refresh(Language::Kotlin, &project(dir.path()));
+    state.refresh(Language::Kotlin, &project(dir.path()), false);
     assert!(state.reading.is_none(), "no file of the language");
     state.files_changed([mappers.clone()].iter());
     state.read_now(Language::Kotlin, &project(dir.path()));
@@ -50,7 +50,7 @@ fn a_language_without_any_and_another_project_leave_nothing() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("Mappers.kt"), "fun Order.toDto() = 1\n").unwrap();
     let mut state = state_of(dir.path());
-    state.refresh(Language::Java, &project(dir.path()));
+    state.refresh(Language::Java, &project(dir.path()), false);
     assert!(state.reading.is_none());
     state.read_now(Language::Kotlin, &project(dir.path()));
     assert_eq!(names(&state), ["toDto"]);

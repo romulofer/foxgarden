@@ -62,6 +62,9 @@ fn tracked_with_offers(offers: Vec<Offer>) -> CodeActionGutter {
             offers,
             held_back: Vec::new(),
             open: false,
+            selected: 0,
+            name: None,
+            is_looking: false,
         }),
         confirmed: None,
     }
@@ -77,18 +80,18 @@ fn dummy_offer() -> Offer {
 #[test]
 fn open_picker_opens_the_popup_when_the_caret_line_has_an_offer() {
     let mut gutter = tracked_with_offers(vec![dummy_offer()]);
-    gutter.open_picker();
+    assert!(gutter.open_picker());
     assert!(gutter.tracked.as_ref().unwrap().open);
 }
 
 #[test]
 fn open_picker_is_a_no_op_with_no_offer_to_show() {
     let mut gutter = tracked_with_offers(Vec::new());
-    gutter.open_picker();
+    assert!(!gutter.open_picker());
     assert!(!gutter.tracked.as_ref().unwrap().open);
 
     let mut empty = CodeActionGutter::default();
-    empty.open_picker();
+    assert!(!empty.open_picker());
     assert!(empty.tracked.is_none());
 }
 
@@ -233,4 +236,58 @@ fn a_dependency_comes_after_the_servers_import_of_a_namesake() {
     assert_eq!(offers.len(), 2);
     assert_eq!(offers[0].title, "Import it");
     assert!(matches!(offers[1].fix, QuickFix::Project { .. }));
+}
+
+fn picked_import(gutter: &mut CodeActionGutter) -> Option<String> {
+    match gutter.take_confirmed()? {
+        QuickFix::Project { fix, .. } => fix.import,
+        QuickFix::Edit(_) => None,
+    }
+}
+
+#[test]
+fn the_picker_is_worked_by_the_arrows_and_enter() {
+    let (_dir, doc) = test_support::temp_document("Foo.java", "class Foo { Order x; }");
+    let mut gutter = CodeActionGutter::default();
+    gutter.look_for_imports(&doc, 0, 12..17);
+    assert!(!gutter.is_picking(), "nothing found yet");
+    assert_eq!(gutter.looked_for(), Some(12..17));
+    gutter.press(egui::Key::Enter);
+    assert!(picked_import(&mut gutter).is_none());
+
+    let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
+    gutter.set_imports(&doc, names(&["a.Order", "b.Order"]), false);
+    assert!(gutter.is_picking());
+    for key in [egui::Key::ArrowUp, egui::Key::ArrowDown, egui::Key::ArrowDown] {
+        gutter.press(key);
+    }
+    // One found later leaves the selected one selected.
+    gutter.set_imports(&doc, names(&["a.Order", "aa.Order", "b.Order"]), true);
+    assert_eq!(gutter.looked_for(), None);
+    gutter.press(egui::Key::Enter);
+    assert_eq!(picked_import(&mut gutter).as_deref(), Some("b.Order"));
+    assert!(!gutter.is_picking());
+}
+
+#[test]
+fn the_picker_for_imports_goes_with_escape_an_edit_or_nothing_found() {
+    let (_dir, mut doc) = test_support::temp_document("Foo.java", "class Foo { Order x; }");
+    let mut lsp = LspState::default();
+    let mut gutter = CodeActionGutter::default();
+    let mut open = |gutter: &mut CodeActionGutter, doc: &mut Document, found: &[&str]| {
+        gutter.look_for_imports(doc, 0, 12..17);
+        gutter.set_imports(doc, found.iter().map(|name| name.to_string()).collect(), true);
+        gutter.update(doc, 0, &mut lsp);
+        gutter.is_picking()
+    };
+    assert!(open(&mut gutter, &mut doc, &["a.Order"]));
+    gutter.press(egui::Key::Escape);
+    assert!(!gutter.is_picking());
+    assert!(!open(&mut gutter, &mut doc, &[]));
+    assert!(gutter.tracked.is_none());
+
+    assert!(open(&mut gutter, &mut doc, &["a.Order"]));
+    doc.lsp_version += 1;
+    gutter.update(&mut doc, 0, &mut LspState::default());
+    assert!(!gutter.is_picking());
 }

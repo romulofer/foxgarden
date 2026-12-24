@@ -34,14 +34,23 @@
 //! can import the name has it on the classpath, so nothing is missing. When it
 //! can only import another one of the same simple name (Spring's `@Value`, not
 //! Lombok's), its offers come first.
+//!
+//! While no server knows the project nothing reports a name without its import.
+//! Alt+Enter on one asks for it all the same (`look_for_imports`), and the
+//! picker lists what the project and its libraries have of that name
+//! (`name_completion`). They may still have to be read, so it opens when they
+//! are.
 
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use fg_core::Document;
+use fg_i18n::msg;
 use fg_extension::LocalizedText;
+use ropey::Rope;
 
-use super::completion::popup_position;
+use super::completion::show_list;
 use super::text_area::TextAreaOutput;
 use crate::lsp_client::ResponseError;
 use crate::lsp_state::LspState;
@@ -123,9 +132,20 @@ struct Tracked {
     /// "click outside/Escape closes it" shape `RenameBox`'s own popup
     /// uses.
     open: bool,
+    /// The row Enter picks.
+    selected: usize,
+    /// The name, in chars, whose imports the offers are, when the user asked
+    /// for them. The caret's line has no lightbulb then.
+    name: Option<Range<usize>>,
+    /// Whether more of those imports may be found.
+    is_looking: bool,
 }
 
 impl Tracked {
+    fn is_picking(&self) -> bool {
+        self.open && !self.offers.is_empty()
+    }
+
     /// Takes in the server's offers and the project fixes that waited for
     /// them. A project fix comes first, except one for a name the server
     /// knows another of, and is dropped when the server knows that very one.
@@ -164,7 +184,7 @@ impl CodeActionGutter {
     /// Same unprompted-background-message concern `HoverState::
     /// wants_repaint` already documents.
     pub fn wants_repaint(&self) -> bool {
-        self.tracked.as_ref().is_some_and(|t| t.pending.is_some())
+        self.tracked.as_ref().is_some_and(|t| t.pending.is_some() || t.is_looking)
     }
 
     /// Takes whatever offer was just picked (if any) — `app.rs` polls this
@@ -194,13 +214,72 @@ impl CodeActionGutter {
     /// offer yet: nothing to show, exactly as the lightbulb simply isn't
     /// painted in that case. Only inspects offers already resolved as of an
     /// earlier frame, the same one-frame-behind lifecycle the
-    /// lightbulb already has.
-    pub(super) fn open_picker(&mut self) {
-        if let Some(tracked) = self.tracked.as_mut()
-            && !tracked.offers.is_empty()
-        {
-            tracked.open = true;
+    /// lightbulb already has. Tells whether it opened.
+    pub(super) fn open_picker(&mut self) -> bool {
+        let Some(tracked) = self.tracked.as_mut().filter(|tracked| !tracked.offers.is_empty()) else { return false };
+        tracked.open = true;
+        tracked.selected = 0;
+        true
+    }
+
+    /// Whether the picker is on screen, and `press` wants its keys.
+    pub(super) fn is_picking(&self) -> bool {
+        self.tracked.as_ref().is_some_and(Tracked::is_picking)
+    }
+
+    /// Takes a key meant for the open picker: the arrows move in it, Enter and
+    /// Tab pick, any other closes it.
+    pub(super) fn press(&mut self, key: egui::Key) {
+        let Some(tracked) = self.tracked.as_mut().filter(|tracked| tracked.is_picking()) else { return };
+        match key {
+            egui::Key::ArrowUp => tracked.selected = tracked.selected.saturating_sub(1),
+            egui::Key::ArrowDown => tracked.selected = (tracked.selected + 1).min(tracked.offers.len() - 1),
+            egui::Key::Enter | egui::Key::Tab => {
+                self.confirmed = tracked.offers.get(tracked.selected).map(|offer| offer.fix.clone());
+                tracked.open = false;
+            }
+            _ => tracked.open = false,
         }
+    }
+
+    /// Opens the picker for the imports of the `name` (in chars) on
+    /// `caret_line`, as `set_imports` finds them.
+    pub(super) fn look_for_imports(&mut self, doc: &Document, caret_line: usize, name: Range<usize>) {
+        self.tracked = Some(Tracked {
+            doc_path: doc.path.clone(),
+            line: caret_line,
+            version: doc.lsp_version,
+            pending: None,
+            offers: Vec::new(),
+            held_back: Vec::new(),
+            open: true,
+            selected: 0,
+            name: Some(name),
+            is_looking: true,
+        });
+    }
+
+    /// The name whose imports are still looked for.
+    pub(super) fn looked_for(&self) -> Option<Range<usize>> {
+        self.tracked.as_ref().filter(|tracked| tracked.is_looking)?.name.clone()
+    }
+
+    /// Has the picker offer `imports`, each a name in full, to the file `doc`.
+    /// `is_all` once no more can be found.
+    pub(super) fn set_imports(&mut self, doc: &Document, imports: Vec<String>, is_all: bool) {
+        let Some(tracked) = &mut self.tracked else { return };
+        let selected = tracked.offers.get(tracked.selected).map(|offer| offer.title.clone());
+        let offers = imports.into_iter().map(|name| Offer {
+            title: msg::import_name(&name),
+            fix: QuickFix::Project {
+                fix: syntax::ProjectFix { id: String::new(), title: Vec::new(), file: None, import: Some(name) },
+                source_file: doc.path.clone(),
+            },
+        });
+        tracked.offers = offers.collect();
+        tracked.selected = tracked.offers.iter().position(|offer| Some(&offer.title) == selected.as_ref()).unwrap_or(0);
+        tracked.is_looking = !is_all;
+        tracked.open = !(is_all && tracked.offers.is_empty());
     }
 
     /// Called once a frame with `doc` and whichever line the caret is
@@ -209,14 +288,15 @@ impl CodeActionGutter {
     /// Checkstyle/PMD/SpotBugs sources have no language server behind them
     /// to ask) changes, and polls whatever's already in flight.
     pub(crate) fn update(&mut self, doc: &mut Document, caret_line: usize, lsp: &mut LspState) {
+        let is_here = |t: &Tracked| t.doc_path == doc.path && t.line == caret_line && t.version == doc.lsp_version;
+        if self.tracked.as_ref().is_some_and(|t| t.name.is_some() && t.open && is_here(t)) {
+            return;
+        }
         let Some(diagnostic) = diagnostic_on_line(doc, caret_line) else {
             self.tracked = None;
             return;
         };
-        let stays = self
-            .tracked
-            .as_ref()
-            .is_some_and(|t| t.doc_path == doc.path && t.line == caret_line && t.version == doc.lsp_version);
+        let stays = self.tracked.as_ref().is_some_and(|t| t.name.is_none() && is_here(t));
         if !stays {
             let pending = lsp.request_code_action(doc, &diagnostic);
             let (held_back, offers) = project_offers(doc, &diagnostic)
@@ -230,6 +310,9 @@ impl CodeActionGutter {
                 offers,
                 held_back,
                 open: false,
+                selected: 0,
+                name: None,
+                is_looking: false,
             });
         }
         let Some(tracked) = self.tracked.as_mut() else { return };
@@ -251,75 +334,60 @@ impl CodeActionGutter {
     /// own "nothing shown until there's real content" rule) — at the
     /// caret line's own row, in the gutter sliver `gutter_left` names.
     /// Clicking it opens the picker popup; clicking a title in it records
-    /// that offer's edit into `confirmed`; Escape or a click outside
-    /// closes the popup without picking.
+    /// that offer's edit into `confirmed`, and is told by `true`; a click
+    /// outside closes the popup without picking. The imports the user asked for
+    /// are listed at their name in `buffer` instead.
+    #[expect(clippy::too_many_arguments, reason = "each is the frame's own state, as for `CompletionState::paint`")]
     pub(super) fn paint(
         &mut self,
         ui: &egui::Ui,
         id: egui::Id,
         out: &TextAreaOutput,
+        buffer: &Rope,
         gutter_left: f32,
         pane_rect: egui::Rect,
         dark_mode: bool,
-    ) {
-        let Some(tracked) = &mut self.tracked else { return };
-        if tracked.offers.is_empty() {
-            return;
-        }
-        let Some(row_index) = out.row_galleys.iter().position(|(logical, _)| *logical == tracked.line) else {
-            return;
-        };
-        let y = out.content_origin.y + out.row_offsets[row_index] as f32 * out.row_height;
-        let rect = egui::Rect::from_min_size(egui::pos2(gutter_left, y), egui::vec2(GUTTER_WIDTH, out.row_height));
+    ) -> bool {
+        let Some(tracked) = self.tracked.as_mut().filter(|tracked| !tracked.offers.is_empty()) else { return false };
+        let rect = if let Some(name) = &tracked.name {
+            let Some(rect) = out.char_rect(buffer, name.start) else { return false };
+            rect
+        } else {
+            let Some(row_index) = out.row_galleys.iter().position(|(logical, _)| *logical == tracked.line) else {
+                return false;
+            };
+            let y = out.content_origin.y + out.row_offsets[row_index] as f32 * out.row_height;
+            let rect = egui::Rect::from_min_size(egui::pos2(gutter_left, y), egui::vec2(GUTTER_WIDTH, out.row_height));
 
-        let bulb_id = id.with(("code_action_lightbulb", tracked.line));
-        let response = ui.interact(rect, bulb_id, egui::Sense::click());
-        paint_lightbulb(ui.painter(), rect.center(), 4.5, theme::lightbulb(dark_mode));
-        if response.clicked() {
-            tracked.open = !tracked.open;
-        }
-
-        let mut picked_fix = None;
-        if tracked.open {
-            if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
-                tracked.open = false;
-            } else {
-                let popup_size = ui
-                    .ctx()
-                    .memory(|mem| mem.area_rect(id))
-                    .map_or(egui::vec2(1.0, 1.0), |r| r.size());
-                let pos = popup_position(rect, popup_size, pane_rect);
-                let mut picked_index = None;
-                let area_response =
-                    egui::Area::new(id)
-                        .fixed_pos(pos)
-                        .order(egui::Order::Foreground)
-                        .show(ui.ctx(), |ui| {
-                            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                                ui.set_min_width(220.0);
-                                for (i, offer) in tracked.offers.iter().enumerate() {
-                                    if ui.selectable_label(false, &offer.title).clicked() {
-                                        picked_index = Some(i);
-                                    }
-                                }
-                            });
-                        });
-                let clicked_outside = ui.ctx().input(|i| i.pointer.any_click())
-                    && ui
-                        .ctx()
-                        .pointer_interact_pos()
-                        .is_some_and(|pos| !area_response.response.rect.contains(pos) && !rect.contains(pos));
-                if let Some(i) = picked_index {
-                    picked_fix = Some(tracked.offers[i].fix.clone());
-                    tracked.open = false;
-                } else if clicked_outside {
-                    tracked.open = false;
-                }
+            let bulb_id = id.with(("code_action_lightbulb", tracked.line));
+            let response = ui.interact(rect, bulb_id, egui::Sense::click());
+            paint_lightbulb(ui.painter(), rect.center(), 4.5, theme::lightbulb(dark_mode));
+            if response.clicked() {
+                tracked.open = !tracked.open;
+                tracked.selected = 0;
             }
+            rect
+        };
+        if !tracked.open {
+            return false;
         }
-        if picked_fix.is_some() {
-            self.confirmed = picked_fix;
+
+        let text = |offer: &Offer| {
+            let format = egui::TextFormat::simple(egui::FontId::default(), ui.visuals().text_color());
+            egui::text::LayoutJob::single_section(offer.title.clone(), format)
+        };
+        let picked = show_list(ui, id, rect, pane_rect, tracked.offers.iter().map(text), tracked.selected);
+        if let Some(index) = picked {
+            self.confirmed = Some(tracked.offers[index].fix.clone());
+            tracked.open = false;
+            return true;
         }
+        let list = ui.ctx().memory(|mem| mem.area_rect(id));
+        let is_outside = |pos| !rect.contains(pos) && !list.is_some_and(|list| list.contains(pos));
+        if ui.ctx().input(|i| i.pointer.any_click()) && ui.ctx().pointer_interact_pos().is_some_and(is_outside) {
+            tracked.open = false;
+        }
+        false
     }
 }
 

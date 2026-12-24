@@ -185,6 +185,14 @@ msg! {
 }
 
 msg! {
+    /// A quick fix: import `name`, given in full.
+    import_name(name: &str) {
+        pt: "Importar {name}",
+        en: "Import {name}",
+    }
+}
+
+msg! {
     /// A quick fix changed `file`, one of the project's own.
     file_updated(file: &str) {
         pt: "{file} atualizado",

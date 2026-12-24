@@ -3,7 +3,7 @@
 //! is not read off a tree as `code_model` does but told by the extension, from
 //! whatever its toolchain keeps of them.
 
-use crate::{MemberStep, MemberView, TypeMember};
+use crate::{FreeMember, MemberStep, MemberView, TypeMember};
 
 /// The library types of one project ([`crate::Extension::type_library`]).
 ///
@@ -28,6 +28,15 @@ pub trait TypeLibrary: Send + Sync {
     /// one of them ([`crate::FreeMember`]).
     fn type_and_supertypes(&self, _language_id: &str, type_name: &str) -> Vec<String> {
         vec![type_name.to_string()]
+    }
+
+    /// The types, and the functions called on nothing, that a file in
+    /// `language_id` can use and whose names fit `typed` ([`crate::match_name`]),
+    /// its first letter as written. The best `limit` of them, best first; those
+    /// hardly meant are `is_common`, which lists them after all others. Asked
+    /// for each letter typed.
+    fn names(&self, _language_id: &str, _typed: &str, _limit: usize) -> Vec<FreeMember> {
+        Vec::new()
     }
 
     /// Whether [`Self::member_type`] tells more once `step.given` has the types

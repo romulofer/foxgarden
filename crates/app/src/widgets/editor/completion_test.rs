@@ -46,6 +46,13 @@ fn filter_and_rank_is_case_insensitive() {
 }
 
 #[test]
+fn a_label_fits_by_the_starts_of_its_words_after_those_that_start_alike() {
+    let candidates = [item("getOrderBuyer"), item("goBack"), item("gOB"), item("gobble")];
+    assert_eq!(labels(&filter_and_rank(&candidates, "gOB")), vec!["gOB", "goBack", "gobble", "getOrderBuyer"]);
+    assert_eq!(labels(&filter_and_rank(&candidates, "gob")), vec!["gobble", "gOB", "goBack"]);
+}
+
+#[test]
 fn filter_and_rank_exact_case_sorts_before_case_insensitive_match() {
     let candidates = [item("Foo"), item("foo")];
     let result = filter_and_rank(&candidates, "foo");
@@ -538,4 +545,39 @@ fn has_pending_lsp_is_true_until_a_response_is_polled() {
     tx.send(Ok(serde_json::json!([]))).unwrap();
     state.poll_lsp();
     assert!(!state.has_pending_lsp());
+}
+
+#[test]
+fn a_words_popup_looks_names_up_once_for_each_word() {
+    let named = |label: &str| CompletionItem { kind: CompletionKind::Type, import: Some(format!("shop.{label}")), ..item(label) };
+    let labels = |state: &CompletionState, text: &str| -> Vec<(String, bool)> {
+        state.visible(text, text.len()).into_iter().map(|item| (item.label.clone(), item.import.is_some())).collect()
+    };
+    let mut state = CompletionState::open_for_a_word(0, vec![item("Order"), item("Orbit")]);
+    state.follow_names("Or", 2, |word, byte| {
+        assert_eq!((word, byte), ("Or", 0));
+        vec![named("Order"), named("OrderDto")]
+    });
+    state.follow_names("Or", 2, |_, _| unreachable!("the same word"));
+    let expected = [("Orbit", false), ("Order", true), ("OrderDto", true)];
+    assert_eq!(labels(&state, "Or"), expected.map(|(label, import)| (label.to_string(), import)), "the word gives way");
+    state.follow_names("Orb", 3, |_, _| Vec::new());
+    assert_eq!(labels(&state, "Or"), [("Orbit".to_string(), false), ("Order".to_string(), false)]);
+
+    let mut members = CompletionState::open(0, vec![item("id")]);
+    members.follow_names("Or", 2, |_, _| unreachable!("not a word's"));
+}
+
+#[test]
+fn a_new_name_is_listed_once_and_first_whatever_the_server_adds() {
+    let suggested = CompletionItem { kind: CompletionKind::NewName, ..item("orderService") };
+    let mut state = CompletionState::open_for_a_new_name(0, vec![item("Order"), item("order"), suggested]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.set_pending_lsp(rx, 2);
+    tx.send(Ok(serde_json::json!([{ "label": "orderService" }, { "label": "Orders" }, { "label": "ordered" }]))).unwrap();
+    state.poll_lsp();
+
+    let labels = |typed: &str| state.visible(typed, typed.len()).iter().map(|item| item.label.clone()).collect::<Vec<_>>();
+    assert_eq!(labels("or"), ["orderService", "order", "ordered"]);
+    assert_eq!(labels(""), ["orderService", "order", "ordered"]);
 }

@@ -306,6 +306,11 @@ impl E2e {
         self.settle();
     }
 
+    /// What closing the window does last.
+    pub(super) fn exit(&mut self) {
+        eframe::App::on_exit(self.harness.state_mut());
+    }
+
     /// Opens the combo box whose selected text is `value` (egui exposes a
     /// combo box's selection as its value, and gives an unlabelled one no
     /// label). Panics if none, or two, show it.
@@ -450,6 +455,13 @@ impl E2e {
 
     pub(super) fn press(&mut self, modifiers: egui::Modifiers, key: egui::Key) {
         self.harness.key_press_modifiers(modifiers, key);
+        self.settle();
+    }
+
+    /// `press` with the modifiers let go of again by the end of the frame, as
+    /// happens in a slow one.
+    pub(super) fn press_briefly(&mut self, modifiers: egui::Modifiers, key: egui::Key) {
+        self.harness.event(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
         self.settle();
     }
 

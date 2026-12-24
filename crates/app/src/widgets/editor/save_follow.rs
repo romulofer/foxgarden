@@ -4,6 +4,7 @@
 //! rewrite back like any other edit, and the caret stays on the text it was
 //! on instead of drifting by the characters added or removed before it.
 
+use fg_core::Document;
 use ropey::Rope;
 
 use super::text_area;
@@ -18,6 +19,42 @@ pub fn follow_save(ctx: &egui::Context, path: &std::path::Path, before: &str, af
     let after = Rope::from_str(after);
     for pane in 0..2 {
         text_area::map_caret(ctx, editor_id(path, pane), |offset| offset_after_line_edits(&before, &after, offset));
+    }
+}
+
+/// Moves the caret of every pane showing `doc`, and its other cursors, from
+/// `before` to the text a quick fix, a rename or a replacement in many files
+/// made of it, `after`.
+pub(crate) fn follow_rewrite(ctx: &egui::Context, doc: &mut Document, before: &str, after: &str) {
+    let map = offset_after_rewrite(before, after);
+    for pane in 0..2 {
+        text_area::map_caret(ctx, editor_id(&doc.path, pane), &map);
+    }
+    for selection in &mut doc.extra_selections {
+        *selection = map(selection.start)..map(selection.end);
+    }
+}
+
+/// Where a char offset of `before` lands in `after`: moved along behind all
+/// that changed, as by an import added above, and between two changes by those
+/// on its own line.
+pub(super) fn offset_after_rewrite(before: &str, after: &str) -> impl Fn(usize) -> usize {
+    let edit = syntax::diff_edit(before, after);
+    let start = before[..edit.start_byte].chars().count();
+    let old_end = start + before[edit.start_byte..edit.old_end_byte].chars().count();
+    let new_end = start + after[edit.start_byte..edit.new_end_byte].chars().count();
+    let before = Rope::from_str(before);
+    let after = Rope::from_str(after);
+    move |offset| {
+        if offset >= old_end {
+            offset - old_end + new_end
+        } else if offset <= start {
+            offset
+        } else if before.len_lines() == after.len_lines() {
+            offset_after_line_edits(&before, &after, offset)
+        } else {
+            offset.min(new_end)
+        }
     }
 }
 

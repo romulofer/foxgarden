@@ -16,7 +16,7 @@
 //! only list them twice.
 
 use fg_core::Language;
-use fg_extension::{CodeGeneration, FreeMember, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember};
+use fg_extension::{CodeGeneration, FreeMember, MemberStep, MemberView, NameSite, ReceiverType, TypeDeclaration, TypeFields, TypeMember};
 use tree_sitter::Tree;
 
 use crate::providers::providers;
@@ -136,6 +136,35 @@ pub fn free_members(path: &std::path::Path, tree: &Tree, source: &str, language:
 pub fn may_have_free_members(source: &str, language: Language) -> bool {
     has_free_members(language)
         && providers().extensions.iter().all(|extension| extension.may_have_free_members(language.id(), source))
+}
+
+/// Whether files in `language` are read for the types they declare
+/// (`Contributions::declared_type_languages`).
+pub fn has_declared_types(language: Language) -> bool {
+    providers().with_declared_types.contains(language.id())
+}
+
+/// The types the file at `path` declares outside of any other
+/// (`Extension::declared_types`).
+pub fn declared_types(path: &std::path::Path, source: &str, language: Language) -> Vec<FreeMember> {
+    providers()
+        .extensions
+        .iter()
+        .map(|extension| extension.declared_types(language.id(), path, source))
+        .find(|types| !types.is_empty())
+        .unwrap_or_default()
+}
+
+/// What the word that starts at `byte` may name of what other files declare
+/// (`Extension::name_site`).
+pub fn name_site(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<NameSite> {
+    providers().extensions.iter().find_map(|extension| extension.name_site(language.id(), tree, source, byte))
+}
+
+/// The names for what the word that starts at `byte` declares
+/// (`Extension::declared_names`).
+pub fn declared_names(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<Vec<String>> {
+    providers().extensions.iter().find_map(|extension| extension.declared_names(language.id(), tree, source, byte))
 }
 
 /// Which of `types`, a type and those it extends, `member` extends

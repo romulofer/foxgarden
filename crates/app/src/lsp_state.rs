@@ -199,6 +199,11 @@ pub enum CompletionServer {
 }
 
 impl CompletionServer {
+    /// Whether it tells of the project's types and its libraries'.
+    pub fn knows_the_project(self) -> bool {
+        self >= Self::Ready
+    }
+
     /// Whether its answers are still to get better.
     pub fn is_on_its_way(self) -> bool {
         matches!(self, Self::Starting | Self::Importing)

@@ -6,6 +6,7 @@ use fg_core::{Document, EditorState};
 use ropey::Rope;
 use syntax::IncrementalParser;
 
+use crate::shortcut;
 use crate::goto_definition::GotoDefinitionState;
 use crate::panels::file_history::{self, FileHistoryState};
 use crate::style::fonts::EditorFont;
@@ -405,11 +406,11 @@ pub fn show(
         parsers[index] = open_parser_for(doc);
     }
 
-    let save_requested = ui.input(|i| i.key_pressed(egui::Key::S) && i.modifiers.command && !i.modifiers.shift);
+    let save_requested = ui.input(|i| shortcut::pressed(i, egui::Key::S, |held| held.command && !held.shift));
     if save_requested {
         save_active_tab(ui.ctx(), state, parsers, last_error, save_options);
     }
-    let save_all_requested = ui.input(|i| i.key_pressed(egui::Key::S) && i.modifiers.command && i.modifiers.shift);
+    let save_all_requested = ui.input(|i| shortcut::pressed(i, egui::Key::S, |held| held.command && held.shift));
     if save_all_requested {
         save_all_dirty_tabs(
             ui.ctx(),
@@ -422,7 +423,7 @@ pub fn show(
     }
 
     let reopen_closed_tab_requested =
-        ui.input(|i| i.key_pressed(egui::Key::T) && i.modifiers.command && i.modifiers.shift);
+        ui.input(|i| shortcut::pressed(i, egui::Key::T, |held| held.command && held.shift));
     if reopen_closed_tab_requested {
         reopen_last_closed_tab(state, parsers);
     }

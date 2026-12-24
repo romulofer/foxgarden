@@ -512,3 +512,97 @@ fn accepting_a_kotlin_extension_function_imports_it() {
     assert!(text.starts_with("package shop\n\nimport shop.api.toDto\n\nclass Shop"), "{text}");
     assert!(text.contains("        order.toDto().x\n"), "{text}");
 }
+
+#[test]
+fn accepting_a_type_of_another_file_imports_it_without_a_server() {
+    let before = "package shop;\n\nclass Shop {\n    // Order\n    void run() {\n        ";
+    let mut app = E2e::launch(&[
+        ("Order.java", "package shop.data;\n\npublic class Order {\n}\n"),
+        ("Shop.java", &format!("{before}\n    }}\n}}\n")),
+    ]);
+    app.click_tree("Shop.java");
+    app.read_free_members(fg_core::Language::Java);
+
+    app.type_into_active_tab(before.chars().count(), "Orde");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    app.type_text(" x;");
+
+    let text = app.active_tab_text();
+    assert!(text.starts_with("package shop;\n\nimport shop.data.Order;\n\nclass Shop"), "{text}");
+    assert!(text.contains("        Order x;\n"), "{text}");
+}
+
+#[test]
+fn a_variable_is_named_after_its_type_and_enter_goes_on_to_the_next_line() {
+    let before = "class Shop {\n    void run() {\n        ";
+    let mut app = E2e::launch(&[("Shop.java", &format!("{before}\n    }}\n}}\n"))]);
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "OrderService ser");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    app.type_text(", Order order");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    app.type_text("x");
+
+    let text = app.active_tab_text();
+    assert!(text.contains("        OrderService service, Order order\n        x\n"), "{text}");
+}
+
+#[test]
+fn a_name_is_completed_by_the_capitals_of_its_words() {
+    let mut app = E2e::launch(&[("Words.java", WORDS_JAVA)]);
+    app.click_tree("Words.java");
+
+    app.type_into_active_tab(body_offset(), "    invC");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("\n    inventoryCount}"), "{}", app.active_tab_text());
+}
+
+#[test]
+fn alt_enter_on_a_name_without_its_import_offers_it_without_a_server() {
+    let before = "package shop;\n\nclass Shop {\n    Order";
+    let mut app = E2e::launch(&[
+        ("Order.java", "package shop.data;\n\npublic class Order {\n}\n"),
+        ("Order2.java", "package shop.api;\n\npublic class Order {\n}\n"),
+        ("Shop.java", &format!("{before} order;\n}}\n")),
+    ]);
+    app.click_tree("Shop.java");
+    app.read_free_members(fg_core::Language::Java);
+
+    app.type_into_active_tab(before.chars().count(), "");
+    app.press(egui::Modifiers::ALT, egui::Key::Enter);
+    assert!(["shop.api.Order", "shop.data.Order"].iter().all(|name| app.shows_containing(name)), "{}", app.active_tab_text());
+    app.press(egui::Modifiers::NONE, egui::Key::ArrowDown);
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    // The caret is still after the name.
+    app.type_text("s");
+
+    let text = app.active_tab_text();
+    assert_eq!(text, "package shop;\n\nimport shop.data.Order;\n\nclass Shop {\n    Orders order;\n}\n");
+    app.press(egui::Modifiers::ALT, egui::Key::Enter);
+    assert_eq!(app.active_tab_text(), text, "nothing is called that");
+}
+
+#[test]
+fn one_import_after_another_is_offered() {
+    let before = "package shop;\n\nclass Shop {\n    ";
+    let mut app = E2e::launch(&[
+        ("Order.java", "package shop.data;\n\npublic class Order {\n}\n"),
+        ("Buyer.java", "package shop.data;\n\npublic class Buyer {\n}\n"),
+        ("Shop.java", &format!("{before}Buyer buyer;\n    Order order;\n}}\n")),
+    ]);
+    app.click_tree("Shop.java");
+    app.read_free_members(fg_core::Language::Java);
+
+    app.type_into_active_tab(before.chars().count(), "");
+    for _ in 0..2 {
+        app.press(egui::Modifiers::ALT, egui::Key::Enter);
+        app.press(egui::Modifiers::NONE, egui::Key::Enter);
+        app.press(egui::Modifiers::NONE, egui::Key::ArrowDown);
+    }
+
+    let text = app.active_tab_text();
+    assert!(text.starts_with("package shop;\n\nimport shop.data.Buyer;\nimport shop.data.Order;\n\nclass"), "{text}");
+    assert!(text.ends_with("{\n    Buyer buyer;\n    Order order;\n}\n"), "{text}");
+}

@@ -31,3 +31,27 @@ fn trailing_spaces_removed_under_the_caret_pull_it_to_the_line_end() {
 fn a_final_newline_moves_nothing() {
     assert_eq!(moved("a\nb", "a\nb\n", 3), 3);
 }
+
+fn rewritten(before: &str, after: &str, offset: usize) -> usize {
+    offset_after_rewrite(before, after)(offset)
+}
+
+#[test]
+fn an_import_added_above_moves_the_caret_along() {
+    let before = "package é;\n\nclass A {}\n";
+    let after = "package é;\n\nimport b.C;\n\nclass A {}\n";
+    let added = after.chars().count() - before.chars().count();
+    let name = before.chars().position(|c| c == 'A').unwrap();
+    assert_eq!(rewritten(before, after, name), name + added);
+    assert_eq!(rewritten(before, after, 3), 3);
+    assert_eq!(rewritten(before, before, 3), 3);
+}
+
+#[test]
+fn a_rename_in_several_places_keeps_the_caret_on_its_line() {
+    // On the second `ab`, after it, then behind the last one.
+    let (before, after) = ("ab = 1\nab + 2\nab", "long = 1\nlong + 2\nlong");
+    assert_eq!(rewritten(before, after, 9), 13);
+    assert_eq!(rewritten(before, after, 13), 17);
+    assert_eq!(rewritten(before, after, 16), 22);
+}

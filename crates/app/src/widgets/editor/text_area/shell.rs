@@ -35,7 +35,7 @@ use super::{FoldMap, prefix_rows};
 #[derive(Clone)]
 struct ShellState {
     caret: Caret,
-    preferred_col: usize,
+    preferred_col: Option<usize>,
     history: History,
     /// An in-progress or just-finished Alt+drag rectangular selection
     /// (`PLAN.md` Track 7 Phase 1) — `None` outside of that mode. Mutually
@@ -71,7 +71,7 @@ impl Default for ShellState {
     fn default() -> Self {
         Self {
             caret: Caret::at(0),
-            preferred_col: 0,
+            preferred_col: None,
             history: History::default(),
             block_selection: None,
             ime_range: None,
@@ -112,6 +112,7 @@ pub fn set_caret(ctx: &egui::Context, id: Id, caret: Caret) {
     ctx.data_mut(|d| {
         let state = d.get_temp_mut_or_insert_with(id, ShellState::default);
         state.caret = caret;
+        state.preferred_col = None;
         state.history.break_run();
         state.last_interaction = now;
         // An externally-driven jump lands the caret while `show` has already
@@ -133,10 +134,14 @@ pub fn map_caret(ctx: &egui::Context, id: Id, map: impl Fn(usize) -> usize) {
             return;
         }
         let state = d.get_temp_mut_or_default::<ShellState>(id);
-        state.caret = Caret {
+        let caret = Caret {
             primary: map(state.caret.primary),
             anchor: map(state.caret.anchor),
         };
+        if caret.primary != state.caret.primary {
+            state.preferred_col = None;
+        }
+        state.caret = caret;
     });
 }
 
@@ -416,7 +421,7 @@ pub fn show(
                 };
             }
         }
-        state.preferred_col = column_of(&index, state.caret.primary);
+        state.preferred_col = Some(column_of(&index, state.caret.primary));
     }
 
     let mut new_text = None;
@@ -797,7 +802,7 @@ fn process_events(
                 ..
             } => {
                 state.caret = move_left(state.caret, modifiers.shift);
-                state.preferred_col = column_of(index, state.caret.primary);
+                state.preferred_col = Some(column_of(index, state.caret.primary));
                 state.history.break_run();
             }
             Event::Key {
@@ -807,7 +812,7 @@ fn process_events(
                 ..
             } => {
                 state.caret = move_right(index, state.caret, modifiers.shift);
-                state.preferred_col = column_of(index, state.caret.primary);
+                state.preferred_col = Some(column_of(index, state.caret.primary));
                 state.history.break_run();
             }
             Event::Key {
@@ -816,9 +821,10 @@ fn process_events(
                 modifiers,
                 ..
             } => {
-                let (caret, col) = move_up(index, state.caret, modifiers.shift, state.preferred_col);
+                let col = state.preferred_col.unwrap_or_else(|| column_of(index, state.caret.primary));
+                let (caret, col) = move_up(index, state.caret, modifiers.shift, col);
                 state.caret = caret;
-                state.preferred_col = col;
+                state.preferred_col = Some(col);
                 state.history.break_run();
             }
             Event::Key {
@@ -827,9 +833,10 @@ fn process_events(
                 modifiers,
                 ..
             } => {
-                let (caret, col) = move_down(index, state.caret, modifiers.shift, state.preferred_col);
+                let col = state.preferred_col.unwrap_or_else(|| column_of(index, state.caret.primary));
+                let (caret, col) = move_down(index, state.caret, modifiers.shift, col);
                 state.caret = caret;
-                state.preferred_col = col;
+                state.preferred_col = Some(col);
                 state.history.break_run();
             }
             Event::Key {
@@ -848,7 +855,7 @@ fn process_events(
                 } else {
                     move_home(index, state.caret, modifiers.shift)
                 };
-                state.preferred_col = column_of(index, state.caret.primary);
+                state.preferred_col = Some(column_of(index, state.caret.primary));
                 state.history.break_run();
             }
             Event::Key {
@@ -865,7 +872,7 @@ fn process_events(
                 } else {
                     move_end(index, state.caret, modifiers.shift)
                 };
-                state.preferred_col = column_of(index, state.caret.primary);
+                state.preferred_col = Some(column_of(index, state.caret.primary));
                 state.history.break_run();
             }
             Event::Key {
@@ -1051,7 +1058,7 @@ fn process_events(
                     current = out;
                     *index = LineIndex::build(&current);
                     state.caret = caret;
-                    state.preferred_col = column_of(index, caret.primary);
+                    state.preferred_col = Some(column_of(index, caret.primary));
                     changed = true;
                 }
             }
@@ -1075,7 +1082,7 @@ fn process_events(
                     current = out;
                     *index = LineIndex::build(&current);
                     state.caret = caret;
-                    state.preferred_col = column_of(index, caret.primary);
+                    state.preferred_col = Some(column_of(index, caret.primary));
                     changed = true;
                 }
             }
@@ -1096,7 +1103,7 @@ fn process_events(
                     current = out;
                     *index = LineIndex::build(&current);
                     state.caret = caret;
-                    state.preferred_col = column_of(index, caret.primary);
+                    state.preferred_col = Some(column_of(index, caret.primary));
                     changed = true;
                 }
             }
@@ -1116,7 +1123,7 @@ fn process_events(
                 current = out;
                 *index = LineIndex::build(&current);
                 state.caret = caret;
-                state.preferred_col = 0;
+                state.preferred_col = Some(0);
                 changed = true;
             }
             Event::Key {
@@ -1136,7 +1143,7 @@ fn process_events(
                 current = out;
                 *index = LineIndex::build(&current);
                 state.caret = caret;
-                state.preferred_col = column_of(index, caret.primary);
+                state.preferred_col = Some(column_of(index, caret.primary));
                 changed = true;
             }
 
@@ -1169,7 +1176,7 @@ fn process_events(
                     current = out;
                     *index = LineIndex::build(&current);
                     state.caret = caret;
-                    state.preferred_col = column_of(index, caret.primary);
+                    state.preferred_col = Some(column_of(index, caret.primary));
                     changed = true;
                 }
             }
@@ -1186,7 +1193,7 @@ fn process_events(
                     current = out;
                     *index = LineIndex::build(&current);
                     state.caret = caret;
-                    state.preferred_col = column_of(index, caret.primary);
+                    state.preferred_col = Some(column_of(index, caret.primary));
                     changed = true;
                 }
             }
@@ -1260,7 +1267,7 @@ fn apply_ime_event(
             *current = out;
             *index = LineIndex::build(current);
             state.caret = caret;
-            state.preferred_col = column_of(index, caret.primary);
+            state.preferred_col = Some(column_of(index, caret.primary));
             true
         }
     }

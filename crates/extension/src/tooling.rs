@@ -704,6 +704,30 @@ impl ExtensionHandle {
         self.extension.may_have_free_members(language_id, source)
     }
 
+    pub fn declared_types(&self, language_id: &str, path: &Path, source: &str) -> Vec<crate::FreeMember> {
+        self.extension.declared_types(language_id, path, source)
+    }
+
+    pub fn name_site(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        byte: usize,
+    ) -> Option<crate::NameSite> {
+        self.extension.name_site(language_id, tree, source, byte)
+    }
+
+    pub fn declared_names(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        byte: usize,
+    ) -> Option<Vec<String>> {
+        self.extension.declared_names(language_id, tree, source, byte)
+    }
+
     pub fn extended_type(&self, language_id: &str, member: &crate::FreeMember, types: &[String]) -> Option<usize> {
         self.extension.extended_type(language_id, member, types)
     }

@@ -202,8 +202,21 @@ fn unsaved_work_is_kept_on_disk_and_offered_back() {
 
     // Saving means there is nothing left to recover.
     app.press(egui::Modifiers::COMMAND, egui::Key::S);
+    assert!(!draft.exists(), "a saved file's draft is cleaned up at once: the editor may be closed next");
+}
+
+#[test]
+fn what_was_typed_right_before_closing_is_kept_too() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.click_tree("Main.java");
+    app.type_into_active_tab(0, "/* a */");
     app.advance_time_past_the_draft_interval();
-    assert!(!draft.exists(), "a saved file's draft is cleaned up");
+    app.type_text("/* b */");
+
+    app.exit();
+
+    let draft = std::fs::read_to_string(app.path(".foxgarden/drafts/Main.java.draft")).unwrap();
+    assert_eq!(draft, format!("/* a *//* b */{MAIN_JAVA}"));
 }
 
 /// The crash-recovery case drafts exist for: on relaunch the restored
@@ -249,4 +262,15 @@ fn the_semicolon_save_action_adds_them_on_save_once_enabled() {
 
     app.press(egui::Modifiers::COMMAND, egui::Key::Z);
     assert_eq!(app.active_tab_text(), "const a = 1\nfoo()\nbar()");
+}
+
+#[test]
+fn a_save_let_go_of_within_the_frame_is_still_a_save() {
+    let mut app = E2e::launch(&[("Shop.java", "class Shop {}\n")]);
+    app.click_tree("Shop.java");
+    app.type_into_active_tab(0, "/**/");
+
+    app.press_briefly(egui::Modifiers::COMMAND, egui::Key::S);
+
+    assert_eq!(app.on_disk("Shop.java"), "/**/class Shop {}\n");
 }

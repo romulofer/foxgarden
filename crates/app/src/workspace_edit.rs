@@ -129,6 +129,7 @@ pub(crate) fn rewrite_file(
         let doc = &mut state.open_tabs[index];
         crate::widgets::editor::move_breakpoints(doc, &text, &new_text, &syntax::diff_edit(&text, &new_text));
         doc.buffer.replace(Rope::from_str(&new_text));
+        crate::widgets::editor::follow_rewrite(ctx, doc, &text, &new_text);
         doc.lsp_version += 1;
         doc.lsp_sync_pending = true;
         parsers[index] = tabs::open_parser_for(doc);

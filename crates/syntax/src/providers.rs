@@ -34,6 +34,8 @@ pub(crate) struct Providers {
     pub(crate) comments: HashMap<String, fg_extension::CommentTokens>,
     /// Languages whose files declare functions outside of any type.
     pub(crate) with_free_members: std::collections::HashSet<String>,
+    /// The languages whose files are read for the types they declare.
+    pub(crate) with_declared_types: std::collections::HashSet<String>,
     /// Languages a breakpoint gutter is drawn for.
     pub(crate) debuggable: std::collections::HashSet<String>,
     /// Directory names the project tree treats as source roots.
@@ -83,6 +85,9 @@ impl Providers {
                 }
             }
             self.comments.entry(id.clone()).or_insert_with(|| registered.language.comments.clone());
+            if registry.has_declared_types(id) {
+                self.with_declared_types.insert(id.clone());
+            }
             if registry.has_free_members(id) {
                 self.with_free_members.insert(id.clone());
             }

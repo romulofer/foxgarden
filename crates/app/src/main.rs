@@ -25,6 +25,7 @@ mod quit_signal;
 mod rename;
 mod restart;
 mod runtime_inventory;
+mod shortcut;
 mod style;
 mod terminal;
 mod tied_child;

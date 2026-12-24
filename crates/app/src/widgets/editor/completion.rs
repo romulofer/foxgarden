@@ -6,7 +6,9 @@ use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use fg_core::Document;
+use fg_extension::{NameMatch, match_name};
 use ropey::Rope;
+use syntax::{MemberKind, TypeMember};
 
 use super::templates::CURSOR_MARKER;
 use super::server_insertion::{self, ServerInsertion};
@@ -29,6 +31,12 @@ pub enum CompletionKind {
     /// bundled `spring-configuration-metadata.json` rather than anything
     /// parsed from the open project's own source.
     Property,
+    /// A type declared in another file or in a library, its package in `detail`
+    /// (`name_completion`).
+    Type,
+    /// A name for what is being declared, made from its type
+    /// (`Extension::declared_names`).
+    NewName,
     /// An annotation an extension knows (`@Component`, `@Data`, ...), its
     /// qualified name in `detail`. Accepting one also inserts a matching
     /// `import`, unlike every other kind here (see `widget.rs`'s accept
@@ -60,6 +68,25 @@ pub struct CompletionItem {
     pub import: Option<String>,
 }
 
+impl CompletionItem {
+    /// `member` as a row of its own, with nothing to import.
+    pub(super) fn of_member(member: TypeMember) -> Self {
+        let (kind, has_params) = match member.kind {
+            MemberKind::Field => (CompletionKind::Field, false),
+            MemberKind::Method => (CompletionKind::Method, !member.params.is_empty()),
+            MemberKind::Type => (CompletionKind::Word, false),
+        };
+        Self {
+            label: member.name,
+            kind,
+            detail: Some(member.type_text).filter(|text| !text.is_empty()),
+            has_params,
+            is_common: member.is_common,
+            import: None,
+        }
+    }
+}
+
 /// Per-tab completion-popup state — `None` (via the caller's
 /// `Option<CompletionState>`) means closed, same convention
 /// `OverrideMethodDialog`/`GenerateMethodDialog` already use.
@@ -75,6 +102,14 @@ pub struct CompletionState {
     /// templates, tree-sitter members), kept so a later server reply can be
     /// merged against them again.
     local: Vec<CompletionItem>,
+    /// What other files declare that starts like the word (`follow_names`).
+    names: Vec<CompletionItem>,
+    /// The word `names` was looked up for; `None` for a popup that is not a
+    /// word's.
+    names_of: Option<String>,
+    /// Whether the word is the name of a new declaration, which the buffer's
+    /// words fit only as they are typed: not `Order` for `Order order`.
+    declares: bool,
     /// The latest server reply's items.
     lsp: Vec<LspCandidate>,
     /// Whether that reply said it was incomplete (`CompletionList::
@@ -175,6 +210,9 @@ impl CompletionState {
             anchor_byte,
             local: candidates.clone(),
             candidates,
+            names: Vec::new(),
+            names_of: None,
+            declares: false,
             lsp: Vec::new(),
             lsp_incomplete: false,
             selected: 0,
@@ -182,6 +220,31 @@ impl CompletionState {
             pending_at: anchor_byte,
             asked_of: None,
             lsp_asked_at: anchor_byte,
+        }
+    }
+
+    /// `open` for a word, which may also name what another file declares.
+    pub(super) fn open_for_a_word(anchor_byte: usize, candidates: Vec<CompletionItem>) -> Self {
+        Self { names_of: Some(String::new()), ..Self::open(anchor_byte, candidates) }
+    }
+
+    /// `open` for the name of a new declaration.
+    pub(super) fn open_for_a_new_name(anchor_byte: usize, candidates: Vec<CompletionItem>) -> Self {
+        Self { declares: true, ..Self::open(anchor_byte, candidates) }
+    }
+
+    /// Takes what `find` gives for the word before `cursor_byte` and where it
+    /// starts, when it is another one than last time.
+    pub(super) fn follow_names(&mut self, text: &str, cursor_byte: usize, find: impl FnOnce(&str, usize) -> Vec<CompletionItem>) {
+        let Some(word) = text.get(self.anchor_byte..cursor_byte) else { return };
+        if self.names_of.as_deref().is_none_or(|known| known == word) {
+            return;
+        }
+        let names = find(word, self.anchor_byte);
+        self.names_of = Some(word.to_string());
+        if !(names.is_empty() && self.names.is_empty()) {
+            self.names = names;
+            self.gather_candidates();
         }
     }
 
@@ -306,16 +369,23 @@ impl CompletionState {
             .filter(|c| !annotations.iter().any(|annotation| is_same_annotation(annotation, &c.item)))
             .filter(|c| seen.insert((c.item.label.clone(), c.item.detail.clone())))
             .collect();
+        self.gather_candidates();
+    }
+
+    /// Puts `local`, `names` and `lsp` together. A name that has an import
+    /// takes the place of the same word of the buffer.
+    fn gather_candidates(&mut self) {
         let lsp_labels: HashSet<&str> = self.lsp.iter().map(|c| c.item.label.as_str()).collect();
-        self.candidates = self
-            .local
-            .iter()
-            .filter(|c| {
-                matches!(c.kind, CompletionKind::Template | CompletionKind::Annotation) || !lsp_labels.contains(c.label.as_str())
-            })
-            .cloned()
-            .chain(self.lsp.iter().map(|c| c.item.clone()))
-            .collect();
+        let named: HashSet<&str> = self.names.iter().map(|c| c.label.as_str()).collect();
+        let local = self.local.iter().filter(|c| match c.kind {
+            CompletionKind::Template | CompletionKind::Annotation | CompletionKind::NewName => true,
+            CompletionKind::Word => !lsp_labels.contains(c.label.as_str()) && !named.contains(c.label.as_str()),
+            _ => !lsp_labels.contains(c.label.as_str()),
+        });
+        let names = self.names.iter().filter(|c| !lsp_labels.contains(c.label.as_str()));
+        let new_names: HashSet<&str> = self.local.iter().filter(|c| c.kind == CompletionKind::NewName).map(|c| c.label.as_str()).collect();
+        let lsp = self.lsp.iter().map(|c| &c.item).filter(|item| !new_names.contains(item.label.as_str()));
+        self.candidates = local.chain(names).chain(lsp).cloned().collect();
     }
 
     /// The server's candidate behind the row `item`, `None` for a local one.
@@ -374,7 +444,13 @@ impl CompletionState {
     /// keystrokes.
     pub(super) fn visible<'a>(&'a self, text: &str, cursor_byte: usize) -> Vec<&'a CompletionItem> {
         let prefix = text.get(self.anchor_byte..cursor_byte).unwrap_or_default();
-        filter_and_rank(&self.candidates, prefix)
+        let mut visible = filter_and_rank(&self.candidates, prefix);
+        if self.declares {
+            // With nothing typed yet, all that is known is that it is no type.
+            let is_typed_alike = |label: &str| if prefix.is_empty() { !label.starts_with(char::is_uppercase) } else { label.starts_with(prefix) };
+            visible.retain(|item| is_typed_alike(&item.label));
+        }
+        visible
     }
 
     /// Moves `selected` by `delta` (positive = down), clamped to
@@ -526,30 +602,29 @@ fn is_same_annotation(annotation: &CompletionItem, item: &CompletionItem) -> boo
     item.label == annotation.label && !names_another
 }
 
-/// Case-insensitive prefix filter over `candidates`, ordered
-/// by: exact-case prefix match before a case-insensitive-only match, then
-/// the name typed in full, then the annotations an extension knows before
-/// whatever a server adds to them, then the members every value has after a
+/// The `candidates` that fit `prefix` (`match_name`), ordered
+/// by: how well they fit, then
+/// the name typed in full, then the annotations and the new names an extension
+/// knows before whatever else there is, then the members every value has after a
 /// type's own, then shorter labels before longer ones, then alphabetical — a stable, predictable order with no frequency/recency
 /// scoring.
 pub(super) fn filter_and_rank<'a>(candidates: &'a [CompletionItem], prefix: &str) -> Vec<&'a CompletionItem> {
-    let prefix_lower = prefix.to_lowercase();
-    let mut matched: Vec<&CompletionItem> = candidates
-        .iter()
-        .filter(|c| c.label.to_lowercase().starts_with(&prefix_lower))
-        .collect();
-    matched.sort_by(|a, b| {
-        let a_exact = a.label.starts_with(prefix);
-        let b_exact = b.label.starts_with(prefix);
-        b_exact
-            .cmp(&a_exact)
+    let mut matched: Vec<(NameMatch, &CompletionItem)> =
+        candidates.iter().filter_map(|c| Some((match_name(&c.label, prefix)?, c))).collect();
+    matched.sort_by(|(a_match, a), (b_match, b)| {
+        a_match
+            .cmp(b_match)
             .then_with(|| (b.label == prefix).cmp(&(a.label == prefix)))
-            .then_with(|| (b.kind == CompletionKind::Annotation).cmp(&(a.kind == CompletionKind::Annotation)))
+            .then_with(|| is_known_to_fit(b).cmp(&is_known_to_fit(a)))
             .then_with(|| a.is_common.cmp(&b.is_common))
             .then_with(|| a.label.len().cmp(&b.label.len()))
             .then_with(|| a.label.cmp(&b.label))
     });
-    matched
+    matched.into_iter().map(|(_, item)| item).collect()
+}
+
+fn is_known_to_fit(item: &CompletionItem) -> bool {
+    matches!(item.kind, CompletionKind::Annotation | CompletionKind::NewName)
 }
 
 /// Applies `item` at the popup's position: replaces

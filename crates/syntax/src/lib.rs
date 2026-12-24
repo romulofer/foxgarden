@@ -21,7 +21,7 @@ mod sticky;
 pub use brackets::bracket_match;
 pub use code_model::{
     argument_type, debug_variable_path, enclosing_type, file_icon, generate_code, generates_code, is_debuggable, is_source_root_dir, is_workspace_edit_command, comment_tokens, language_keywords, language_snippets, member_type, receiver_type,
-    extended_type, free_member_type, free_members, has_free_members, languages_read_by, may_have_free_members, source_file_extensions, supertype, supertypes, type_members, types_with_fields, written_type,
+    declared_names, declared_types, extended_type, free_member_type, free_members, has_declared_types, has_free_members, name_site, languages_read_by, may_have_free_members, source_file_extensions, supertype, supertypes, type_members, types_with_fields, written_type,
 };
 pub use counterparts::{counterpart_lines, counterparts, definitions, file_diagnostics};
 pub use server_diagnostics::is_spurious_server_diagnostic;
@@ -29,7 +29,8 @@ pub use diagnostics::syntax_errors;
 pub use document_parser::{IncrementalParser, byte_to_point, diff_edit};
 pub use folding::{FoldRange, foldable_ranges};
 pub use fg_extension::{
-    CodeGeneration, Counterpart, DocStub, FileDiagnostic, FreeMember, GivenValue, ProblemSeverity, HttpRoute, ImportCandidate, ImportEdit, MemberKind, MemberStep, MemberView, ProjectFix, ReceiverType, RunKind, RunTarget, Snippet, TypeDeclaration, TypeFields, TypeMember,
+    CodeGeneration, Counterpart, DocStub, FileDiagnostic, FreeMember, GivenValue, ProblemSeverity, HttpRoute, ImportCandidate, ImportEdit, MemberKind, MemberStep, MemberView, NameSite, ProjectFix, ReceiverType, RunKind, RunTarget, Snippet, TypeDeclaration, TypeFields, TypeMember, Visibility,
+    split_name,
 };
 pub use grammars::{GrammarError, install as install_grammars};
 mod injection;

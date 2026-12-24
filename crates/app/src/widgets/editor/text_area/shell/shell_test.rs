@@ -932,3 +932,20 @@ fn deleting_every_line_leaves_no_rows_past_the_buffer_end() {
     let below_the_first_row = out.base.content_origin + egui::vec2(10.0, out.base.row_height * 30.5);
     assert_eq!(char_offset_for_pos(&out.base, &emptied, below_the_first_row), 0);
 }
+
+#[test]
+fn the_arrows_keep_the_column_of_a_caret_moved_from_outside() {
+    let ctx = egui::Context::default();
+    let id = egui::Id::new("column");
+    let buffer = Rope::from_str("abcdef\n\nabcdef\nabcdef");
+    let down = |ctx: &egui::Context| frame(ctx, id, &buffer, vec![key_event(Key::ArrowDown)], false).caret;
+    frame(&ctx, id, &buffer, vec![key_event(Key::End)], false);
+
+    set_caret(&ctx, id, Caret::at(2));
+    assert_eq!(down(&ctx), Some(Caret::at(7)), "the empty line");
+    // Nothing moves here, so the column is still the first line's.
+    map_caret(&ctx, id, |offset| offset);
+    assert_eq!(down(&ctx), Some(Caret::at(10)));
+    map_caret(&ctx, id, |offset| offset + 2);
+    assert_eq!(down(&ctx), Some(Caret::at(19)));
+}

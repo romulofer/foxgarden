@@ -106,8 +106,8 @@ pub struct MemberStep {
     pub is_unqualified: bool,
 }
 
-/// A function or property that a file declares outside of any type, which the
-/// other files of the project can use.
+/// A function, a property or a type that a file declares outside of any type,
+/// which the other files of the project can use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FreeMember {
     pub member: TypeMember,
@@ -117,8 +117,50 @@ pub struct FreeMember {
     pub extends: Vec<String>,
     /// What another file imports it by (`Extension::import_edit`).
     pub qualified_name: String,
-    /// Only the file that declares it can use it.
-    pub is_private: bool,
+    pub visibility: Visibility,
+}
+
+/// Where a [`FreeMember`] can be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    Everywhere,
+    /// In the files of its own package.
+    Package,
+    /// In the file that declares it.
+    File,
+}
+
+/// A place in a file where a name declared elsewhere may be written
+/// (`Extension::name_site`), and the names the file has already.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NameSite {
+    /// The package the file is of.
+    pub package: String,
+    /// What the file imports and the types it declares, in full. A whole
+    /// package is `shop.api.*`.
+    pub known: Vec<String>,
+    /// Nothing but a type fits.
+    pub types_only: bool,
+}
+
+impl NameSite {
+    /// Whether the file can use `qualified_name` as it is.
+    pub fn knows(&self, qualified_name: &str) -> bool {
+        let (package, _) = split_name(qualified_name);
+        package == self.package
+            || self.known.iter().any(|known| known == qualified_name || known.strip_suffix(".*").is_some_and(|of| of == package))
+    }
+
+    /// Whether `name` stands for something in the file, so that nothing else of
+    /// that name can be imported.
+    pub fn has(&self, name: &str) -> bool {
+        self.known.iter().any(|known| split_name(known).1 == name)
+    }
+}
+
+/// The package of `qualified_name`, empty when it has none, and its own name.
+pub fn split_name(qualified_name: &str) -> (&str, &str) {
+    qualified_name.rsplit_once('.').unwrap_or(("", qualified_name))
 }
 
 /// One of the values a member is called with.
