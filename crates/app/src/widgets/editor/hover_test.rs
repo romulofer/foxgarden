@@ -301,9 +301,7 @@ fn paused_editor() -> (tempfile::TempDir, egui_kittest::Harness<'static, Editor>
     let harness = egui_kittest::Harness::builder().with_size([800.0, 600.0]).build_ui_state(
         |ui, editor: &mut Editor| {
             editor.debug.poll(test_support::languages(), std::iter::empty());
-            for variable in editor.hover.take_wanted() {
-                editor.debug.load_children(variable);
-            }
+            editor.debug.load(editor.hover.take_wanted());
             super::super::show(
                 ui,
                 &mut editor.doc,
@@ -419,4 +417,23 @@ fn only_the_editor_last_pointed_at_owns_the_hover() {
     assert!(state.belongs_to(left, false), "the pointer has left it: it closes its own");
     assert!(state.belongs_to(right, true));
     assert!(!state.belongs_to(left, false));
+}
+
+#[test]
+fn a_pointer_at_rest_stays_on_a_tooltip_that_gets_smaller() {
+    let rect = |right: f32| Some(egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(right, 30.0)));
+    let (at, moved) = (Some(egui::pos2(80.0, 10.0)), Some(egui::pos2(81.0, 10.0)));
+    let (_dir, mut doc) = test_support::temp_document("Foo.java", "class Foo {}");
+    let mut state = HoverState::default();
+    state.update(&mut doc, Some(6..9), &mut LspState::default());
+    assert!(!state.has_pointer(at, rect(100.0)), "nothing is shown yet");
+    state.shows_value = true;
+    assert!(!state.has_pointer(at, rect(50.0)));
+    assert!(state.has_pointer(at, rect(100.0)));
+    assert!(state.has_pointer(at, rect(50.0)));
+    assert!(!state.has_pointer(moved, rect(50.0)));
+    assert!(!state.has_pointer(at, rect(50.0)), "it left");
+    assert!(state.has_pointer(at, rect(100.0)));
+    state.clear();
+    assert!(!state.has_pointer(at, rect(100.0)), "nothing is shown");
 }

@@ -2,6 +2,7 @@
 use fg_core::Breakpoint;
 
 use super::*;
+use fg_extension::DebugVariableStep;
 
 #[test]
 fn debug_state_starts_idle_and_reports_attached_status_correctly() {
@@ -634,26 +635,93 @@ fn a_long_arrays_elements_are_loaded_a_hundred_at_a_time() {
     assert_eq!(state.children(&array).unwrap().entries[249].value, "element 249");
 }
 
+/// The name and value of what `path` leads to in Java code, and how much had to
+/// be asked for to go on; it is there afterwards.
+fn look(state: &mut DebugState, path: &DebugVariablePath) -> (Option<(String, String)>, usize) {
+    let mut wanted = Wanted::default();
+    let found = match state.find_variable(path, Language::new("java"), &mut wanted) {
+        Some(Found::Variable(variable)) => Some((variable.name, variable.value)),
+        Some(Found::Loading(object)) => Some((object.map(|object| object.name).unwrap_or_default(), "loading".to_string())),
+        None => None,
+    };
+    let loads = wanted.variables.len() + usize::from(wanted.expression.is_some());
+    state.load(wanted);
+    settle(state, &[]);
+    (found, loads)
+}
+
+fn found(name: &str, value: &str) -> Option<(String, String)> {
+    Some((name.to_string(), value.to_string()))
+}
+
+fn step(names: &[&str], written: &str) -> DebugVariableStep {
+    DebugVariableStep { names: names.iter().map(|name| name.to_string()).collect(), written: written.to_string(), unless_beside: None }
+}
+
+#[test]
+fn what_the_compiler_named_is_shown_by_the_name_in_the_source() {
+    let (mut state, _program) = paused_in(json!([{ "id": 1, "name": "main" }]));
+    settle(&mut state, &[]);
+    let lazy = state.variables()[0].variables[1].clone();
+    state.load_children(lazy);
+    settle(&mut state, &[]);
+    let path = |last: DebugVariableStep| DebugVariablePath { is_evaluated: false, steps: vec![step(&["lazy"], "Shop.this"), last] };
+    look(&mut state, &path(step(&["field"], "size")));
+    assert_eq!(look(&mut state, &path(step(&["other", "field"], "size"))).0, found("size", "1"), "either name will do");
+    let hidden_by = |other: &str| path(DebugVariableStep { unless_beside: Some(other.to_string()), ..step(&["field"], "size") });
+    assert_eq!(look(&mut state, &hidden_by("size")).0, found("size", "1"));
+    assert_eq!(look(&mut state, &hidden_by("field")).0, None, "the object has one of that name itself");
+}
+
+#[test]
+fn an_arrays_length_takes_no_look_at_its_elements() {
+    let (mut state, _program, asked) = paused_and_asked(json!([{ "id": 1, "name": "main" }]));
+    settle(&mut state, &[]);
+    asked.try_iter().for_each(drop);
+    assert_eq!(look(&mut state, &DebugVariablePath::listed(["in_frame_1", "length"])), (found("length", "250"), 0));
+    assert_eq!(asked.try_iter().count(), 0);
+}
+
+#[test]
+fn what_no_scope_lists_is_evaluated_once_in_each_frame() {
+    let (mut state, _program, asked) = paused_and_asked(json!([{ "id": 1, "name": "inner" }, { "id": 2, "name": "outer" }]));
+    settle(&mut state, &[]);
+    let evaluated = || asked.try_iter().filter(|(command, _)| command == "evaluate").map(|(_, sent)| sent["context"].clone()).collect::<Vec<_>>();
+    evaluated();
+    let path = |expression: &str, last: Option<&str>| {
+        let steps = std::iter::once(step(&[expression], "count")).chain(last.map(DebugVariableStep::named)).collect();
+        DebugVariablePath { is_evaluated: true, steps }
+    };
+    let count = path("Shop.count", None);
+    assert_eq!(look(&mut state, &count), (found("", "loading"), 1));
+    assert_eq!(look(&mut state, &count), (found("count", "Shop.count in 1"), 0));
+    assert_eq!(evaluated(), ["hover"]);
+    // An element of what it gives.
+    let element = path("Shop.count", Some("3"));
+    assert_eq!(look(&mut state, &element), (found("count", "loading"), 1));
+    assert_eq!(look(&mut state, &element), (found("3", "element 3"), 0));
+
+    assert_eq!(look(&mut state, &path("bad", None)).1, 1);
+    assert_eq!(look(&mut state, &path("bad", None)), (None, 0), "it is not asked again");
+    assert_eq!(evaluated().len(), 1);
+
+    // What the user evaluates may have changed it.
+    state.evaluate("count = 2".to_string());
+    settle(&mut state, &[]);
+    assert_eq!(look(&mut state, &count).1, 1);
+    state.select_frame(1);
+    settle(&mut state, &[]);
+    assert_eq!(look(&mut state, &count).1, 1);
+    assert_eq!(look(&mut state, &count).0, found("count", "Shop.count in 2"));
+}
+
 /// A `toString()` runs the program's code: looking for a variable must not.
 #[test]
 fn a_variable_is_found_through_objects_but_not_past_one_that_needs_its_to_string() {
     let (mut state, _program, asked) = paused_and_asked(json!([{ "id": 1, "name": "main" }]));
     settle(&mut state, &[]);
     asked.try_iter().for_each(drop);
-    let path = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
-    let look = |state: &mut DebugState, names: &[&str]| {
-        let mut wanted = Vec::new();
-        let found = match state.find_variable(&path(names), &mut wanted) {
-            Some(Found::Variable(variable)) => Some((variable.name.clone(), variable.value.clone())),
-            Some(Found::LoadingFieldsOf(object)) => Some((object.name.clone(), "loading".to_string())),
-            None => None,
-        };
-        let loads = wanted.len();
-        wanted.into_iter().for_each(|variable| state.load_children(variable));
-        settle(state, &[]);
-        (found, loads)
-    };
-    let found = |name: &str, value: &str| Some((name.to_string(), value.to_string()));
+    let look = |state: &mut DebugState, names: &[&str]| look(state, &DebugVariablePath::listed(names.iter().copied()));
     assert_eq!(look(&mut state, &["in_frame_1"]), (found("in_frame_1", "int[250]"), 0));
     assert_eq!(look(&mut state, &["missing"]), (None, 0));
     assert_eq!(look(&mut state, &["lazy", "field"]), (found("lazy", "Foo@1"), 0), "it takes a click");

@@ -18,7 +18,7 @@
 use std::path::Path;
 
 use fg_core::Language;
-use fg_extension::{CodeGeneration, FreeMember, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember};
+use fg_extension::{CodeGeneration, DebugVariablePath, FreeMember, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember};
 use tree_sitter::Tree;
 
 use crate::providers::providers;
@@ -296,13 +296,22 @@ pub fn free_member_depends_on_arguments(tree: &Tree, source: &str, language: Lan
         .any(|extension| extension.free_member_depends_on_arguments(language.id(), tree, source, member, step))
 }
 
-/// The names that lead a debugger paused at `paused_byte` to the variable
-/// `byte` is on (`Extension::debug_variable_path`).
-pub fn debug_variable_path(tree: &Tree, source: &str, language: Language, byte: usize, paused_byte: usize) -> Option<Vec<String>> {
+/// How a debugger paused at `paused_byte` gets to the variable `byte` is on
+/// (`Extension::debug_variable_path`).
+pub fn debug_variable_path(tree: &Tree, source: &str, language: Language, byte: usize, paused_byte: usize) -> Option<DebugVariablePath> {
     providers()
         .extensions
         .iter()
         .find_map(|extension| extension.debug_variable_path(language.id(), tree, source, byte, paused_byte))
+}
+
+/// The type of `name` when that is how many elements a paused program's value of
+/// type `kind` has (`Extension::debug_element_count`).
+pub fn debug_element_count(language: Language, kind: &str, elements: usize, name: &str) -> Option<String> {
+    providers()
+        .extensions
+        .iter()
+        .find_map(|extension| extension.debug_element_count(language.id(), kind, elements, name))
 }
 
 /// Whether any installed extension generates code for `language`.

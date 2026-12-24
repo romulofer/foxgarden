@@ -33,6 +33,7 @@ mod analyzers;
 mod arguments;
 mod capability;
 mod code_model;
+mod debug_path;
 mod editing;
 mod imports;
 mod info;
@@ -56,6 +57,7 @@ pub use code_model::{
     CallTarget, CodeGeneration, FreeMember, GivenValue, LambdaParameter, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, StepKind, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember,
     Visibility, split_name,
 };
+pub use debug_path::{DebugVariablePath, DebugVariableStep};
 pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
 pub use info::ExtensionInfo;
@@ -1187,9 +1189,8 @@ pub trait Extension: Send + Sync {
         None
     }
 
-    /// The names that lead to the variable `byte` is on, from one the debugger
-    /// lists for the frame paused at `paused_byte` (`["this", "order", "id"]`),
-    /// for the editor to show its value. `None` when `byte` is on no variable,
+    /// How a debugger with a frame paused at `paused_byte` gets to the variable
+    /// `byte` is on, for the editor to show its value. `None` when `byte` is on no variable,
     /// or on one that frame does not have, such as another method's variable
     /// of the same name.
     fn debug_variable_path(
@@ -1199,7 +1200,15 @@ pub trait Extension: Send + Sync {
         _source: &str,
         _byte: usize,
         _paused_byte: usize,
-    ) -> Option<Vec<String>> {
+    ) -> Option<DebugVariablePath> {
+        None
+    }
+
+    /// The type of `name` when that is how many elements a value has, which the
+    /// debugger tells with the value and not as a field of it: `length` of an
+    /// array. `kind` is the value's type as the debugger writes it, `elements`
+    /// how many it says there are (none, too, where it does not say).
+    fn debug_element_count(&self, _language_id: &str, _kind: &str, _elements: usize, _name: &str) -> Option<String> {
         None
     }
 

@@ -23,7 +23,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use fg_core::{Breakpoint, Breakpoints, Language, Project};
-use fg_extension::{DebugAdapterContribution, DebugAttach, Registry};
+use fg_extension::{DebugAdapterContribution, DebugAttach, DebugVariablePath, Registry};
 use serde_json::{Value, json};
 
 use crate::dap_client::{DapResult, DapSession};
@@ -145,6 +145,9 @@ struct PausedFrame {
     /// The expression the user last asked for, and what it came to.
     asked: Option<(String, Option<Evaluated>)>,
     evaluating: Option<Evaluation>,
+    /// What no scope lists, by the expression that gives it (`load`); `None`
+    /// until its turn has come and it is there.
+    looked_up: HashMap<String, Option<Evaluated>>,
     /// The expression being typed, up to the caret and after it, whose
     /// completions are still to be asked for.
     to_complete: Option<(String, String)>,
@@ -166,6 +169,7 @@ impl PausedFrame {
             outdated: HashSet::new(),
             asked: None,
             evaluating: None,
+            looked_up: HashMap::new(),
             to_complete: None,
             completing: None,
             completions: None,
@@ -206,6 +210,13 @@ impl PausedFrame {
             children.ask(session);
             return;
         }
+        if let Some((expression, _)) = self.looked_up.iter().find(|(_, value)| value.is_none()) {
+            self.evaluating = Evaluation::ask(session, expression, EvaluatedFor::Pointer, self.selected, frame.id);
+            if self.evaluating.is_none() {
+                self.looked_up.clear();
+            }
+            return;
+        }
         let asked = self.asked.as_ref().filter(|(_, value)| value.is_none()).map(|(expression, _)| expression);
         if asked.is_none()
             && let Some((typed, rest)) = self.to_complete.take()
@@ -217,17 +228,17 @@ impl PausedFrame {
                 return;
             }
         }
-        let (expression, context) = match (asked, watch) {
-            (Some(expression), _) => (expression.as_str(), "repl"),
-            (None, Some(expression)) => (expression, "watch"),
+        let (expression, purpose) = match (asked, watch) {
+            (Some(expression), _) => (expression.as_str(), EvaluatedFor::User),
+            (None, Some(expression)) => (expression, EvaluatedFor::Watch),
             (None, None) => return,
         };
-        if frame.language.is_some() {
-            let mut wanted = Vec::new();
-            let value = match self.find_expression(expression, &mut wanted) {
-                Some(Found::Variable(variable)) => Some(VariableEntry { name: expression.to_string(), ..variable.clone() }),
-                Some(Found::LoadingFieldsOf(_)) => {
-                    for variable in wanted {
+        if let Some(language) = frame.language {
+            let mut wanted = Wanted::default();
+            let value = match self.find_expression(expression, language, &mut wanted) {
+                Some(Found::Variable(variable)) => Some(VariableEntry { name: expression.to_string(), ..variable }),
+                Some(Found::Loading(_)) => {
+                    for variable in wanted.variables {
                         self.children.entry(variable.reference).or_insert_with(|| Children::of(variable)).ask(session);
                     }
                     return;
@@ -235,85 +246,110 @@ impl PausedFrame {
                 None => None,
             };
             if let Some(value) = value {
-                let (expression, is_watch) = (expression.to_string(), asked.is_none());
-                self.keep_value(&expression, is_watch, self.selected, Ok(value));
+                let expression = expression.to_string();
+                self.keep_value(&expression, purpose, self.selected, Ok(value));
                 return;
             }
         }
-        let args = json!({ "expression": expression, "frameId": frame.id, "context": context });
-        if let Ok(rx) = session.send_request("evaluate", args) {
-            self.evaluating = Some(Evaluation {
-                expression: expression.to_string(),
-                is_watch: asked.is_none(),
-                frame: self.selected,
-                since: Instant::now(),
-                rx,
-            });
-        }
+        self.evaluating = Evaluation::ask(session, expression, purpose, self.selected, frame.id);
     }
 
     /// The variable `path` leads to, as for `DebugState::find_variable`. With
     /// `runs_code`, the value of a lazy one is asked for too.
-    fn find_variable(&self, path: &[String], wanted: &mut Vec<VariableEntry>, runs_code: bool) -> Option<Found<'_>> {
-        let (first, fields) = path.split_first()?;
-        let mut variable = self.variables.iter().flat_map(|group| &group.variables).find(|variable| variable.name == *first)?;
+    fn find_variable(&self, path: &DebugVariablePath, language: Language, wanted: &mut Wanted, runs_code: bool) -> Option<Found> {
+        let (first, fields) = path.steps.split_first()?;
+        let mut variable = if path.is_evaluated {
+            let expression = first.names.first()?;
+            match self.looked_up.get(expression) {
+                Some(Some(value)) => value.as_ref().ok()?,
+                is_wanted => {
+                    wanted.expression = is_wanted.is_none().then(|| expression.clone());
+                    return Some(Found::Loading(None));
+                }
+            }
+        } else {
+            named(self.variables.iter().flat_map(|group| &group.variables), &first.names)?
+        };
+        let mut written = &first.written;
         let mut fields = fields.iter();
         loop {
+            let shown = |variable: &VariableEntry| VariableEntry { name: written.clone(), ..variable.clone() };
             if variable.lazy {
                 match self.children.get(&variable.reference) {
                     Some(value) if !value.entries.is_empty() => variable = &value.entries[0],
                     None if runs_code => {
-                        wanted.push(variable.clone());
-                        return Some(Found::LoadingFieldsOf(variable));
+                        wanted.variables.push(variable.clone());
+                        return Some(Found::Loading(Some(shown(variable))));
                     }
-                    Some(value) if runs_code && value.is_loading() => return Some(Found::LoadingFieldsOf(variable)),
-                    _ => return Some(Found::Variable(variable)),
+                    Some(value) if runs_code && value.is_loading() => return Some(Found::Loading(Some(shown(variable)))),
+                    _ => return Some(Found::Variable(shown(variable))),
                 }
             }
-            let Some(field) = fields.next() else { return Some(Found::Variable(variable)) };
+            let Some(field) = fields.next() else { return Some(Found::Variable(shown(variable))) };
+            if fields.len() == 0
+                && let Some(kind) = syntax::debug_element_count(language, &variable.kind, variable.indexed, &field.written)
+            {
+                let value = variable.indexed.to_string();
+                return Some(Found::Variable(VariableEntry { name: field.written.clone(), value, kind, reference: 0, indexed: 0, lazy: false }));
+            }
             if variable.reference == 0 {
                 return None;
             }
-            let Some(children) = self.children.get(&variable.reference) else {
-                wanted.push(variable.clone());
-                return Some(Found::LoadingFieldsOf(variable));
-            };
-            if children.is_loading() {
-                return Some(Found::LoadingFieldsOf(variable));
+            let children = self.children.get(&variable.reference);
+            if children.is_none() {
+                wanted.variables.push(variable.clone());
             }
-            variable = children.entries.iter().find(|child| child.name == *field)?;
+            let Some(children) = children.filter(|children| !children.is_loading()) else {
+                return Some(Found::Loading(Some(shown(variable))));
+            };
+            if field.unless_beside.as_ref().is_some_and(|other| children.entries.iter().any(|child| child.name == *other)) {
+                return None;
+            }
+            variable = named(&children.entries, &field.names)?;
+            written = &field.written;
         }
     }
 
     /// What `expression` comes to in a frame whose language the adapter does not
     /// read, from the variables themselves: `order.id`, or `orders` of `this`.
     /// `None` when it is something else or has no value.
-    fn find_expression(&self, expression: &str, wanted: &mut Vec<VariableEntry>) -> Option<Found<'_>> {
-        let mut path = names_in(expression)?;
-        if !self.variables.iter().any(|group| group.variables.iter().any(|variable| variable.name == path[0])) {
-            path.insert(0, "this".to_string());
-        }
-        self.find_variable(&path, wanted, true)
+    fn find_expression(&self, expression: &str, language: Language, wanted: &mut Wanted) -> Option<Found> {
+        let names = names_in(expression)?;
+        let is_listed = self.variables.iter().any(|group| group.variables.iter().any(|variable| variable.name == names[0]));
+        let this = (!is_listed).then_some("this");
+        let path = DebugVariablePath::listed(this.into_iter().chain(names.iter().map(String::as_str)));
+        self.find_variable(&path, language, wanted, true)
     }
 
     /// Keeps what `expression` came to, asked for in frame number `frame`.
-    fn keep_value(&mut self, expression: &str, is_watch: bool, frame: usize, value: Evaluated) {
+    fn keep_value(&mut self, expression: &str, purpose: EvaluatedFor, frame: usize, value: Evaluated) {
         // Another frame may have been selected since, or something else asked.
-        let wanted = frame == self.selected;
-        if wanted && is_watch {
-            self.outdated.remove(expression);
-            self.watched.insert(expression.to_string(), value);
-        } else if wanted
-            && let Some((asked, shown @ None)) = &mut self.asked
-            && asked == expression
-        {
-            *shown = Some(value);
+        if frame != self.selected {
+            return;
+        }
+        match purpose {
+            EvaluatedFor::Watch => {
+                self.outdated.remove(expression);
+                self.watched.insert(expression.to_string(), value);
+            }
+            EvaluatedFor::User => {
+                if let Some((asked, shown @ None)) = &mut self.asked
+                    && asked == expression
+                {
+                    *shown = Some(value);
+                }
+            }
+            EvaluatedFor::Pointer => {
+                if let Some(shown) = self.looked_up.get_mut(expression) {
+                    *shown = Some(value);
+                }
+            }
         }
     }
 
     /// Takes in what the expression being evaluated came to, once it is there.
     fn poll_evaluation(&mut self) {
-        let Some(Evaluation { expression, is_watch, frame, rx, .. }) = &self.evaluating else {
+        let Some(Evaluation { expression, purpose, frame, rx, .. }) = &self.evaluating else {
             return;
         };
         let value = match rx.try_recv() {
@@ -321,16 +357,17 @@ impl PausedFrame {
             Err(TryRecvError::Disconnected) => Err("the debug adapter closed the connection".to_string()),
             Err(TryRecvError::Empty) => return,
         };
-        if !is_watch && value.is_ok() {
+        if *purpose == EvaluatedFor::User && value.is_ok() {
             // It may have changed anything.
             self.variables_fetched = false;
+            self.looked_up.clear();
             self.outdated.extend(self.watched.keys().cloned());
         }
-        let (expression, is_watch, frame) = (expression.clone(), *is_watch, *frame);
+        let (expression, purpose, frame) = (expression.clone(), *purpose, *frame);
         // The adapter's own error is about code it made up.
         let is_read = self.stack.get(frame).is_none_or(|frame| frame.language.is_none());
         let value = value.map_err(|error| if is_read { error } else { fg_i18n::t().debug.only_variables.to_string() });
-        self.keep_value(&expression, is_watch, frame, value);
+        self.keep_value(&expression, purpose, frame, value);
         self.evaluating = None;
     }
 
@@ -417,25 +454,64 @@ pub type Evaluated = Result<VariableEntry, String>;
 
 /// What `DebugState::find_variable` came to.
 #[derive(Debug)]
-pub enum Found<'a> {
+pub enum Found {
     /// The variable, or an object on the way to it whose fields only its
-    /// `toString()` gives (`VariableEntry::lazy`): that one takes a click.
-    Variable(&'a VariableEntry),
-    /// The way goes on through this object, once its fields are here.
-    LoadingFieldsOf(&'a VariableEntry),
+    /// `toString()` gives (`VariableEntry::lazy`): that one takes a click. Named
+    /// as in the source.
+    Variable(VariableEntry),
+    /// The way goes on through this object, once its fields are here; `None`
+    /// while where it starts is being evaluated.
+    Loading(Option<VariableEntry>),
+}
+
+/// What has to be there first to show or find a variable, for
+/// `DebugState::load`.
+#[derive(Debug, Default)]
+pub struct Wanted {
+    /// Those whose fields or elements are needed.
+    pub variables: Vec<VariableEntry>,
+    /// What to evaluate, for a variable that no scope lists.
+    pub expression: Option<String>,
+}
+
+/// The first of `variables` called one of `names`, in the order of these.
+fn named<'a>(variables: impl IntoIterator<Item = &'a VariableEntry> + Clone, names: &[String]) -> Option<&'a VariableEntry> {
+    names.iter().find_map(|name| variables.clone().into_iter().find(|variable| variable.name == *name))
 }
 
 /// An expression the adapter is evaluating.
 struct Evaluation {
     expression: String,
-    is_watch: bool,
+    purpose: EvaluatedFor,
     /// The index in `PausedFrame::stack` of the frame it is evaluated in.
     frame: usize,
     since: Instant,
     rx: Receiver<DapResult>,
 }
 
+/// Who wants to know what an expression comes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EvaluatedFor {
+    /// The user typed it in the panel's field: it may be there to change something.
+    User,
+    Watch,
+    /// The pointer rests on what it gives (`DebugVariablePath::is_evaluated`).
+    Pointer,
+}
+
 impl Evaluation {
+    /// Asks for `expression` in frame number `frame`, `frame_id` to the adapter.
+    fn ask(session: &mut DapSession, expression: &str, purpose: EvaluatedFor, frame: usize, frame_id: i64) -> Option<Self> {
+        let context = match purpose {
+            EvaluatedFor::User => "repl",
+            EvaluatedFor::Watch => "watch",
+            EvaluatedFor::Pointer => "hover",
+        };
+        let args = json!({ "expression": expression, "frameId": frame_id, "context": context });
+        let rx = session.send_request("evaluate", args).ok()?;
+        Some(Self { expression: expression.to_string(), purpose, frame, since: Instant::now(), rx })
+    }
+
     fn is_overdue(&self) -> bool {
         self.since.elapsed() >= WATCH_TIME_LIMIT
     }
@@ -836,7 +912,7 @@ impl DebugState {
             _ => None,
         };
         for evaluation in in_pause.into_iter().chain(&self.left_running) {
-            if evaluation.is_watch && evaluation.is_overdue() && !self.slow_watches.contains(&evaluation.expression) {
+            if evaluation.purpose == EvaluatedFor::Watch && evaluation.is_overdue() && !self.slow_watches.contains(&evaluation.expression) {
                 self.slow_watches.insert(evaluation.expression.clone());
             }
         }
@@ -994,6 +1070,7 @@ impl DebugState {
         frame.watched.clear();
         frame.outdated.clear();
         frame.asked = None;
+        frame.looked_up.clear();
         frame.to_complete = None;
         frame.completions = None;
         *var_fetch = VarFetch::Idle;
@@ -1047,7 +1124,7 @@ impl DebugState {
     pub fn slow_watch(&self, expression: &str) -> Option<SlowWatch> {
         self.slow_watches.get(expression)?;
         let evaluating = self.paused_frame()?.evaluating.as_ref();
-        let is_running = evaluating.is_some_and(|evaluating| evaluating.is_watch && evaluating.expression == expression);
+        let is_running = evaluating.is_some_and(|evaluating| evaluating.purpose == EvaluatedFor::Watch && evaluating.expression == expression);
         Some(if is_running { SlowWatch::Running } else { SlowWatch::Skipped })
     }
 
@@ -1088,11 +1165,23 @@ impl DebugState {
         self.paused_frame()?.children.get(&variable.reference)
     }
 
-    /// The selected frame's variable `path` leads to, each name but the first a
-    /// field of the one before. What has to be there first is added to `wanted`,
-    /// for `load_children`.
-    pub fn find_variable(&self, path: &[String], wanted: &mut Vec<VariableEntry>) -> Option<Found<'_>> {
-        self.paused_frame()?.find_variable(path, wanted, false)
+    /// The selected frame's variable `path` leads to, in code in `language`. What
+    /// has to be there first is added to `wanted`, for `load`.
+    pub fn find_variable(&self, path: &DebugVariablePath, language: Language, wanted: &mut Wanted) -> Option<Found> {
+        self.paused_frame()?.find_variable(path, language, wanted, false)
+    }
+
+    /// Asks for what `find_variable` needs to go on.
+    pub fn load(&mut self, wanted: Wanted) {
+        for variable in wanted.variables {
+            self.load_children(variable);
+        }
+        if let Some(expression) = wanted.expression
+            && let Phase::Attached { session, paused: Some(frame), var_fetch, .. } = &mut self.phase
+        {
+            frame.looked_up.entry(expression).or_insert(None);
+            frame.ask_next(session, var_fetch, None);
+        }
     }
 
     /// Asks for the fields or elements of `variable`: the first of them, or

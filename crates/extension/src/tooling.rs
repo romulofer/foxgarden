@@ -635,8 +635,7 @@ impl ExtensionHandle {
         self.extension.enclosing_type(language_id, tree, source, byte)
     }
 
-    /// The names that lead a debugger paused at `paused_byte` to the variable
-    /// `byte` is on.
+    /// How a debugger paused at `paused_byte` gets to the variable `byte` is on.
     pub fn debug_variable_path(
         &self,
         language_id: &str,
@@ -644,8 +643,14 @@ impl ExtensionHandle {
         source: &str,
         byte: usize,
         paused_byte: usize,
-    ) -> Option<Vec<String>> {
+    ) -> Option<crate::DebugVariablePath> {
         self.extension.debug_variable_path(language_id, tree, source, byte, paused_byte)
+    }
+
+    /// The type of `name` when that is how many elements a value of type `kind`
+    /// has.
+    pub fn debug_element_count(&self, language_id: &str, kind: &str, elements: usize, name: &str) -> Option<String> {
+        self.extension.debug_element_count(language_id, kind, elements, name)
     }
 
     /// The paths under which a debug adapter that does not read `language_id`

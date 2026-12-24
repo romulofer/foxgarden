@@ -8,7 +8,7 @@
 //! `FOXGARDEN_JDTLS_JAVA_HOME` set as for the others.
 
 use super::*;
-use crate::debug_state::{DebugState, DebugStatus, Found, SlowWatch, VariableEntry};
+use crate::debug_state::{DebugState, DebugStatus, Found, SlowWatch, VariableEntry, Wanted};
 use crate::panels::build_panel::BuildState;
 
 const POM: &str = r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -218,6 +218,30 @@ impl Session {
         let children = self.debug.children(variable).unwrap();
         assert_eq!(children.error, None);
         children.entries.clone()
+    }
+
+    /// `name: value` of the variable that the first `text` in the file ends in,
+    /// as when the pointer rests on it; `None` when that shows none.
+    fn point_at(&mut self, text: &str) -> Option<String> {
+        let source = self.doc.buffer.to_string();
+        let language = self.doc.language.unwrap();
+        let mut parser = syntax::IncrementalParser::new(language).unwrap();
+        parser.parse(&source);
+        let line = source.lines().nth(self.debug.paused_location().unwrap().1).unwrap();
+        let paused = line.as_ptr() as usize - source.as_ptr() as usize + line.len() - line.trim_start().len();
+        let byte = source.find(text).unwrap() + text.len() - 1;
+        let path = syntax::debug_variable_path(parser.tree().unwrap(), &source, language, byte, paused)?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let mut wanted = Wanted::default();
+            if let Found::Variable(variable) = self.debug.find_variable(&path, language, &mut wanted)? {
+                return Some(format!("{}: {}", variable.name, variable.value));
+            }
+            assert!(Instant::now() < deadline, "{text} is never there");
+            self.debug.load(wanted);
+            self.frame();
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// What `expression` comes to in the selected frame.
@@ -535,40 +559,111 @@ fn java_debug_against_a_real_server_finds_the_variable_under_the_pointer() {
     session.wait_for_pause_at(14);
     session.wait_for_variable("order");
 
-    test_support::install_grammars();
-    let mut parser = syntax::IncrementalParser::new(session.doc.language.unwrap()).unwrap();
-    parser.parse(OBJECTS);
-    // The variable at the end of `text`.
-    let look = |session: &mut Session, text: &str| {
-        let line = OBJECTS.lines().nth(14).unwrap();
-        let paused = OBJECTS.find(line).unwrap() + line.find("Runnable").unwrap();
-        let byte = OBJECTS.find(text).unwrap() + text.len() - 1;
-        let path = syntax::debug_variable_path(parser.tree().unwrap(), OBJECTS, parser.language(), byte, paused)?;
-        loop {
-            let mut wanted = Vec::new();
-            if let Found::Variable(variable) = session.debug.find_variable(&path, &mut wanted)? {
-                return Some(format!("{}: {}", variable.name, variable.value));
-            }
-            for variable in wanted {
-                session.children_of(&variable);
-            }
-        }
-    };
-    assert_eq!(look(&mut session, "int local").as_deref(), Some("local: 93"));
-    assert_eq!(look(&mut session, "last.id + inherited").as_deref(), Some("inherited: 7"));
-    let last = look(&mut session, "this.last").unwrap();
+    assert_eq!(session.point_at("int local").as_deref(), Some("local: 93"));
+    assert_eq!(session.point_at("last.id + inherited").as_deref(), Some("inherited: 7"));
+    let last = session.point_at("this.last").unwrap();
     assert!(last.starts_with("last: ") && last.contains("Order@"), "{last}");
-    let order = look(&mut session, "order.id").unwrap();
+    let order = session.point_at("order.id").unwrap();
     assert!(order.starts_with("order: ") && order.contains("Order@"), "its fields take a click: {order}");
 
     let mut objects = session.debug.variables().iter().flat_map(|group| &group.variables);
     let order = objects.find(|variable| variable.name == "order").unwrap().clone();
     session.children_of(&order);
-    assert_eq!(look(&mut session, "order.id").as_deref(), Some("id: 42"));
+    assert_eq!(session.point_at("order.id").as_deref(), Some("id: 42"));
     session.doc.breakpoints.clear();
     session.continue_to_the_end();
     let output = session.build.output();
     assert_eq!(output.matches("toString ran").count(), 1, "only the click's: {output}");
+}
+
+/// It pauses at the 0-indexed lines 26, in an anonymous class, and 19, in a class
+/// that is two deep.
+const AROUND: &str = r#"package com.example;
+public class Main {
+    static class Order {
+        int id = 42;
+        @Override public String toString() {
+            System.out.println("toString ran");
+            return "order " + id;
+        }
+    }
+    static class Late { static { System.out.println("Late is ready"); } static int unset = 1; static final int FIXED = 9; }
+    static class Shop {
+        static int count = 5;
+        static String title = "tea";
+        static Order first = new Order();
+        static Order none;
+        String name = "shop";
+        class Desk {
+            int left = 3;
+            class Drawer { void open(int[] empty) {
+                System.out.println(name + left + empty.length + Shop.this.name);
+            } }
+        }
+        void sell(Order order, String text, int[] sizes) {
+            int half = sizes.length / 2;
+            Runnable later = new Runnable() {
+                public void run() {
+                    System.out.println(count + title + first.id + none + order.id + text + half + sizes.length + name + Shop.count);
+                    System.out.println(Late.FIXED + Late.unset);
+                }
+            };
+            later.run();
+            new Desk().new Drawer().open(new int[0]);
+        }
+    }
+    public static void main(String[] args) {
+        new Shop().sell(new Order(), "x".repeat(2), new int[] {4, 5, 6});
+    }
+}
+"#;
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_finds_static_captured_and_outer_variables() {
+    let file = "src/main/java/com/example/Main.java";
+    let mut session = Session::open("maven", &[("pom.xml", POM), (file, AROUND)], file, 26);
+    session.doc.breakpoints.insert(19, fg_core::Breakpoint::default());
+    let port = session.debug_port();
+    let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
+    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    session.wait_for_pause_at(26);
+    session.wait_for_variable("this");
+    for (text, expected) in [
+        ("println(count", "count: 5"),
+        ("Shop.count", "count: 5"),
+        ("+ title", "title: \"tea\""),
+        ("+ none", "none: null"),
+        ("+ text", "text: \"xx\""),
+        ("+ half", "half: 1"),
+        ("half + sizes.length", "length: 3"),
+        ("sizes.length + name", "name: \"shop\""),
+        ("println(Late.FIXED", "FIXED: 9"),
+    ] {
+        assert_eq!(session.point_at(text).as_deref(), Some(expected), "{text}");
+    }
+    for (text, name) in [("title + first", "first: "), ("title + first.id", "first: "), ("none + order", "order: ")] {
+        let shown = session.point_at(text).unwrap();
+        assert!(shown.starts_with(name) && shown.contains("Order@"), "its toString() takes a click: {shown}");
+    }
+    assert_eq!(session.point_at("+ Late.unset"), None);
+    let output = session.build.output();
+    assert!(!output.contains("toString ran") && !output.contains("Late is ready"), "{output}");
+
+    session.debug.continue_();
+    session.wait_for_pause_at(19);
+    session.wait_for_variable("this");
+    for (text, expected) in [
+        ("println(name", "name: \"shop\""),
+        ("name + left", "left: 3"),
+        ("+ empty.length", "length: 0"),
+        ("Shop.this.name", "name: \"shop\""),
+    ] {
+        assert_eq!(session.point_at(text).as_deref(), Some(expected), "{text}");
+    }
+    let shop = session.point_at("Shop.this").unwrap();
+    assert!(shop.starts_with("Shop.this: ") && shop.contains("Shop@"), "{shop}");
+    session.continue_to_the_end();
 }
 
 /// The log point is in a file that has no tab.
@@ -977,15 +1072,9 @@ fn java_debug_against_a_real_server_debugs_kotlin_and_the_java_it_calls() {
     }
     assert!(session.evaluate("order").unwrap().value.contains("Order(id=2, name=b)"));
     // What the pointer asks for.
-    let text = session.doc.buffer.to_string();
-    let mut parser = syntax::IncrementalParser::new(session.doc.language.unwrap()).unwrap();
-    parser.parse(&text);
-    let paused = text.find("sum += order.id").unwrap();
-    for (name, value) in [("sum +=", "0"), ("order.id", "Order"), ("limit\n", "1")] {
-        let byte = text.find(name).unwrap();
-        let path = syntax::debug_variable_path(parser.tree().unwrap(), &text, parser.language(), byte, paused).unwrap();
-        let Some(Found::Variable(variable)) = session.debug.find_variable(&path, &mut Vec::new()) else { panic!("no {name}") };
-        assert!(name.starts_with(&variable.name) && variable.value.contains(value), "{variable:?}");
+    for (text, expected) in [("            sum", "sum: 0"), ("sum += order", "order: Order"), ("it.id > limit", "limit: 1")] {
+        let shown = session.point_at(text).unwrap();
+        assert!(shown.starts_with(expected), "{shown}");
     }
     assert_eq!(session.evaluate("order.nothing").unwrap_err(), fg_i18n::t().debug.only_variables);
     session.watches.push("order.id".to_string());
@@ -1038,5 +1127,60 @@ fn java_debug_against_a_real_server_steps_into_a_kotlin_function() {
     session.wait_for_pause_at(18);
     session.debug.step_into();
     session.wait_for_pause_at(6);
+    session.continue_to_the_end();
+}
+
+/// It pauses at the 0-indexed lines 9, in an object made in a function, and 16,
+/// in an inner class.
+const KOTLIN_AROUND: &str = r#"package com.example
+
+class Shop(val name: String) {
+    private val orders = listOf(4, 5, 6)
+
+    fun sell(limit: Int, sizes: Array<String>) {
+        val half = limit / 2
+        val later = object : Runnable {
+            override fun run() {
+                println("$half $limit $name ${sizes.size} ${orders.size}")
+            }
+        }
+        later.run()
+    }
+
+    inner class Desk(val left: Int) {
+        fun open() = println("$left ${this@Shop.name}")
+    }
+}
+
+fun main() {
+    val shop = Shop("tea")
+    shop.sell(6, arrayOf("a", "b"))
+    shop.Desk(3).open()
+}
+"#;
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_finds_kotlins_captured_and_outer_variables() {
+    let main = "src/main/kotlin/Main.kt";
+    let mut session = Session::open("maven", &[("pom.xml", KOTLIN_POM), (main, KOTLIN_AROUND)], main, 9);
+    session.doc.breakpoints.insert(16, fg_core::Breakpoint::default());
+    session.debug_kotlin();
+    session.wait_for_pause_at(9);
+    session.wait_for_variable("this");
+    for (text, expected) in [
+        ("println(\"$half", "half: 3"),
+        ("$half $limit", "limit: 6"),
+        ("$limit $name", "name: \"tea\""),
+        ("${sizes.size", "size: 2"),
+        ("${orders.size", "size: 3"),
+    ] {
+        assert_eq!(session.point_at(text).as_deref(), Some(expected), "{text}");
+    }
+    session.debug.continue_();
+    session.wait_for_pause_at(16);
+    session.wait_for_variable("this");
+    assert_eq!(session.point_at("$left").as_deref(), Some("left: 3"));
+    assert_eq!(session.point_at("this@Shop.name").as_deref(), Some("name: \"tea\""));
     session.continue_to_the_end();
 }

@@ -19,11 +19,12 @@ use ropey::Rope;
 use super::completion::popup_position;
 use super::text_area::TextAreaOutput;
 use super::text_offset::char_to_byte;
-use crate::debug_state::{DebugState, Found, VariableEntry};
+use crate::debug_state::{DebugState, Found, Wanted};
 use crate::lsp_client::ResponseError;
 use crate::lsp_state::LspState;
 use crate::panels::debug_panel;
-use fg_core::Document;
+use fg_core::{Document, Language};
+use fg_extension::DebugVariablePath;
 use syntax::IncrementalParser;
 
 /// How long the pointer must rest on the same identifier before a
@@ -60,8 +61,8 @@ struct HoveredVariable {
     /// The paused frame it was looked for in, by its id and line: another pause
     /// or frame needs another look.
     frame: (i64, usize),
-    /// `syntax::debug_variable_path`'s answer.
-    path: Option<Vec<String>>,
+    /// `syntax::debug_variable_path`'s answer, and the language it is in.
+    path: Option<(DebugVariablePath, Language)>,
 }
 
 /// One slot for whichever tab is currently focused — same "one field, not
@@ -76,7 +77,9 @@ pub struct HoverState {
     editor: Option<egui::Id>,
     /// Whether the last `paint` showed a variable's value.
     shows_value: bool,
-    wanted: Vec<VariableEntry>,
+    wanted: Wanted,
+    /// Where the pointer last was on the tooltip.
+    pointer: Option<egui::Pos2>,
 }
 
 impl HoverState {
@@ -153,13 +156,13 @@ impl HoverState {
         }
         let path = (location.path == doc.path)
             .then(|| variable_path(&doc.buffer, parser?, tracked.span.start, location.line))
-            .flatten();
+            .flatten()
+            .zip(doc.language);
         tracked.variable = Some(HoveredVariable { frame, path });
     }
 
-    /// The variables whose fields the last `paint` needs, for
-    /// `DebugState::load_children`.
-    pub fn take_wanted(&mut self) -> Vec<VariableEntry> {
+    /// What the last `paint` needs, for `DebugState::load`.
+    pub fn take_wanted(&mut self) -> Wanted {
         std::mem::take(&mut self.wanted)
     }
 
@@ -174,11 +177,18 @@ impl HoverState {
         self.shows_value = false;
     }
 
-    /// Whether there's resolved content being painted right now — read by
-    /// `widget.rs` to decide whether the tooltip's own `egui::Area` rect is
-    /// meaningful this frame (see its "pointer over the tooltip" guard).
-    /// `pub(super)`: that call site is inside `widgets::editor`.
-    pub(super) fn has_content(&self) -> bool {
+    /// Whether the pointer at `pos` is on what is shown in `tooltip`. One that
+    /// has not moved still is when what is shown got smaller, as when a click on
+    /// an object gives the field looked for.
+    pub(super) fn has_pointer(&mut self, pos: Option<egui::Pos2>, tooltip: Option<egui::Rect>) -> bool {
+        let is_on_it = |pos: &egui::Pos2| self.pointer == Some(*pos) || tooltip.is_some_and(|rect| rect.contains(*pos));
+        self.pointer = pos.filter(|pos| self.has_content() && is_on_it(pos));
+        self.pointer.is_some()
+    }
+
+    /// Whether there's resolved content being painted right now: otherwise the
+    /// tooltip's own `egui::Area` rect is that of an earlier one.
+    fn has_content(&self) -> bool {
         self.tracked.as_ref().is_some_and(|t| self.shows_value || t.content.is_some())
     }
 
@@ -208,14 +218,14 @@ impl HoverState {
     ) {
         let showed_value = std::mem::take(&mut self.shows_value);
         let Some(tracked) = &self.tracked else { return };
-        let path = tracked.variable.as_ref().and_then(|variable| variable.path.as_deref());
-        let value = path.and_then(|path| {
-            let variable = match debug.find_variable(path, &mut self.wanted)? {
+        let path = tracked.variable.as_ref().and_then(|variable| variable.path.as_ref());
+        let value = path.and_then(|(path, language)| {
+            let variable = match debug.find_variable(path, *language, &mut self.wanted)? {
                 Found::Variable(variable) => variable,
                 // The user has just clicked on it: a tooltip that closed until
                 // they are there would lose the pointer.
-                Found::LoadingFieldsOf(object) if showed_value => object,
-                Found::LoadingFieldsOf(_) => return None,
+                Found::Loading(Some(object)) if showed_value => object,
+                Found::Loading(_) => return None,
             };
             Some((path, variable))
         });
@@ -247,9 +257,9 @@ impl HoverState {
                     // usable box.
                     let max_height = (pane_rect.height() * 0.5).max(160.0);
                     egui::ScrollArea::vertical().max_height(max_height).show(ui, |ui| {
-                        if let Some((path, variable)) = value {
+                        if let Some((path, variable)) = &value {
                             let id = egui::Id::new("debug_hover").with(path);
-                            debug_panel::show_variables(ui, debug, std::slice::from_ref(variable), id, &mut self.wanted);
+                            debug_panel::show_variables(ui, debug, std::slice::from_ref(variable), id, &mut self.wanted.variables);
                         } else if let Some(content) = &tracked.content {
                             ui.label(content);
                         }
@@ -259,9 +269,9 @@ impl HoverState {
     }
 }
 
-/// The names that lead to the variable at `char_offset`, for a program paused on
+/// The way to the variable at `char_offset`, for a program paused on
 /// `paused_line` of the same file.
-fn variable_path(buffer: &Rope, parser: &IncrementalParser, char_offset: usize, paused_line: usize) -> Option<Vec<String>> {
+fn variable_path(buffer: &Rope, parser: &IncrementalParser, char_offset: usize, paused_line: usize) -> Option<DebugVariablePath> {
     let line = buffer.get_line(paused_line)?;
     let indent = line.chars().take_while(|c| c.is_whitespace()).count();
     let paused_byte = buffer.char_to_byte(buffer.line_to_char(paused_line) + indent);

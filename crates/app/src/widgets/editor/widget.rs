@@ -2622,13 +2622,8 @@ pub fn show(
         // `has_content` because `area_rect` keeps answering with the last
         // rect an id was shown at, which would otherwise let a stale
         // rectangle from an already-dismissed tooltip freeze this forever.
-        let pointer_over_tooltip = hover.has_content()
-            && ui.ctx().pointer_hover_pos().is_some_and(|pos| {
-                ui.ctx()
-                    .memory(|mem| mem.area_rect(hover_id))
-                    .is_some_and(|rect| rect.contains(pos))
-            });
-        if !pointer_over_tooltip {
+        let tooltip = ui.ctx().memory(|mem| mem.area_rect(hover_id));
+        if !hover.has_pointer(ui.ctx().pointer_hover_pos(), tooltip) {
             let hovered = shell_out
                 .base
                 .response

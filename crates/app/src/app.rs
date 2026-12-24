@@ -3173,9 +3173,7 @@ impl eframe::App for FoxGardenApp {
             self.debug_state.finish();
         }
         self.debug_state.sync_breakpoints(&self.state.languages, self.state.breakpoints());
-        for variable in self.hover.take_wanted() {
-            self.debug_state.load_children(variable);
-        }
+        self.debug_state.load(self.hover.take_wanted());
         if let Some(project) = &self.state.project {
             self.debug_state.sync_watches(self.state.watches.get(&project.root).map_or(&[], Vec::as_slice));
         }
