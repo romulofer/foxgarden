@@ -1437,6 +1437,7 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-java",
  "tree-sitter-kotlin-ng",
+ "tree-sitter-language",
  "zip",
 ]
 

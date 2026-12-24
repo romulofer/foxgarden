@@ -42,6 +42,14 @@ fn valid_kotlin_has_no_syntax_errors() {
     assert_eq!(syntax_errors(tree), vec![]);
 }
 
+/// `tree-sitter-kotlin-ng` by itself wants a `;` or a line break after `1`.
+#[test]
+fn a_kotlin_class_on_one_line_has_no_syntax_errors() {
+    let mut parser = parser(Language::Kotlin);
+    let tree = parser.parse("class Own { val stock = 1 }\n\nclass Shop {\n    companion object { const val LIMIT = 3 }\n}\n");
+    assert_eq!(syntax_errors(tree), vec![]);
+}
+
 /// An error deep inside sits under as many `has_error` levels, and the error
 /// walk used to recurse once per level until the stack overflowed
 /// (`TECHNICAL_DEBT.md` #31).
