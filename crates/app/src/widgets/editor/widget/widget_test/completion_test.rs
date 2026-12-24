@@ -1363,6 +1363,64 @@ fn a_dot_offers_the_members_of_a_librarys_type() {
     assert_eq!(offered("order.name", None), None);
 }
 
+/// Its functions `same` and `other` give the type of the value they are given;
+/// it only asks for that of `same`.
+struct Generic;
+
+impl fg_extension::TypeLibrary for Generic {
+    fn has_type(&self, type_name: &str) -> bool {
+        type_name.contains("Samples")
+    }
+
+    fn members(&self, _language_id: &str, _type_name: &str, _view: MemberView) -> Option<Vec<TypeMember>> {
+        None
+    }
+
+    fn member_type(&self, _language_id: &str, _type_name: &str, step: &MemberStep) -> Option<(String, MemberView)> {
+        let given = step.given.first()?.type_.as_ref()?;
+        Some((given.type_name.clone(), MemberView::Outside))
+    }
+
+    fn depends_on_arguments(&self, _language_id: &str, _type_name: &str, step: &MemberStep) -> bool {
+        step.name == "same"
+    }
+}
+
+/// `Samples.same(order)` is an `Order` when the library says so.
+#[test]
+fn a_dot_after_a_call_follows_the_values_it_is_given() {
+    test_support::install_grammars();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Order.java", "class Order {\n    Customer customer;\n}\n"),
+        ("Customer.java", "class Customer {\n    String name;\n}\n"),
+        ("Base.java", "class Base {\n    Customer same(Order order) { return null; }\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let offered = |head: &str, body: &str| {
+        let source = format!("import org.data.Samples;\nimport static org.data.Samples.*;\n{head} {{\n    void run(Order order) {{\n        {body}.x;\n    }}\n}}\n");
+        let end = source.find(".x;").unwrap();
+        let items = super::super::dot_completion_candidates(Language::Java, &tree_of(&source), &source, end, "", Some(&project), Some(&Generic))?;
+        Some(labels(&items))
+    };
+
+    for (head, body, expected) in [
+        ("class Shop", "Samples.same(order)", Some("customer")),
+        ("class Shop", "Samples.same(order.customer)", Some("name")),
+        ("class Shop", "Samples.same(Samples.same(order).customer)", Some("name")),
+        ("class Shop", "Samples.same(() -> order)", Some("customer")),
+        ("class Shop", "Samples.other(order)", None),
+        ("class Shop", "Samples.same(nothing)", None),
+        ("class Shop", "same(order)", Some("customer")),
+        // What the class inherits hides what is imported.
+        ("class Shop extends Base", "same(order)", Some("name")),
+    ] {
+        assert_eq!(offered(head, body), expected.map(|name| vec![name.to_string()]), "{head}: {body}");
+    }
+}
+
 /// A project of both languages: each file's members in the words of the one
 /// being edited, also through a type of the other language on the way.
 #[test]

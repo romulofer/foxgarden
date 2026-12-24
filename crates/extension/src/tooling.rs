@@ -656,6 +656,17 @@ impl ExtensionHandle {
         self.extension.supertypes(language_id, tree, source, type_name)
     }
 
+    /// The type of the value at `range`, given to a call.
+    pub fn argument_type(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        range: std::ops::Range<usize>,
+    ) -> Option<ReceiverType> {
+        self.extension.argument_type(language_id, tree, source, range)
+    }
+
     /// The type `written` stands for in `source`.
     pub fn written_type(
         &self,

@@ -10,7 +10,7 @@ use egui::{Event, FontId, Key};
 use fg_core::{Diagnostic, Document, Language, Project};
 use fg_extension::TypeLibrary;
 use ropey::Rope;
-use syntax::{IncrementalParser, MemberKind, MemberStep, MemberView, ReceiverType, Tree, TypeMember};
+use syntax::{GivenValue, IncrementalParser, MemberKind, MemberStep, MemberView, ReceiverType, Tree, TypeMember};
 
 use super::auto_edit::{
     CaseConversion, apply_auto_indent, apply_auto_pair, apply_auto_pair_delete, convert_selection_case,
@@ -3320,16 +3320,10 @@ impl<'a> TypeLookup<'a> {
         let mut places = self.places_of(&found, asked);
         while let Some((mut step, file)) = steps.pop_front() {
             *steps_left = steps_left.checked_sub(1)?;
-            let returns = step.returns.take().and_then(|returns| self.follow(*returns, &file, steps_left));
-            step.returns = returns.map(|(mut returns, places)| {
-                // Of the names it may have, the one it was found by.
-                returns.library_names.retain(|name| {
-                    places.iter().any(|place| matches!(place, TypePlace::Library { type_name, .. } if type_name == name))
-                });
-                Box::new(returns)
-            });
+            let returns = step.returns.take().and_then(|returns| self.follow_to_name(*returns, &file, steps_left));
+            step.returns = returns.map(Box::new);
             // Declared by the type itself, else by the nearest supertype.
-            let (mut member_type, declared_in) = self.up_from(places).find_map(|place| self.member_type(&place, &step, file.language))?;
+            let (mut member_type, declared_in) = self.up_from(places).find_map(|place| self.member_type(&place, &mut step, &file, steps_left))?;
             let mut first = written_in(&declared_in, &mut member_type.steps);
             first.append(&mut steps);
             steps = first;
@@ -3339,15 +3333,44 @@ impl<'a> TypeLookup<'a> {
         Some((found, places))
     }
 
-    /// The type of the member `step`, written in a file of the language
-    /// `reader`, that `place` tells of, and the file that answer is about.
-    fn member_type(&self, place: &TypePlace, step: &MemberStep, reader: Language) -> Option<(ReceiverType, Rc<ParsedFile>)> {
+    /// `follow`, for a type that is told to a library: of the names it may have
+    /// there, only the one it was found by is left.
+    fn follow_to_name(&self, found: ReceiverType, asked: &Rc<ParsedFile>, steps_left: &mut usize) -> Option<ReceiverType> {
+        let (mut found, places) = self.follow(found, asked, steps_left)?;
+        found.library_names.retain(|name| {
+            places.iter().any(|place| matches!(place, TypePlace::Library { type_name, .. } if type_name == name))
+        });
+        Some(found)
+    }
+
+    /// The type of the member `step`, written in `written_in`, that `place`
+    /// tells of, and the file that answer is about.
+    fn member_type(
+        &self,
+        place: &TypePlace,
+        step: &mut MemberStep,
+        written_in: &Rc<ParsedFile>,
+        steps_left: &mut usize,
+    ) -> Option<(ReceiverType, Rc<ParsedFile>)> {
+        let reader = written_in.language;
         let found = match place {
             TypePlace::Source { type_name, file } => {
                 (syntax::member_type(&file.tree, &file.source, file.language, type_name, step, reader)?, file)
             }
             TypePlace::Library { type_name, file } => {
-                let (written, view) = self.library?.member_type(reader.id(), type_name, step)?;
+                let library = self.library?;
+                let is_known = |given: &GivenValue| given.type_.is_some();
+                if !step.given.iter().any(is_known) && library.depends_on_arguments(reader.id(), type_name, step) {
+                    for given in &mut step.given {
+                        let type_ = syntax::argument_type(&written_in.tree, &written_in.source, reader, given.range.clone());
+                        given.type_ = type_.and_then(|type_| self.follow_to_name(type_, written_in, steps_left));
+                    }
+                    if !step.given.iter().any(is_known) {
+                        // Not to be looked for again in a supertype.
+                        step.given.clear();
+                    }
+                }
+                let (written, view) = library.member_type(reader.id(), type_name, step)?;
                 (syntax::written_type(&file.tree, &file.source, file.language, &written, view)?, file)
             }
         };
@@ -3393,8 +3416,8 @@ impl<'a> TypeLookup<'a> {
     /// on and then the libraries', which tell what they inherit themselves.
     fn up_from(&self, places: Vec<TypePlace>) -> impl Iterator<Item = TypePlace> {
         let mut seen = places.clone();
-        let mut next = VecDeque::from(places);
-        let mut of_libraries = VecDeque::new();
+        let (mut next, mut of_libraries): (VecDeque<_>, VecDeque<_>) =
+            places.into_iter().partition(|place| matches!(place, TypePlace::Source { .. }));
         std::iter::from_fn(move || {
             let place = next.pop_front().or_else(|| of_libraries.pop_front())?;
             if let TypePlace::Source { type_name, file } = &place {

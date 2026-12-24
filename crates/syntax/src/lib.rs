@@ -20,7 +20,7 @@ mod sticky;
 
 pub use brackets::bracket_match;
 pub use code_model::{
-    debug_variable_path, enclosing_type, file_icon, generate_code, generates_code, is_debuggable, is_source_root_dir, is_workspace_edit_command, comment_tokens, language_keywords, language_snippets, member_type, receiver_type,
+    argument_type, debug_variable_path, enclosing_type, file_icon, generate_code, generates_code, is_debuggable, is_source_root_dir, is_workspace_edit_command, comment_tokens, language_keywords, language_snippets, member_type, receiver_type,
     languages_read_by, source_file_extensions, supertype, supertypes, type_members, types_with_fields, written_type,
 };
 pub use counterparts::{counterpart_lines, counterparts, definitions, file_diagnostics};
@@ -29,7 +29,7 @@ pub use diagnostics::syntax_errors;
 pub use document_parser::{IncrementalParser, byte_to_point, diff_edit};
 pub use folding::{FoldRange, foldable_ranges};
 pub use fg_extension::{
-    CodeGeneration, Counterpart, DocStub, FileDiagnostic, ProblemSeverity, HttpRoute, ImportCandidate, ImportEdit, MemberKind, MemberStep, MemberView, ProjectFix, ReceiverType, RunKind, RunTarget, Snippet, TypeDeclaration, TypeFields, TypeMember,
+    CodeGeneration, Counterpart, DocStub, FileDiagnostic, GivenValue, ProblemSeverity, HttpRoute, ImportCandidate, ImportEdit, MemberKind, MemberStep, MemberView, ProjectFix, ReceiverType, RunKind, RunTarget, Snippet, TypeDeclaration, TypeFields, TypeMember,
 };
 pub use grammars::{GrammarError, install as install_grammars};
 mod injection;

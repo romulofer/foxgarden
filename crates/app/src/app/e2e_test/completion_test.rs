@@ -446,6 +446,19 @@ fn a_dot_after_a_string_offers_what_the_jdk_gives_it() {
 }
 
 #[test]
+fn a_dot_after_a_variable_set_to_a_string_offers_its_members() {
+    let before = "class Shop {\n    void run() {\n        ";
+    let mut app = E2e::launch(&[("Shop.java", &format!("{before}\n    }}\n}}\n"))]);
+    app.set_type_library(std::sync::Arc::new(Strings));
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "var name = 1 + \"a\"; name.");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("name.concat"), "{}", app.active_tab_text());
+}
+
+#[test]
 fn a_dot_in_a_kotlin_file_offers_a_java_types_getters_as_properties() {
     let before = "class Shop {\n    fun run(order: Order) {\n        ";
     let order = "public class Order {\n    private Customer customer;\n    public Customer getCustomer() { return customer; }\n}\n";

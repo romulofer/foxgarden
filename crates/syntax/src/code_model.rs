@@ -55,6 +55,15 @@ pub fn written_type(tree: &Tree, source: &str, language: Language, written: &str
         .find_map(|extension| extension.written_type(language.id(), tree, source, written, view))
 }
 
+/// The type of the value at `range`, one a member is called with
+/// (`Extension::argument_type`).
+pub fn argument_type(tree: &Tree, source: &str, language: Language, range: std::ops::Range<usize>) -> Option<ReceiverType> {
+    providers()
+        .extensions
+        .iter()
+        .find_map(|extension| extension.argument_type(language.id(), tree, source, range.clone()))
+}
+
 /// The other languages whose types a file of `language` uses
 /// (`Extension::languages_read_by`).
 pub fn languages_read_by(language: Language) -> Vec<Language> {

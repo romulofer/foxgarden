@@ -98,6 +98,22 @@ pub struct MemberStep {
     /// (`Extension::member_type`), so none are left then; it is `None` for a
     /// type that was not found.
     pub returns: Option<Box<ReceiverType>>,
+    /// The values it is called with, first to last. Empty when they are not
+    /// known, whatever `arguments` says.
+    pub given: Vec<GivenValue>,
+}
+
+/// One of the values a member is called with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GivenValue {
+    /// Where it is in the source the call is written in.
+    pub range: std::ops::Range<usize>,
+    pub is_function: bool,
+    /// Its type or, for a function, the type of what that returns. The core
+    /// finds it (`Extension::argument_type`) only for a member that
+    /// [`crate::TypeLibrary::depends_on_arguments`]; `None` when it is not
+    /// known.
+    pub type_: Option<ReceiverType>,
 }
 
 /// What the receiver written before a `.` resolves to, or a member's type.

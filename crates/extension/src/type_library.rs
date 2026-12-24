@@ -22,4 +22,11 @@ pub trait TypeLibrary: Send + Sync {
     /// seen: a type declared inside another is a step too. `None` when there is
     /// no such member, or its type is not told.
     fn member_type(&self, language_id: &str, type_name: &str, step: &MemberStep) -> Option<(String, MemberView)>;
+
+    /// Whether [`Self::member_type`] tells more once `step.given` has the types
+    /// of the values it is called with, as for Java's `List.of(order)`. They
+    /// are not looked for otherwise.
+    fn depends_on_arguments(&self, _language_id: &str, _type_name: &str, _step: &MemberStep) -> bool {
+        false
+    }
 }

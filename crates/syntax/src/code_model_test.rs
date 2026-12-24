@@ -32,7 +32,7 @@ fn a_type_is_told_in_the_words_of_the_language_that_reads_it() {
     let tree = parsed(Language::Java, source);
     let named = |reader| type_members(&tree, source, Language::Java, "Foo", MemberView::Outside, reader)[0].name.clone();
     assert_eq!((named(Language::Java), named(Language::Kotlin)), ("getBar".to_string(), "bar".to_string()));
-    let step = MemberStep { name: "bar".to_string(), arguments: None, returns: None };
+    let step = MemberStep { name: "bar".to_string(), arguments: None, returns: None, given: Vec::new() };
     let told = |reader| member_type(&tree, source, Language::Java, "Foo", &step, reader).map(|found| found.type_name);
     assert_eq!((told(Language::Java), told(Language::Kotlin)), (None, Some("Bar".to_string())));
 }

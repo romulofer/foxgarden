@@ -52,7 +52,7 @@ pub use analyzers::{
 pub use arguments::split_arguments;
 pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
-    CodeGeneration, MemberKind, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
+    CodeGeneration, GivenValue, MemberKind, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
 };
 pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
@@ -916,6 +916,20 @@ pub trait Extension: Send + Sync {
         _source: &str,
         _type_name: &str,
         _step: &MemberStep,
+    ) -> Option<ReceiverType> {
+        None
+    }
+
+    /// The type of the value at `range` of `source`, one a member
+    /// is called with ([`GivenValue`]), or of what it returns if it is a
+    /// function. The answer may have `steps`, as that of
+    /// [`Self::receiver_type`].
+    fn argument_type(
+        &self,
+        _language_id: &str,
+        _tree: &tree_sitter::Tree,
+        _source: &str,
+        _range: std::ops::Range<usize>,
     ) -> Option<ReceiverType> {
         None
     }
