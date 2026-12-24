@@ -34,6 +34,23 @@ pub(super) fn word_range_at(text: &str, char_idx: usize) -> Range<usize> {
     idx - before..idx + after
 }
 
+/// The operator at or touching `char_idx`, as `word_range_at` tells a word:
+/// `+=`, `..<`, `[`.
+pub(super) fn operator_range_at(text: &str, char_idx: usize) -> Range<usize> {
+    let (idx, byte) = clamped_char_to_byte(text, char_idx);
+    let is_bracket = |c: char| matches!(c, '[' | ']');
+    let is_sign = |c: &char| "+-*/%=!<>.&|".contains(*c);
+    if let Some(range) = text[byte..].starts_with(is_bracket).then_some(idx..idx + 1) {
+        return range;
+    }
+    let before = text[..byte].chars().rev().take_while(is_sign).count();
+    let after = text[byte..].chars().take_while(is_sign).count();
+    if before + after == 0 && text[..byte].ends_with(is_bracket) {
+        return idx - 1..idx;
+    }
+    idx - before..idx + after
+}
+
 /// Finds the next occurrence of `needle` at or after `after_char`, wrapping
 /// around the buffer if nothing is found before the end. Returns `None` for
 /// an empty needle or if `needle` doesn't occur anywhere in `text`.

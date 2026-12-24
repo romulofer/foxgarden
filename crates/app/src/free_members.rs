@@ -47,11 +47,20 @@ impl FreeMembers {
         files.flat_map(|file| file.types.iter().map(|type_| (file.path.as_path(), type_)))
     }
 
-    /// Reads the files of `project` in `language`, at once.
+    /// The types `name` that a file in `language` may use, each with the file
+    /// that declares it and that one's language.
+    pub fn types_named(&self, language: Language, name: &str) -> impl Iterator<Item = (&Path, Language, &FreeMember)> {
+        let languages = std::iter::once(language).chain(syntax::languages_read_by(language));
+        let types = languages.flat_map(|language| self.types_of(language).map(move |(path, free)| (path, language, free)));
+        types.filter(move |(.., free)| free.member.name == name)
+    }
+
+    /// Reads the files of `project` in `language` and those it reads, at once.
     #[cfg(test)]
     pub fn of_project(language: Language, project: &Project) -> Self {
-        let files = read_files(language, source_files(language, project), &[]);
-        Self { files: HashMap::from([(language.id(), files)]) }
+        let languages = std::iter::once(language).chain(syntax::languages_read_by(language));
+        let read = |language: Language| (language.id(), read_files(language, source_files(language, project), &[]));
+        Self { files: languages.map(read).collect() }
     }
 }
 

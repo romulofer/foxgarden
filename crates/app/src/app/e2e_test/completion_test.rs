@@ -219,7 +219,7 @@ fn a_type_name_and_a_dot_offer_its_static_members() {
 
 #[test]
 fn this_in_a_kotlin_extension_offers_the_extended_types_members() {
-    let before = "class Shop {\n    val stock = 1\n}\nclass Other {\n    val another = 1\n    fun Shop.count() {\n";
+    let before = "class Shop {\n    val stock = 1\n}\nclass Other {\n    val another = 1\n    fun Shop.tally() {\n";
     let source = format!("{before}    }}\n}}\n");
     let mut app = E2e::launch(&[("Shop.kt", &source)]);
     app.click_tree("Shop.kt");

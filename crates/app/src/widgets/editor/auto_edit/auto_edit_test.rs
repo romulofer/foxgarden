@@ -749,3 +749,19 @@ fn enter_after_the_parameters_of_a_function_goes_into_it() {
     assert_eq!(after("  case 1 ->|"), "  case 1 ->\n  |");
     assert_eq!(after("  { a -> b } ->|"), "  { a -> b } ->\n  |");
 }
+
+#[test]
+fn tab_goes_from_a_calls_arguments_into_the_empty_block_after_them() {
+    let after = |text: &str| {
+        let (before, rest) = text.split_once('|').unwrap();
+        let (moved, caret) = out_of_arguments(&format!("{before}{rest}"), before.chars().count())?;
+        let at = char_to_byte(&moved, caret);
+        Some(format!("{}|{}", &moved[..at], &moved[at..]))
+    };
+    assert_eq!(after("fold(0|) { sum, order -> }\n").as_deref(), Some("fold(0) { sum, order -> | }\n"));
+    assert_eq!(after("each(|) { }").as_deref(), Some("each() { | }"));
+    assert_eq!(after("each(1|) {}").as_deref(), Some("each(1) { | }"));
+    for text in ["fold(|0) { }", "each(1|) { it }", "each(1|)", "each(1|) {\n}", "each(1|, 2) { }", "a|"] {
+        assert_eq!(after(text), None, "{text}");
+    }
+}

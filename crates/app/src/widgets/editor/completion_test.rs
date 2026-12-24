@@ -220,7 +220,7 @@ fn insert_completion_a_parameterized_method_places_the_cursor_between_the_parens
 fn a_method_given_a_lambda_goes_in_with_one() {
     let accepted = |text: &str, names: &[&str], after_others: bool| {
         let names = names.iter().map(|name| name.to_string()).collect();
-        let item = CompletionItem { lambda: Some(TakenLambda { names, after_others }), ..method_item("csrf", true) };
+        let item = CompletionItem { lambda: Some(TakenLambda { names, after_others, told_by: String::new() }), ..method_item("csrf", true) };
         let (typed, after) = text.split_once('|').unwrap();
         let end = typed.chars().count();
         let (text, cursor) = insert_completion(&format!("{typed}{after}"), end - 2, end, &item);
@@ -659,4 +659,29 @@ fn a_new_name_is_listed_once_and_first_whatever_the_server_adds() {
     let labels = |typed: &str| state.visible(typed, typed.len()).iter().map(|item| item.label.clone()).collect::<Vec<_>>();
     assert_eq!(labels("or"), ["orderService", "order", "ordered"]);
     assert_eq!(labels(""), ["orderService", "order", "ordered"]);
+}
+
+/// The label of a function that extends a type leaves its parameters out.
+#[test]
+fn a_servers_function_goes_in_with_the_lambda_it_takes() {
+    test_support::install_grammars();
+    let mut state = CompletionState::open(0, Vec::new());
+    state.language = Some(Language::Kotlin);
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.set_pending_lsp(rx, 0);
+    let item = |label: &str, detail: &str| serde_json::json!({ "label": label, "kind": 3, "detail": detail });
+    tx.send(Ok(serde_json::json!([
+        item("filter", "inline fun <T> Iterable<T>.filter(predicate: (T) -> Boolean): List<T>"),
+        item("take", "fun <T> Iterable<T>.take(n: Int): List<T>"),
+        item("none()", "fun none(): Unit"),
+    ])))
+    .unwrap();
+    state.poll_lsp();
+    let accepted = |label: &str| {
+        let item = state.candidates.iter().find(|item| item.label == label).unwrap();
+        state.accept("", 0, item)
+    };
+    assert_eq!(accepted("filter"), ("filter {  }".to_string(), 9));
+    assert_eq!(accepted("take"), ("take()".to_string(), 5));
+    assert_eq!(accepted("none"), ("none()".to_string(), 6));
 }

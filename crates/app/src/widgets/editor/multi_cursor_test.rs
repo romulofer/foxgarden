@@ -216,3 +216,13 @@ fn find_all_occurrences_counts_characters_not_bytes() {
         find_all_occurrences(text, "AÇÃO", false)
     );
 }
+
+#[test]
+fn an_operator_is_found_where_no_word_is() {
+    assert_eq!(operator_range_at("a += b", 2), 2..4);
+    assert_eq!(operator_range_at("a += b", 4), 2..4);
+    assert_eq!(operator_range_at("é ..< b", 3), 2..5);
+    assert_eq!(operator_range_at("a[-1]", 1), 1..2);
+    assert_eq!(operator_range_at("f(a[1])", 6), 5..6);
+    assert_eq!(operator_range_at("a  b", 2), 2..2);
+}

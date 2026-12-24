@@ -23,6 +23,7 @@ mod coverage_gutter;
 mod diff_gutter;
 mod find;
 mod folding;
+mod function_types;
 mod hover;
 mod multi_cursor;
 mod name_completion;

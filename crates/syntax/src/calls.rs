@@ -112,9 +112,9 @@ fn is_called(tree: &Tree, source: &str, open: Node) -> bool {
     }
 }
 
-/// What the word that starts at `byte` may name of what extends a type
+/// What the word or operator that starts at `byte` may name of what extends a type
 /// (`Extension::extension_targets`).
-pub fn extension_targets(tree: &Tree, source: &str, language: Language, byte: usize) -> Vec<CallTarget> {
+pub fn extension_targets(tree: &Tree, source: &str, language: Language, byte: usize) -> Vec<Vec<CallTarget>> {
     providers()
         .extensions
         .iter()

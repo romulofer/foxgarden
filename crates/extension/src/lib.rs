@@ -928,6 +928,12 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
+    /// What `this` is at `byte` and around it, the nearest first, whatever is
+    /// written there: the types whose [`Self::member_extensions`] can be used.
+    fn receivers_around(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Vec<ReceiverType> {
+        Vec::new()
+    }
+
     /// What the call whose arguments start at `start`, right after their `(`,
     /// may be of, the likeliest first: the core shows the parameters of the
     /// first that has any method. Empty for anything that is no call.
@@ -935,12 +941,15 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
-    /// What the word that starts at `byte` may name of what extends a type
-    /// ([`FreeMember::extends`]): each type with the name to look for, which is
-    /// another one than the word where `http { }` stands for `http.invoke { }`.
-    /// The core offers the imports of those the file does not have. Empty where
-    /// nothing is called and for every language without such functions.
-    fn extension_targets(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Vec<CallTarget> {
+    /// What the word or the operator that starts at `byte` may name of what
+    /// extends a type ([`FreeMember::extends`]): each type with the name to look
+    /// for, which is another one than the word where `http { }` stands for
+    /// `http.invoke { }`, and `a + b` for `a.plus(b)`. Each list is of one name
+    /// that is needed there, its targets the likeliest first: a `var` with `by`
+    /// needs a `getValue` and a `setValue`. The core offers the imports of those
+    /// the file does not have. Empty where nothing is called and for every
+    /// language without such functions.
+    fn extension_targets(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Vec<Vec<CallTarget>> {
         Vec::new()
     }
 
@@ -1001,7 +1010,8 @@ pub trait Extension: Send + Sync {
     }
 
     /// The types `source`, the file at `path`, declares outside of any other,
-    /// each a [`FreeMember`] of the kind [`MemberKind::Type`] that extends none.
+    /// each a [`FreeMember`] of the kind [`MemberKind::Type`] that extends none,
+    /// with a `lambda` when a function may stand for a value of it.
     /// Called for every file of the languages in
     /// `Contributions::declared_type_languages`, off the UI thread, and without
     /// a tree: a project has thousands of files, and parsing one takes far
@@ -1010,10 +1020,43 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
+    /// The function that `member`, whose `lambda` is `told_by` a type that
+    /// `source` declares outside of any other, is given last. `None` when that
+    /// type is no function's.
+    fn declared_lambda(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _member: &TypeMember) -> Option<TakenLambda> {
+        None
+    }
+
     /// What the word that starts at `byte` may name of what other files
     /// declare. `None` where it names nothing of theirs: in a comment or a
     /// string, after a `.`, or where it is the name of a new declaration.
     fn name_site(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Option<NameSite> {
+        None
+    }
+
+    /// The function that `described`, the `detail` a language server gives with a
+    /// completion, writes the signature of: `fun retry(times: Int, by: () -> Unit)`.
+    /// `None` when it is no function's, and for every language whose functions
+    /// go in alike whatever they take.
+    fn described_function(&self, _language_id: &str, _described: &str) -> Option<TypeMember> {
+        None
+    }
+
+    /// Whether a file in another language that names a type of `language_id`
+    /// has the static members the type inherits too: `Sub.MAX` of Java's.
+    fn hands_down_statics(&self, _language_id: &str) -> bool {
+        false
+    }
+
+    /// The names by which `source` calls what it imports under another one,
+    /// each after its own in full: Kotlin's `import shop.toDto as asDto`.
+    fn import_aliases(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    /// What `this` is in the function that starts at byte `at` of `source`, one
+    /// that a [`StepKind::This`] names. `None` when it is what it is around it.
+    fn this_in_function(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _at: usize) -> Option<ReceiverType> {
         None
     }
 
@@ -1031,7 +1074,22 @@ pub trait Extension: Send + Sync {
         None
     }
 
-    /// The type of `member`, one of the [`Self::free_members`] of `source`, as
+    /// `member` as a list shows it for a value of `types`, as
+    /// [`Self::extended_type`] has them: with what they tell in place of its type
+    /// parameters. `None` when they tell nothing.
+    fn extending_member(&self, _language_id: &str, _member: &FreeMember, _types: &[String]) -> Option<TypeMember> {
+        None
+    }
+
+    /// The functions and properties that `type_name` of `source` declares for
+    /// the values of another type, which only have them where `this` is a
+    /// `type_name`: `unaryPlus` in Kotlin's `class Page { fun String.unaryPlus() }`.
+    fn member_extensions(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _type_name: &str) -> Vec<FreeMember> {
+        Vec::new()
+    }
+
+    /// The type of `member`, one of the [`Self::free_members`] or the
+    /// [`Self::member_extensions`] of `source`, as
     /// [`Self::member_type`] tells it for `step`. `types` are those of what it
     /// is called on, as [`Self::extended_type`] has them, and none for a member
     /// that extends no type.

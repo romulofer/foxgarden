@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+use fg_core::Language;
 use fg_core::Document;
 use fg_extension::{NameMatch, match_name};
 use ropey::Rope;
@@ -85,7 +86,7 @@ impl CompletionItem {
             detail: Some(member.type_text).filter(|text| !text.is_empty()),
             has_params,
             is_common: member.is_common,
-            lambda: member.lambda,
+            lambda: member.lambda.filter(|lambda| lambda.told_by.is_empty()),
             import: None,
         }
     }
@@ -143,6 +144,8 @@ pub struct CompletionState {
     /// server further along than this is asked again (`follow_server`).
     /// `None` for a popup no server has a part in (paths, config keys).
     asked_of: Option<CompletionServer>,
+    /// That of the document the server is asked about.
+    language: Option<Language>,
     /// Where the caret was when the request `lsp` answers was sent: the
     /// ranges in its items are counted from the text as it was then.
     lsp_asked_at: usize,
@@ -235,6 +238,7 @@ impl CompletionState {
             pending_lsp: None,
             pending_at: anchor_byte,
             asked_of: None,
+            language: None,
             lsp_asked_at: anchor_byte,
         }
     }
@@ -283,6 +287,7 @@ impl CompletionState {
     /// not ready is asked by `follow_server` once it is.
     pub(super) fn ask_server(&mut self, doc: &mut Document, lsp: &mut LspState, cursor_byte: usize, trigger: CompletionTrigger) {
         self.asked_of = Some(lsp.completion_server(doc));
+        self.language = doc.language;
         self.pending_at = cursor_byte;
         self.pending_lsp = lsp.request_completion(doc, cursor_byte, trigger);
     }
@@ -360,7 +365,10 @@ impl CompletionState {
         let Some(rx) = &self.pending_lsp else { return };
         match rx.try_recv() {
             Ok(Ok(value)) => {
-                let reply = from_lsp_response(value);
+                let mut reply = from_lsp_response(value);
+                if let Some(language) = self.language {
+                    reply.items.iter_mut().for_each(|candidate| tell_what_it_takes(&mut candidate.item, language));
+                }
                 self.lsp_incomplete = reply.incomplete;
                 self.lsp_asked_at = self.pending_at;
                 self.merge_candidates(reply.items);
@@ -835,6 +843,16 @@ fn completion_item_from_lsp(item: lsp_types::CompletionItem) -> (CompletionItem,
         import: None,
     };
     (item, insertion)
+}
+
+/// Has a server's function go in as its signature in `detail` asks for, which
+/// the label may leave out: `filter { }`.
+fn tell_what_it_takes(item: &mut CompletionItem, language: Language) {
+    let described = item.detail.as_ref().filter(|_| item.kind == CompletionKind::Method);
+    if let Some(function) = described.and_then(|detail| syntax::described_function(language, detail)) {
+        item.has_params = !function.params.is_empty();
+        item.lambda = function.lambda;
+    }
 }
 
 /// Extracts a bare, insertable identifier from a raw LSP `label` — real

@@ -11,6 +11,8 @@ use fg_extension::{NameMatch, TypeLibrary, match_name};
 use syntax::{FreeMember, MemberKind, NameSite, Tree, Visibility, split_name};
 
 use super::completion::{CompletionItem, CompletionKind};
+use super::function_types::FunctionTypes;
+use super::widget::{ParsedFile, read_and_parse};
 use crate::free_members::FreeMembers;
 
 /// How many of the project's names are offered. More letters bring the others.
@@ -44,7 +46,20 @@ impl Names<'_> {
         }
         let Some(site) = syntax::name_site(tree, text, language, byte) else { return Vec::new() };
         let library = self.library.filter(|_| letters >= MIN_LIBRARY_LETTERS);
-        self.found(word, language, &site, library).iter().map(item).collect()
+        let mut found = self.found(word, language, &site, library);
+        self.tell_lambdas(&mut found, tree, text, language);
+        found.iter().map(item).collect()
+    }
+
+    fn tell_lambdas(&self, found: &mut [FreeMember], tree: &Tree, text: &str, language: Language) {
+        if !found.iter().any(|free| free.member.lambda.as_ref().is_some_and(|lambda| !lambda.told_by.is_empty())) {
+            return;
+        }
+        let edited = ParsedFile { language, tree: tree.clone(), source: text.to_string() };
+        let types = FunctionTypes { free_members: self.free_members, reader: language, path: self.path };
+        for free in found {
+            types.tell(std::slice::from_mut(&mut free.member), &edited, &read_and_parse);
+        }
     }
 
     /// What a file that uses `name` at `byte` of `text` may import to have it,

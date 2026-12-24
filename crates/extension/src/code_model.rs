@@ -58,6 +58,11 @@ pub struct TakenLambda {
     /// Whether the call has to be given other values before it:
     /// `fold(0) { sum, order -> }`.
     pub after_others: bool,
+    /// Set while only the declaration of the type of this name tells whether a
+    /// function can be given, and how its parameters are called: the core then
+    /// looks for the type and asks for `Extension::declared_lambda`. Empty when
+    /// it is known.
+    pub told_by: String,
 }
 
 /// Which of a type's members a question is about. The extension decides
@@ -76,9 +81,11 @@ pub enum MemberView {
     /// declared in it.
     Static,
     /// `Static`, together with what it has of those from the types it extends:
-    /// what a name written alone inside the type may be, and what `Foo.` lists
-    /// in a language that hands them down.
+    /// what `Foo.` lists in a language that hands them down.
     StaticWithInherited,
+    /// The same seen from inside the type, where a name written alone may be a
+    /// `private` one.
+    StaticInside,
     /// What a subtype has of those.
     InheritedStatic,
     /// What creates a value of it: a [`MemberKind::Method`] with the type's own
@@ -156,6 +163,11 @@ pub enum StepKind {
     /// takes which stands for a value of the type, an interface with one method
     /// to implement.
     ValueTaken { index: usize, count: usize },
+    /// It has no name either, and comes first: what `this` is in the function
+    /// that starts at byte `at` of the source the step is written in
+    /// (`Extension::this_in_function`). Each may depend on those around it, so
+    /// the core asks for one at a time and once.
+    This { at: usize },
 }
 
 impl StepKind {
@@ -188,6 +200,10 @@ pub struct FreeMember {
     /// member of theirs: the one `Extension::type_members` would know it by,
     /// then those a [`crate::TypeLibrary`] may. Empty when it extends none.
     pub extends: Vec<String>,
+    /// The type it extends as it is written, and the type parameters of its own
+    /// that may be in it, for [`crate::Extension::extending_member`].
+    pub receiver: String,
+    pub type_parameters: Vec<String>,
     /// What another file imports it by (`Extension::import_edit`).
     pub qualified_name: String,
     pub visibility: Visibility,
@@ -263,6 +279,10 @@ pub struct GivenValue {
     /// `Extension::member_depends_on_arguments` says needs it; `None` when it
     /// is not known.
     pub type_: Option<ReceiverType>,
+    /// What `type_` extends or implements, the nearest first, each with its type
+    /// arguments: `api.Named<shop.Order>` for a `Box<shop.Order>`. Found
+    /// together with it.
+    pub supertypes: Vec<String>,
 }
 
 /// What the receiver written before a `.` resolves to, or a member's type.

@@ -25,6 +25,8 @@ impl TypeLibrary for Library {
         let found = all.into_iter().filter(|(_, name, _)| fit(name, prefix).is_some()).map(|(package, name, kind)| FreeMember {
             member: TypeMember { name: name.to_string(), kind, type_text: String::new(), params: Vec::new(), read_only: true, is_common: false, lambda: None },
             extends: Vec::new(),
+            receiver: String::new(),
+            type_parameters: Vec::new(),
             qualified_name: format!("{package}.{name}"),
             visibility: Visibility::Everywhere,
         });

@@ -48,6 +48,14 @@ pub trait TypeLibrary: Send + Sync {
         Vec::new()
     }
 
+    /// What the type `declaring`, or one it extends, declares for the values of
+    /// `type_name`, which only have it where `this` is a `declaring`: those
+    /// called `name`, or all for `None`. Their `qualified_name` serves as a
+    /// step's as in [`Self::extending`].
+    fn member_extensions(&self, _language_id: &str, _declaring: &str, _type_name: &str, _name: Option<&str>) -> Vec<FreeMember> {
+        Vec::new()
+    }
+
     /// The types, and the functions called on nothing, that a file in
     /// `language_id` can use and whose names fit `typed` ([`crate::match_name`]),
     /// its first letter as written. The best `limit` of them, best first; those

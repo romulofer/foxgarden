@@ -1263,6 +1263,124 @@ fn the_parameters_of_a_lambda_are_named_by_what_the_type_holds() {
     assert_eq!(accepted("held"), ["visit { order1, order2 ->  }"]);
 }
 
+/// `T` of the function is told by the type it is called on.
+#[test]
+fn a_function_that_extends_a_type_names_what_the_type_holds() {
+    test_support::install_grammars();
+    let (dir, project) = project_with_free_members();
+    let source = "package shop\nclass Shop {\n    fun run(orders: List<Order>) {\n        orders.x\n    }\n}\n";
+    let free_members = FreeMembers::of_project(Language::Kotlin, &project);
+    let path = dir.path().join("Shop.kt");
+    let known = KnownTypes { project: Some(&project), library: Some(&Lists), free_members: &free_members, path: &path };
+    let end = source.find(".x").unwrap();
+    let items = super::super::dot_completion_candidates(Language::Kotlin, &kotlin_tree_of(source), source, end, "orders", known);
+    let each = items.unwrap().into_iter().find(|item| item.label == "eachAt").unwrap();
+    assert_eq!(each.lambda.unwrap().names, ["at", "order"]);
+}
+
+/// Files whose types stand for functions, none named after its type.
+fn project_with_function_types() -> (tempfile::TempDir, fg_core::Project) {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Rules.kt", "package shop\nfun interface Rule { fun check(order: Order, line: Line): Boolean }\ninterface Plain { fun check(order: Order) }\ntypealias Edit = Order.() -> Unit\ntypealias Visit<T> = (T, at: Int) -> Unit\ntypealias Lines = List<Line>\ntypealias Bill = Order\n"),
+        ("Models.kt", "package shop\nclass Order(val total: Int, val lines: Lines)\nclass Line(val amount: Int)\n"),
+        ("Sort.java", "package shop;\npublic interface Sort<T> {\n    int NONE = 0;\n    int compare(T first, T second);\n    default void turn() { }\n    static void none() { }\n}\n"),
+        ("Two.java", "package shop;\npublic interface Two { void first(); void second(); }\n"),
+        ("Till.kt", "package shop\nclass Till(val bill: Bill, val lines: Lines) {\n    fun ruled(by: Rule) { }\n    fun plain(by: Plain) { }\n    fun edit(by: Edit) { }\n    fun visit(from: Int, by: Visit<Line>) { }\n    fun sort(by: Sort<Line>) { }\n    fun two(by: Two) { }\n    fun sell(order: Order) { }\n    fun own(by: Own) { }\n}\nfun opened(by: Edit) { }\n"),
+        ("Desk.java", "package shop;\npublic class Desk {\n    public void ruled(Rule by) { }\n    public void sell(Order order) { }\n    public void sort(Sort<Order> by) { }\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    (dir, project)
+}
+
+/// A `typealias`, a `fun interface` and Java's with one method, all declared in
+/// other files.
+#[test]
+fn a_type_of_the_project_tells_which_function_is_given() {
+    test_support::install_grammars();
+    let (dir, project) = project_with_function_types();
+    let free_members = FreeMembers::of_project(Language::Kotlin, &project);
+    let path = dir.path().join("Shop.kt");
+    let known = KnownTypes { project: Some(&project), library: None, free_members: &free_members, path: &path };
+    let source = "package shop\ntypealias Own = (Order, Line) -> Unit\nclass Shop {\n    fun run(till: Till, desk: Desk) {\n        till.x\n        desk.x\n        op\n    }\n}\n";
+    let tree = kotlin_tree_of(source);
+    let given = |receiver: &str| {
+        let end = source.find(&format!("{receiver}.x")).unwrap() + receiver.len();
+        let items = super::super::dot_completion_candidates(Language::Kotlin, &tree, source, end, receiver, known).unwrap();
+        let shown = items.into_iter().filter(|item| item.has_params).map(|item| match item.lambda {
+            Some(lambda) => format!("{} {{{}}}", item.label, lambda.names.join(", ")),
+            None => item.label,
+        });
+        shown.collect::<Vec<_>>()
+    };
+    assert_eq!(given("till"), ["ruled {order, line}", "plain", "edit {}", "visit {line, at}", "sort {first, second}", "two", "sell", "own {order, line}"]);
+    assert_eq!(given("desk"), ["ruled {order, line}", "sell", "sort {first, second}"]);
+    // A function of no type.
+    let names = super::super::super::name_completion::Names { free_members: &free_members, library: None, path: &path };
+    let fitting = names.fitting("op", &tree, source, Language::Kotlin, source.find(" op\n").unwrap() + 1);
+    assert!(fitting.iter().any(|item| item.label == "opened" && item.lambda.is_some()));
+}
+
+/// What those types say of `this` and the parameters, and what a `typealias`
+/// of another type has.
+#[test]
+fn a_dot_goes_through_the_types_an_alias_names() {
+    let (dir, project) = project_with_function_types();
+    let free_members = FreeMembers::of_project(Language::Kotlin, &project);
+    let path = dir.path().join("Shop.kt");
+    let known = KnownTypes { project: Some(&project), library: Some(&Lists), free_members: &free_members, path: &path };
+    let shop = "package shop\nclass Shop(val stock: Int) {\n    fun run(till: Till, desk: Desk) {\n        BODY\n    }\n}\n";
+    for (body, expected) in [
+        ("till.bill@.", "total"),
+        ("till.lines.first()@.", "amount"),
+        ("till.bill.lines.first()@.", "amount"),
+        ("till.ruled { order, line -> line@. }", "amount"),
+        ("till.edit { this@. }", "total"),
+        ("till.edit { lines.first()@. }", "amount"),
+        ("till.visit(1) { line, at -> line@. }", "amount"),
+        ("till.sort { a, b -> b@. }", "amount"),
+        ("desk.sort { a, b -> b@. }", "total"),
+        ("opened { this@. }", "total"),
+        ("till.plain { this@. }", "stock"),
+    ] {
+        let offered = offered_with(Language::Kotlin, shop, body, known).unwrap_or_default();
+        assert!(offered.iter().any(|name| name == expected), "{body}: {offered:?}");
+    }
+}
+
+/// `fun String.nest()` of a type is only there for a string where `this` is one
+/// of that type.
+#[test]
+fn a_dot_offers_what_this_has_for_the_type() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("Router.kt"),
+        "package web\nopen class Paths { fun String.root() = this\n    private fun String.kept() = 1 }\nclass Router : Paths() {\n    fun String.nest(by: Nested.() -> Unit): Order = Order()\n    fun Order.route(): Int = 1\n    fun <T> List<T>.all(): T = first()\n}\nclass Nested { fun String.leaf(by: Router.() -> Unit) = 1\n    val depth = 1 }\nclass Order { val total = 1 }\nfun router(by: Router.() -> Unit) { }\n",
+    )
+    .unwrap();
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let free_members = FreeMembers::of_project(Language::Kotlin, &project);
+    let path = dir.path().join("Shop.kt");
+    let known = KnownTypes { project: Some(&project), library: None, free_members: &free_members, path: &path };
+    let shop = "package web\nclass Shop(val name: String, val orders: List<Order>) {\n    private fun String.mine() = Order()\n    fun run(order: Order) {\n        BODY\n    }\n}\n";
+    let offered = |body: &str| offered_with(Language::Kotlin, shop, body, known).unwrap_or_default();
+
+    assert_eq!(offered("name@."), ["mine"]);
+    assert_eq!(offered("router { name@. }"), ["mine", "nest", "root"]);
+    assert_eq!(offered("order@."), ["total"]);
+    assert_eq!(offered("router { order@. }"), ["route", "total"]);
+    // The chain goes through them, and `this` in what they are given is told.
+    assert_eq!(offered("name.mine()@."), ["total"]);
+    assert_eq!(offered("router { name.nest { }@. }"), ["route", "total"]);
+    assert_eq!(offered("router { orders.all()@. }"), ["route", "total"]);
+    assert_eq!(offered("router { name.nest { this@. } }"), ["depth"]);
+    assert_eq!(offered("router { name.nest { name.leaf { this@. } } }"), [""; 0]);
+    assert_eq!(offered("router { name.nest { name@. } }"), ["leaf", "mine", "nest", "root"]);
+    assert_eq!(offered("name.nest { }@."), [""; 0]);
+}
+
 /// The type arguments of `Reply` are nowhere written: what it is given tells
 /// them, which can be of a type of another file.
 #[test]
@@ -1276,6 +1394,10 @@ fn a_dot_after_a_generic_call_goes_by_the_values_it_is_given() {
         ("Order.java", "package shop;\nclass Order {\n    Customer customer;\n    Customer owner() { return null; }\n}\n"),
         ("Customer.java", "package shop;\nclass Customer {\n    int age;\n}\n"),
         ("Plain.java", "package shop;\nclass Plain {\n    int count;\n    Plain(Order order) { }\n}\n"),
+        ("Named.java", "package api;\ninterface Named<T> {\n    static <E> Reply<E> of(Named<E> named) { return null; }\n}\n"),
+        ("Sorted.java", "package api;\nabstract class Sorted<K, V> implements Named<V> {\n}\n"),
+        ("Box.java", "package shop;\nclass Box<T> extends Sorted<String, T> {\n    Box(T data) { }\n}\n"),
+        ("Tin.kt", "package shop\nclass Tin<T>(val it: T) : Named<T>\n"),
     ] {
         std::fs::write(dir.path().join(name), source).unwrap();
     }
@@ -1300,6 +1422,7 @@ fn a_dot_after_a_generic_call_goes_by_the_values_it_is_given() {
         "Reply.<Customer>empty().data",
         "Reply.ok(order).turned(o -> order.customer).data",
         "new Cell<>(order.customer).getValue()",
+        "Named.of(new Box<>(order.customer)).data",
     ] {
         assert_eq!(java(body), ["age"], "{body}");
     }
@@ -1318,10 +1441,20 @@ fn a_dot_after_a_generic_call_goes_by_the_values_it_is_given() {
         "Shelf(order).made().data.value",
         "Reply.ok(order).data.customer",
         "Reply.empty<Customer>().data",
+        "Named.of(Box(order.customer)).data",
+        "Named.of(Tin(order.customer)).data",
     ] {
         assert_eq!(kotlin(body), ["age"], "{body}");
     }
     assert_eq!(kotlin("Plain(order)"), ["count"]);
+
+    // `this` of a generic type, and a lambda's before the class around it.
+    let own = "package shop;\nclass Own<T> {\n    Customer kept;\n    void run() {\n        BODY\n    }\n}\n";
+    assert_eq!(offered(Language::Java, own, "new Reply<>(this).data.kept"), ["age"]);
+    let own = "package shop\nclass Own<T> {\n    val kept: Customer = make()\n    fun run() {\n        BODY\n    }\n}\n";
+    assert_eq!(offered(Language::Kotlin, own, "Reply(this).data.kept"), ["age"]);
+    let own = "package shop\nclass Own(val customer: Plain) {\n    fun on(by: Order.() -> Unit) { }\n    fun run() {\n        BODY\n    }\n}\n";
+    assert_eq!(offered(Language::Kotlin, own, "on { customer"), ["age"]);
 }
 
 /// What a method gives to the lambda it is called with is told by its
@@ -1843,7 +1976,7 @@ fn project_with_free_members() -> (tempfile::TempDir, fg_core::Project) {
         ("OrderDto.kt", "package shop.api\n\nclass OrderDto(val total: Int)\n"),
         (
             "Mappers.kt",
-            "package shop.api\n\nimport shop.Order\n\nfun Order.toDto() = OrderDto(1)\nfun Order.close() = 1\nprivate fun Order.hidden() = 1\nfun List<Order>.toDtos(): List<OrderDto> = map { it.toDto() }\nfun Collection<Order>.oldest(): Order = first()\nfun createOrder(id: Long): Order = Order(id)\nval defaultOrder = createOrder(1)\n",
+            "package shop.api\n\nimport shop.Order\n\nfun Order.toDto() = OrderDto(1)\nfun Order.close() = 1\nprivate fun Order.hidden() = 1\nfun List<Order>.toDtos(): List<OrderDto> = map { it.toDto() }\nfun Collection<Order>.oldest(): Order = first()\nfun <T> List<T>.eachAt(by: (at: Int, T) -> Unit) { }\nfun createOrder(id: Long): Order = Order(id)\nval defaultOrder = createOrder(1)\n",
         ),
         ("Entities.kt", "package shop\n\nfun Entity.reload(): Entity = this\nfun Any.describe(): String = toString()\n"),
         ("Shop.kt", "package shop\n\nfun Order.onlyOnDisk() = 1\n"),
@@ -1891,10 +2024,13 @@ fn a_dot_offers_the_projects_functions_that_extend_the_type() {
     let imported = ["id", "close", "version", "reload", "describe", "toDto"];
     assert_eq!(offered("import shop.api.toDto", "order"), sorted(&imported));
     assert_eq!(offered("import shop.api.*", "order"), sorted(&imported));
+    // By the name the import gives it.
+    let renamed = ["id", "close", "version", "reload", "describe", "asDto"];
+    assert_eq!(offered("import shop.api.toDto as asDto", "order"), sorted(&renamed));
     // Those the file declares itself, `private` too.
     let with_own = [&of_order[..], &["mine"]].concat();
     assert_eq!(offered("private fun Order.mine() = 1", "order"), sorted(&with_own));
-    assert_eq!(offered("", "orders"), sorted(&["describe", "oldest (shop.api.oldest)", "toDtos (shop.api.toDtos)"]));
+    assert_eq!(offered("", "orders"), sorted(&["describe", "eachAt (shop.api.eachAt)", "oldest (shop.api.oldest)", "toDtos (shop.api.toDtos)"]));
     // `Order` has nothing without a value but its own.
     assert_eq!(offered("", "Order"), Vec::<String>::new());
 }
@@ -1908,6 +2044,11 @@ fn a_chain_goes_through_functions_declared_outside_of_any_type() {
     has("import shop.api.toDto", "order.toDto()", "total");
     // Also before its import is there.
     has("", "order.toDto()", "total");
+    has("import shop.api.toDto as asDto", "order.asDto()", "total");
+    has("import shop.api.toDto as asDto", "orders.oldest().asDto()", "total");
+    has("import shop.api.OrderDto as Dto", "Dto(1)", "total");
+    has("import shop.api.OrderDto as Dto\nval last: Dto? = null", "last", "total");
+    has("import shop.api.createOrder as made", "made(1)", "id");
     has("", "order.reload()", "version");
     has("", "orders.toDtos().first()", "total");
     has("", "orders.oldest()", "id");
@@ -1977,6 +2118,14 @@ fn offered_for_a_name(filename: &str, language: Language, typed: &str) -> Vec<St
 }
 
 #[test]
+fn a_keyword_the_file_has_already_is_offered_once() {
+    let (text, completion) = type_in("Foo.java", Language::Java, "package shop;\nclass Foo {\n    // here\n    |\n}\n", "pack", &[], None);
+    let caret = text.find("pack\n").unwrap() + "pack".len();
+    let listed: Vec<String> = completion.unwrap().visible(&text, caret).iter().map(|item| item.label.clone()).collect();
+    assert_eq!(listed, ["package"]);
+}
+
+#[test]
 fn a_new_variable_is_offered_names_made_from_its_type() {
     let java = |typed: &str| offered_for_a_name("Foo.java", Language::Java, typed);
     assert_eq!(java("Order or"), ["order", "orderId"]);
@@ -2014,6 +2163,7 @@ impl Dsl {
                 ("org.web.copy", "org.web.Http"),
                 ("org.web.url", "org.web.Http"),
             ],
+            "org.web.Paint" => &[("org.web.plus", "org.web.Paint"), ("org.web.getValue", "org.web.Url"), ("org.web.setValue", "org.web.Url")],
             "org.web.HttpDsl" => &[("csrf", "org.web.Url"), ("org.web.token", "org.web.Url")],
             "org.web.Url" => &[("host", "")],
             _ => &[],
@@ -2053,6 +2203,8 @@ impl fg_extension::TypeLibrary for Dsl {
             Some(FreeMember {
                 member: Self::member(own),
                 extends: vec![type_name.to_string()],
+                receiver: String::new(),
+                type_parameters: Vec::new(),
                 qualified_name: qualified_name.to_string(),
                 visibility: Visibility::Everywhere,
             })
@@ -2085,6 +2237,8 @@ fn a_dot_goes_through_the_functions_a_library_has_to_import() {
         ("import org.web.copy", "http.copy().x", &["url", "copy", "invoke (org.web.invoke)"][..]),
         ("import org.old.copy", "http.copy().x", &["host"]),
         ("import org.web.invoke", "http { this.x }", &["csrf", "token (org.web.token)"]),
+        // Also before its import is there.
+        ("", "http { this.x }", &["csrf", "token (org.web.token)"]),
         ("import org.web.invoke", "http { csrf().x }", &["host"]),
         ("import org.web.invoke", "http { token().x }", &["host"]),
         ("", "http.missing().x", &[]),
@@ -2097,7 +2251,7 @@ fn a_dot_goes_through_the_functions_a_library_has_to_import() {
 fn a_function_that_extends_a_type_can_be_imported_where_it_is_called() {
     test_support::install_grammars();
     let offered = |imports: &str, body: &str| {
-        let marked = format!("package shop\n\nimport org.web.Http\n{imports}\nclass Shop {{\n    fun run(http: Http) {{\n        {body}\n    }}\n}}\n");
+        let marked = format!("package shop\n\nimport org.web.Http\n{imports}\nclass Shop {{\n    fun run(http: Http, paint: org.web.Paint) {{\n        {body}\n    }}\n}}\n");
         let byte = marked.find('|').unwrap();
         let source = marked.replacen('|', "", 1);
         let mut parser = IncrementalParser::new(Language::Kotlin).unwrap();
@@ -2114,6 +2268,11 @@ fn a_function_that_extends_a_type_can_be_imported_where_it_is_called() {
         ("", "http.|url", &[]),
         ("", "|http.copy()", &[]),
         ("", "missing.|copy()", &[]),
+        ("", "paint |+ 1", &["org.web.plus"]),
+        ("", "paint |- 1", &[]),
+        ("", "var own |by paint", &["org.web.getValue", "org.web.setValue"]),
+        ("import org.web.getValue", "var own |by paint", &["org.web.setValue"]),
+        ("import org.web.getValue", "val own |by paint", &[]),
     ] {
         assert_eq!(offered(imports, body), expected, "{imports}: {body}");
     }
@@ -2149,6 +2308,9 @@ fn a_word_alone_is_offered_what_each_this_around_it_has() {
     let of_till = ["http", "run", "last", "findLast", "close", "COUNT"];
     assert_eq!(kotlin("xx"), of_till);
     assert_eq!(kotlin("http { xx }"), [&["csrf", "token (org.web.token)"][..], &of_till].concat());
+    // Without its import `http { }` is no call, so what is in it brings it.
+    let without = offered(Language::Kotlin, "import org.web.Http\n\nclass Till(val http: Http) {\n    fun run() { http { xx } }\n}\n".to_string());
+    assert_eq!(without, ["csrf (org.web.invoke)", "token (org.web.token)", "http", "run"]);
     // The nearest one's `close` is the one meant.
     assert_eq!(kotlin("order.apply { xx }"), [&["total", "close"][..], &of_till[..4], &["COUNT"]].concat());
 }
@@ -2184,6 +2346,11 @@ fn a_word_in_a_nested_type_is_offered_what_the_types_around_it_have() {
     // Of a type without a value of the one around it.
     assert_eq!(java("static class Paid { void run() { xx } }"), ["run", "Paid", "PORT", "open", "Mode", "LOW"]);
     assert_eq!(java("static void run() { xx }"), ["run", "PORT", "open", "Mode", "LOW"]);
+
+    // Only from inside the type can its `private` ones be named.
+    assert_eq!(java("private static int kept; void run() { xx }")[..3], ["own", "kept", "run"]);
+    assert_eq!(java("private static int kept; static void run() { xx }")[..2], ["kept", "run"]);
+    assert_eq!(java("private static int kept; static class Paid { void run() { xx } }")[..2], ["run", "kept"]);
 
     let kotlin = |member: &str| alone(Language::Kotlin, format!("class Till : Page() {{\n    val own = 1\n    {member}\n}}\n"));
     assert_eq!(kotlin("fun run() { xx }"), ["own", "run", "title", "SIZE", "first"]);

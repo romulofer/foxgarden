@@ -674,13 +674,22 @@ impl ExtensionHandle {
         self.extension.implicit_receivers(language_id, tree, source, byte)
     }
 
+    pub fn receivers_around(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, byte: usize) -> Vec<ReceiverType> {
+        self.extension.receivers_around(language_id, tree, source, byte)
+    }
+
+    pub fn member_extensions(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, type_name: &str) -> Vec<crate::FreeMember> {
+        self.extension.member_extensions(language_id, tree, source, type_name)
+    }
+
     /// What the call whose arguments start at `start` may be of.
     pub fn call_targets(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, start: usize) -> Vec<crate::CallTarget> {
         self.extension.call_targets(language_id, tree, source, start)
     }
 
-    /// What the word that starts at `byte` may name of what extends a type.
-    pub fn extension_targets(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, byte: usize) -> Vec<crate::CallTarget> {
+    /// What the word or operator that starts at `byte` may name of what extends
+    /// a type.
+    pub fn extension_targets(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, byte: usize) -> Vec<Vec<crate::CallTarget>> {
         self.extension.extension_targets(language_id, tree, source, byte)
     }
 
@@ -740,6 +749,32 @@ impl ExtensionHandle {
         self.extension.name_site(language_id, tree, source, byte)
     }
 
+    pub fn described_function(&self, language_id: &str, described: &str) -> Option<TypeMember> {
+        self.extension.described_function(language_id, described)
+    }
+
+    pub fn hands_down_statics(&self, language_id: &str) -> bool {
+        self.extension.hands_down_statics(language_id)
+    }
+
+    pub fn import_aliases(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str) -> Vec<(String, String)> {
+        self.extension.import_aliases(language_id, tree, source)
+    }
+
+    pub fn declared_lambda(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        member: &crate::TypeMember,
+    ) -> Option<crate::TakenLambda> {
+        self.extension.declared_lambda(language_id, tree, source, member)
+    }
+
+    pub fn this_in_function(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, at: usize) -> Option<ReceiverType> {
+        self.extension.this_in_function(language_id, tree, source, at)
+    }
+
     pub fn declared_names(
         &self,
         language_id: &str,
@@ -752,6 +787,10 @@ impl ExtensionHandle {
 
     pub fn extended_type(&self, language_id: &str, member: &crate::FreeMember, types: &[String]) -> Option<usize> {
         self.extension.extended_type(language_id, member, types)
+    }
+
+    pub fn extending_member(&self, language_id: &str, member: &crate::FreeMember, types: &[String]) -> Option<TypeMember> {
+        self.extension.extending_member(language_id, member, types)
     }
 
     pub fn free_member_type(

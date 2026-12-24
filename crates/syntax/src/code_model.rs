@@ -16,7 +16,7 @@
 //! only list them twice.
 
 use fg_core::Language;
-use fg_extension::{CodeGeneration, FreeMember, MemberStep, MemberView, NameSite, ReceiverType, TypeDeclaration, TypeFields, TypeMember};
+use fg_extension::{CodeGeneration, FreeMember, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda, TypeDeclaration, TypeFields, TypeMember};
 use tree_sitter::Tree;
 
 use crate::providers::providers;
@@ -110,6 +110,20 @@ pub fn implicit_receivers(tree: &Tree, source: &str, language: Language, byte: u
         .unwrap_or_default()
 }
 
+/// What `this` is at `byte` and around it (`Extension::receivers_around`).
+pub fn receivers_around(tree: &Tree, source: &str, language: Language, byte: usize) -> Vec<ReceiverType> {
+    let extensions = &providers().extensions;
+    let mut receivers = extensions.iter().map(|extension| extension.receivers_around(language.id(), tree, source, byte));
+    receivers.find(|receivers| !receivers.is_empty()).unwrap_or_default()
+}
+
+/// What `type_name` declares for the values of another type
+/// (`Extension::member_extensions`).
+pub fn member_extensions(tree: &Tree, source: &str, language: Language, type_name: &str) -> Vec<FreeMember> {
+    let extensions = &providers().extensions;
+    extensions.iter().flat_map(|extension| extension.member_extensions(language.id(), tree, source, type_name)).collect()
+}
+
 /// The type of the member `step`, written in a file of the language `reader`,
 /// that `type_name` itself declares in `source` (`Extension::member_type`).
 pub fn member_type(
@@ -175,10 +189,39 @@ pub fn declared_types(path: &std::path::Path, source: &str, language: Language) 
         .unwrap_or_default()
 }
 
+/// The function a server describes with a completion
+/// (`Extension::described_function`).
+pub fn described_function(language: Language, described: &str) -> Option<TypeMember> {
+    providers().extensions.iter().find_map(|extension| extension.described_function(language.id(), described))
+}
+
+/// Whether another language's file has what a type of `language` inherits
+/// without a value (`Extension::hands_down_statics`).
+pub fn hands_down_statics(language: Language) -> bool {
+    providers().extensions.iter().any(|extension| extension.hands_down_statics(language.id()))
+}
+
+/// What `source` imports under another name (`Extension::import_aliases`).
+pub fn import_aliases(tree: &Tree, source: &str, language: Language) -> Vec<(String, String)> {
+    providers().extensions.iter().flat_map(|extension| extension.import_aliases(language.id(), tree, source)).collect()
+}
+
+/// The function that `member` is given last, as the type that tells it is
+/// declared in `source` (`Extension::declared_lambda`).
+pub fn declared_lambda(tree: &Tree, source: &str, language: Language, member: &TypeMember) -> Option<TakenLambda> {
+    providers().extensions.iter().find_map(|extension| extension.declared_lambda(language.id(), tree, source, member))
+}
+
 /// What the word that starts at `byte` may name of what other files declare
 /// (`Extension::name_site`).
 pub fn name_site(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<NameSite> {
     providers().extensions.iter().find_map(|extension| extension.name_site(language.id(), tree, source, byte))
+}
+
+/// What `this` is in the function that starts at byte `at`
+/// (`Extension::this_in_function`).
+pub fn this_in_function(tree: &Tree, source: &str, language: Language, at: usize) -> Option<ReceiverType> {
+    providers().extensions.iter().find_map(|extension| extension.this_in_function(language.id(), tree, source, at))
 }
 
 /// The names for what the word that starts at `byte` declares
@@ -194,6 +237,12 @@ pub fn extended_type(language: Language, member: &FreeMember, types: &[String]) 
         .extensions
         .iter()
         .find_map(|extension| extension.extended_type(language.id(), member, types))
+}
+
+/// `member` as a list shows it for a value of `types`
+/// (`Extension::extending_member`).
+pub fn extending_member(language: Language, member: &FreeMember, types: &[String]) -> Option<TypeMember> {
+    providers().extensions.iter().find_map(|extension| extension.extending_member(language.id(), member, types))
 }
 
 /// The type of `member`, one of the `free_members` of `source`, for `step`,

@@ -105,6 +105,25 @@ fn opens_a_block(line: &str) -> bool {
     false
 }
 
+/// Where Tab goes from the end of a call's arguments when an empty block follows
+/// them: from `fold(0|) { sum, order -> }` to `fold(0) { sum, order -> | }`, as a
+/// completion leaves it (`TakenLambda::after_others`). `None` anywhere else.
+pub(super) fn out_of_arguments(text: &str, cursor_char: usize) -> Option<(String, usize)> {
+    let cursor_byte = char_to_byte(text, cursor_char);
+    let block = text[cursor_byte..].strip_prefix(')')?.trim_start_matches(' ').strip_prefix('{')?;
+    let inside = &block[..block.find(['}', '\n'])?];
+    let end = cursor_byte + (text.len() - cursor_byte - block.len()) + inside.len();
+    let names = inside.trim_end_matches(' ');
+    let is_header = names.strip_suffix("->").is_some_and(|names| {
+        !names.trim().is_empty() && names.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | ',' | ' ' | '(' | ')'))
+    });
+    if !text[end..].starts_with('}') || !(names.is_empty() || is_header) {
+        return None;
+    }
+    let before = &text[..end - (inside.len() - names.len())];
+    Some((format!("{before}  {}", &text[end..]), before.chars().count() + 1))
+}
+
 /// Merges the line below `cursor_char` onto the current line — `Ctrl+J`'s
 /// "join lines" command. Returns `None` if the cursor is on the last line
 /// (nothing to join). The newline and the next line's leading whitespace
