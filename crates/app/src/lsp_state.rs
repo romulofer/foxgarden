@@ -108,6 +108,8 @@ enum Slot {
         save: SaveNotice,
         /// Whether the server answers `completionItem/resolve`.
         resolves_completions: bool,
+        /// Whether the server answers `textDocument/signatureHelp`.
+        offers_signature_help: bool,
         /// For a server that gives diagnostics only when asked.
         pull_diagnostics: Option<Box<PullDiagnostics>>,
         /// The files the server asked to be told about when they change on
@@ -560,6 +562,39 @@ impl LspState {
         session
             .send_request(HoverRequest::METHOD, serde_json::to_value(params).ok()?)
             .ok()
+    }
+
+    /// Asks what the call at `byte_offset` in `doc` takes
+    /// (`textDocument/signatureHelp`). `None` when the server does not tell, or
+    /// does not know the project yet.
+    pub fn request_signature_help(
+        &mut self,
+        doc: &mut Document,
+        byte_offset: usize,
+    ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
+        if !self.completion_server(doc).knows_the_project() {
+            return None;
+        }
+        let server_id = doc.language.and_then(|lang| self.lang_to_server.get(lang.id())).cloned()?;
+        let slot = self.servers.get_mut(&server_id)?;
+        if !matches!(slot, Slot::Ready { offers_signature_help: true, .. }) {
+            return None;
+        }
+        let lang_id = doc.language.map(|l| l.id()).unwrap_or("");
+        let display_name = slot_display_name(slot).to_string();
+        if !sync_one_document(slot, lang_id, &display_name, doc, &mut Vec::new()) {
+            return None;
+        }
+        let Slot::Ready { session, .. } = slot else { return None };
+        let params = lsp_types::SignatureHelpParams {
+            context: None,
+            text_document_position_params: lsp_types::TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri: file_uri(&doc.path).ok()? },
+                position: byte_to_utf16_position(&doc.buffer.to_string(), byte_offset),
+            },
+            work_done_progress_params: Default::default(),
+        };
+        session.send_request(lsp_types::request::SignatureHelpRequest::METHOD, serde_json::to_value(params).ok()?).ok()
     }
 
     /// Sends a `textDocument/definition` request at `byte_offset` in `doc` —
@@ -1052,6 +1087,7 @@ fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
                 let sync_kind = advertised_sync_kind(&result);
                 let save = SaveNotice::wanted_by(&result);
                 let resolves_completions = resolves_completions(&result);
+                let offers_signature_help = offers_signature_help(&result);
                 let pull_diagnostics = PullDiagnostics::offered_by(&result).map(Box::new);
                 if let Err(error) = running.session.initialized() {
                     let config = running.config.clone();
@@ -1070,6 +1106,7 @@ fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
                         sync_kind,
                         save,
                         resolves_completions,
+                        offers_signature_help,
                         pull_diagnostics,
                         file_watchers: FileWatchers::default(),
                         status_message: None,
@@ -1375,6 +1412,11 @@ impl SaveNotice {
 /// Whether `initialize`'s reply offers `completionItem/resolve`.
 fn resolves_completions(initialize_result: &serde_json::Value) -> bool {
     initialize_result.pointer("/capabilities/completionProvider/resolveProvider") == Some(&serde_json::Value::Bool(true))
+}
+
+/// Whether `initialize`'s reply offers `textDocument/signatureHelp`.
+fn offers_signature_help(initialize_result: &serde_json::Value) -> bool {
+    initialize_result.pointer("/capabilities/signatureHelpProvider").is_some_and(|offered| !matches!(offered, serde_json::Value::Null | serde_json::Value::Bool(false)))
 }
 
 /// The one `TextDocumentContentChangeEvent` that turns `old` into `new`:
@@ -1806,6 +1848,17 @@ fn initialize_params(display_name: &str, config: &SessionConfig) -> Result<Initi
                 hover: Some(lsp_types::HoverClientCapabilities {
                     dynamic_registration: Some(false),
                     content_format: Some(vec![lsp_types::MarkupKind::PlainText, lsp_types::MarkupKind::Markdown]),
+                }),
+                signature_help: Some(lsp_types::SignatureHelpClientCapabilities {
+                    dynamic_registration: Some(false),
+                    signature_information: Some(lsp_types::SignatureInformationSettings {
+                        documentation_format: Some(vec![lsp_types::MarkupKind::PlainText]),
+                        parameter_information: Some(lsp_types::ParameterInformationSettings {
+                            label_offset_support: Some(true),
+                        }),
+                        active_parameter_support: Some(true),
+                    }),
+                    context_support: Some(false),
                 }),
                 // Servers tag unused code (jdtls: an unused import or
                 // variable) only when the client says it reads the tag; the

@@ -1186,6 +1186,56 @@ fn offered_after(language: Language, shop: &str, body: &str, project: &fg_core::
     Some(labels(&items))
 }
 
+/// `Reply<Order>` and `Service<Order, Line>` are read in files that do not know
+/// the types they are given.
+#[test]
+fn a_dot_goes_through_the_projects_own_generic_types() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Reply.java", "package api;\nimport java.util.List;\nclass Reply<T> {\n    T data;\n    List<T> all;\n    Reply<List<T>> asList() { return null; }\n}\n"),
+        ("Service.java", "package api;\nabstract class Service<E extends Entity, L> extends Reader<E> {\n    protected E entity;\n    Reply<L> line() { return null; }\n    void run() {\n        entity.\n    }\n}\n"),
+        ("Reader.java", "package api;\ninterface Reader<R> {\n    R read(int id);\n}\n"),
+        ("Entity.java", "package shop;\nclass Entity {\n    int id;\n}\n"),
+        ("Order.java", "package shop;\nclass Order {\n    int total;\n}\n"),
+        ("Till.java", "package shop;\nclass Till {\n    static class Line { int old; }\n}\n"),
+        ("Cell.kt", "package api\nclass Cell<T>(val value: T, val next: Cell<T>?) {\n    val last = next!!.value\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let free_members = FreeMembers::default();
+    let offered = |language: Language, shop: &str, body: &str| {
+        test_support::install_grammars();
+        let source = shop.replace("BODY", &format!("{body}.x;"));
+        let end = source.find(".x;").unwrap();
+        let receiver = source[..end].rsplit(|c: char| !c.is_alphanumeric()).next().unwrap().to_string();
+        let mut parser = IncrementalParser::new(language).unwrap();
+        // The file is open, with more in it than on disk.
+        let path = dir.path().join("Till.java");
+        let known = KnownTypes { project: Some(&project), library: None, free_members: &free_members, path: &path };
+        let items = super::super::dot_completion_candidates(language, parser.parse(&source), &source, end, &receiver, known);
+        labels(&items.unwrap_or_default())
+    };
+    let till = "package shop;\nclass Till extends Service<Order, Till.Line> {\n    static class Line { int count; }\n    void run(Reply<Order> reply, Reply<Reply<Line>> deep, Cell<Order> cell) {\n        BODY\n    }\n}\n";
+    let java = |body: &str| offered(Language::Java, till, body);
+    assert_eq!(java("reply.data"), ["total"]);
+    assert_eq!(java("reply.all.get(0)"), ["total"]);
+    assert_eq!(java("reply.asList().data.get(0)"), ["total"]);
+    assert_eq!(java("deep.data.data"), ["count"], "the edited text, not the file");
+    assert_eq!(java("entity"), ["total"]);
+    assert_eq!(java("line().data"), ["count"]);
+    assert_eq!(java("read(1)"), ["total"], "through two supertypes");
+    assert_eq!(java("cell.getNext().getValue()"), ["total"]);
+    let service = "package api;\nabstract class Service<E extends Entity> {\n    protected E entity;\n    void run() {\n        BODY\n    }\n}\n";
+    assert_eq!(offered(Language::Java, service, "entity"), ["id"], "what its bound has");
+
+    let shop = "package shop\nclass Shop(val reply: Reply<Order>, val cell: Cell<Reply<Order>>) {\n    fun run() {\n        BODY\n    }\n}\n";
+    let kotlin = |body: &str| offered(Language::Kotlin, shop, body);
+    assert_eq!(kotlin("reply.data"), ["total"]);
+    assert_eq!(kotlin("cell.next.value.asList()"), ["all", "asList", "data"]);
+    assert_eq!(kotlin("cell.last.data"), ["total"], "told by its value");
+}
+
 /// Each type on the way is in a file of its own.
 #[test]
 fn a_dot_after_a_java_lambda_offers_what_it_returns() {
@@ -1239,6 +1289,45 @@ fn a_dot_offers_what_lombok_adds_to_a_class() {
         ("Order.builder()@.", &["customer", "build"]),
         ("Order.builder().customer(null).build()@.", &["getCustomer", "setCustomer", "getId"]),
         ("Order.OrderBuilder builder = null; builder@.", &["customer", "build"]),
+    ] {
+        let mut offered = offered_after(Language::Java, shop, body, &project).unwrap_or_default();
+        let mut expected = expected.to_vec();
+        offered.sort();
+        expected.sort();
+        assert_eq!(offered, expected, "{body}");
+    }
+}
+
+/// Each type is in a file of its own, the builders' superclass included.
+#[test]
+fn a_dot_offers_what_lombok_takes_from_other_types() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Entity.java", "import lombok.experimental.SuperBuilder;\n@SuperBuilder\nabstract class Entity {\n    Long id;\n}\n"),
+        ("Sale.java", "import lombok.experimental.SuperBuilder;\n@SuperBuilder\nclass Sale extends Entity {\n    int total;\n}\n"),
+        ("Order.java", "import lombok.experimental.*;\n@SuperBuilder @FieldNameConstants\nclass Order extends Sale {\n    Customer customer;\n}\n"),
+        ("Customer.java", "import lombok.experimental.Delegate;\nclass Customer {\n    @Delegate private Address address;\n    String name;\n}\n"),
+        ("Address.java", "class Address extends Place {\n    int number;\n    static void check() { }\n    Street street() { return null; }\n}\n"),
+        ("Place.java", "class Place {\n    int floor;\n    int height(int above) { return 0; }\n}\n"),
+        ("Street.java", "class Street {\n    String name;\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let shop = "class Shop {\n    void run(Order order, Customer customer) {\n        BODY\n    }\n}\n";
+    let of_order = &["customer", "build", "total", "id"][..];
+
+    for (body, expected) in [
+        ("Order.builder()@.", of_order),
+        ("Order.builder().id(1L)@.", of_order),
+        ("Order.builder().id(1L).total(2).customer(null).id(3L)@.", of_order),
+        ("Order.builder().id(1L).build()@.", &["customer", "total", "id"]),
+        ("Sale.builder().id(1L)@.", &["total", "build", "id"]),
+        ("Order.Fields@.", &["customer"]),
+        // Neither its fields nor what is static.
+        ("customer@.", &["name", "street", "height"]),
+        ("customer.street()@.", &["name"]),
+        ("customer.number@.", &[]),
     ] {
         let mut offered = offered_after(Language::Java, shop, body, &project).unwrap_or_default();
         let mut expected = expected.to_vec();

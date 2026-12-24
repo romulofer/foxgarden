@@ -234,11 +234,11 @@ fn override_method_finds_an_inherited_method_via_the_project_tree() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("Base.java"),
-        "public class Base {\n    public void run() {\n    }\n}\n",
+        "public class Base<T> {\n    public T run(T given) {\n    }\n}\n",
     )
     .unwrap();
     let foo_path = dir.path().join("Foo.java");
-    std::fs::write(&foo_path, "public class Foo extends Base {\n}\n").unwrap();
+    std::fs::write(&foo_path, "import java.time.LocalDate;\npublic class Foo extends Base<LocalDate> {\n}\n").unwrap();
 
     let mut doc = Document::open(foo_path, test_support::languages()).unwrap();
     let mut parser = parsed(Language::Java, &doc.buffer.to_string());
@@ -269,6 +269,7 @@ fn override_method_finds_an_inherited_method_via_the_project_tree() {
             &mut None,
             &mut None,
             &mut HoverState::default(),
+            &mut ParameterInfoState::default(),
             &mut GotoDefinitionState::default(),
             &mut PeekState::default(),
             EditorRequests::default(),
@@ -318,6 +319,7 @@ fn override_method_finds_an_inherited_method_via_the_project_tree() {
             &mut override_method_dialog,
             &mut None,
             &mut HoverState::default(),
+            &mut ParameterInfoState::default(),
             &mut GotoDefinitionState::default(),
             &mut PeekState::default(),
             EditorRequests::default(),
@@ -340,7 +342,10 @@ fn override_method_finds_an_inherited_method_via_the_project_tree() {
     assert_eq!(last_error, None);
     let dialog = override_method_dialog.expect("Base.run() should be found as an overridable method");
     assert_eq!(dialog.methods().len(), 1);
-    assert_eq!(dialog.methods()[0].name, "run");
+    let run = &dialog.methods()[0];
+    assert_eq!(run.name, "run");
+    // As the class that overrides it writes them.
+    assert_eq!((run.type_text.as_str(), run.params[0].0.as_str()), ("LocalDate", "LocalDate"));
 }
 
 #[test]
@@ -384,6 +389,7 @@ fn override_method_excludes_a_method_the_current_class_already_overrides() {
             &mut None,
             &mut None,
             &mut HoverState::default(),
+            &mut ParameterInfoState::default(),
             &mut GotoDefinitionState::default(),
             &mut PeekState::default(),
             EditorRequests::default(),
@@ -432,6 +438,7 @@ fn override_method_excludes_a_method_the_current_class_already_overrides() {
             &mut override_method_dialog,
             &mut None,
             &mut HoverState::default(),
+            &mut ParameterInfoState::default(),
             &mut GotoDefinitionState::default(),
             &mut PeekState::default(),
             EditorRequests::default(),
@@ -492,6 +499,7 @@ fn override_method_on_a_superclass_not_found_in_the_project_reports_why() {
             &mut None,
             &mut None,
             &mut HoverState::default(),
+            &mut ParameterInfoState::default(),
             &mut GotoDefinitionState::default(),
             &mut PeekState::default(),
             EditorRequests::default(),
@@ -541,6 +549,7 @@ fn override_method_on_a_superclass_not_found_in_the_project_reports_why() {
             &mut override_method_dialog,
             &mut None,
             &mut HoverState::default(),
+            &mut ParameterInfoState::default(),
             &mut GotoDefinitionState::default(),
             &mut PeekState::default(),
             EditorRequests::default(),

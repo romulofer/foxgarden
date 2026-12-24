@@ -14,7 +14,7 @@ use crate::style::icons;
 use crate::style::indent::IndentSettings;
 use crate::style::view::ViewSettings;
 use crate::widgets::editor::{
-    self, AccessorKind, CompletionState, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, HoverState,
+    self, AccessorKind, CompletionState, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, HoverState, ParameterInfoState,
     OverrideMethodDialog, PeekState, UserTemplates,
 };
 use crate::widgets::modal::show_modal;
@@ -151,6 +151,7 @@ pub fn show(
     override_method_dialog: &mut Option<OverrideMethodDialog>,
     completion: &mut Option<CompletionState>,
     hover: &mut HoverState,
+    parameter_info: &mut ParameterInfoState,
     goto_definition: &mut GotoDefinitionState,
     peek: &mut PeekState,
     requests: crate::widgets::editor::EditorRequests,
@@ -368,6 +369,7 @@ pub fn show(
         // an open dialog.
         *completion = None;
         hover.clear();
+        parameter_info.clear();
         peek.clear();
         find_references.clear();
         rename_box.clear();
@@ -538,6 +540,7 @@ pub fn show(
                         override_method_dialog,
                         completion,
                         hover,
+                        parameter_info,
                         goto_definition,
                         peek,
                         requests_for_pane,

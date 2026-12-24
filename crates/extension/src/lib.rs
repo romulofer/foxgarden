@@ -53,7 +53,7 @@ pub use analyzers::{
 pub use arguments::split_arguments;
 pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
-    CodeGeneration, FreeMember, GivenValue, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
+    CallTarget, CodeGeneration, FreeMember, GivenValue, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
     Visibility, split_name,
 };
 pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
@@ -778,6 +778,17 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
+    /// Changes to the project's own files that would make a failed build of
+    /// `tool_id`'s succeed: the setting that keeps a code generator from
+    /// running, say. `problems` are those its output named
+    /// ([`Self::parse_build_output_line`]). Empty — the default — when there are
+    /// none. Asked once when a build fails, so it may read a build file but must
+    /// not run anything. [`Self::apply_project_fix`] applies them too, and then
+    /// the project is built anew ([`BuildTask::Rebuild`]).
+    fn failed_build_fixes(&self, _tool_id: &str, _project_root: &Path, _problems: &[BuildProblem]) -> Vec<ProjectFix> {
+        Vec::new()
+    }
+
     /// `text`, the current text of `fix.file`, with one of this extension's
     /// own `project_fixes` applied. `None` when it no longer applies, and for
     /// another extension's fix.
@@ -860,7 +871,8 @@ pub trait Extension: Send + Sync {
 
     /// Every type `type_name` (declared in `source`) extends or implements, the
     /// one [`Self::supertype`] names first, and the one every type has in common
-    /// last. None has steps.
+    /// last. None has steps. After them come, with [`MemberView::Outside`], the
+    /// types it does not extend but has the methods of, by delegating to them.
     fn supertypes(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _type_name: &str) -> Vec<ReceiverType> {
         Vec::new()
     }
@@ -905,6 +917,20 @@ pub trait Extension: Send + Sync {
         _byte: usize,
         _receiver: &str,
     ) -> Option<ReceiverType> {
+        None
+    }
+
+    /// What the call whose arguments start at `start`, right after their `(`,
+    /// may be of, the likeliest first: the core shows the parameters of the
+    /// first that has any method. Empty for anything that is no call.
+    fn call_targets(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _start: usize) -> Vec<CallTarget> {
+        Vec::new()
+    }
+
+    /// A parameter as `language_id` writes it, `Long id` or `id: Long`. Either
+    /// part may be empty when it is not known. `None` for a language that is
+    /// not this extension's.
+    fn parameter_text(&self, _language_id: &str, _type_text: &str, _name: &str) -> Option<String> {
         None
     }
 

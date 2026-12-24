@@ -61,6 +61,9 @@ pub enum MemberView {
     /// value of it, such as static members, enum constants and the types
     /// declared in it.
     Static,
+    /// What creates a value of it: a [`MemberKind::Method`] with the type's own
+    /// name for each way to.
+    Constructors,
     /// The methods a subtype may override — the candidates "Override
     /// Method" offers.
     Overridable,
@@ -163,6 +166,18 @@ pub fn split_name(qualified_name: &str) -> (&str, &str) {
     qualified_name.rsplit_once('.').unwrap_or(("", qualified_name))
 }
 
+/// What a call may be of: one of the methods `name` of a type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallTarget {
+    /// The type, seen as [`MemberView::Constructors`] when the call creates a
+    /// value of it.
+    pub owner: ReceiverType,
+    pub name: String,
+    /// It is written alone, as `create` is in `create(1)`: it may also be a
+    /// [`FreeMember`] that extends no type.
+    pub is_unqualified: bool,
+}
+
 /// One of the values a member is called with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GivenValue {
@@ -179,8 +194,11 @@ pub struct GivenValue {
 /// What the receiver written before a `.` resolves to, or a member's type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiverType {
-    /// The type, as `Extension::type_members` and `Extension::supertype` know
-    /// it.
+    /// The type, as `Extension::type_members`, `Extension::member_type` and
+    /// `Extension::supertypes` know it. It may have type arguments
+    /// (`Box<com.example.Order>`), which the extension names so that it
+    /// understands them in whatever file declares the type: the core passes the
+    /// name on as it is, and the answers have them in place of its parameters.
     pub type_name: String,
     /// The name the type's source file goes by: the type's own or, for one
     /// declared inside another, the outermost type's.
@@ -199,6 +217,10 @@ pub struct ReceiverType {
     /// be declared in another file, so the core asks for one at a time
     /// (`Extension::member_type`). Empty when `type_name` is the answer.
     pub steps: Vec<MemberStep>,
+    /// A member's type that is the one of the value it is called on, which may
+    /// extend `type_name`: what the methods of a builder return that others
+    /// extend.
+    pub is_the_receivers: bool,
 }
 
 /// One piece of code the user asked the editor to generate.

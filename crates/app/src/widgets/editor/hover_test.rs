@@ -324,6 +324,7 @@ fn paused_editor() -> (tempfile::TempDir, egui_kittest::Harness<'static, Editor>
                 &mut editor.hover,
                 &mut Default::default(),
                 &mut Default::default(),
+                &mut Default::default(),
                 Default::default(),
                 &mut None,
                 &mut Vec::new(),

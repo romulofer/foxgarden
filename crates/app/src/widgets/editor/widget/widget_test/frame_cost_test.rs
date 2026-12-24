@@ -83,6 +83,7 @@ fn frame_costs(source: &str) -> (Duration, Duration) {
                     &mut None,
                     &mut completion,
                     &mut HoverState::default(),
+                    &mut ParameterInfoState::default(),
                     &mut GotoDefinitionState::default(),
                     &mut PeekState::default(),
                     EditorRequests::default(),

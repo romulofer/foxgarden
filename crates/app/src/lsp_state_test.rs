@@ -538,6 +538,7 @@ sys.stdin.buffer.read()
                 sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
                 save: SaveNotice::No,
                 resolves_completions: false,
+                offers_signature_help: true,
                 pull_diagnostics: None,
                 file_watchers: Default::default(),
                 status_message: None,
@@ -727,6 +728,7 @@ fn a_document_outside_the_servers_root_is_never_opened_on_it() {
         sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
         save: SaveNotice::No,
         resolves_completions: false,
+        offers_signature_help: true,
         pull_diagnostics: None,
         file_watchers: Default::default(),
         status_message: None,
@@ -790,6 +792,7 @@ fn a_server_asked_for_diagnostics_is_told_which_unopened_files_changed_on_disk()
         sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
         save: SaveNotice::No,
         resolves_completions: false,
+        offers_signature_help: true,
         pull_diagnostics,
         file_watchers: Default::default(),
         status_message: None,
@@ -833,6 +836,7 @@ fn a_server_is_told_of_the_changed_files_its_watchers_registered() {
             sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
             save: SaveNotice::No,
             resolves_completions: false,
+            offers_signature_help: true,
             pull_diagnostics: None,
             file_watchers: Default::default(),
             status_message: None,
@@ -868,6 +872,7 @@ fn ready_slot_around(session: LspSession) -> Slot {
         sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
         save: SaveNotice::No,
         resolves_completions: false,
+        offers_signature_help: true,
         pull_diagnostics: None,
         file_watchers: Default::default(),
         status_message: None,
@@ -2738,3 +2743,35 @@ pub(crate) mod led_server_test;
 
 #[path = "lsp_state_test/lombok_project_test.rs"]
 pub(crate) mod lombok_project_test;
+
+/// What jdt.ls itself says a call takes reads as `parameter_info` expects.
+#[test]
+#[ignore = "needs a real jdtls install and a JDK 21; run with --ignored"]
+fn java_signature_help_against_a_real_server_lists_the_overloads() {
+    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+    let source = "public class Sample {\n    void run() {\n        \"a\".substring(1, );\n    }\n}\n";
+    let dir = test_support::tempdir();
+    let path = test_support::write_file(dir.path(), "Sample.java", source);
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    let mut settings = LspSettings { enabled: true, ..Default::default() }.with_binary("jdtls", &binary.display().to_string());
+    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+
+    let mut state = LspState::default();
+    sync_until_java_ready(&mut state, &settings, dir.path(), &mut doc, test_support::languages());
+    let caret = source.find(", )").unwrap() + 2;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let reply = loop {
+        state.sync(&settings, Some(dir.path()), std::slice::from_mut(&mut doc), test_support::languages(), &noop_waker());
+        let reply = state.request_signature_help(&mut doc, caret).map(|rx| rx.recv_timeout(Duration::from_secs(60)));
+        if let Some(Ok(Ok(reply))) = reply
+            && reply["signatures"].as_array().is_some_and(|signatures| !signatures.is_empty())
+        {
+            break reply;
+        }
+        assert!(Instant::now() < deadline, "jdtls never told of the call");
+        std::thread::sleep(Duration::from_secs(1));
+    };
+    println!("{reply:#}");
+    assert_eq!(reply["signatures"].as_array().unwrap().len(), 2, "{reply:#}");
+    assert!(reply["signatures"][0]["parameters"][0]["label"].is_string() || reply["signatures"][0]["parameters"][0]["label"].is_array());
+}

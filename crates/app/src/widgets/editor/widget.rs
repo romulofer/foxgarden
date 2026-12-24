@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use egui::{Event, FontId, Key};
 use fg_core::{Diagnostic, Document, Language, Project};
-use fg_extension::TypeLibrary;
+use fg_extension::{CallTarget, TypeLibrary};
 use ropey::Rope;
 use syntax::{FreeMember, GivenValue, IncrementalParser, MemberKind, MemberStep, MemberView, ReceiverType, Tree, TypeMember, Visibility};
 
@@ -33,6 +33,7 @@ use super::diff_gutter;
 use super::folding;
 use super::hover::HoverState;
 use super::multi_cursor::{self, MultiEditOp};
+use super::parameter_info::{self, ParameterInfoState};
 use super::painting::{
     paint_blame_annotation, paint_bracket_match, paint_diagnostic_ruler, paint_diagnostics, paint_extra_selections,
     paint_indent_guides, paint_line_numbers, paint_occurrence_highlights, paint_paused_line_highlight,
@@ -590,6 +591,7 @@ pub fn show(
     override_method_dialog: &mut Option<OverrideMethodDialog>,
     completion: &mut Option<CompletionState>,
     hover: &mut HoverState,
+    parameter_info: &mut ParameterInfoState,
     goto_definition: &mut GotoDefinitionState,
     peek: &mut PeekState,
     requests: EditorRequests,
@@ -760,7 +762,7 @@ pub fn show(
     // current word still acts as the initial filter prefix instead of every
     // candidate showing unfiltered.
     if !multi_cursor_active_at_start && !doc.read_only {
-        let ctrl_space_pressed = ui.input(|i| shortcut::pressed(i, Key::Space, |held| held.command));
+        let ctrl_space_pressed = ui.input(|i| shortcut::pressed(i, Key::Space, |held| held.command && !held.shift));
         let ctrl_space_caret = ctrl_space_pressed
             .then(|| text_area::peek_caret(ui.ctx(), widget_id).map(|c| c.primary))
             .flatten()
@@ -792,6 +794,16 @@ pub fn show(
                 });
         }
     }
+
+    // Escape closes the completion popup first when both are open.
+    if completion.is_none()
+        && parameter_info.is_visible_in(widget_id)
+        && take_event(ui, |e| matches!(e, Event::Key { key: Key::Escape, pressed: true, .. })).is_some()
+    {
+        parameter_info.clear();
+    }
+    let mut opens_parameter_info =
+        !multi_cursor_active_at_start && ui.input(|i| shortcut::pressed(i, Key::Space, |held| held.command && held.shift));
 
     // The keys of the open quick-fix picker, before anything else sees them.
     if code_action_gutter.is_picking() {
@@ -953,6 +965,8 @@ pub fn show(
                             apply_edit(ui.ctx(), widget_id, doc, parser, &old_text, &new_text);
                             manual_caret = Some(Caret::at(new_cursor_char));
                             old_text = new_text;
+                            // A function accepted: its arguments come next.
+                            opens_parameter_info |= old_text[..char_to_byte(&old_text, new_cursor_char)].ends_with('(');
                             // A folder accepted in a path string goes on to
                             // list what is inside it.
                             if item.kind == CompletionKind::Folder {
@@ -2457,11 +2471,14 @@ pub fn show(
                                         return;
                                     };
                                     let super_tree = super_parser.parse(&super_source);
+                                    // With the type arguments it is extended with.
+                                    let extended = syntax::supertypes(tree, &text_now, language, &class_name).into_iter().next();
+                                    let extended = extended.filter(|extended| extended.source_name == super_name);
                                     let inherited = syntax::type_members(
                                         super_tree,
                                         &super_source,
                                         language,
-                                        &super_name,
+                                        extended.as_ref().map_or(&super_name, |extended| &extended.type_name),
                                         MemberView::Overridable,
                                         language,
                                     );
@@ -2558,6 +2575,7 @@ pub fn show(
     // it happens, rather than one frame late. `pane_rect` is what
     // `popup_position` clamps against.
     let mut popup_is_painted = false;
+    let mut completion_id = None;
     if let Some(state) = completion.as_ref() {
         match shell_out.caret.map(|c| char_to_byte(&old_text, c.primary)) {
             Some(cursor_byte) if !state.visible(&old_text, cursor_byte).is_empty() => {
@@ -2572,12 +2590,44 @@ pub fn show(
                     pane_rect,
                 );
                 popup_is_painted = true;
+                completion_id = Some(popup_id);
             }
             // Empty right now, but the server could still fill it (a
             // JDK/stdlib-typed receiver has no local candidates at all until
             // it answers) — stay open with nothing painted this frame.
             Some(cursor_byte) if state.may_still_fill(&old_text, cursor_byte, lsp.completion_server(doc)) => {}
             _ => *completion = None,
+        }
+    }
+
+    // What the call at the caret takes. The caret is where it will be: an
+    // accepted completion or an edit of this frame's may have moved it.
+    opens_parameter_info |= !multi_cursor_active_at_start
+        && !doc.read_only
+        && text_changed_this_frame
+        && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if s == "(" || s == ",")));
+    if opens_parameter_info || parameter_info.is_of(widget_id) {
+        let caret = manual_caret.as_ref().or(shell_out.caret.as_ref()).filter(|_| shell_out.caret.is_some());
+        if let Some(caret) = caret
+            && let Some(language) = doc.language
+            && doc.extra_selections.is_empty()
+        {
+            let text = &old_text;
+            let caret = parameter_info::Caret {
+                editor: widget_id,
+                language,
+                parser: parser.as_ref(),
+                text,
+                byte: char_to_byte(text, caret.primary),
+            };
+            // A click elsewhere is about something else.
+            let clicked = ui.input(|i| i.pointer.any_down());
+            parameter_info.follow(&caret, doc, lsp, opens_parameter_info, clicked);
+            find_signatures(parameter_info, &caret, doc, project, lsp, config_properties);
+            let completion_rect = completion_id.and_then(|id| ui.ctx().memory(|memory| memory.area_rect(id)));
+            parameter_info.paint(ui, &shell_out.base, doc, &caret, pane_rect, completion_rect);
+        } else {
+            parameter_info.clear();
         }
     }
 
@@ -3346,11 +3396,7 @@ fn dot_completion_candidates(
     let (resolved, places) = types.follow(found, &edited, &mut steps_left)?;
 
     let own: Vec<TypeMember> = places.iter().flat_map(|place| types.members(place, resolved.view)).collect();
-    let inherited_view = match resolved.view {
-        MemberView::Inside | MemberView::Inherited => Some(MemberView::Inherited),
-        MemberView::Outside => Some(MemberView::Outside),
-        MemberView::Static | MemberView::Overridable => None,
-    };
+    let inherited_view = inherited_view(resolved.view);
     let extending = match resolved.view {
         MemberView::Inside | MemberView::Outside => types.extending(&resolved, &places, &edited),
         _ => Vec::new(),
@@ -3358,8 +3404,9 @@ fn dot_completion_candidates(
     let mut members = own;
     if let Some(view) = inherited_view {
         let own_places = places.len();
-        for supertype in types.up_from(places).skip(own_places) {
-            let mut inherited = types.members(&supertype, view);
+        for Ancestor { place, is_delegate } in types.up_from(places).skip(own_places) {
+            let mut inherited = types.members(&place, if is_delegate { MemberView::Outside } else { view });
+            inherited.retain(|member| !is_delegate || member.kind == MemberKind::Method);
             inherited.retain(|member| !members.iter().any(|own| is_overridden_by(member, own)));
             members.extend(inherited);
         }
@@ -3370,6 +3417,57 @@ fn dot_completion_candidates(
     let extending: Vec<CompletionItem> =
         extending.map(|(free, import)| CompletionItem { import, ..CompletionItem::of_member(free.member) }).collect();
     Some(members.into_iter().map(CompletionItem::of_member).chain(extending).collect()).filter(|items: &Vec<_>| !items.is_empty())
+}
+
+/// What a type seen as `view` has of those it extends.
+fn inherited_view(view: MemberView) -> Option<MemberView> {
+    match view {
+        MemberView::Inside | MemberView::Inherited => Some(MemberView::Inherited),
+        MemberView::Outside => Some(MemberView::Outside),
+        MemberView::Static | MemberView::Constructors | MemberView::Overridable => None,
+    }
+}
+
+/// Looks up what the call `info` wants to know of may take, in the project's
+/// files and the libraries.
+fn find_signatures(
+    info: &mut ParameterInfoState,
+    caret: &parameter_info::Caret,
+    doc: &Document,
+    project: Option<&Project>,
+    lsp: &crate::lsp_state::LspState,
+    config_properties: &mut crate::panels::config_properties::ConfigPropertiesState,
+) {
+    let address = |library: &Option<std::sync::Arc<dyn TypeLibrary>>| library.as_ref().map(|library| std::sync::Arc::as_ptr(library).addr());
+    config_properties.type_library.poll();
+    if info.wanted(address(&config_properties.type_library.library())).is_none() {
+        return;
+    }
+    let has_no_server = lsp.completion_server(doc) == crate::lsp_state::CompletionServer::Absent;
+    config_properties.type_library.refresh(caret.language, has_no_server);
+    let library = config_properties.type_library.library();
+    let Some(start) = info.wanted(address(&library)) else { return };
+    let free_members = config_properties.free_members.found();
+    let known = KnownTypes { project, library: library.as_deref(), free_members: &free_members, path: &doc.path };
+    let tree = caret.parser.and_then(|parser| parser.tree());
+    let found = tree.map(|tree| called_members(caret.language, tree, caret.text, start, known)).unwrap_or_default();
+    let signatures = found.iter().map(|member| parameter_info::Signature::of_member(caret.language, member)).collect();
+    info.set_found(signatures, address(&library));
+}
+
+/// What the call whose arguments start at `start` may be of: the methods, or
+/// what creates a value, of the first type that has any, else the functions
+/// declared outside of any type.
+fn called_members(language: Language, tree: &Tree, source: &str, start: usize, known: KnownTypes) -> Vec<TypeMember> {
+    let targets = syntax::call_targets(tree, source, language, start);
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    let edited = Rc::new(ParsedFile { language, tree: tree.clone(), source: source.to_string() });
+    let types = TypeLookup::new(language, known, edited.clone());
+    let unqualified = targets.iter().find(|target| target.is_unqualified).map(|target| target.name.clone());
+    let of_types = targets.into_iter().map(|target| types.overloads(target, &edited)).find(|found| !found.is_empty());
+    of_types.or_else(|| unqualified.map(|name| types.free_overloads(&name, &edited))).unwrap_or_default()
 }
 
 /// Where the types a file uses are told, apart from the file itself.
@@ -3414,6 +3512,14 @@ impl TypePlace {
             _ => false,
         }
     }
+}
+
+/// A type whose members another has.
+struct Ancestor {
+    place: TypePlace,
+    /// The other does not extend it: it hands calls on to one, so only the
+    /// methods are its own too.
+    is_delegate: bool,
 }
 
 /// Finds the types dot-completion goes through in the project's files and its
@@ -3464,13 +3570,19 @@ impl<'a> TypeLookup<'a> {
             let returns = step.returns.take().and_then(|returns| self.follow_to_name(*returns, &file, steps_left));
             step.returns = returns.map(Box::new);
             // Declared by the type itself, else by the nearest supertype.
-            let of_type = self.up_from(places.clone()).find_map(|place| self.member_type(&place, &mut step, &file, steps_left));
+            let is_call = step.arguments.is_some();
+            let of_type = self
+                .up_from(places.clone())
+                .filter(|ancestor| is_call || !ancestor.is_delegate)
+                .find_map(|ancestor| self.member_type(&ancestor.place, &mut step, &file, steps_left));
             let (mut member_type, declared_in) = of_type.or_else(|| self.free_member_type(&found, &places, &step, &file))?;
             let mut first = written_in(&declared_in, &mut member_type.steps);
             first.append(&mut steps);
             steps = first;
-            places = self.places_of(&member_type, &declared_in);
-            found = member_type;
+            if !member_type.is_the_receivers {
+                places = self.places_of(&member_type, &declared_in);
+                found = member_type;
+            }
         }
         Some((found, places))
     }
@@ -3583,6 +3695,51 @@ impl<'a> TypeLookup<'a> {
         kept
     }
 
+    /// Everything that `target`, an answer about `asked`, may call.
+    fn overloads(&self, target: CallTarget, asked: &Rc<ParsedFile>) -> Vec<TypeMember> {
+        let name = target.name;
+        let mut steps_left = MAX_MEMBER_STEPS;
+        let Some((owner, places)) = self.follow(target.owner, asked, &mut steps_left) else { return Vec::new() };
+        let named = |place: &TypePlace, view: MemberView| match place {
+            TypePlace::Source { .. } => {
+                // `this(1)` calls the constructor by another name.
+                let is_it = |member: &TypeMember| member.kind == MemberKind::Method && (view == MemberView::Constructors || member.name == name);
+                self.members(place, view).into_iter().filter(is_it).collect()
+            }
+            TypePlace::Library { type_name, .. } => {
+                self.known.library.map(|library| library.overloads(self.reader.id(), type_name, view, &name)).unwrap_or_default()
+            }
+        };
+        let mut found: Vec<TypeMember> = Vec::new();
+        let mut add = |members: Vec<TypeMember>| {
+            for member in members {
+                let types = |member: &TypeMember| member.params.iter().map(|(type_, _)| type_.clone()).collect::<Vec<_>>();
+                if !found.iter().any(|known| types(known) == types(&member)) {
+                    found.push(member);
+                }
+            }
+        };
+        places.iter().for_each(|place| add(named(place, owner.view)));
+        if let Some(view) = inherited_view(owner.view) {
+            for Ancestor { place, is_delegate } in self.up_from(places.clone()).skip(places.len()) {
+                add(named(&place, if is_delegate { MemberView::Outside } else { view }));
+            }
+            let extending = self.extending(&owner, &places, asked).into_iter().map(|(free, _)| free.member);
+            add(extending.filter(|member| member.kind == MemberKind::Method && member.name == name).collect());
+        }
+        found
+    }
+
+    /// The functions `name` that files declare outside of any type: those
+    /// `reading` can call as it is, else those it has to import first.
+    fn free_overloads(&self, name: &str, reading: &ParsedFile) -> Vec<TypeMember> {
+        let is_it = |free: &FreeMember| free.extends.is_empty() && free.member.kind == MemberKind::Method && free.member.name == name;
+        let named = self.free_members(reading.language).map(|(_, free)| free).filter(|free| is_it(free));
+        let (at_hand, others): (Vec<&FreeMember>, Vec<&FreeMember>) = named.partition(|free| import_of(free, reading).is_none());
+        let kept = if at_hand.is_empty() { others } else { at_hand };
+        kept.into_iter().map(|free| free.member.clone()).collect()
+    }
+
     /// The functions and properties that files in `language` declare outside of
     /// any type and the edited one can use, each with its file, `None` for the
     /// edited one's own.
@@ -3602,8 +3759,8 @@ impl<'a> TypeLookup<'a> {
         // Its own too when no place tells of it: its file may be named after
         // another type.
         let mut names: Vec<String> = Some(found.type_name.clone()).filter(|name| !name.is_empty()).into_iter().collect();
-        for place in self.up_from(places.to_vec()) {
-            match (place, self.known.library) {
+        for ancestor in self.up_from(places.to_vec()).filter(|ancestor| !ancestor.is_delegate) {
+            match (ancestor.place, self.known.library) {
                 (TypePlace::Source { type_name, .. }, _) => names.push(type_name),
                 (TypePlace::Library { type_name, .. }, Some(library)) => {
                     names.extend(library.type_and_supertypes(language.id(), &type_name));
@@ -3657,24 +3814,27 @@ impl<'a> TypeLookup<'a> {
 
     /// `places`, then those of every supertype, the project's from the nearest
     /// on and then the libraries', which tell what they inherit themselves.
-    fn up_from(&self, places: Vec<TypePlace>) -> impl Iterator<Item = TypePlace> {
+    fn up_from(&self, places: Vec<TypePlace>) -> impl Iterator<Item = Ancestor> {
         let mut seen = places.clone();
-        let (mut next, mut of_libraries): (VecDeque<_>, VecDeque<_>) =
-            places.into_iter().partition(|place| matches!(place, TypePlace::Source { .. }));
+        let own = places.into_iter().map(|place| Ancestor { place, is_delegate: false });
+        let is_source = |ancestor: &Ancestor| matches!(ancestor.place, TypePlace::Source { .. });
+        let (mut next, mut of_libraries): (VecDeque<_>, VecDeque<_>) = own.partition(is_source);
         std::iter::from_fn(move || {
-            let place = next.pop_front().or_else(|| of_libraries.pop_front())?;
-            if let TypePlace::Source { type_name, file } = &place {
-                let supertypes = syntax::supertypes(&file.tree, &file.source, file.language, type_name);
-                for supertype in supertypes.iter().flat_map(|supertype| self.places_of(supertype, file)) {
-                    if seen.iter().any(|known| known.is(&supertype)) {
-                        continue;
+            let ancestor = next.pop_front().or_else(|| of_libraries.pop_front())?;
+            if let TypePlace::Source { type_name, file } = &ancestor.place {
+                for supertype in syntax::supertypes(&file.tree, &file.source, file.language, type_name) {
+                    let is_delegate = ancestor.is_delegate || supertype.view == MemberView::Outside;
+                    for place in self.places_of(&supertype, file) {
+                        if seen.iter().any(|known| known.is(&place)) {
+                            continue;
+                        }
+                        seen.push(place.clone());
+                        let found = Ancestor { place, is_delegate };
+                        if is_source(&found) { next.push_back(found) } else { of_libraries.push_back(found) }
                     }
-                    seen.push(supertype.clone());
-                    let queue = if matches!(supertype, TypePlace::Source { .. }) { &mut next } else { &mut of_libraries };
-                    queue.push_back(supertype);
                 }
             }
-            Some(place)
+            Some(ancestor)
         })
         .take(MAX_SUPERTYPES)
     }
@@ -3685,6 +3845,9 @@ impl<'a> TypeLookup<'a> {
             let mut languages = vec![self.reader];
             languages.extend(syntax::languages_read_by(self.reader));
             let (path, language) = codegen::find_type_source_of_any(&self.known.project?.tree, type_name, &languages)?;
+            if path == self.known.path {
+                return Some(self.edited());
+            }
             read_and_parse(&path, language)
         })
     }

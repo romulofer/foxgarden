@@ -22,6 +22,7 @@ mod lombok_import_test;
 mod markup_test;
 mod multi_cursor_test;
 mod painting_test;
+mod parameter_info_test;
 mod read_only_test;
 mod selection_test;
 mod server_start_completion_test;

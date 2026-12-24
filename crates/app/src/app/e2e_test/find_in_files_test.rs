@@ -33,6 +33,17 @@ fn the_tools_menu_opens_the_search_field_with_the_keyboard() {
     assert!(app.wait_for_containing(t().dock.search_one_result), "typed into the focused field, then searched");
 }
 
+#[test]
+fn the_command_palette_opens_the_search_too() {
+    let mut app = E2e::launch(&[("calc.txt", CALC)]);
+    app.press(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::P);
+    app.type_text(t().menu.find_in_files);
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    app.type_text("subtotal");
+    assert!(app.wait_for_containing(t().dock.search_one_result), "typed into the focused field, then searched");
+}
+
 /// Searches `total` with the replace row open and `sum` typed into it.
 fn ready_to_replace(app: &mut E2e) {
     app.press(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::F);

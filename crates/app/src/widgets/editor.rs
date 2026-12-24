@@ -27,6 +27,7 @@ mod hover;
 mod multi_cursor;
 mod name_completion;
 mod painting;
+mod parameter_info;
 mod path_completion;
 mod peek;
 mod references;
@@ -53,6 +54,7 @@ pub use codegen::{
 pub use completion::CompletionState;
 pub(crate) use completion::show_list as show_completion_list;
 pub use hover::HoverState;
+pub use parameter_info::ParameterInfoState;
 pub use peek::PeekState;
 pub use references::FindReferencesState;
 pub use rename::RenameBox;

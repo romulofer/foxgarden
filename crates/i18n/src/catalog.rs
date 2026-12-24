@@ -247,7 +247,7 @@ pub struct About {
     /// The shortcut reference lines, in display order. A fixed-size array
     /// rather than a slice so a language that forgets a line fails to
     /// compile instead of silently showing a shorter list.
-    pub shortcuts: [&'static str; 22],
+    pub shortcuts: [&'static str; 23],
 }
 
 /// The project tree and its toolbar.
@@ -785,6 +785,7 @@ pub const PT_BR: Strings = Strings {
             "F11 — alternar o Modo Zen (esconde menu e painel lateral)",
             "Ctrl+B — alternar o painel lateral",
             "Ctrl+J — juntar a linha atual com a seguinte",
+            "Ctrl+Shift+Space — parâmetros da chamada no cursor",
             "Ctrl+E — ir para um arquivo recente",
             "Ctrl+Shift+E — buscar rotas HTTP",
             "Ctrl+/ — comentar/descomentar linhas",
@@ -1253,6 +1254,7 @@ pub const EN_US: Strings = Strings {
             "F11 — toggle Zen Mode (hide menu bar and side panel)",
             "Ctrl+B — toggle the side panel",
             "Ctrl+J — join the current line with the next one",
+            "Ctrl+Shift+Space — parameters of the call at the caret",
             "Ctrl+E — go to a recent file",
             "Ctrl+Shift+E — search HTTP routes",
             "Ctrl+/ — toggle line comments",

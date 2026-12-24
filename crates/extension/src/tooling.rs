@@ -54,6 +54,8 @@ pub struct BuildToolContribution {
 pub enum BuildTask {
     /// Compile the project's own sources.
     Compile,
+    /// The same from nothing, what earlier builds left thrown away.
+    Rebuild,
     /// Run the project's tests, writing whatever report
     /// [`BuildToolHandle::test_results`] later reads back.
     Test,
@@ -667,6 +669,16 @@ impl ExtensionHandle {
         self.extension.argument_type(language_id, tree, source, range)
     }
 
+    /// What the call whose arguments start at `start` may be of.
+    pub fn call_targets(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, start: usize) -> Vec<crate::CallTarget> {
+        self.extension.call_targets(language_id, tree, source, start)
+    }
+
+    /// A parameter as `language_id` writes it.
+    pub fn parameter_text(&self, language_id: &str, type_text: &str, name: &str) -> Option<String> {
+        self.extension.parameter_text(language_id, type_text, name)
+    }
+
     /// The type `written` stands for in `source`.
     pub fn written_type(
         &self,
@@ -988,6 +1000,12 @@ impl BuildToolHandle {
     /// The problem one line of this tool's output names, if any.
     pub fn parse_output_line(&self, line: &str) -> Option<BuildProblem> {
         self.extension.parse_build_output_line(self.id, line)
+    }
+
+    /// What would make a build that failed with `problems` succeed
+    /// ([`Extension::failed_build_fixes`]).
+    pub fn failed_build_fixes(&self, project_root: &Path, problems: &[BuildProblem]) -> Vec<ProjectFix> {
+        self.extension.failed_build_fixes(self.id, project_root, problems)
     }
 
     /// The coverage data the last coverage run left on disk. `None` when the

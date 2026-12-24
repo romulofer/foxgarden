@@ -201,6 +201,14 @@ msg! {
 }
 
 msg! {
+    /// A button after a build that failed: `fix` is what it changes first.
+    fix_and_rebuild(fix: &str) {
+        pt: "{fix} e recompilar",
+        en: "{fix} and rebuild",
+    }
+}
+
+msg! {
     /// The same for a tab that already held unsaved edits.
     file_updated_unsaved(file: &str) {
         pt: "{file} atualizado: salve-o para aplicar a mudança",
@@ -946,5 +954,13 @@ msg! {
     extension_folder_failed(why: &str) {
         pt: "Falha na pasta de extensões: {why}",
         en: "The extensions folder failed: {why}",
+    }
+}
+
+msg! {
+    /// Under the ways to call a function that the parameter popup has room for.
+    more_signatures(count: usize) {
+        pt: "+{count} outras",
+        en: "+{count} more",
     }
 }

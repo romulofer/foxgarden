@@ -19,7 +19,7 @@ use crate::lsp_settings::LspSettings;
 use crate::lsp_settings::ServerSettings;
 use crate::lsp_state::LspState;
 use crate::panels::bottom_dock::{self, BottomDock, BottomTab};
-use crate::panels::build_panel;
+use crate::panels::build_panel::{self, BuildPanelAction};
 use crate::panels::debug_panel;
 use crate::panels::debug_toolbar;
 use crate::panels::git_diff::DiffState;
@@ -47,7 +47,7 @@ use crate::style::indent::IndentSettings;
 use crate::style::theme;
 use crate::style::view::ViewSettings;
 use crate::widgets::editor::{
-    CodeActionGutter, CompletionState, FindMode, FindReferencesState, GenerateAccessorsDialog, GenerateMethodDialog, HoverState,
+    CodeActionGutter, CompletionState, FindMode, FindReferencesState, GenerateAccessorsDialog, GenerateMethodDialog, HoverState, ParameterInfoState,
     OverrideMethodDialog, PeekState, QuickFix, RenameBox, UserTemplates, jump_to,
 };
 use crate::widgets::modal::show_modal;
@@ -216,6 +216,8 @@ pub struct FoxGardenApp {
     /// Same "one field, not one per open tab" shape `completion` above
     /// already uses, for the same reason.
     hover: HoverState,
+    /// What the call at the caret takes, in the focused tab.
+    parameter_info: ParameterInfoState,
     /// The go-to-definition request/reply for whichever tab is currently
     /// focused — `goto_definition::GotoDefinitionState` (`PLAN.md` Track 20
     /// Phase 4). Same "one field, not one per open tab" shape `hover` above
@@ -1528,6 +1530,7 @@ impl FoxGardenApp {
             override_method_dialog: None,
             completion: None,
             hover: HoverState::default(),
+            parameter_info: ParameterInfoState::default(),
             goto_definition: GotoDefinitionState::default(),
             peek: PeekState::default(),
             find_references: FindReferencesState::default(),
@@ -1924,7 +1927,7 @@ impl FoxGardenApp {
         ctx: &egui::Context,
         fix: &syntax::ProjectFix,
         source_file: &Path,
-    ) -> Result<(), String> {
+    ) -> Result<ProjectFixOutcome, String> {
         let applied = crate::workspace_edit::apply_project_fix(
             ctx,
             fix,
@@ -1936,12 +1939,12 @@ impl FoxGardenApp {
         crate::workspace_edit::add_import_of(ctx, fix, source_file, &mut self.state, &mut self.parsers)?;
         ctx.request_repaint();
         let name = fix.file.as_deref().and_then(Path::file_name).unwrap_or_default().to_string_lossy();
-        match applied {
+        match &applied {
             ProjectFixOutcome::Unchanged => {}
             ProjectFixOutcome::Saved => self.toasts.push_done(msg::file_updated(&name)),
             ProjectFixOutcome::LeftUnsaved => self.toasts.push_done(msg::file_updated_unsaved(&name)),
         }
-        Ok(())
+        Ok(applied)
     }
 
     /// Ctrl+Shift+F: the Search tab, its field taking the keyboard and the
@@ -2398,6 +2401,7 @@ impl eframe::App for FoxGardenApp {
         // channel until some unrelated repaint happened to come along.
         if self.lsp.wants_repaint()
             || self.hover.wants_repaint()
+            || self.parameter_info.wants_repaint()
             || self.goto_definition.wants_repaint()
             || self.peek.wants_repaint()
             || self.find_references.wants_repaint()
@@ -2446,12 +2450,12 @@ impl eframe::App for FoxGardenApp {
         let mut menu_outcome = menu_bar::MenuBarOutcome::default();
         let mut terminal_outcome = terminal_panel::TerminalPanelOutcome::default();
         let mut debug_toolbar_outcome = debug_toolbar::DebugToolbarOutcome::default();
-        // Set by `build_panel::show` the frame a clickable compiler-error
-        // row is clicked — resolved into `pending_navigation` further down,
+        // Set by `build_panel::show` the frame something in it is clicked. A
+        // compiler-error row is resolved into `pending_navigation` further down,
         // once `open_path` has made the target file's real buffer available
         // to convert its line/column into a byte offset (see that call
         // site's own comment).
-        let mut build_click: Option<(PathBuf, usize, usize)> = None;
+        let mut build_click: Option<BuildPanelAction> = None;
         // Set by `debug_panel::show` the frame a clickable call-stack frame
         // row is clicked (`PLAN.md` Track 23 Phase 3) — resolved the same
         // way `build_click` is below, just with an already-0-indexed line
@@ -2499,7 +2503,8 @@ impl eframe::App for FoxGardenApp {
             .flatten()
             .map(|task| task.task.label.clone())
             .collect();
-        match crate::panels::command_palette::show(ui, &mut self.command_palette, &analyzer_names, &task_labels) {
+        let picked = crate::panels::command_palette::show(ui, &mut self.command_palette, &analyzer_names, &task_labels);
+        match picked {
             Some(crate::panels::command_palette::Picked::Command(command)) => {
                 self.run_command(ui.ctx(), command, &mut menu_outcome);
             }
@@ -2520,7 +2525,7 @@ impl eframe::App for FoxGardenApp {
         // it" (already applied, and adopted at the top of this function).
         let ui_scale_before_menu = self.ui_scale;
         if !self.zen_mode {
-            menu_outcome = egui::Panel::top("menu_bar")
+            let of_menu = egui::Panel::top("menu_bar")
                 .show(ui, |ui| {
                     menu_bar::show(
                         ui,
@@ -2564,6 +2569,10 @@ impl eframe::App for FoxGardenApp {
                     )
                 })
                 .inner;
+            // A command picked in the palette this frame stands.
+            if picked.is_none() {
+                menu_outcome = of_menu;
+            }
 
             if (self.ui_scale - ui_scale_before_menu).abs() > f32::EPSILON {
                 ui.ctx().set_zoom_factor(self.ui_scale);
@@ -2822,7 +2831,17 @@ impl eframe::App for FoxGardenApp {
         if menu_outcome.find_in_files_request {
             self.open_find_in_files(ui.ctx());
         }
-        if let Some((path, line, column)) = build_click {
+        let mut rebuild_request = false;
+        if let Some(BuildPanelAction::Fix(fix)) = &build_click {
+            let file = fix.file.clone().unwrap_or_default();
+            match self.apply_project_fix(ui.ctx(), fix, &file) {
+                // The build reads the file from disk.
+                Ok(ProjectFixOutcome::LeftUnsaved) => {}
+                Ok(_) => rebuild_request = true,
+                Err(err) => crate::errors::report(&mut self.last_error, msg::failed_to_apply_code_action(&err)),
+            }
+        }
+        if let Some(BuildPanelAction::Open(path, line, column)) = build_click {
             open_path(
                 &mut self.state,
                 &mut self.parsers,
@@ -2902,16 +2921,23 @@ impl eframe::App for FoxGardenApp {
             self.project_settings_ui.open(&root, &self.state.languages);
         }
 
-        if menu_outcome.build_request
+        if (menu_outcome.build_request || rebuild_request)
             && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
         {
             match self.state.languages.detect_build_tool(&root) {
-                Some(tool) => match self.build_state.start_build(&root, &tool) {
-                    Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
-                    Err(err) => {
-                        crate::errors::report(&mut self.last_error, msg::failed_to_start_build(&err.to_string()))
+                Some(tool) => {
+                    let started = if rebuild_request {
+                        self.build_state.start_rebuild(&root, &tool)
+                    } else {
+                        self.build_state.start_build(&root, &tool)
+                    };
+                    match started {
+                        Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
+                        Err(err) => {
+                            crate::errors::report(&mut self.last_error, msg::failed_to_start_build(&err.to_string()))
+                        }
                     }
-                },
+                }
                 None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
             }
         }
@@ -3306,6 +3332,7 @@ impl eframe::App for FoxGardenApp {
                 &mut self.override_method_dialog,
                 &mut self.completion,
                 &mut self.hover,
+                &mut self.parameter_info,
                 &mut self.goto_definition,
                 &mut self.peek,
                 crate::widgets::editor::EditorRequests {
@@ -3441,7 +3468,9 @@ impl eframe::App for FoxGardenApp {
             Some(QuickFix::Edit(edit)) => {
                 crate::workspace_edit::apply(ui.ctx(), edit, &mut self.state, &mut self.parsers).map(|_| ())
             }
-            Some(QuickFix::Project { fix, source_file }) => self.apply_project_fix(ui.ctx(), &fix, &source_file),
+            Some(QuickFix::Project { fix, source_file }) => {
+                self.apply_project_fix(ui.ctx(), &fix, &source_file).map(|_| ())
+            }
             None => Ok(()),
         };
         if let Err(err) = applied {

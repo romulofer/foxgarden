@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use fg_core::{BuildProblem, BuildToolHandle, EditorState, LineCoverage, ProblemSeverity, RunConfig};
-use fg_extension::{CommandSpec, DebugTarget, ProjectTaskHandle};
+use fg_extension::{CommandSpec, DebugTarget, LocalizedText, ProjectFix, ProjectTaskHandle};
 use fg_i18n::t;
 
 use crate::tied_child::TiedChild;
@@ -192,6 +192,19 @@ pub struct BuildState {
     /// The project root the running task's tool was started for; a problem whose
     /// file the tool printed relative is taken from it.
     output_root: Option<PathBuf>,
+    /// What would make the build that just failed succeed, until one is picked
+    /// or something else is started.
+    fixes: Vec<ProjectFix>,
+}
+
+/// What a click in the panel asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BuildPanelAction {
+    /// To open the file at a line and column, both 1-based, straight from the
+    /// compiler: not yet a byte offset.
+    Open(PathBuf, usize, usize),
+    /// To change a file of the project and build it anew.
+    Fix(ProjectFix),
 }
 
 impl BuildState {
@@ -255,6 +268,18 @@ impl BuildState {
     pub fn start_build(&mut self, project_root: &Path, tool: &BuildToolHandle) -> std::io::Result<()> {
         self.reset();
         self.spawn_task(project_root, tool, fg_core::BuildTask::Compile)?;
+        self.stage = Some(Stage::Build);
+        Ok(())
+    }
+
+    /// Starts a Build that does not go by what the ones before it left, where
+    /// `tool` has one.
+    pub fn start_rebuild(&mut self, project_root: &Path, tool: &BuildToolHandle) -> std::io::Result<()> {
+        if tool.command(project_root, fg_core::BuildTask::Rebuild).is_none() {
+            return self.start_build(project_root, tool);
+        }
+        self.reset();
+        self.spawn_task(project_root, tool, fg_core::BuildTask::Rebuild)?;
         self.stage = Some(Stage::Build);
         Ok(())
     }
@@ -515,6 +540,7 @@ impl BuildState {
         self.coverage_result = None;
         self.output_tool = None;
         self.output_root = None;
+        self.fixes.clear();
     }
 
     /// Spawns `command` with both stdout and stderr piped, one reader
@@ -663,6 +689,19 @@ impl BuildState {
     /// Takes in what the running task printed and starts what follows it (the
     /// program after its compile). Called every frame, by the app as well as by
     /// the panel: a run goes on while another tab of the dock is on screen.
+    /// Asks the build tool what would make the build that failed succeed. Not
+    /// for a program that ran and failed.
+    fn look_for_fixes(&mut self) {
+        let is_build = matches!(
+            self.stage,
+            Some(Stage::Build | Stage::RunCompiling { .. } | Stage::Test { .. } | Stage::TaskTests { .. } | Stage::Coverage { .. })
+        );
+        if let (true, Some(tool), Some(root)) = (is_build, &self.output_tool, &self.output_root) {
+            let problems: Vec<BuildProblem> = self.rows.iter().filter_map(|row| row.problem.clone()).collect();
+            self.fixes = tool.failed_build_fixes(root, &problems);
+        }
+    }
+
     pub fn poll(&mut self) {
         let Some(rx) = self.rx.take() else { return };
         let mut still_running = true;
@@ -703,6 +742,9 @@ impl BuildState {
                 }
                 Ok(BuildEvent::Finished { success }) => {
                     still_running = false;
+                    if !success {
+                        self.look_for_fixes();
+                    }
                     match self.stage.take() {
                         Some(Stage::RunCompiling {
                             project_root,
@@ -851,13 +893,12 @@ where
     })
 }
 
-/// Draws the panel and polls its background job for this frame. Returns
-/// `Some((path, line, column))` — 1-based, straight from the compiler, not
-/// yet a byte offset — the frame a problem row is clicked; `app.rs`'s own
+/// Draws the panel and polls its background job for this frame. Returns what
+/// was clicked. For a problem row, `app.rs`'s own
 /// call site opens that path and converts through its now-live buffer
 /// before setting `pending_navigation`, the same deferred-conversion shape
 /// the HTTP route map's own call site already uses.
-pub fn show(ui: &mut egui::Ui, state: &mut BuildState) -> Option<(PathBuf, usize, usize)> {
+pub fn show(ui: &mut egui::Ui, state: &mut BuildState) -> Option<BuildPanelAction> {
     state.poll();
     if state.running() {
         ui.ctx().request_repaint();
@@ -873,6 +914,21 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuildState) -> Option<(PathBuf, usize
     }
 
     let mut clicked = None;
+    if !state.fixes.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for fix in &state.fixes {
+                if let Some(title) = LocalizedText::pick(&fix.title, fg_i18n::lang().tag())
+                    && ui.button(fg_i18n::msg::fix_and_rebuild(title)).clicked()
+                {
+                    clicked = Some(BuildPanelAction::Fix(fix.clone()));
+                }
+            }
+        });
+        ui.separator();
+    }
+    if clicked.is_some() {
+        state.fixes.clear();
+    }
     egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
         for row in &state.rows {
             let Some(problem) = &row.problem else {
@@ -890,7 +946,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuildState) -> Option<(PathBuf, usize
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             if response.clicked() {
-                clicked = Some((problem.path.clone(), problem.line, problem.column));
+                clicked = Some(BuildPanelAction::Open(problem.path.clone(), problem.line, problem.column));
             }
         }
     });

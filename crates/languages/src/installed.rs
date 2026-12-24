@@ -597,6 +597,7 @@ impl Extension for InstalledExtension {
         let process = self.process_for_tool(tool_id)?;
         let task = match task {
             BuildTask::Compile => "compile",
+            BuildTask::Rebuild => "rebuild",
             BuildTask::Test => "test",
             BuildTask::Coverage => "coverage",
         };

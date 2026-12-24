@@ -3,7 +3,7 @@
 //! is not read off a tree as `code_model` does but told by the extension, from
 //! whatever its toolchain keeps of them.
 
-use crate::{FreeMember, MemberStep, MemberView, TypeMember};
+use crate::{FreeMember, MemberKind, MemberStep, MemberView, TypeMember};
 
 /// The library types of one project ([`crate::Extension::type_library`]).
 ///
@@ -16,6 +16,13 @@ pub trait TypeLibrary: Send + Sync {
     /// The members of `type_name` as `view` sees them, inherited ones included.
     /// `None` when there is no such type here.
     fn members(&self, language_id: &str, type_name: &str, view: MemberView) -> Option<Vec<TypeMember>>;
+
+    /// The methods `name` of `type_name` as `view` sees them, every overload:
+    /// [`Self::members`] may keep one of those that read the same in a list.
+    fn overloads(&self, language_id: &str, type_name: &str, view: MemberView, name: &str) -> Vec<TypeMember> {
+        let members = self.members(language_id, type_name, view).unwrap_or_default();
+        members.into_iter().filter(|member| member.kind == MemberKind::Method && member.name == name).collect()
+    }
 
     /// The type of the member `step` of `type_name`, declared there or
     /// inherited, as [`crate::Extension::written_type`] reads it, and how it is

@@ -59,6 +59,7 @@ fn queued_pending_input_is_drained_as_real_input_before_text_edit_runs() {
                 &mut None,
                 &mut None,
                 &mut HoverState::default(),
+                &mut ParameterInfoState::default(),
                 &mut GotoDefinitionState::default(),
                 &mut PeekState::default(),
                 EditorRequests::default(),

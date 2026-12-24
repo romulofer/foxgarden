@@ -209,6 +209,100 @@ fn a_launched_programs_relative_error_paths_resolve_against_its_working_director
     assert_eq!(problem.path, root.join("game/boom.lua"));
 }
 
+/// Only of a build that failed: not of one that went through, nor of a program
+/// that ran and ended badly.
+#[cfg(unix)]
+#[test]
+fn a_failed_build_offers_what_would_make_it_succeed() {
+    use egui_kittest::kittest::Queryable;
+    use fg_extension::{
+        BuildProblem, BuildTask, BuildToolContribution, CommandSpec, Contributions, Extension, ExtensionManifest, LocalizedText,
+        ProjectFix, RunSpec,
+    };
+
+    struct Echo;
+    impl Extension for Echo {
+        fn manifest(&self) -> ExtensionManifest {
+            ExtensionManifest {
+                id: "echo".to_string(),
+                name: "Echo".to_string(),
+                version: "0".to_string(),
+                schema_version: fg_extension::CURRENT_SCHEMA_VERSION,
+            }
+        }
+        fn capabilities(&self) -> Vec<fg_extension::Capability> {
+            vec![fg_extension::Capability::ProcessExec]
+        }
+        fn contributions(&self) -> Contributions {
+            Contributions {
+                build_tools: vec![BuildToolContribution {
+                    id: "echo".to_string(),
+                    display_name: "Echo".to_string(),
+                    marker_files: vec!["echo.marker".to_string()],
+                }],
+                ..Contributions::default()
+            }
+        }
+        fn build_command(&self, _: &str, root: &Path, task: BuildTask) -> Option<CommandSpec> {
+            let script = if task == BuildTask::Rebuild { "echo anew" } else { "echo bad; test -f fixed" };
+            Some(CommandSpec::new("sh", root).args(["-c", script]))
+        }
+        fn run_command(&self, _: &str, root: &Path, _: &RunSpec) -> Option<Result<CommandSpec, String>> {
+            Some(Ok(CommandSpec::new("sh", root).args(["-c", "echo bad; exit 1"])))
+        }
+        fn parse_build_output_line(&self, _: &str, line: &str) -> Option<BuildProblem> {
+            let (path, severity) = (PathBuf::from("main.c"), fg_extension::ProblemSeverity::Error);
+            Some(BuildProblem { path, line: 1, column: 1, severity, message: line.to_string() })
+        }
+        fn failed_build_fixes(&self, _: &str, root: &Path, problems: &[BuildProblem]) -> Vec<ProjectFix> {
+            assert_eq!((problems.len(), &problems[0].path), (1, &root.join("main.c")));
+            let title = vec![LocalizedText::new("en-US", "Put it right"), LocalizedText::new("pt-BR", "Put it right")];
+            vec![ProjectFix { id: "fix".to_string(), title, file: Some(root.join("fixed")), import: None }]
+        }
+    }
+
+    let dir = test_support::tempdir();
+    let root = dir.path().to_path_buf();
+    let mut registry = fg_extension::Registry::new();
+    registry.register(Box::new(Echo)).unwrap();
+    let tool = registry.build_tool("echo").unwrap();
+    let finish = |state: &mut BuildState| {
+        while state.running() {
+            state.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+
+    let mut state = BuildState::default();
+    state.start_build(&root, &tool).unwrap();
+    finish(&mut state);
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        |ui, (state, clicked): &mut (BuildState, Option<BuildPanelAction>)| {
+            if let Some(action) = show(ui, state) {
+                *clicked = Some(action);
+            }
+        },
+        (state, None),
+    );
+    let label = fg_i18n::msg::fix_and_rebuild("Put it right");
+    harness.get_by_label(&label).click();
+    harness.run();
+    assert!(matches!(&harness.state().1, Some(BuildPanelAction::Fix(fix)) if fix.file == Some(root.join("fixed"))));
+    assert!(harness.query_by_label(&label).is_none(), "picked once");
+
+    std::fs::write(root.join("fixed"), "").unwrap();
+    let mut state = BuildState::default();
+    state.start_build(&root, &tool).unwrap();
+    finish(&mut state);
+    assert!(state.fixes.is_empty(), "the build went through");
+    state.start_run(&root, &tool, RunConfig::default()).unwrap();
+    finish(&mut state);
+    assert_eq!((state.last_success, state.fixes.len()), (Some(false), 0), "the program failed, not its build");
+    state.start_rebuild(&root, &tool).unwrap();
+    finish(&mut state);
+    assert_eq!(state.rows[0].text, "anew");
+}
+
 /// A Python project has nothing to compile, so a run launches the file at once
 /// with the project's own interpreter. A stand-in `.venv/bin/python` echoes
 /// what it was asked to run.

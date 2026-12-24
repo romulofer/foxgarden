@@ -67,6 +67,7 @@ mod find_test;
 mod menus_test;
 mod navigation_test;
 mod panels_test;
+mod parameter_info_test;
 mod project_tree_test;
 mod run_gutter_test;
 mod tabs_test;
