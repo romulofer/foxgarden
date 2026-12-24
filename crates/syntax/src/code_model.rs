@@ -115,6 +115,15 @@ pub fn member_type(
         .find_map(|extension| extension.member_type(reader.id(), language.id(), tree, source, type_name, step))
 }
 
+/// Whether `member_type` tells more once the types of the values given to `step`
+/// are known (`Extension::member_depends_on_arguments`).
+pub fn member_depends_on_arguments(tree: &Tree, source: &str, language: Language, type_name: &str, step: &MemberStep) -> bool {
+    providers()
+        .extensions
+        .iter()
+        .any(|extension| extension.member_depends_on_arguments(language.id(), tree, source, type_name, step))
+}
+
 /// Whether files in `language` declare functions outside of any type
 /// (`Contributions::free_member_languages`).
 pub fn has_free_members(language: Language) -> bool {
@@ -176,13 +185,29 @@ pub fn extended_type(language: Language, member: &FreeMember, types: &[String]) 
         .find_map(|extension| extension.extended_type(language.id(), member, types))
 }
 
-/// The type of `member`, one of the `free_members` of `source`
-/// (`Extension::free_member_type`).
-pub fn free_member_type(tree: &Tree, source: &str, language: Language, member: &FreeMember) -> Option<ReceiverType> {
+/// The type of `member`, one of the `free_members` of `source`, for `step`,
+/// which is called on a value of `types` (`Extension::free_member_type`).
+pub fn free_member_type(
+    tree: &Tree,
+    source: &str,
+    language: Language,
+    member: &FreeMember,
+    step: &MemberStep,
+    types: &[String],
+) -> Option<ReceiverType> {
     providers()
         .extensions
         .iter()
-        .find_map(|extension| extension.free_member_type(language.id(), tree, source, member))
+        .find_map(|extension| extension.free_member_type(language.id(), tree, source, member, step, types))
+}
+
+/// Whether `free_member_type` tells more once the types of the values given to
+/// `step` are known (`Extension::free_member_depends_on_arguments`).
+pub fn free_member_depends_on_arguments(tree: &Tree, source: &str, language: Language, member: &FreeMember, step: &MemberStep) -> bool {
+    providers()
+        .extensions
+        .iter()
+        .any(|extension| extension.free_member_depends_on_arguments(language.id(), tree, source, member, step))
 }
 
 /// The names that lead a debugger paused at `paused_byte` to the variable

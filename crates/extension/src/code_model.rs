@@ -107,6 +107,43 @@ pub struct MemberStep {
     /// It is written alone, as `create` is in `create().bar`: it may also be a
     /// [`FreeMember`] that extends no type.
     pub is_unqualified: bool,
+    /// The type arguments written in the call, `Order` of
+    /// `Reply.<Order>empty()`, as [`ReceiverType::type_name`] has them. Empty
+    /// when there are none.
+    pub type_arguments: Vec<String>,
+    pub kind: StepKind,
+}
+
+/// What a [`MemberStep`] leads to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum StepKind {
+    /// What the member has or, when it is called, gives.
+    #[default]
+    Member,
+    /// It is no member but the call that created the value the steps start
+    /// from, `Reply(order)`: its type is the same one with the type arguments
+    /// that `given` tells. Where they do not, the type stays as it is.
+    Creation,
+    /// Not what the call gives but what it gives to a function it is called
+    /// with: `order` of `orders.each(order -> ...)`.
+    LambdaParameter(LambdaParameter),
+    /// It has no name: the `index`th of the `count` values that a function
+    /// takes which stands for a value of the type, an interface with one method
+    /// to implement.
+    ValueTaken { index: usize, count: usize },
+}
+
+/// A parameter of a function that a member is called with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LambdaParameter {
+    /// Which of [`MemberStep::given`] the function is.
+    pub function: usize,
+    /// Which of its parameters it is, and how many there are.
+    pub index: usize,
+    pub count: usize,
+    /// The steps to follow in place of this one where no declaration of the
+    /// member tells. `None` when there are none.
+    pub otherwise: Option<Vec<MemberStep>>,
 }
 
 /// A function, a property or a type that a file declares outside of any type,
@@ -184,10 +221,14 @@ pub struct GivenValue {
     /// Where it is in the source the call is written in.
     pub range: std::ops::Range<usize>,
     pub is_function: bool,
+    /// The parameter it is written for, where the call names it: `id` of
+    /// Kotlin's `find(id = 1)`.
+    pub name: Option<String>,
     /// Its type or, for a function, the type of what that returns. The core
     /// finds it (`Extension::argument_type`) only for a member that
-    /// [`crate::TypeLibrary::depends_on_arguments`]; `None` when it is not
-    /// known.
+    /// [`crate::TypeLibrary::depends_on_arguments`] or
+    /// `Extension::member_depends_on_arguments` says needs it; `None` when it
+    /// is not known.
     pub type_: Option<ReceiverType>,
 }
 

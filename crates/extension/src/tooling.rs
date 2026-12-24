@@ -750,8 +750,21 @@ impl ExtensionHandle {
         tree: &tree_sitter::Tree,
         source: &str,
         member: &crate::FreeMember,
+        step: &MemberStep,
+        types: &[String],
     ) -> Option<crate::ReceiverType> {
-        self.extension.free_member_type(language_id, tree, source, member)
+        self.extension.free_member_type(language_id, tree, source, member, step, types)
+    }
+
+    pub fn free_member_depends_on_arguments(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        member: &crate::FreeMember,
+        step: &MemberStep,
+    ) -> bool {
+        self.extension.free_member_depends_on_arguments(language_id, tree, source, member, step)
     }
 
     pub fn type_members(
@@ -790,6 +803,19 @@ impl ExtensionHandle {
         step: &MemberStep,
     ) -> Option<ReceiverType> {
         self.extension.member_type(reader, language_id, tree, source, type_name, step)
+    }
+
+    /// Whether `member_type` tells more once the types of the values given to
+    /// `step` are known.
+    pub fn member_depends_on_arguments(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        type_name: &str,
+        step: &MemberStep,
+    ) -> bool {
+        self.extension.member_depends_on_arguments(language_id, tree, source, type_name, step)
     }
 
     /// Whether this extension generates code for `language_id`.

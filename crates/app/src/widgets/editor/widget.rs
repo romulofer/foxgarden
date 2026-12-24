@@ -10,7 +10,7 @@ use egui::{Event, FontId, Key};
 use fg_core::{Diagnostic, Document, Language, Project};
 use fg_extension::{CallTarget, TypeLibrary};
 use ropey::Rope;
-use syntax::{FreeMember, GivenValue, IncrementalParser, MemberKind, MemberStep, MemberView, ReceiverType, Tree, TypeMember, Visibility};
+use syntax::{FreeMember, GivenValue, IncrementalParser, MemberKind, MemberStep, MemberView, ReceiverType, StepKind, Tree, TypeMember, Visibility};
 
 use super::auto_edit::{
     CaseConversion, apply_auto_indent, apply_auto_pair, apply_auto_pair_delete, convert_selection_case,
@@ -3569,13 +3569,28 @@ impl<'a> TypeLookup<'a> {
             *steps_left = steps_left.checked_sub(1)?;
             let returns = step.returns.take().and_then(|returns| self.follow_to_name(*returns, &file, steps_left));
             step.returns = returns.map(Box::new);
-            // Declared by the type itself, else by the nearest supertype.
-            let is_call = step.arguments.is_some();
-            let of_type = self
-                .up_from(places.clone())
-                .filter(|ancestor| is_call || !ancestor.is_delegate)
-                .find_map(|ancestor| self.member_type(&ancestor.place, &mut step, &file, steps_left));
-            let (mut member_type, declared_in) = of_type.or_else(|| self.free_member_type(&found, &places, &step, &file))?;
+            if let StepKind::LambdaParameter(parameter) = &mut step.kind {
+                let otherwise = parameter.otherwise.take();
+                let told = self.step_type(&found, &places, &mut step, &file, steps_left);
+                let told = told.and_then(|(taken, declared_in)| self.follow(taken, &declared_in, steps_left));
+                match (told, otherwise) {
+                    (Some((_, taken_places)), Some(mut otherwise)) if taken_places.is_empty() => {
+                        steps = written_in(&file, &mut otherwise).into_iter().chain(steps).collect();
+                    }
+                    (Some(told), _) => (found, places) = told,
+                    (None, otherwise) => steps = written_in(&file, &mut otherwise?).into_iter().chain(steps).collect(),
+                }
+                continue;
+            }
+            let of_type = if step.kind == StepKind::Creation {
+                let created = places.iter().find_map(|place| self.member_type(place, &mut step, &file, steps_left));
+                // Of a type that takes no arguments, or whose are not told.
+                let Some(created) = created else { continue };
+                Some(created)
+            } else {
+                self.step_type(&found, &places, &mut step, &file, steps_left)
+            };
+            let (mut member_type, declared_in) = of_type?;
             let mut first = written_in(&declared_in, &mut member_type.steps);
             first.append(&mut steps);
             steps = first;
@@ -3585,6 +3600,24 @@ impl<'a> TypeLookup<'a> {
             }
         }
         Some((found, places))
+    }
+
+    /// The type of `step`, written in `written_in`, for a value of the type
+    /// `found`, told of in `places`: as that type declares it, else the nearest
+    /// supertype, else a file outside of any type.
+    fn step_type(
+        &self,
+        found: &ReceiverType,
+        places: &[TypePlace],
+        step: &mut MemberStep,
+        written_in: &Rc<ParsedFile>,
+        steps_left: &mut usize,
+    ) -> Option<(ReceiverType, Rc<ParsedFile>)> {
+        let is_call = step.arguments.is_some();
+        self.up_from(places.to_vec())
+            .filter(|ancestor| is_call || !ancestor.is_delegate)
+            .find_map(|ancestor| self.member_type(&ancestor.place, step, written_in, steps_left))
+            .or_else(|| self.free_member_type(found, places, step, written_in, steps_left))
     }
 
     /// `follow`, for a type that is told to a library: of the names it may have
@@ -3607,28 +3640,57 @@ impl<'a> TypeLookup<'a> {
         steps_left: &mut usize,
     ) -> Option<(ReceiverType, Rc<ParsedFile>)> {
         let reader = written_in.language;
+        self.find_given(step, written_in, steps_left, |step| self.depends_on_arguments(place, step, reader));
         let found = match place {
             TypePlace::Source { type_name, file } => {
                 (syntax::member_type(&file.tree, &file.source, file.language, type_name, step, reader)?, file)
             }
             TypePlace::Library { type_name, file } => {
                 let library = self.known.library?;
-                let is_known = |given: &GivenValue| given.type_.is_some();
-                if !step.given.iter().any(is_known) && library.depends_on_arguments(reader.id(), type_name, step) {
-                    for given in &mut step.given {
-                        let type_ = syntax::argument_type(&written_in.tree, &written_in.source, reader, given.range.clone());
-                        given.type_ = type_.and_then(|type_| self.follow_to_name(type_, written_in, steps_left));
-                    }
-                    if !step.given.iter().any(is_known) {
-                        // Not to be looked for again in a supertype.
-                        step.given.clear();
-                    }
-                }
                 let (written, view) = library.member_type(reader.id(), type_name, step)?;
                 (syntax::written_type(&file.tree, &file.source, file.language, &written, view)?, file)
             }
         };
         Some((found.0, found.1.clone()))
+    }
+
+    /// Finds the types of the values that `step`, written in `written_in`, is
+    /// given, where the answer about it `depends` on them.
+    fn find_given(
+        &self,
+        step: &mut MemberStep,
+        written_in: &Rc<ParsedFile>,
+        steps_left: &mut usize,
+        depends: impl FnOnce(&MemberStep) -> bool,
+    ) {
+        let is_known = |given: &GivenValue| given.type_.is_some();
+        // What a function returns may come from the parameter that is asked for.
+        let is_of_lambda = matches!(step.kind, StepKind::LambdaParameter(_));
+        let is_wanted = |given: &GivenValue| !(is_of_lambda && given.is_function);
+        if !step.given.iter().any(is_wanted) || step.given.iter().any(is_known) || !depends(step) {
+            return;
+        }
+        for given in step.given.iter_mut().filter(|given| is_wanted(given)) {
+            let type_ = syntax::argument_type(&written_in.tree, &written_in.source, written_in.language, given.range.clone());
+            given.type_ = type_.and_then(|type_| self.follow_to_name(type_, written_in, steps_left));
+        }
+        if !is_of_lambda && !step.given.iter().any(is_known) {
+            // Not to be looked for again in a supertype.
+            step.given.clear();
+        }
+    }
+
+    /// Whether `place` tells more of `step`, in a file in `reader`, once the
+    /// types of the values it is given are known.
+    fn depends_on_arguments(&self, place: &TypePlace, step: &MemberStep, reader: Language) -> bool {
+        match place {
+            TypePlace::Source { type_name, file } => {
+                syntax::member_depends_on_arguments(&file.tree, &file.source, file.language, type_name, step)
+            }
+            TypePlace::Library { type_name, .. } => {
+                self.known.library.is_some_and(|library| library.depends_on_arguments(reader.id(), type_name, step))
+            }
+        }
     }
 
     /// The type of the member `step`, written in `written_in`, that a file of
@@ -3639,8 +3701,9 @@ impl<'a> TypeLookup<'a> {
         &self,
         found: &ReceiverType,
         places: &[TypePlace],
-        step: &MemberStep,
+        step: &mut MemberStep,
         written_in: &Rc<ParsedFile>,
+        steps_left: &mut usize,
     ) -> Option<(ReceiverType, Rc<ParsedFile>)> {
         let language = written_in.language;
         let kind = if step.arguments.is_some() { MemberKind::Method } else { MemberKind::Field };
@@ -3666,7 +3729,11 @@ impl<'a> TypeLookup<'a> {
             Some(path) => self.parse_file(path, language)?,
             None => self.edited(),
         };
-        Some((syntax::free_member_type(&file.tree, &file.source, language, free)?, file))
+        self.find_given(step, written_in, steps_left, |step| {
+            syntax::free_member_depends_on_arguments(&file.tree, &file.source, language, free, step)
+        });
+        let types = if free.extends.is_empty() { &[][..] } else { types.get_or_init(|| self.names_up_from(found, places, language)) };
+        Some((syntax::free_member_type(&file.tree, &file.source, language, free, step, types)?, file))
     }
 
     /// The functions and properties of the project that extend `found`, told of

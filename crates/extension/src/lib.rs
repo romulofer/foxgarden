@@ -53,7 +53,7 @@ pub use analyzers::{
 pub use arguments::split_arguments;
 pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
-    CallTarget, CodeGeneration, FreeMember, GivenValue, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
+    CallTarget, CodeGeneration, FreeMember, GivenValue, LambdaParameter, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, StepKind, TypeDeclaration, TypeFields, TypeMember,
     Visibility, split_name,
 };
 pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
@@ -955,6 +955,20 @@ pub trait Extension: Send + Sync {
         None
     }
 
+    /// Whether [`Self::member_type`] tells more once `step.given` has the types
+    /// of the values it is called with, as for the generic `Reply.ok(order)`.
+    /// They are not looked for otherwise.
+    fn member_depends_on_arguments(
+        &self,
+        _language_id: &str,
+        _tree: &tree_sitter::Tree,
+        _source: &str,
+        _type_name: &str,
+        _step: &MemberStep,
+    ) -> bool {
+        false
+    }
+
     /// The functions and properties `source`, the file at `path`, declares
     /// outside of any type, in source order. Called for every file of the
     /// languages in `Contributions::free_member_languages`, off the UI thread,
@@ -1001,15 +1015,31 @@ pub trait Extension: Send + Sync {
     }
 
     /// The type of `member`, one of the [`Self::free_members`] of `source`, as
-    /// [`Self::member_type`] tells it.
+    /// [`Self::member_type`] tells it for `step`. `types` are those of what it
+    /// is called on, as [`Self::extended_type`] has them, and none for a member
+    /// that extends no type.
     fn free_member_type(
         &self,
         _language_id: &str,
         _tree: &tree_sitter::Tree,
         _source: &str,
         _member: &FreeMember,
+        _step: &MemberStep,
+        _types: &[String],
     ) -> Option<ReceiverType> {
         None
+    }
+
+    /// [`Self::member_depends_on_arguments`], for [`Self::free_member_type`].
+    fn free_member_depends_on_arguments(
+        &self,
+        _language_id: &str,
+        _tree: &tree_sitter::Tree,
+        _source: &str,
+        _member: &FreeMember,
+        _step: &MemberStep,
+    ) -> bool {
+        false
     }
 
     /// The type of the value at `range` of `source`, one a member

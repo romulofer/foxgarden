@@ -1174,6 +1174,10 @@ fn a_dot_after_a_loop_or_lambda_variable_offers_what_the_collection_holds() {
 /// What the `.` after the `@` in `body`, put in place of `BODY` in `shop`,
 /// offers when it was just typed: nothing follows it yet.
 fn offered_after(language: Language, shop: &str, body: &str, project: &fg_core::Project) -> Option<Vec<String>> {
+    offered_with(language, shop, body, known(Some(project), None))
+}
+
+fn offered_with(language: Language, shop: &str, body: &str, known: KnownTypes) -> Option<Vec<String>> {
     test_support::install_grammars();
     let source = shop.replace("BODY", body);
     let dot = source.find("@.").unwrap() + 1;
@@ -1182,7 +1186,7 @@ fn offered_after(language: Language, shop: &str, body: &str, project: &fg_core::
     let mut parser = IncrementalParser::new(language).unwrap();
     parser.parse(&source);
     let (tree, completed) = with_a_member_named(&mut parser, &source, dot);
-    let items = dot_completion_candidates(language, &tree, &completed, dot - 1, &receiver, Some(project))?;
+    let items = super::super::dot_completion_candidates(language, &tree, &completed, dot - 1, &receiver, known)?;
     Some(labels(&items))
 }
 
@@ -1234,6 +1238,116 @@ fn a_dot_goes_through_the_projects_own_generic_types() {
     assert_eq!(kotlin("reply.data"), ["total"]);
     assert_eq!(kotlin("cell.next.value.asList()"), ["all", "asList", "data"]);
     assert_eq!(kotlin("cell.last.data"), ["total"], "told by its value");
+}
+
+/// The type arguments of `Reply` are nowhere written: what it is given tells
+/// them, which can be of a type of another file.
+#[test]
+fn a_dot_after_a_generic_call_goes_by_the_values_it_is_given() {
+    test_support::install_grammars();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Reply.java", "package api;\nimport java.util.function.Function;\nclass Reply<T> {\n    T data;\n    Reply(T data) { }\n    static <T> Reply<T> ok(T data) { return null; }\n    static <T> Reply<T> empty() { return null; }\n    <R> Reply<R> turned(Function<T, R> by) { return null; }\n}\n"),
+        ("Cell.kt", "package api\nclass Cell<T>(val value: T, val note: String = \"\")\n"),
+        ("Shelf.kt", "package shop\nclass Shelf(order: Order) {\n    val cell = Cell(order.customer)\n    fun made() = Reply(cell)\n}\n"),
+        ("Order.java", "package shop;\nclass Order {\n    Customer customer;\n    Customer owner() { return null; }\n}\n"),
+        ("Customer.java", "package shop;\nclass Customer {\n    int age;\n}\n"),
+        ("Plain.java", "package shop;\nclass Plain {\n    int count;\n    Plain(Order order) { }\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let offered = |language: Language, shop: &str, body: &str| {
+        let source = shop.replace("BODY", &format!("{body}.x;"));
+        let end = source.find(".x;").unwrap();
+        let receiver = source[..end].rsplit(|c: char| !c.is_alphanumeric()).next().unwrap().to_string();
+        let mut parser = IncrementalParser::new(language).unwrap();
+        let items = super::super::dot_completion_candidates(language, parser.parse(&source), &source, end, &receiver, known(Some(&project), None));
+        labels(&items.unwrap_or_default())
+    };
+
+    let till = "package shop;\nclass Till {\n    void run(Order order) {\n        BODY\n    }\n}\n";
+    let java = |body: &str| offered(Language::Java, till, body);
+    for body in [
+        "new Reply<>(order).data.customer",
+        "new Reply<>(order.customer).data",
+        "var reply = new Reply<>(order.owner());\n        reply.data",
+        "Reply.ok(order).data.owner()",
+        "Reply.ok(Reply.ok(order).data).data.customer",
+        "Reply.<Customer>empty().data",
+        "Reply.ok(order).turned(o -> order.customer).data",
+        "new Cell<>(order.customer).getValue()",
+    ] {
+        assert_eq!(java(body), ["age"], "{body}");
+    }
+    assert_eq!(java("new Plain(order)"), ["count"]);
+    assert_eq!(java("new Reply<>(nothing)"), ["data", "turned"], "its members all the same");
+    assert_eq!(java("Reply.ok(nothing).data"), [""; 0]);
+
+    let shop = "package shop\nclass Shop(val order: Order) {\n    fun run() {\n        BODY\n    }\n}\n";
+    let kotlin = |body: &str| offered(Language::Kotlin, shop, body);
+    for body in [
+        "Reply(order).data.customer",
+        "Cell(order.customer).value",
+        "Cell(note = \"a\", value = order.customer).value",
+        "val cell = Cell(order.customer)\n        cell.value",
+        "Shelf(order).cell.value",
+        "Shelf(order).made().data.value",
+        "Reply.ok(order).data.customer",
+        "Reply.empty<Customer>().data",
+    ] {
+        assert_eq!(kotlin(body), ["age"], "{body}");
+    }
+    assert_eq!(kotlin("Plain(order)"), ["count"]);
+}
+
+/// What a method gives to the lambda it is called with is told by its
+/// declaration, each type on the way in a file of its own.
+#[test]
+fn a_lambdas_parameter_is_what_the_projects_function_gives_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Reply.java", "package api;\nimport java.util.function.*;\nclass Reply<T> extends Base<T> {\n    T data;\n    static <T> Reply<T> ok(T data) { return null; }\n    <R> Reply<R> turned(Function<T, R> by) { return null; }\n    void ruled(Rule<T> rule) { }\n}\n"),
+        ("Base.java", "package api;\nclass Base<B> {\n    void inherited(java.util.function.Consumer<B> by) { }\n}\n"),
+        ("Rule.java", "package api;\ninterface Rule<V> {\n    boolean test(V value);\n}\n"),
+        ("Order.java", "package shop;\nclass Order {\n    Customer customer;\n}\n"),
+        ("Customer.java", "package shop;\nclass Customer {\n    int age;\n}\n"),
+        ("Cell.kt", "package api\nclass Cell<T>(val value: T) {\n    fun each(by: (T) -> Unit) { }\n}\n"),
+        ("Tools.kt", "package shop\nfun <T> held(data: T): Cell<T> = Cell(data)\nfun Order.owner(by: (Customer) -> Unit) { }\nfun <T> T.logged(): T = this\nfun opened(by: (Order) -> Unit) { }\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+
+    let till = "package shop;\nclass Till {\n    void run(Order order, Reply<Customer> reply) {\n        BODY\n    }\n    void own(java.util.function.Consumer<Customer> by) { }\n}\n";
+    for body in [
+        "reply.turned(c -> c@.);",
+        "reply.ruled(c -> c@.);",
+        "reply.inherited(c -> { c@. });",
+        "Reply.ok(order).turned(o -> o.customer).turned(c -> c@.);",
+        "Reply.ok(order).turned(o -> o.customer).data@.",
+        "own(c -> c@.);",
+        "new Cell<>(order.customer).each(c -> c@.);",
+    ] {
+        assert_eq!(offered_after(Language::Java, till, body, &project), Some(vec!["age".to_string()]), "{body}");
+    }
+
+    let free_members = FreeMembers::of_project(Language::Kotlin, &project);
+    let shop = "package shop\nclass Shop(val order: Order, val cell: Cell<Customer>) {\n    fun run() {\n        BODY\n    }\n}\n";
+    for body in [
+        "cell.each { it@. }",
+        "cell.each { c -> c@. }",
+        "Cell(order.customer).each { it@. }",
+        "held(order.customer).value@.",
+        "held(order).value.customer@.",
+        "held(order.customer).each { it@. }",
+        "order.owner { it@. }",
+        "order.customer.logged()@.",
+        "opened { it.customer@. }",
+    ] {
+        let offered = offered_with(Language::Kotlin, shop, body, KnownTypes { free_members: &free_members, ..known(Some(&project), None) }).unwrap_or_default();
+        assert_eq!(offered.first().map(String::as_str), Some("age"), "{body}: {offered:?}");
+    }
 }
 
 /// Each type on the way is in a file of its own.
