@@ -5,6 +5,7 @@ use fg_i18n::{Lang, msg, t};
 use syntax::{IncrementalParser, Scope};
 
 use super::bottom_dock::{BottomDock, BottomTab};
+use super::run_configs;
 use super::side_panel::SidePanelState;
 use super::tabs;
 use crate::auto_save::{AutoSaveMode, AutoSaveSettings};
@@ -125,6 +126,28 @@ const INDENT_WIDTH_RANGE: std::ops::RangeInclusive<usize> = 1..=8;
 /// enough to survive a brief pause without saving mid-thought, short enough
 /// to still count as "auto."
 const AUTO_SAVE_IDLE_SECONDS_RANGE: std::ops::RangeInclusive<u32> = 5..=600;
+
+/// The Run menu's list of run configurations, where there is more than one: the
+/// one picked is what a plain Run or Debug takes. Read from the project's file,
+/// a small one, while the menu is open.
+fn show_configuration_choice(ui: &mut egui::Ui, state: &mut EditorState) {
+    let Some(root) = state.project.as_ref().map(|project| project.root.clone()) else {
+        return;
+    };
+    let configs = fg_core::load_run_configs(&root).unwrap_or_default();
+    let chosen = state.chosen_run_configs.get(&root).map(String::as_str);
+    let Some(chosen) = fg_core::chosen_run_config(&configs, chosen).filter(|_| configs.len() > 1) else {
+        return;
+    };
+    ui.menu_button(msg::configuration(run_configs::title(&configs[chosen])), |ui| {
+        for (index, config) in configs.iter().enumerate() {
+            if ui.radio(index == chosen, run_configs::title(config)).clicked() {
+                state.chosen_run_configs.insert(root.clone(), config.name.clone());
+                ui.close();
+            }
+        }
+    });
+}
 
 /// One analyzer's Tools menu entry: what to call it and whether a scan of it
 /// is in flight.
@@ -569,6 +592,7 @@ pub fn show(
                 outcome.open_run_configs_request = true;
                 ui.close();
             }
+            show_configuration_choice(ui, state);
             let any_running = build_running
                 || run_running
                 || test_running
@@ -609,7 +633,8 @@ pub fn show(
                         t().common.running_run
                     } else {
                         t().menu.run_project
-                    }),
+                    })
+                    .shortcut_text("Ctrl+F5"),
                 )
                 .clicked()
             {
@@ -683,11 +708,11 @@ pub fn show(
             if ui
                 .add_enabled(
                     state.project.is_some() && (debug_running || !other_running),
-                    egui::Button::new(if debug_running {
-                        t().common.stop
+                    if debug_running {
+                        egui::Button::new(t().common.stop).shortcut_text("Shift+F5")
                     } else {
-                        t().menu.debug_project
-                    }),
+                        egui::Button::new(t().menu.debug_project).shortcut_text("F5")
+                    },
                 )
                 .clicked()
             {

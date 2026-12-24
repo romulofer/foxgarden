@@ -100,9 +100,16 @@ pub(super) fn show_breakpoint_gutter(
                 }
             }
         });
-        if toggled && doc.breakpoints.remove(&line).is_none() {
-            doc.breakpoints.insert(line, Breakpoint::default());
+        if toggled {
+            toggle(doc, line);
         }
+    }
+}
+
+/// Takes the breakpoint on `line` away, of whatever kind, or sets one there.
+pub(super) fn toggle(doc: &mut Document, line: usize) {
+    if doc.breakpoints.remove(&line).is_none() {
+        doc.breakpoints.insert(line, Breakpoint::default());
     }
 }
 

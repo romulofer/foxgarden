@@ -297,6 +297,7 @@ fn breakpoints_survive_a_restart_in_open_and_closed_files_and_watches_do_too() {
     state.closed_breakpoints.insert(closed.clone(), ClosedBreakpoints::new(kinds.clone(), text));
     let watches = vec!["a == \"b\"".to_string(), "é".to_string()];
     state.watches = [(dir.path().to_path_buf(), watches), (closed.clone(), Vec::new())].into();
+    state.chosen_run_configs = [(dir.path().to_path_buf(), "dev".to_string())].into();
 
     let mut storage = FakeStorage::default();
     persist_session(&mut storage, &state, &[]);
@@ -309,6 +310,7 @@ fn breakpoints_survive_a_restart_in_open_and_closed_files_and_watches_do_too() {
     assert_eq!(restored_closed.within(&format!("new\n{text}")).into_keys().collect::<Vec<_>>(), [3, 4, 5, 6]);
     state.watches.retain(|_, watches| !watches.is_empty());
     assert_eq!(restored.watches, state.watches);
+    assert_eq!(restored.chosen_run_configs, state.chosen_run_configs);
 }
 
 #[test]

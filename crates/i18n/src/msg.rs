@@ -772,6 +772,30 @@ msg! {
 }
 
 msg! {
+    /// The Run menu's list of run configurations, by the one a plain Run takes.
+    configuration(name: &str) {
+        pt: "Configuração: {name}",
+        en: "Configuration: {name}",
+    }
+}
+
+msg! {
+    /// Command palette: runs the run configuration `name`.
+    run_configuration(name: &str) {
+        pt: "Executar Configuração: {name}",
+        en: "Run Configuration: {name}",
+    }
+}
+
+msg! {
+    /// Command palette: debugs the run configuration `name`.
+    debug_configuration(name: &str) {
+        pt: "Depurar Configuração: {name}",
+        en: "Debug Configuration: {name}",
+    }
+}
+
+msg! {
     /// Saving Settings > Project Settings to `.foxgarden/project.json`.
     project_settings_unsaved(err: &str) {
         pt: "não foi possível salvar as configurações do projeto: {err}",

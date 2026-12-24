@@ -71,6 +71,8 @@ const ACTIVE_TAB_KEY: &str = "active_tab";
 const BREAKPOINTS_KEY: &str = "breakpoints";
 /// The debugger's watched expressions, as JSON by project root.
 const WATCHES_KEY: &str = "debug_watches";
+/// The run configuration chosen in each project, as a JSON object by its root.
+const CHOSEN_RUN_CONFIGS_KEY: &str = "chosen_run_configs";
 
 const EDITOR_FONT_KEY: &str = "editor_font";
 const FONT_SIZE_KEY: &str = "font_size";
@@ -171,6 +173,9 @@ pub struct FoxGardenApp {
     /// The project's extra tasks, read when the palette opens and dropped when
     /// it closes: listing them reads build files, which a frame must not do.
     palette_tasks: Option<Vec<fg_extension::ProjectTaskHandle>>,
+    /// The project's run configurations, which the open palette lists where there
+    /// is a choice.
+    palette_run_configs: Vec<fg_core::RunConfig>,
     /// When unsaved buffers were last copied to `.foxgarden/drafts/` — see
     /// `DRAFT_INTERVAL_SECONDS`.
     drafts_written_at: f64,
@@ -961,6 +966,9 @@ fn restore_session(
     if let Some(watches) = storage.get_string(WATCHES_KEY) {
         state.watches = serde_json::from_str(&watches).unwrap_or_default();
     }
+    if let Some(chosen) = storage.get_string(CHOSEN_RUN_CONFIGS_KEY) {
+        state.chosen_run_configs = serde_json::from_str(&chosen).unwrap_or_default();
+    }
 
     if let Some(open_tabs) = storage.get_string(OPEN_TABS_KEY) {
         for path_str in open_tabs.lines() {
@@ -1047,6 +1055,10 @@ fn persist_session(storage: &mut dyn eframe::Storage, state: &EditorState, recen
         .map(|(root, watches)| (root.to_string_lossy(), watches))
         .collect();
     storage.set_string(WATCHES_KEY, serde_json::to_string(&watches).unwrap_or_default());
+
+    let chosen: BTreeMap<_, _> =
+        state.chosen_run_configs.iter().map(|(root, name)| (root.to_string_lossy(), name)).collect();
+    storage.set_string(CHOSEN_RUN_CONFIGS_KEY, serde_json::to_string(&chosen).unwrap_or_default());
 }
 
 /// Restores the font family/size, theme choice, and indentation style saved
@@ -1520,6 +1532,7 @@ impl FoxGardenApp {
             toasts: crate::toasts::Toasts::default(),
             command_palette: crate::panels::command_palette::CommandPaletteState::default(),
             palette_tasks: None,
+            palette_run_configs: Vec::new(),
             drafts_written_at: 0.0,
             pending_drafts: Vec::new(),
             drafted: Vec::new(),
@@ -1795,7 +1808,7 @@ impl FoxGardenApp {
     }
 
     /// Runs the tests the active file's source set covers.
-    fn run_source_set_tests(&mut self) {
+    fn run_source_set_tests(&mut self, ctx: &egui::Context) {
         let Some(root) = self.state.project.as_ref().map(|p| p.root.clone()) else {
             return;
         };
@@ -1803,14 +1816,14 @@ impl FoxGardenApp {
             return;
         };
         match self.state.languages.file_task(&root, &path) {
-            Some(task) => self.run_project_task(&task),
+            Some(task) => self.run_project_task(ctx, &task),
             None => self.toasts.push(t().palettes.no_source_set_tests.to_string()),
         }
     }
 
     /// Runs one of the project's extra tasks in the build panel, its output
     /// read by the project's build tool.
-    fn run_project_task(&mut self, task: &fg_extension::ProjectTaskHandle) {
+    fn run_project_task(&mut self, ctx: &egui::Context, task: &fg_extension::ProjectTaskHandle) {
         let Some(root) = self.state.project.as_ref().map(|p| p.root.clone()) else {
             return;
         };
@@ -1818,19 +1831,108 @@ impl FoxGardenApp {
             crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages));
             return;
         };
+        self.save_before_build(ctx);
         match self.build_state.start_task(&tool, task) {
             Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
             Err(err) => crate::errors::report(&mut self.last_error, msg::failed_to_start_build(&err.to_string())),
         }
     }
 
+    /// Saves every dirty tab, not just the one being run: the build compiles
+    /// what's on disk, and a `main` that calls a class edited in another tab
+    /// would otherwise silently run against the last-saved version of it. Same
+    /// "Run saves your work" behavior IntelliJ has.
+    fn save_before_build(&mut self, ctx: &egui::Context) {
+        tabs::save_all_dirty_tabs(
+            ctx,
+            &mut self.state,
+            &mut self.parsers,
+            &mut self.last_error,
+            &HashSet::new(),
+            &self.save_options,
+        );
+    }
+
+    /// Runs the project, under the debugger when `debug`: by the run
+    /// configuration `name`, which is the chosen one from then on, else by the
+    /// one chosen before. A project without any runs its only entry point.
+    fn run_project(&mut self, ctx: &egui::Context, name: Option<String>, debug: bool) {
+        let Some(root) = self.state.project.as_ref().map(|p| p.root.clone()) else {
+            return;
+        };
+        let configs = match fg_core::load_run_configs(&root) {
+            Ok(configs) => configs,
+            Err(err) => return crate::errors::report(&mut self.last_error, msg::run_configs_unreadable(&err)),
+        };
+        if let Some(name) = name {
+            self.state.chosen_run_configs.insert(root.clone(), name);
+        }
+        let chosen = self.state.chosen_run_configs.get(&root).map(String::as_str);
+        let mut tool = self.state.languages.detect_build_tool(&root);
+        let mut config = fg_core::chosen_run_config(&configs, chosen).map(|index| configs[index].clone());
+        if tool.is_some()
+            && config.is_none()
+            && let [only] = run_configs::entry_points(&self.state, &self.parsers).as_slice()
+        {
+            tool = self.state.languages.detect_build_tool_of(&root, &only.extension_id);
+            config = Some(only.to_config());
+        }
+        match (tool, config) {
+            (Some(tool), Some(config)) => self.launch(ctx, &root, &tool, Launch::Program(config), debug),
+            (Some(_), None) => crate::errors::report(&mut self.last_error, t().errors.no_run_config.to_string()),
+            (None, _) => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
+        }
+    }
+
+    /// What a ▶ on `target` runs: the run configuration of that entry point, with
+    /// its arguments and variables, else the entry point alone.
+    fn config_of_marker(&mut self, root: &Path, target: &fg_extension::RunTarget) -> fg_core::RunConfig {
+        let configs = fg_core::load_run_configs(root).unwrap_or_else(|err| {
+            crate::errors::report(&mut self.last_error, msg::run_configs_unreadable(&err));
+            Vec::new()
+        });
+        let chosen = self.state.chosen_run_configs.get(root).map(String::as_str);
+        fg_core::run_config_for(&configs, chosen, &target.entry_point).cloned().unwrap_or_else(|| fg_core::RunConfig {
+            name: target.label.clone(),
+            main_class: target.entry_point.clone(),
+            ..fg_core::RunConfig::default()
+        })
+    }
+
+    /// F5, Ctrl+F5 and Shift+F5, F10, F11 and Shift+F11, as in VS Code. In a
+    /// debug session F11 always steps, even while the program runs on: a step
+    /// may take longer than the user takes to press it again.
+    fn handle_run_keys(&mut self, ctx: &egui::Context) {
+        let pressed = |key, command: bool, shift: bool| {
+            ctx.input(|i| {
+                shortcut::pressed(i, key, |held| held.command == command && held.shift == shift && !held.alt)
+            })
+        };
+        let debugging = self.debug_state.is_running();
+        if pressed(egui::Key::F5, true, false) {
+            self.run_project(ctx, None, false);
+        } else if pressed(egui::Key::F5, false, true) {
+            if debugging {
+                self.stop_debugging();
+            } else {
+                self.build_state.stop();
+            }
+        } else if pressed(egui::Key::F5, false, false) {
+            if debugging {
+                self.debug_state.continue_();
+            } else {
+                self.run_project(ctx, None, true);
+            }
+        } else if pressed(egui::Key::F10, false, false) {
+            self.debug_state.step_over();
+        } else if debugging && pressed(egui::Key::F11, false, false) {
+            self.debug_state.step_into();
+        } else if pressed(egui::Key::F11, false, true) {
+            self.debug_state.step_out();
+        }
+    }
+
     /// Runs `what` in the build panel, under the debugger when `debug`.
-    ///
-    /// Every dirty tab is saved first, not just the one being run: the
-    /// build compiles what's on disk, and a `main` that calls a class
-    /// edited in another tab would otherwise silently run against the
-    /// last-saved version of it. Same "Run saves your work" behavior
-    /// IntelliJ has.
     fn launch(
         &mut self,
         ctx: &egui::Context,
@@ -1852,14 +1954,7 @@ impl FoxGardenApp {
         } else {
             None
         };
-        tabs::save_all_dirty_tabs(
-            ctx,
-            &mut self.state,
-            &mut self.parsers,
-            &mut self.last_error,
-            &HashSet::new(),
-            &self.save_options,
-        );
+        self.save_before_build(ctx);
         let build = &mut self.build_state;
         let started = match (what, debug_port) {
             (Launch::Program(config), None) => build.start_run(root, tool, config),
@@ -2023,7 +2118,7 @@ impl FoxGardenApp {
                 modifiers: egui::Modifiers::NONE,
             }),
             Command::GoToCounterpart => self.go_to_counterpart(ctx),
-            Command::RunSourceSetTests => self.run_source_set_tests(),
+            Command::RunSourceSetTests => self.run_source_set_tests(ctx),
             Command::ToggleSidePanel => self.side_panel_visible = !self.side_panel_visible,
             Command::ToggleTerminal => self.bottom_dock.toggle(BottomTab::Terminal),
             Command::ToggleSourceControl => self.source_control_visible = !self.source_control_visible,
@@ -2036,6 +2131,7 @@ impl FoxGardenApp {
             Command::ZenMode => self.zen_mode = !self.zen_mode,
             Command::Build => menu_outcome.build_request = true,
             Command::RunProject => menu_outcome.run_project_request = true,
+            Command::DebugProject => self.run_project(ctx, None, true),
             Command::RunTests => menu_outcome.run_tests_request = true,
             Command::FoldAll => menu_outcome.fold_all_request = true,
             Command::ExpandAll => menu_outcome.expand_all_request = true,
@@ -2206,7 +2302,7 @@ impl eframe::App for FoxGardenApp {
         // stays on Ctrl+=/Ctrl+- and Settings > Accessibility….
         let zoom_delta = ui.input(|i| i.zoom_delta());
         self.font_size = self.wheel_font_zoom.apply(zoom_delta, self.font_size);
-        if ui.input(|i| i.key_pressed(egui::Key::F11)) {
+        if !self.debug_state.is_running() && ui.input(|i| shortcut::pressed(i, egui::Key::F11, |held| !held.shift)) {
             self.zen_mode = !self.zen_mode;
         }
         // Gates every Ctrl+letter shortcut below (but not `Ctrl+\``/`F11`,
@@ -2217,6 +2313,10 @@ impl eframe::App for FoxGardenApp {
         // them into a focused terminal session would *also* fire the app's
         // own global popup/panel toggle.
         let terminal_focused = terminal_panel::is_terminal_focused(ui.ctx());
+        // A dialog may hold what a run goes by, not saved yet.
+        if !terminal_focused && ui.memory(|m| m.top_modal_layer().is_none()) {
+            self.handle_run_keys(ui.ctx());
+        }
         if !terminal_focused && ui.input(|i| shortcut::pressed(i, egui::Key::E, |held| held.command && !held.shift)) {
             self.quick_switcher.toggle();
         }
@@ -2498,6 +2598,9 @@ impl eframe::App for FoxGardenApp {
                     .map(|project| self.state.languages.project_tasks(&project.root))
                     .unwrap_or_default(),
             );
+            let root = self.state.project.as_ref().map(|project| project.root.as_path());
+            let configs = root.map(|root| fg_core::load_run_configs(root).unwrap_or_default());
+            self.palette_run_configs = configs.filter(|configs| configs.len() > 1).unwrap_or_default();
         }
         let task_labels: Vec<String> = self
             .palette_tasks
@@ -2505,7 +2608,15 @@ impl eframe::App for FoxGardenApp {
             .flatten()
             .map(|task| task.task.label.clone())
             .collect();
-        let picked = crate::panels::command_palette::show(ui, &mut self.command_palette, &analyzer_names, &task_labels);
+        let config_names: Vec<String> =
+            self.palette_run_configs.iter().map(|config| run_configs::title(config).to_string()).collect();
+        let picked = crate::panels::command_palette::show(
+            ui,
+            &mut self.command_palette,
+            &analyzer_names,
+            &task_labels,
+            &config_names,
+        );
         match picked {
             Some(crate::panels::command_palette::Picked::Command(command)) => {
                 self.run_command(ui.ctx(), command, &mut menu_outcome);
@@ -2515,8 +2626,12 @@ impl eframe::App for FoxGardenApp {
             }
             Some(crate::panels::command_palette::Picked::Task(index)) => {
                 if let Some(task) = self.palette_tasks.as_ref().and_then(|tasks| tasks.get(index)).cloned() {
-                    self.run_project_task(&task);
+                    self.run_project_task(ui.ctx(), &task);
                 }
+            }
+            Some(crate::panels::command_palette::Picked::RunConfig { index, debug }) => {
+                let name = self.palette_run_configs.get(index).map(|config| config.name.clone());
+                self.run_project(ui.ctx(), name, debug);
             }
             None => {}
         }
@@ -2912,7 +3027,11 @@ impl eframe::App for FoxGardenApp {
             && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
             && let Err(err) = self
                 .run_configs_dialog
-                .open(&root, run_configs::entry_points(&self.state, &self.parsers))
+                .open(
+                    &root,
+                    run_configs::entry_points(&self.state, &self.parsers),
+                    self.state.chosen_run_configs.get(&root).map(String::as_str),
+                )
         {
             crate::errors::report(&mut self.last_error, msg::run_configs_unreadable(&err));
         }
@@ -2928,6 +3047,7 @@ impl eframe::App for FoxGardenApp {
         {
             match self.state.languages.detect_build_tool(&root) {
                 Some(tool) => {
+                    self.save_before_build(ui.ctx());
                     let started = if rebuild_request {
                         self.build_state.start_rebuild(&root, &tool)
                     } else {
@@ -2944,41 +3064,23 @@ impl eframe::App for FoxGardenApp {
             }
         }
 
-        // The first saved `RunConfig`, not a user-picked one — `PLAN.md`
-        // Track 22 Phase 2's own deliberate scope limit; a real config
-        // *picker* (a dropdown next to Run, the way every mainstream IDE
-        // has one) is a natural follow-up but isn't what this checkpoint
-        // asks for, and `RunConfigsDialogState`'s own `selected` field only
-        // exists while that dialog is open, not as a durable "active"
-        // choice to read here instead.
-        if menu_outcome.run_project_request
-            && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
-        {
-            match self.state.languages.detect_build_tool(&root) {
-                Some(tool) => match fg_core::load_run_configs(&root).map(|configs| configs.into_iter().next()) {
-                    Ok(Some(config)) => match self.build_state.start_run(&root, &tool, config) {
-                        Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
-                        Err(err) => {
-                            crate::errors::report(&mut self.last_error, msg::failed_to_start_build(&err.to_string()))
-                        }
-                    },
-                    Ok(None) => crate::errors::report(&mut self.last_error, t().errors.no_run_config.to_string()),
-                    Err(err) => crate::errors::report(&mut self.last_error, msg::run_configs_unreadable(&err)),
-                },
-                None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
-            }
+        if menu_outcome.run_project_request {
+            self.run_project(ui.ctx(), None, false);
         }
 
         if menu_outcome.run_tests_request
             && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
         {
             match self.state.languages.detect_build_tool(&root) {
-                Some(tool) => match self.build_state.start_test(&root, &tool) {
-                    Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
-                    Err(err) => {
-                        crate::errors::report(&mut self.last_error, msg::failed_to_start_build(&err.to_string()))
+                Some(tool) => {
+                    self.save_before_build(ui.ctx());
+                    match self.build_state.start_test(&root, &tool) {
+                        Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
+                        Err(err) => {
+                            crate::errors::report(&mut self.last_error, msg::failed_to_start_build(&err.to_string()))
+                        }
                     }
-                },
+                }
                 None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
             }
         }
@@ -2988,6 +3090,7 @@ impl eframe::App for FoxGardenApp {
         {
             match self.state.languages.detect_build_tool(&root) {
                 Some(tool) if tool.command(&root, fg_core::BuildTask::Coverage).is_some() => {
+                    self.save_before_build(ui.ctx());
                     match self.build_state.start_coverage(&root, &tool) {
                         Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
                         Err(err) => {
@@ -3006,6 +3109,7 @@ impl eframe::App for FoxGardenApp {
             && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
         {
             if fg_core::has_dockerfile(&root) {
+                self.save_before_build(ui.ctx());
                 match self.build_state.start_docker_build_and_run(&root) {
                     Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
                     Err(err) => {
@@ -3034,20 +3138,11 @@ impl eframe::App for FoxGardenApp {
         // Same "one button, `is_running()` decides which action it means"
         // shape `menu_bar::MenuBarOutcome::debug_request`'s own doc comment
         // describes.
-        if menu_outcome.debug_request
-            && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
-        {
+        if menu_outcome.debug_request {
             if self.debug_state.is_running() {
                 self.stop_debugging();
             } else {
-                match self.state.languages.detect_build_tool(&root) {
-                    Some(tool) => match fg_core::load_run_configs(&root).map(|configs| configs.into_iter().next()) {
-                        Ok(Some(config)) => self.launch(ui.ctx(), &root, &tool, Launch::Program(config), true),
-                        Ok(None) => crate::errors::report(&mut self.last_error, t().errors.no_run_config.to_string()),
-                        Err(err) => crate::errors::report(&mut self.last_error, msg::run_configs_unreadable(&err)),
-                    },
-                    None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
-                }
+                self.run_project(ui.ctx(), None, true);
             }
         }
 
@@ -3389,10 +3484,8 @@ impl eframe::App for FoxGardenApp {
 
         // The run gutter's ▶ (`widgets::editor::run_gutter`): launches the
         // clicked entry point through exactly the same compile-then-`java`
-        // machinery Run > Run Project uses, just with a `RunConfig`
-        // synthesized from the marker instead of the project's first saved
-        // one — that's the whole difference between the two, and the reason
-        // this doesn't need a saved config to exist first.
+        // machinery Run > Run Project uses, by the run configuration of that
+        // entry point where there is one (`config_of_marker`).
         //
         // The build tool is looked up among the marker's own extension's
         // tools only: the entry point is in that extension's notation, and
@@ -3406,11 +3499,7 @@ impl eframe::App for FoxGardenApp {
                 Some(root) => match self.state.languages.detect_build_tool_of(&root, &entry.extension_id) {
                     Some(tool) => {
                         let launch = match entry.target.kind {
-                            syntax::RunKind::Main => Launch::Program(fg_core::RunConfig {
-                                name: entry.target.label.clone(),
-                                main_class: entry.target.entry_point.clone(),
-                                ..fg_core::RunConfig::default()
-                            }),
+                            syntax::RunKind::Main => Launch::Program(self.config_of_marker(&root, &entry.target)),
                             syntax::RunKind::Test | syntax::RunKind::SingleTest => {
                                 Launch::Tests(entry.target.entry_point.clone())
                             }
@@ -3571,7 +3660,10 @@ impl eframe::App for FoxGardenApp {
             self.pending_navigation = Some((path, handler_byte));
         }
         if let Some(root) = self.state.project.as_ref().map(|p| p.root.clone()) {
-            run_configs::show(ui, &root, &mut self.run_configs_dialog, &mut self.last_error);
+            let left_on = run_configs::show(ui, &root, &mut self.run_configs_dialog, &mut self.last_error);
+            if let Some(name) = left_on {
+                self.state.chosen_run_configs.insert(root.clone(), name);
+            }
             let saved = project_settings_ui::show(
                 ui,
                 &root,

@@ -247,7 +247,7 @@ pub struct About {
     /// The shortcut reference lines, in display order. A fixed-size array
     /// rather than a slice so a language that forgets a line fails to
     /// compile instead of silently showing a shorter list.
-    pub shortcuts: [&'static str; 23],
+    pub shortcuts: [&'static str; 25],
 }
 
 /// The project tree and its toolbar.
@@ -403,6 +403,8 @@ pub struct RunConfigs {
     pub env_value_hint: &'static str,
     pub add: &'static str,
     pub empty_hint: &'static str,
+    /// One with neither a name nor a main class.
+    pub unnamed: &'static str,
 }
 
 /// File > New Project… — `PLAN.md` Track 29 Phase 3. `create`/`cancel`'s
@@ -806,6 +808,8 @@ pub const PT_BR: Strings = Strings {
             "Ctrl+F — localizar no arquivo",
             "Ctrl+H — substituir no arquivo",
             "F3/Shift+F3 — próxima/anterior ocorrência",
+            "F5/Ctrl+F5/Shift+F5 — depurar (ou continuar)/executar o projeto/parar",
+            "F9, F10/F11/Shift+F11 — breakpoint na linha, passo por cima/para dentro/para fora",
             "Esc — fechar o diálogo atual",
         ],
     },
@@ -909,6 +913,7 @@ pub const PT_BR: Strings = Strings {
         env_value_hint: "valor",
         add: "Adicionar",
         empty_hint: "Nenhuma configuração de execução ainda — clique em \"+ Nova\" para adicionar uma.",
+        unnamed: "(sem nome)",
     },
     new_project: NewProject {
         heading: "Novo Projeto",
@@ -1277,6 +1282,8 @@ pub const EN_US: Strings = Strings {
             "Ctrl+F — find in file",
             "Ctrl+H — replace in file",
             "F3/Shift+F3 — next/previous match",
+            "F5/Ctrl+F5/Shift+F5 — debug (or continue)/run the project/stop",
+            "F9, F10/F11/Shift+F11 — breakpoint on the line, step over/into/out",
             "Esc — close the current dialog",
         ],
     },
@@ -1380,6 +1387,7 @@ pub const EN_US: Strings = Strings {
         env_value_hint: "value",
         add: "Add",
         empty_hint: "No run configurations yet — click \"+ New\" to add one.",
+        unnamed: "(unnamed)",
     },
     new_project: NewProject {
         heading: "New Project",

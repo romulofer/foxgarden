@@ -27,30 +27,34 @@ pub fn show(ui: &mut egui::Ui, paused: bool) -> DebugToolbarOutcome {
     ui.horizontal(|ui| {
         if ui
             .add_enabled(paused, egui::Button::new(t().common.debug_continue))
+            .on_hover_text("F5")
             .clicked()
         {
             outcome.continue_request = true;
         }
         if ui
             .add_enabled(paused, egui::Button::new(t().common.debug_step_over))
+            .on_hover_text("F10")
             .clicked()
         {
             outcome.step_over_request = true;
         }
         if ui
             .add_enabled(paused, egui::Button::new(t().common.debug_step_into))
+            .on_hover_text("F11")
             .clicked()
         {
             outcome.step_into_request = true;
         }
         if ui
             .add_enabled(paused, egui::Button::new(t().common.debug_step_out))
+            .on_hover_text("Shift+F11")
             .clicked()
         {
             outcome.step_out_request = true;
         }
         ui.separator();
-        if ui.button(t().common.stop).clicked() {
+        if ui.button(t().common.stop).on_hover_text("Shift+F5").clicked() {
             outcome.stop_request = true;
         }
     });

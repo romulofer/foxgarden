@@ -2963,6 +2963,14 @@ pub fn show(
         ui.memory_mut(|mem| mem.request_focus(widget_id));
     }
     if breakpoint_gutter_width > 0.0 {
+        // The focused editor's alone: a file split in two panes is shown twice.
+        if ui.memory(|m| m.has_focus(widget_id))
+            && ui.input(|i| shortcut::pressed(i, Key::F9, |held| held.is_none()))
+            && let Some(caret) = text_area::peek_caret(ui.ctx(), widget_id)
+        {
+            let at = caret.primary.min(doc.buffer.len_chars());
+            breakpoint_gutter::toggle(doc, doc.buffer.char_to_line(at));
+        }
         breakpoint_gutter::show_breakpoint_gutter(
             ui,
             &shell_out.base,

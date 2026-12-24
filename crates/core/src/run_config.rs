@@ -43,6 +43,19 @@ impl RunConfig {
     }
 }
 
+/// Which of `configs` a plain Run takes: the one named `chosen`, else the first.
+pub fn chosen_run_config(configs: &[RunConfig], chosen: Option<&str>) -> Option<usize> {
+    let named = chosen.and_then(|name| configs.iter().position(|config| config.name == name));
+    named.or((!configs.is_empty()).then_some(0))
+}
+
+/// The one of `configs` that runs `main_class`: the chosen one when it does,
+/// else the first that does.
+pub fn run_config_for<'a>(configs: &'a [RunConfig], chosen: Option<&str>, main_class: &str) -> Option<&'a RunConfig> {
+    let chosen = chosen_run_config(configs, chosen).map(|index| &configs[index]);
+    chosen.into_iter().chain(configs).find(|config| config.main_class == main_class)
+}
+
 /// `PathBuf`'s own `serde` impl rejects a non-UTF-8 path (real, if rare, on
 /// Unix) rather than losing information — the wrong tradeoff here, since it
 /// would turn one odd `working_dir` into a hard failure that loses every

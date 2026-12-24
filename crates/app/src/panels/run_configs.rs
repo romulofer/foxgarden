@@ -20,6 +20,19 @@ const MAX_ENTRY_POINTS: usize = 8;
 pub struct EntryPoint {
     pub label: String,
     pub main_class: String,
+    /// The extension whose build tool launches it.
+    pub extension_id: String,
+}
+
+impl EntryPoint {
+    /// It, with nothing else said.
+    pub fn to_config(&self) -> RunConfig {
+        RunConfig {
+            name: self.label.clone(),
+            main_class: self.main_class.clone(),
+            ..RunConfig::default()
+        }
+    }
 }
 
 /// Transient state for the Run > Edit Configurations… dialog, owned by the
@@ -50,13 +63,13 @@ pub struct RunConfigsDialogState {
 
 impl RunConfigsDialogState {
     /// Loads whatever's already saved for `project_root` and opens the
-    /// dialog on it. A saved file that cannot be read leaves the dialog
+    /// dialog on the one named `chosen`. A saved file that cannot be read leaves the dialog
     /// closed and returns the error: opening on an empty list would save
     /// that empty list over the file on close.
-    pub fn open(&mut self, project_root: &Path, entry_points: Vec<EntryPoint>) -> Result<(), String> {
+    pub fn open(&mut self, project_root: &Path, entry_points: Vec<EntryPoint>, chosen: Option<&str>) -> Result<(), String> {
         self.configs = fg_core::load_run_configs(project_root)?;
         self.entry_points = entry_points;
-        self.selected = 0;
+        self.selected = fg_core::chosen_run_config(&self.configs, chosen).unwrap_or(0);
         self.new_env_key.clear();
         self.new_env_value.clear();
         self.open = true;
@@ -68,7 +81,15 @@ impl RunConfigsDialogState {
 /// `project_root` and closing it once "Close" is clicked or Escape is
 /// pressed. Any save failure is reported through `last_error`, same as
 /// every other file-writing failure in this app.
-pub fn show(ui: &egui::Ui, project_root: &Path, state: &mut RunConfigsDialogState, last_error: &mut Option<String>) {
+///
+/// Closed, it returns the name of the configuration it was left on: the one a
+/// plain Run takes from then on, whatever it was called before.
+pub fn show(
+    ui: &egui::Ui,
+    project_root: &Path,
+    state: &mut RunConfigsDialogState,
+    last_error: &mut Option<String>,
+) -> Option<String> {
     let mut close_clicked = false;
 
     let outcome = show_modal(ui, "run_configs_dialog", state.open.then_some(()), |ui, ()| {
@@ -91,7 +112,14 @@ pub fn show(ui: &egui::Ui, project_root: &Path, state: &mut RunConfigsDialogStat
         if let Err(err) = fg_core::save_run_configs(project_root, &state.configs) {
             crate::errors::report(last_error, format!("failed to save run configurations: {err}"));
         }
+        return state.configs.get(state.selected).map(|config| config.name.clone());
     }
+    None
+}
+
+/// What to call `config` in a list.
+pub fn title(config: &RunConfig) -> &str {
+    [&config.name, &config.main_class].into_iter().find(|text| !text.is_empty()).map_or(t().run_configs.unnamed, |text| text)
 }
 
 /// Widths of an environment variable's key and value fields. egui's default
@@ -154,6 +182,7 @@ fn push_mains(found: &mut Vec<EntryPoint>, markers: Vec<syntax::RunMarker>) {
             found.push(EntryPoint {
                 label: marker.target.label,
                 main_class: marker.target.entry_point,
+                extension_id: marker.extension_id.to_string(),
             });
         }
     }
@@ -179,8 +208,7 @@ fn new_config(existing: &[RunConfig], entry_points: &[EntryPoint]) -> RunConfig 
     };
     RunConfig {
         name: unique_name(existing, &entry.label),
-        main_class: entry.main_class.clone(),
-        ..RunConfig::default()
+        ..entry.to_config()
     }
 }
 
@@ -201,12 +229,7 @@ fn show_config_list(ui: &mut egui::Ui, state: &mut RunConfigsDialogState) {
         ui.set_width(160.0);
         egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
             for (index, config) in state.configs.iter().enumerate() {
-                let label = if config.name.is_empty() {
-                    "(unnamed)"
-                } else {
-                    config.name.as_str()
-                };
-                if ui.selectable_label(index == state.selected, label).clicked() {
+                if ui.selectable_label(index == state.selected, title(config)).clicked() {
                     state.selected = index;
                 }
             }
@@ -223,7 +246,7 @@ fn show_config_list(ui: &mut egui::Ui, state: &mut RunConfigsDialogState) {
                 .clicked()
             {
                 let mut copy = state.configs[state.selected].clone();
-                copy.name = format!("{} (copy)", copy.name);
+                copy.name = unique_name(&state.configs, &copy.name);
                 state.configs.insert(state.selected + 1, copy);
                 state.selected += 1;
             }

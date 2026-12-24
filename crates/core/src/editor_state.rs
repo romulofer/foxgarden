@@ -101,6 +101,9 @@ pub struct EditorState {
     /// The expressions the debugger shows the value of at every pause, by
     /// project root.
     pub watches: BTreeMap<PathBuf, Vec<String>>,
+    /// The name of the run configuration a plain Run or Debug takes, by project
+    /// root (`chosen_run_config`).
+    pub chosen_run_configs: BTreeMap<PathBuf, String>,
     /// The terminal panel's own sessions — entirely independent of
     /// `open_tabs`/`active_tab` (see `TerminalTab`'s own doc comment).
     pub terminal_tabs: Vec<TerminalTab>,

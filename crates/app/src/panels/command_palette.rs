@@ -38,6 +38,7 @@ pub enum Command {
     ZenMode,
     Build,
     RunProject,
+    DebugProject,
     RunTests,
     RunSourceSetTests,
     FoldAll,
@@ -53,7 +54,7 @@ impl Command {
     /// Every command, in the order the palette lists them with an empty
     /// query: the file/editing ones first, then panels, then the
     /// build/analysis actions.
-    pub const ALL: [Command; 29] = [
+    pub const ALL: [Command; 30] = [
         Command::Save,
         Command::SaveAll,
         Command::CloseTab,
@@ -77,6 +78,7 @@ impl Command {
         Command::ZenMode,
         Command::Build,
         Command::RunProject,
+        Command::DebugProject,
         Command::RunTests,
         Command::RunSourceSetTests,
         Command::FoldAll,
@@ -111,6 +113,7 @@ impl Command {
             Command::ZenMode => strings.menu.zen_mode,
             Command::Build => strings.menu.build,
             Command::RunProject => strings.menu.run_project,
+            Command::DebugProject => strings.menu.debug_project,
             Command::RunTests => strings.menu.run_tests,
             Command::RunSourceSetTests => strings.palettes.run_source_set_tests,
             Command::FoldAll => strings.menu.fold_all,
@@ -143,6 +146,8 @@ impl Command {
             Command::ToggleSidePanel => "Ctrl+B",
             Command::ToggleTerminal => "Ctrl+`",
             Command::ZenMode => "F11",
+            Command::RunProject => "Ctrl+F5",
+            Command::DebugProject => "F5",
             _ => "",
         }
     }
@@ -177,6 +182,9 @@ pub enum Picked {
     /// One of the project's extra tasks (`Registry::project_tasks`), by
     /// index into the list `show` was given.
     Task(usize),
+    /// One of the project's run configurations, by index into the list `show`
+    /// was given, run or debugged.
+    RunConfig { index: usize, debug: bool },
 }
 
 /// Case-insensitive substring match on the command's own name, the same
@@ -186,13 +194,20 @@ fn matches(label: &str, query: &str) -> bool {
 }
 
 /// Every entry in listing order, with its name and shortcut: the fixed
-/// commands, with the analyzers' "Run <analyzer>" entries and then the
-/// project's task labels where the build and analysis actions sit — right
-/// after Run Tests.
-fn entries(analyzers: &[String], tasks: &[String]) -> Vec<(Picked, String, &'static str)> {
+/// commands, with the run configurations right after Debug Project, and the
+/// analyzers' "Run <analyzer>" entries and then the project's task labels
+/// where the build and analysis actions sit — right after Run Tests.
+fn entries(analyzers: &[String], tasks: &[String], configs: &[String]) -> Vec<(Picked, String, &'static str)> {
     let mut entries = Vec::new();
     for command in Command::ALL {
         entries.push((Picked::Command(command), command.label().to_string(), command.shortcut()));
+        if command == Command::DebugProject {
+            for (index, name) in configs.iter().enumerate() {
+                let picked = |debug| Picked::RunConfig { index, debug };
+                entries.push((picked(false), fg_i18n::msg::run_configuration(name), ""));
+                entries.push((picked(true), fg_i18n::msg::debug_configuration(name), ""));
+            }
+        }
         if command == Command::RunTests {
             for (index, name) in analyzers.iter().enumerate() {
                 entries.push((Picked::Analyzer(index), fg_i18n::msg::run_analyzer(name), ""));
@@ -207,13 +222,20 @@ fn entries(analyzers: &[String], tasks: &[String]) -> Vec<(Picked, String, &'sta
 
 /// Draws the palette, returning whichever entry was picked this frame.
 /// `analyzers` are the display names of the contributed analyzers, `tasks`
-/// the labels of the project's extra tasks.
-pub fn show(ui: &egui::Ui, state: &mut CommandPaletteState, analyzers: &[String], tasks: &[String]) -> Option<Picked> {
+/// the labels of the project's extra tasks, `configs` the names of its run
+/// configurations.
+pub fn show(
+    ui: &egui::Ui,
+    state: &mut CommandPaletteState,
+    analyzers: &[String],
+    tasks: &[String],
+    configs: &[String],
+) -> Option<Picked> {
     if !state.open {
         return None;
     }
 
-    let candidates: Vec<(Picked, String, &'static str)> = entries(analyzers, tasks)
+    let candidates: Vec<(Picked, String, &'static str)> = entries(analyzers, tasks, configs)
         .into_iter()
         .filter(|(_, label, _)| matches(label, &state.query))
         .collect();

@@ -109,3 +109,26 @@ fn save_then_load_round_trips_through_the_filesystem() {
     assert_eq!(loaded, configs);
     assert!(dir.path().join(".foxgarden").join("run_configs.json").exists());
 }
+
+fn named(name: &str, main_class: &str) -> RunConfig {
+    RunConfig { name: name.to_string(), main_class: main_class.to_string(), ..RunConfig::default() }
+}
+
+#[test]
+fn the_chosen_configuration_is_the_one_of_that_name_else_the_first() {
+    let configs = [named("dev", "a.App"), named("prod", "a.App")];
+    assert_eq!(chosen_run_config(&configs, None), Some(0));
+    assert_eq!(chosen_run_config(&configs, Some("prod")), Some(1));
+    assert_eq!(chosen_run_config(&configs, Some("deleted")), Some(0));
+    assert_eq!(chosen_run_config(&[], Some("dev")), None);
+}
+
+#[test]
+fn a_main_class_runs_by_the_chosen_configuration_if_that_is_of_it() {
+    let configs = [named("seed", "a.Seeder"), named("dev", "a.App"), named("prod", "a.App")];
+    let name = |chosen, main_class| run_config_for(&configs, chosen, main_class).map(|config| config.name.as_str());
+    assert_eq!(name(Some("prod"), "a.App"), Some("prod"));
+    assert_eq!(name(Some("seed"), "a.App"), Some("dev"));
+    assert_eq!(name(None, "a.Seeder"), Some("seed"));
+    assert_eq!(name(None, "a.Other"), None);
+}
