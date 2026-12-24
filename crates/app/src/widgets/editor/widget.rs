@@ -3552,8 +3552,19 @@ impl<'a> TypeLookup<'a> {
 
     /// The type at the end of `found.steps`, and where its members are told,
     /// nowhere when neither the project nor a library has it. `found` is an
-    /// answer about `asked`. `None` when a member on the way is not found.
+    /// answer about `asked`. `None` when a member on the way is not found,
+    /// whichever of the types it may be is meant.
     fn follow(
+        &self,
+        found: ReceiverType,
+        asked: &Rc<ParsedFile>,
+        steps_left: &mut usize,
+    ) -> Option<(ReceiverType, Vec<TypePlace>)> {
+        found.each().into_iter().find_map(|found| self.follow_one(found, asked, steps_left))
+    }
+
+    /// `follow`, for the first type that `found` may be.
+    fn follow_one(
         &self,
         mut found: ReceiverType,
         asked: &Rc<ParsedFile>,
@@ -3591,10 +3602,15 @@ impl<'a> TypeLookup<'a> {
                 self.step_type(&found, &places, &mut step, &file, steps_left)
             };
             let (mut member_type, declared_in) = of_type?;
-            let mut first = written_in(&declared_in, &mut member_type.steps);
-            first.append(&mut steps);
-            steps = first;
-            if !member_type.is_the_receivers {
+            if member_type.otherwise.is_none() {
+                let mut first = written_in(&declared_in, &mut member_type.steps);
+                first.append(&mut steps);
+                steps = first;
+            }
+            if member_type.otherwise.is_some() {
+                // Which one it is does not depend on what comes after it.
+                (found, places) = self.follow(member_type, &declared_in, steps_left)?;
+            } else if !member_type.is_the_receivers {
                 places = self.places_of(&member_type, &declared_in);
                 found = member_type;
             }
@@ -3665,7 +3681,7 @@ impl<'a> TypeLookup<'a> {
     ) {
         let is_known = |given: &GivenValue| given.type_.is_some();
         // What a function returns may come from the parameter that is asked for.
-        let is_of_lambda = matches!(step.kind, StepKind::LambdaParameter(_));
+        let is_of_lambda = step.kind.is_of_function_given();
         let is_wanted = |given: &GivenValue| !(is_of_lambda && given.is_function);
         if !step.given.iter().any(is_wanted) || step.given.iter().any(is_known) || !depends(step) {
             return;

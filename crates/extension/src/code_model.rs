@@ -127,10 +127,23 @@ pub enum StepKind {
     /// Not what the call gives but what it gives to a function it is called
     /// with: `order` of `orders.each(order -> ...)`.
     LambdaParameter(LambdaParameter),
+    /// Not what the call gives but what `this` is in a function it is called
+    /// with, the `function`th of `given`: `Order` in `edit { }` of
+    /// `fun edit(change: Order.() -> Unit)`. No type for a function that
+    /// changes nothing of `this`, as most do not.
+    LambdaReceiver { function: usize },
     /// It has no name: the `index`th of the `count` values that a function
     /// takes which stands for a value of the type, an interface with one method
     /// to implement.
     ValueTaken { index: usize, count: usize },
+}
+
+impl StepKind {
+    /// Whether it is told by the function that a call is given, rather than by
+    /// what the call gives.
+    pub fn is_of_function_given(&self) -> bool {
+        matches!(self, Self::LambdaParameter(_) | Self::LambdaReceiver { .. })
+    }
 }
 
 /// A parameter of a function that a member is called with.
@@ -262,6 +275,45 @@ pub struct ReceiverType {
     /// extend `type_name`: what the methods of a builder return that others
     /// extend.
     pub is_the_receivers: bool,
+    /// What the receiver is instead where `steps` lead nowhere. What a name
+    /// written alone in a lambda is a member of depends on the function the
+    /// lambda is given to: that function's `this`, else the type around.
+    pub otherwise: Option<Box<ReceiverType>>,
+}
+
+impl ReceiverType {
+    /// Adds members to follow after those there are, whichever type is meant.
+    pub fn follow_with(&mut self, steps: &[MemberStep]) {
+        self.steps.extend_from_slice(steps);
+        if let Some(otherwise) = &mut self.otherwise {
+            otherwise.follow_with(steps);
+        }
+    }
+
+    /// `all`, each to be meant where those before it lead nowhere. `None` when
+    /// there are none.
+    pub fn first_of(all: Vec<ReceiverType>) -> Option<ReceiverType> {
+        let link = |otherwise: Option<ReceiverType>, mut first: ReceiverType| {
+            let mut last = &mut first;
+            while last.otherwise.is_some() {
+                last = last.otherwise.as_mut().expect("looked at just now");
+            }
+            last.otherwise = otherwise.map(Box::new);
+            Some(first)
+        };
+        all.into_iter().rev().fold(None, link)
+    }
+
+    /// This one, then what may be meant instead, each without the others.
+    pub fn each(self) -> Vec<ReceiverType> {
+        let mut all = Vec::new();
+        let mut next = Some(self);
+        while let Some(mut type_) = next {
+            next = type_.otherwise.take().map(|otherwise| *otherwise);
+            all.push(type_);
+        }
+        all
+    }
 }
 
 /// One piece of code the user asked the editor to generate.

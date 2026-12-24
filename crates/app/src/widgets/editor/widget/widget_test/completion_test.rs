@@ -1350,6 +1350,57 @@ fn a_lambdas_parameter_is_what_the_projects_function_gives_it() {
     }
 }
 
+/// A builder and what it builds, each in a file of its own.
+#[test]
+fn this_in_a_lambda_is_what_the_projects_function_makes_it() {
+    test_support::install_grammars();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Page.kt", "package page\nclass Page : Block() {\n    val title = Title()\n    fun head(by: Head.() -> Unit) { }\n    fun <T> table(rows: List<T>, by: Table<T>.() -> Unit) { }\n}\n"),
+        ("Block.kt", "package page\nopen class Block {\n    fun block(by: Block.() -> Unit) { }\n    val depth = Depth()\n}\n"),
+        ("Head.kt", "package page\nclass Head {\n    val meta = Title()\n}\n"),
+        ("Table.kt", "package page\nclass Table<T> {\n    fun row(by: T.(Int) -> Unit) { }\n}\n"),
+        ("Title.kt", "package page\nclass Title {\n    val text = 1\n}\n"),
+        ("Depth.kt", "package page\nclass Depth {\n    val level = 1\n}\n"),
+        ("Dsl.kt", "package page\nfun page(by: Page.() -> Unit) { }\nfun <T> T.change(by: T.() -> Unit): T = this\nfun title() = Depth()\nfun Page.foot(by: Title.() -> Unit) { }\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let free_members = FreeMembers::of_project(Language::Kotlin, &project);
+    let is_offered = |offered: &Option<Vec<String>>, expected: Option<&str>| match (offered, expected) {
+        (Some(names), Some(expected)) => names.iter().any(|name| name == expected),
+        (offered, expected) => offered.is_none() && expected.is_none(),
+    };
+    let shop = "package page\nclass Shop(val titles: List<Title>, val own: Own) {\n    class Own(val stock: Int)\n    fun title() = Title()\n    fun run() {\n        BODY\n    }\n}\nfun Head.alone() {\n    AFTER\n}\n";
+    for (body, expected) in [
+        ("page { this@. }", Some("title")),
+        ("page { title@. }", Some("text")),
+        ("page { depth@. }", Some("level")),
+        ("page { head { this@. } }", Some("meta")),
+        ("page { head { meta@. } }", Some("text")),
+        ("page { head { title@. } }", Some("text")),
+        ("page { block { block { depth@. } } }", Some("level")),
+        ("page { foot { this@. } }", Some("text")),
+        ("page { own@. }", Some("stock")),
+        // A member of the type around comes before a function of no type.
+        ("page { title()@. }", Some("text")),
+        ("page { table(titles) { row { this@. } } }", Some("text")),
+        ("page { table(titles) { row { at -> text; this@. } } }", Some("text")),
+        ("Head().change { meta@. }", Some("text")),
+        ("page { titles.forEach { depth@. } }", Some("level")),
+        ("page { nothing@. }", None),
+    ] {
+        let offered = offered_with(Language::Kotlin, shop, body, KnownTypes { free_members: &free_members, ..known(Some(&project), None) });
+        assert!(is_offered(&offered, expected), "{body}: {offered:?}");
+    }
+    let alone = shop.replace("BODY", "").replace("AFTER", "BODY");
+    for (body, expected) in [("meta@.", "text"), ("page { meta@. }", "text"), ("page { this@. }", "title"), ("title()@.", "level")] {
+        let offered = offered_with(Language::Kotlin, &alone, body, KnownTypes { free_members: &free_members, ..known(Some(&project), None) });
+        assert!(is_offered(&offered, Some(expected)), "{body}: {offered:?}");
+    }
+}
+
 /// Each type on the way is in a file of its own.
 #[test]
 fn a_dot_after_a_java_lambda_offers_what_it_returns() {
