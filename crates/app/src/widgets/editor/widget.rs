@@ -3465,6 +3465,7 @@ fn inherited_view(view: MemberView) -> Option<MemberView> {
     match view {
         MemberView::Inside | MemberView::Inherited => Some(MemberView::Inherited),
         MemberView::Outside => Some(MemberView::Outside),
+        MemberView::StaticWithInherited | MemberView::InheritedStatic => Some(MemberView::InheritedStatic),
         MemberView::Static | MemberView::Constructors | MemberView::Overridable => None,
     }
 }

@@ -65,6 +65,12 @@ pub enum MemberView {
     /// value of it, such as static members, enum constants and the types
     /// declared in it.
     Static,
+    /// `Static`, together with what it has of those from the types it extends:
+    /// what a name written alone inside the type may be, and what `Foo.` lists
+    /// in a language that hands them down.
+    StaticWithInherited,
+    /// What a subtype has of those.
+    InheritedStatic,
     /// What creates a value of it: a [`MemberKind::Method`] with the type's own
     /// name for each way to.
     Constructors,

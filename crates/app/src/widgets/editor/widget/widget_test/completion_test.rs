@@ -2083,9 +2083,65 @@ fn a_word_alone_is_offered_what_each_this_around_it_has() {
     let kotlin = |body: &str| {
         offered(Language::Kotlin, format!("import org.web.Http\nimport org.web.invoke\n\nclass Till(val http: Http) : Store() {{\n    fun run(order: Order) {{\n        {body}\n    }}\n}}\n"))
     };
-    let of_till = ["http", "run", "last", "findLast", "close"];
+    // `COUNT` is no value's: it is told apart from what the store has.
+    let of_till = ["http", "run", "last", "findLast", "close", "COUNT"];
     assert_eq!(kotlin("xx"), of_till);
     assert_eq!(kotlin("http { xx }"), [&["csrf", "token (org.web.token)"][..], &of_till].concat());
     // The nearest one's `close` is the one meant.
-    assert_eq!(kotlin("order.apply { xx }"), [&["total", "close"][..], &of_till[..4]].concat());
+    assert_eq!(kotlin("order.apply { xx }"), [&["total", "close"][..], &of_till[..4], &["COUNT"]].concat());
+}
+
+/// `@Nested` tests, objects made in place and static methods: what the types
+/// around have, and what those extend, is there too.
+#[test]
+fn a_word_in_a_nested_type_is_offered_what_the_types_around_it_have() {
+    test_support::install_grammars();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("WebTest.java", "class WebTest implements Limits {\n    protected Mvc mvc;\n    protected static int PORT;\n    static Mvc open() { return null; }\n    enum Mode { FAST }\n}\n"),
+        ("Limits.java", "interface Limits {\n    int LOW = 1;\n    static void check() { }\n}\n"),
+        ("Mvc.java", "class Mvc {\n    Mvc perform(int id) { return this; }\n}\n"),
+        ("Page.kt", "open class Page {\n    val title = \"\"\n    companion object {\n        const val SIZE = 20\n        fun first(): Mvc = Mvc()\n    }\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let parsed = |language: Language, source: &str| {
+        let byte = source.find("xx").unwrap();
+        (IncrementalParser::new(language).unwrap().parse(source).clone(), byte)
+    };
+    let alone = |language: Language, source: String| {
+        let (tree, byte) = parsed(language, &source);
+        let items = super::super::implicit_members(language, &tree, &source, byte, known(Some(&project), None)).into_iter();
+        items.map(|item| item.label).collect::<Vec<_>>()
+    };
+
+    let java = |member: &str| alone(Language::Java, format!("class ShopTest extends WebTest {{\n    int own;\n    {member}\n}}\n"));
+    let of_test = ["own", "mvc", "PORT", "open", "LOW", "Mode"];
+    assert_eq!(java("class Paid { void run() { xx } }"), [&["run"][..], &of_test[..5], &["Paid", "Mode"]].concat());
+    // Of a type without a value of the one around it.
+    assert_eq!(java("static class Paid { void run() { xx } }"), ["run", "Paid", "PORT", "open", "Mode", "LOW"]);
+    assert_eq!(java("static void run() { xx }"), ["run", "PORT", "open", "Mode", "LOW"]);
+
+    let kotlin = |member: &str| alone(Language::Kotlin, format!("class Till : Page() {{\n    val own = 1\n    {member}\n}}\n"));
+    assert_eq!(kotlin("fun run() { xx }"), ["own", "run", "title", "SIZE", "first"]);
+    assert_eq!(kotlin("inner class Paid { fun pay() { xx } }"), ["pay", "own", "title", "Paid", "SIZE", "first"]);
+    assert_eq!(kotlin("companion object { fun open() { xx } }"), ["open", "SIZE", "first"]);
+
+    // After a dot, and in the parameters popup.
+    let after_dot = |language: Language, source: String| {
+        let (tree, byte) = parsed(language, &source);
+        let line = &source[..byte - 1];
+        let receiver = &line[line.rfind(|c: char| !c.is_alphanumeric()).map_or(0, |at| at + 1)..];
+        let items = super::super::dot_completion_candidates(language, &tree, &source, byte - 1, receiver, known(Some(&project), None));
+        items.unwrap_or_default().into_iter().filter(|item| !item.is_common).map(|item| item.label).collect::<Vec<_>>()
+    };
+    let java = |body: &str| after_dot(Language::Java, format!("class ShopTest extends WebTest {{\n    class Paid {{ void run() {{ {body} }} }}\n}}\n"));
+    assert_eq!(java("mvc.xx"), ["perform"]);
+    assert_eq!(java("open().perform(1).xx"), ["perform"]);
+    assert_eq!(java("ShopTest.xx"), ["Paid", "PORT", "open", "Mode", "LOW"]);
+    let kotlin = |body: &str| after_dot(Language::Kotlin, format!("class Till : Page() {{\n    inner class Paid {{ fun run() {{ {body} }} }}\n}}\n"));
+    assert_eq!(kotlin("first().xx"), ["perform"]);
+    // Kotlin does not hand down what a companion has.
+    assert_eq!(kotlin("Till.xx"), ["Paid"]);
 }
