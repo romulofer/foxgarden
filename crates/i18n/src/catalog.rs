@@ -247,7 +247,7 @@ pub struct About {
     /// The shortcut reference lines, in display order. A fixed-size array
     /// rather than a slice so a language that forgets a line fails to
     /// compile instead of silently showing a shorter list.
-    pub shortcuts: [&'static str; 25],
+    pub shortcuts: [&'static str; 26],
 }
 
 /// The project tree and its toolbar.
@@ -613,6 +613,7 @@ pub struct Common {
     /// session control, per this field's own prior doc comment predicting
     /// exactly that reuse.
     pub stop: &'static str,
+    pub run_again: &'static str,
     /// Debug toolbar buttons (`PLAN.md` Track 23 Phase 2) — only enabled
     /// while a debug session is actually paused at a breakpoint.
     pub debug_continue: &'static str,
@@ -809,6 +810,7 @@ pub const PT_BR: Strings = Strings {
             "Ctrl+H — substituir no arquivo",
             "F3/Shift+F3 — próxima/anterior ocorrência",
             "F5/Ctrl+F5/Shift+F5 — depurar (ou continuar)/executar o projeto/parar",
+            "Ctrl+Shift+F5 — executar de novo o último programa ou teste",
             "F9, F10/F11/Shift+F11 — breakpoint na linha, passo por cima/para dentro/para fora",
             "Esc — fechar o diálogo atual",
         ],
@@ -1045,6 +1047,7 @@ pub const PT_BR: Strings = Strings {
         profiler_reset_zoom: "Reduzir Zoom",
         profiler_hint: "Clique num quadro para dar zoom; clique no topo para reduzir.",
         stop: "Parar",
+        run_again: "Executar de Novo",
         debug_continue: "Continuar",
         debug_step_over: "Passar Por Cima",
         debug_step_into: "Entrar Em",
@@ -1283,6 +1286,7 @@ pub const EN_US: Strings = Strings {
             "Ctrl+H — replace in file",
             "F3/Shift+F3 — next/previous match",
             "F5/Ctrl+F5/Shift+F5 — debug (or continue)/run the project/stop",
+            "Ctrl+Shift+F5 — run the last program or test again",
             "F9, F10/F11/Shift+F11 — breakpoint on the line, step over/into/out",
             "Esc — close the current dialog",
         ],
@@ -1519,6 +1523,7 @@ pub const EN_US: Strings = Strings {
         profiler_reset_zoom: "Reset Zoom",
         profiler_hint: "Click a frame to zoom in; click the top frame to zoom out.",
         stop: "Stop",
+        run_again: "Run Again",
         debug_continue: "Continue",
         debug_step_over: "Step Over",
         debug_step_into: "Step Into",

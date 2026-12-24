@@ -351,6 +351,7 @@ pub struct FoxGardenApp {
     http_routes: HttpRoutesState,
     /// Run > Edit Configurations… — see `panels::run_configs`.
     run_configs_dialog: RunConfigsDialogState,
+    last_launch: Option<LastLaunch>,
     /// Settings > Project Settings… — see `panels::project_settings`.
     project_settings_ui: ProjectSettingsState,
     editor_font: EditorFont,
@@ -791,10 +792,23 @@ fn sync_watched_dirs(
 }
 
 /// What a run in the build panel starts.
+#[derive(Clone)]
 enum Launch {
     Program(fg_core::RunConfig),
     /// The tests this filter names (`Extension::test_command`).
     Tests(String),
+    AllTests,
+    /// One of the project's extra tasks.
+    Task(fg_extension::ProjectTaskHandle),
+}
+
+/// The last `Launch`, to be started once more.
+#[derive(Clone)]
+struct LastLaunch {
+    root: PathBuf,
+    tool: fg_extension::BuildToolHandle,
+    what: Launch,
+    debug: bool,
 }
 
 /// What `process_file_events` found beyond the open tabs it reconciled.
@@ -1578,6 +1592,7 @@ impl FoxGardenApp {
             counterparts: Default::default(),
             http_routes: HttpRoutesState::default(),
             run_configs_dialog: RunConfigsDialogState::default(),
+            last_launch: None,
             project_settings_ui: ProjectSettingsState::default(),
             editor_font,
             font_size,
@@ -1831,11 +1846,35 @@ impl FoxGardenApp {
             crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages));
             return;
         };
-        self.save_before_build(ctx);
-        match self.build_state.start_task(&tool, task) {
-            Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
-            Err(err) => crate::errors::report(&mut self.last_error, msg::failed_to_start_build(&err.to_string())),
+        self.launch(ctx, &root, &tool, Launch::Task(task.clone()), false);
+    }
+
+    /// Whether anything of this project was run that can be run again.
+    fn can_run_again(&self) -> bool {
+        let root = self.state.project.as_ref().map(|project| &project.root);
+        self.last_launch.as_ref().is_some_and(|last| Some(&last.root) == root)
+    }
+
+    /// Starts what was run last once more, or only the tests `failed` names of
+    /// it. A program goes by its run configuration as that is now.
+    fn run_again(&mut self, ctx: &egui::Context, failed: Option<String>) {
+        if !self.can_run_again() {
+            return;
         }
+        let Some(LastLaunch { root, tool, mut what, debug }) = self.last_launch.clone() else {
+            return;
+        };
+        if let Some(filter) = failed {
+            what = Launch::Tests(filter);
+        }
+        if let Launch::Program(config) = &mut what {
+            let saved = fg_core::load_run_configs(&root).unwrap_or_default();
+            let same = |other: &&fg_core::RunConfig| other.name == config.name && other.main_class == config.main_class;
+            if let Some(current) = saved.iter().find(same) {
+                *config = current.clone();
+            }
+        }
+        self.launch(ctx, &root, &tool, what, debug);
     }
 
     /// Saves every dirty tab, not just the one being run: the build compiles
@@ -1899,7 +1938,7 @@ impl FoxGardenApp {
         })
     }
 
-    /// F5, Ctrl+F5 and Shift+F5, F10, F11 and Shift+F11, as in VS Code. In a
+    /// F5, Ctrl+F5, Ctrl+Shift+F5 and Shift+F5, F10, F11 and Shift+F11, as in VS Code. In a
     /// debug session F11 always steps, even while the program runs on: a step
     /// may take longer than the user takes to press it again.
     fn handle_run_keys(&mut self, ctx: &egui::Context) {
@@ -1911,6 +1950,8 @@ impl FoxGardenApp {
         let debugging = self.debug_state.is_running();
         if pressed(egui::Key::F5, true, false) {
             self.run_project(ctx, None, false);
+        } else if pressed(egui::Key::F5, true, true) {
+            self.run_again(ctx, None);
         } else if pressed(egui::Key::F5, false, true) {
             if debugging {
                 self.stop_debugging();
@@ -1941,6 +1982,8 @@ impl FoxGardenApp {
         what: Launch,
         debug: bool,
     ) {
+        self.last_launch =
+            Some(LastLaunch { root: root.to_path_buf(), tool: tool.clone(), what: what.clone(), debug });
         let debug_port = if debug {
             // A second request restarts, the way running again does.
             self.debug_state.stop();
@@ -1961,6 +2004,8 @@ impl FoxGardenApp {
             (Launch::Program(config), Some(port)) => build.start_debug_run(root, tool, config, port),
             (Launch::Tests(filter), None) => build.start_filtered_test(root, tool, &filter),
             (Launch::Tests(filter), Some(port)) => build.start_debug_test(root, tool, &filter, port),
+            (Launch::AllTests, _) => build.start_test(root, tool),
+            (Launch::Task(task), _) => build.start_task(tool, &task),
         };
         match started {
             Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
@@ -2132,6 +2177,7 @@ impl FoxGardenApp {
             Command::Build => menu_outcome.build_request = true,
             Command::RunProject => menu_outcome.run_project_request = true,
             Command::DebugProject => self.run_project(ctx, None, true),
+            Command::RunAgain => self.run_again(ctx, None),
             Command::RunTests => menu_outcome.run_tests_request = true,
             Command::FoldAll => menu_outcome.fold_all_request = true,
             Command::ExpandAll => menu_outcome.expand_all_request = true,
@@ -2558,6 +2604,7 @@ impl eframe::App for FoxGardenApp {
         // to convert its line/column into a byte offset (see that call
         // site's own comment).
         let mut build_click: Option<BuildPanelAction> = None;
+        let can_run_again = self.can_run_again();
         // Set by `debug_panel::show` the frame a clickable call-stack frame
         // row is clicked (`PLAN.md` Track 23 Phase 3) — resolved the same
         // way `build_click` is below, just with an already-0-indexed line
@@ -2793,7 +2840,7 @@ impl eframe::App for FoxGardenApp {
                             );
                         }
                         BottomTab::Build => {
-                            build_click = build_panel::show(ui, &mut self.build_state);
+                            build_click = build_panel::show(ui, &mut self.build_state, can_run_again);
                         }
                         BottomTab::Profiler => {
                             crate::panels::profiler_panel::show(ui, &self.profiler_state, &mut self.flame_graph);
@@ -2958,6 +3005,11 @@ impl eframe::App for FoxGardenApp {
                 Err(err) => crate::errors::report(&mut self.last_error, msg::failed_to_apply_code_action(&err)),
             }
         }
+        match &build_click {
+            Some(BuildPanelAction::RunAgain) => self.run_again(ui.ctx(), None),
+            Some(BuildPanelAction::RunFailedTests(filter)) => self.run_again(ui.ctx(), Some(filter.clone())),
+            _ => {}
+        }
         if let Some(BuildPanelAction::Open(path, line, column)) = build_click {
             open_path(
                 &mut self.state,
@@ -3072,15 +3124,7 @@ impl eframe::App for FoxGardenApp {
             && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
         {
             match self.state.languages.detect_build_tool(&root) {
-                Some(tool) => {
-                    self.save_before_build(ui.ctx());
-                    match self.build_state.start_test(&root, &tool) {
-                        Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
-                        Err(err) => {
-                            crate::errors::report(&mut self.last_error, msg::failed_to_start_build(&err.to_string()))
-                        }
-                    }
-                }
+                Some(tool) => self.launch(ui.ctx(), &root, &tool, Launch::AllTests, false),
                 None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
             }
         }

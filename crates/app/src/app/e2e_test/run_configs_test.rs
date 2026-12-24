@@ -69,6 +69,36 @@ fn a_project_with_two_mains_and_no_configuration_asks_for_one() {
     assert!(app.shows_containing(t().errors.no_run_config));
 }
 
+/// The wrapper may not be executed, so nothing starts, and a toast says so.
+#[cfg(unix)]
+#[test]
+fn the_last_run_starts_again_with_its_configuration_as_it_is_now() {
+    use crate::app::Launch;
+
+    let mut app = E2e::launch(&[("App.java", APP), (FILE, CONFIGS), ("pom.xml", POM), ("mvnw", "")]);
+    let arguments = |app: &E2e| match app.app().last_launch.as_ref().map(|last| &last.what) {
+        Some(Launch::Program(config)) => Some(config.program_args.clone()),
+        _ => None,
+    };
+    let failed = msg::failed_to_start_build("");
+
+    app.press(Modifiers::COMMAND | Modifiers::SHIFT, Key::F5);
+    assert!(!app.shows_containing(&failed), "nothing was run yet");
+
+    app.press(Modifiers::COMMAND, Key::F5);
+    assert!(app.shows_containing(&failed));
+    assert_eq!(arguments(&app).as_deref(), Some("--dev"));
+
+    app.dismiss_toasts();
+    std::fs::write(app.path(FILE), CONFIGS.replace("--dev", "--other")).unwrap();
+    app.press(Modifiers::COMMAND | Modifiers::SHIFT, Key::F5);
+    assert!(app.shows_containing(&failed));
+    assert_eq!(arguments(&app).as_deref(), Some("--other"));
+
+    app.menu(t().menu.run, t().menu.run_tests);
+    assert!(matches!(app.app().last_launch.as_ref().unwrap().what, Launch::AllTests));
+}
+
 #[test]
 fn a_key_that_runs_does_nothing_while_a_dialog_is_open() {
     let mut app = E2e::launch(&[("App.java", APP)]);

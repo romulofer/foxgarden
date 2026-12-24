@@ -278,7 +278,7 @@ fn a_failed_build_offers_what_would_make_it_succeed() {
     finish(&mut state);
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, (state, clicked): &mut (BuildState, Option<BuildPanelAction>)| {
-            if let Some(action) = show(ui, state) {
+            if let Some(action) = show(ui, state, false) {
                 *clicked = Some(action);
             }
         },
@@ -503,4 +503,67 @@ fn a_debugged_program_is_compiled_first_and_told_where_its_debugger_is() {
     assert!(state.start_debug_test(dir.path(), &tool, "a.B", 45871).is_err(), "this tool debugs no tests");
     state.start_build(dir.path(), &tool).unwrap();
     assert!(!state.is_debug_running(), "a build is not the debugger's program");
+}
+
+/// Against a Maven project's report files, with `mvnw` standing in for Maven.
+#[cfg(unix)]
+#[test]
+fn a_test_run_with_failures_offers_to_run_those_again() {
+    use egui_kittest::kittest::Queryable;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = test_support::tempdir();
+    let root = dir.path().to_path_buf();
+    test_support::write_file(&root, "pom.xml", "<project/>");
+    // Its first run has a failure; with a file `broken` it does not compile.
+    let script = r#"#!/bin/sh
+echo "$@"
+test -f broken && exit 1
+mkdir -p target/surefire-reports
+cat > target/surefire-reports/TEST-a.CalcTest.xml <<END
+<testsuite><testcase name="fine" classname="a.CalcTest"/><testcase name="adds" classname="a.CalcTest">
+<failure>at a.CalcTest.adds(CalcTest.java:3)</failure></testcase></testsuite>
+END
+exit 1
+"#;
+    let maven = test_support::write_file(&root, "mvnw", script);
+    std::fs::set_permissions(&maven, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tool = fg_languages::builtin_registry().detect_build_tool(&root).unwrap();
+    let finish = |state: &mut BuildState| {
+        while state.running() {
+            state.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+
+    let mut state = BuildState::default();
+    state.start_test(&root, &tool).unwrap();
+    finish(&mut state);
+    let mut harness = egui_kittest::Harness::new_ui_state(
+        |ui, (state, clicked): &mut (BuildState, Option<BuildPanelAction>)| {
+            if let Some(action) = show(ui, state, true) {
+                *clicked = Some(action);
+            }
+        },
+        (state, None),
+    );
+    harness.get_by_label(&fg_i18n::msg::run_failed_tests(1)).click();
+    harness.run();
+    let action = harness.state().1.as_ref();
+    assert_eq!(action, Some(&BuildPanelAction::RunFailedTests("a.CalcTest#adds".to_string())));
+    harness.get_by_label(t().common.run_again).click();
+    harness.run();
+    assert_eq!(harness.state().1, Some(BuildPanelAction::RunAgain));
+
+    let state = &mut harness.state_mut().0;
+    state.start_filtered_test(&root, &tool, "a.CalcTest#adds").unwrap();
+    finish(state);
+    assert!(state.output().contains("Tests: 1 total, 0 passed, 1 failed"), "{}", state.output());
+
+    std::fs::write(root.join("broken"), "").unwrap();
+    state.start_test(&root, &tool).unwrap();
+    finish(state);
+    assert!(!state.output().contains("Tests:"), "no results of an earlier run: {}", state.output());
+    harness.run();
+    assert!(harness.query_by_label(&fg_i18n::msg::run_failed_tests(1)).is_none());
 }

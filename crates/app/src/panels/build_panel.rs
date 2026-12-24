@@ -195,6 +195,9 @@ pub struct BuildState {
     /// What would make the build that just failed succeed, until one is picked
     /// or something else is started.
     fixes: Vec<ProjectFix>,
+    /// The filter that runs the tests again that failed in the last run
+    /// (`Extension::failed_tests_filter`), and how many they are.
+    failed_tests: Option<(String, usize)>,
 }
 
 /// What a click in the panel asks for.
@@ -205,6 +208,10 @@ pub enum BuildPanelAction {
     Open(PathBuf, usize, usize),
     /// To change a file of the project and build it anew.
     Fix(ProjectFix),
+    /// To start what was run last once more.
+    RunAgain,
+    /// To run the tests this filter names, those that failed.
+    RunFailedTests(String),
 }
 
 impl BuildState {
@@ -541,6 +548,7 @@ impl BuildState {
         self.output_tool = None;
         self.output_root = None;
         self.fixes.clear();
+        self.failed_tests = None;
     }
 
     /// Spawns `command` with both stdout and stderr piped, one reader
@@ -614,6 +622,10 @@ impl BuildState {
         if cases.is_empty() {
             return;
         }
+        let failed: Vec<&fg_core::TestCase> = cases.iter().filter(|case| has_failed(case)).collect();
+        if !failed.is_empty() {
+            self.failed_tests = tool.failed_tests_filter(project_root, &failed).map(|filter| (filter, failed.len()));
+        }
         self.push_test_rows(&cases, |case| {
             tool.test_failure_location(project_root, case).map(|at| (at.path, at.line))
         });
@@ -642,10 +654,7 @@ impl BuildState {
             ),
             problem: None,
         });
-        for case in cases
-            .iter()
-            .filter(|c| matches!(c.outcome, fg_core::TestOutcome::Failed | fg_core::TestOutcome::Errored))
-        {
+        for case in cases.iter().filter(|case| has_failed(case)) {
             let label = format!("{}.{}", case.classname, case.name);
             let problem = locate(case).map(|(path, line)| BuildProblem {
                 path,
@@ -828,6 +837,10 @@ impl BuildState {
     }
 }
 
+fn has_failed(case: &fg_core::TestCase) -> bool {
+    matches!(case.outcome, fg_core::TestOutcome::Failed | fg_core::TestOutcome::Errored)
+}
+
 /// The process launching `config`, waiting for a debugger on `debug_port` when
 /// there is one.
 fn program_command(
@@ -897,23 +910,32 @@ where
 /// was clicked. For a problem row, `app.rs`'s own
 /// call site opens that path and converts through its now-live buffer
 /// before setting `pending_navigation`, the same deferred-conversion shape
-/// the HTTP route map's own call site already uses.
-pub fn show(ui: &mut egui::Ui, state: &mut BuildState) -> Option<BuildPanelAction> {
+/// the HTTP route map's own call site already uses. `can_run_again` says
+/// whether there is something to start once more.
+pub fn show(ui: &mut egui::Ui, state: &mut BuildState, can_run_again: bool) -> Option<BuildPanelAction> {
     state.poll();
     if state.running() {
         ui.ctx().request_repaint();
     }
 
-    if state.running() {
+    let mut clicked = None;
+    if state.running() || can_run_again {
         ui.horizontal(|ui| {
-            if ui.button(t().common.stop).clicked() {
+            if state.running() && ui.button(t().common.stop).on_hover_text("Shift+F5").clicked() {
                 state.stop();
+            }
+            if can_run_again && ui.button(t().common.run_again).on_hover_text("Ctrl+Shift+F5").clicked() {
+                clicked = Some(BuildPanelAction::RunAgain);
+            }
+            if let Some((filter, count)) = &state.failed_tests
+                && ui.button(fg_i18n::msg::run_failed_tests(*count)).clicked()
+            {
+                clicked = Some(BuildPanelAction::RunFailedTests(filter.clone()));
             }
         });
         ui.separator();
     }
 
-    let mut clicked = None;
     if !state.fixes.is_empty() {
         ui.horizontal_wrapped(|ui| {
             for fix in &state.fixes {

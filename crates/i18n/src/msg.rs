@@ -796,6 +796,14 @@ msg! {
 }
 
 msg! {
+    /// The Build tab's button after a test run in which `count` failed.
+    run_failed_tests(count: usize) {
+        pt: "Executar Testes que Falharam ({count})",
+        en: "Rerun Failed Tests ({count})",
+    }
+}
+
+msg! {
     /// Saving Settings > Project Settings to `.foxgarden/project.json`.
     project_settings_unsaved(err: &str) {
         pt: "não foi possível salvar as configurações do projeto: {err}",

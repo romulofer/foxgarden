@@ -689,6 +689,14 @@ pub trait Extension: Send + Sync {
         true
     }
 
+    /// The filter for [`Extension::test_command`] that runs `failed` again,
+    /// tests of the last run. It may cover more than those, where a report does
+    /// not tell what a test is called in the source, but never fewer. `None`
+    /// when the tool cannot narrow a run to them.
+    fn failed_tests_filter(&self, _tool_id: &str, _project_root: &Path, _failed: &[&TestCase]) -> Option<String> {
+        None
+    }
+
     /// The files a new project of `spec`'s own kind needs, as `(path
     /// relative to the project root, contents)` pairs. Pure generation —
     /// writing them to disk is the core's job (`fg_core::write_scaffold`),
