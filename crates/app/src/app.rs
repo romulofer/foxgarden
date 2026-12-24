@@ -3162,6 +3162,7 @@ impl eframe::App for FoxGardenApp {
         }
         self.config_properties
             .observe(&self.state.languages, self.state.project.as_ref().map(|p| p.root.as_path()));
+        self.config_properties.free_members.observe_tabs(&self.state.open_tabs, self.state.active_tab);
         self.config_properties.poll();
         self.build_state.poll();
         self.debug_state.poll(&self.state.languages, self.state.breakpoints());

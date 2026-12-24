@@ -585,6 +585,34 @@ fn alt_enter_on_a_name_without_its_import_offers_it_without_a_server() {
     assert_eq!(app.active_tab_text(), text, "nothing is called that");
 }
 
+/// The other tab was edited, and is not saved.
+#[test]
+fn a_dot_lists_what_another_tab_declares_by_now() {
+    let before = "class Shop {\n    void run(Order order) {\n        ";
+    let mut app = E2e::launch(&[("Order.java", "class Order {\n    \n}\n"), ("Shop.java", &format!("{before}\n    }}\n}}\n"))]);
+    app.click_tree("Order.java");
+    app.type_into_active_tab("class Order {\n    ".chars().count(), "int quantity;");
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "order.qu");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("order.quantity"), "{}", app.active_tab_text());
+}
+
+#[test]
+fn alt_enter_on_a_name_with_nothing_to_import_says_so() {
+    let before = "package shop;\n\nclass Shop {\n    Order";
+    let mut app = E2e::launch(&[("Shop.java", &format!("{before} order;\n}}\n"))]);
+    app.click_tree("Shop.java");
+    app.read_free_members(fg_core::Language::Java);
+
+    app.type_into_active_tab(before.chars().count(), "");
+    app.press(egui::Modifiers::ALT, egui::Key::Enter);
+
+    assert!(app.shows_containing(&fg_i18n::msg::no_import_found("Order")), "nothing is called that");
+}
+
 #[test]
 fn alt_enter_on_a_function_that_extends_a_type_imports_it() {
     let before = "package shop\n\nclass Shop {\n    fun run(order: Order) = order.toDt";

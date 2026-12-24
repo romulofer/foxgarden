@@ -431,6 +431,9 @@ pub struct Contributions {
     /// (`Extension::type_library`), which only a project with files in one of
     /// them has opened.
     pub type_library_languages: Vec<LanguageId>,
+    /// The files in the project's folder, besides its build files, after a
+    /// change of which `Extension::type_library` is to be asked again.
+    pub type_library_files: Vec<String>,
     /// Languages whose files declare functions outside of any type
     /// (`Extension::free_members`). Only their files are read for these.
     pub free_member_languages: Vec<LanguageId>,
@@ -1067,10 +1070,23 @@ pub trait Extension: Send + Sync {
         None
     }
 
+    /// How a new parameter of the type `type_name` may be written, the likeliest
+    /// first: Kotlin's `order: Order`. Asked where [`NameSite::is_parameter`].
+    fn parameter_of_type(&self, _language_id: &str, _type_name: &str) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Which of `types`, a type and those it extends, `member` extends: the
     /// first of them. They are named as in `FreeMember::extends`, by either kind
-    /// of name.
-    fn extended_type(&self, _language_id: &str, _member: &FreeMember, _types: &[String]) -> Option<usize> {
+    /// of name. `up_from` gives the same for a type in the arguments of one of
+    /// `types`: a `List<Order>` is a `List<Entity>` too.
+    fn extended_type(
+        &self,
+        _language_id: &str,
+        _member: &FreeMember,
+        _types: &[String],
+        _up_from: &dyn Fn(&str) -> Vec<String>,
+    ) -> Option<usize> {
         None
     }
 

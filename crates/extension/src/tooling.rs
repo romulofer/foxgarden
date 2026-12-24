@@ -785,8 +785,18 @@ impl ExtensionHandle {
         self.extension.declared_names(language_id, tree, source, byte)
     }
 
-    pub fn extended_type(&self, language_id: &str, member: &crate::FreeMember, types: &[String]) -> Option<usize> {
-        self.extension.extended_type(language_id, member, types)
+    pub fn parameter_of_type(&self, language_id: &str, type_name: &str) -> Vec<String> {
+        self.extension.parameter_of_type(language_id, type_name)
+    }
+
+    pub fn extended_type(
+        &self,
+        language_id: &str,
+        member: &crate::FreeMember,
+        types: &[String],
+        up_from: &dyn Fn(&str) -> Vec<String>,
+    ) -> Option<usize> {
+        self.extension.extended_type(language_id, member, types, up_from)
     }
 
     pub fn extending_member(&self, language_id: &str, member: &crate::FreeMember, types: &[String]) -> Option<TypeMember> {

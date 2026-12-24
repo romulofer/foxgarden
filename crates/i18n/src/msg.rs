@@ -699,6 +699,14 @@ msg! {
 // --- Generate / Override Method -----------------------------------------
 
 msg! {
+    /// Alt+Enter on a name that nothing can be imported for.
+    no_import_found(name: &str) {
+        pt: "Nada a importar para {name}.",
+        en: "Nothing to import for {name}.",
+    }
+}
+
+msg! {
     no_superclass(class_name: &str) {
         pt: "{class_name} não tem superclasse nem interface de onde sobrescrever métodos.",
         en: "{class_name} has no superclass or interface to override methods from.",
@@ -796,10 +804,8 @@ msg! {
 
 msg! {
     superclass_not_in_project(super_name: &str) {
-        pt: "Sobrescrever Método só procura superclasses dentro deste projeto \
-             (não foi possível encontrar o arquivo-fonte de {super_name}).",
-        en: "Override Method only looks up superclasses in this project \
-             (couldn't find a source file for {super_name}).",
+        pt: "{super_name} não foi encontrado neste projeto nem nas bibliotecas lidas até agora.",
+        en: "{super_name} was not found in this project or in the libraries read so far.",
     }
 }
 

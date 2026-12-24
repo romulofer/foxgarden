@@ -3,7 +3,8 @@
 //! with the values of the type they extend, word completion offers those that
 //! extend none (`name_completion`). Nothing but reading the files tells where they are,
 //! so that is done on a thread at the first edit, and again, for the files that
-//! changed, at the first edit after one did.
+//! changed, at the first edit after one did. A tab with edits that are not saved
+//! counts as it is there.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,10 +12,12 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::SystemTime;
 
-use fg_core::{FileKind, FileNode, Language, Project};
-use syntax::{FreeMember, IncrementalParser};
+use fg_core::{Document, FileKind, FileNode, Language, Project};
+use ropey::Rope;
+use syntax::{FreeMember, IncrementalParser, Visibility};
 
-/// What tells a changed file from the one read: its time and size.
+/// What tells a changed file from the one read: its time and size, or only the
+/// revision of the buffer it was read from.
 type Stamp = (Option<SystemTime>, u64);
 
 /// One file that was read, be it without any.
@@ -27,10 +30,20 @@ struct ReadFile {
     types: Arc<Vec<FreeMember>>,
 }
 
-/// Those of a project, as its files were on disk when they were last read.
+/// The buffer of a tab that differs from its file.
+#[derive(Debug, Clone)]
+struct Unsaved {
+    path: PathBuf,
+    revision: u64,
+    text: Rope,
+}
+
+/// Those of a project, as its files were when they were last read.
 #[derive(Debug, Default)]
 pub struct FreeMembers {
     files: HashMap<&'static str, Vec<ReadFile>>,
+    /// The other tabs than the edited one that have edits.
+    unsaved: Vec<Unsaved>,
 }
 
 impl FreeMembers {
@@ -47,20 +60,31 @@ impl FreeMembers {
         files.flat_map(|file| file.types.iter().map(|type_| (file.path.as_path(), type_)))
     }
 
-    /// The types `name` that a file in `language` may use, each with the file
-    /// that declares it and that one's language.
-    pub fn types_named(&self, language: Language, name: &str) -> impl Iterator<Item = (&Path, Language, &FreeMember)> {
-        let languages = std::iter::once(language).chain(syntax::languages_read_by(language));
+    /// The types that a file in `reader` may use, each with the file that
+    /// declares it and that one's language.
+    pub fn types_seen_from(&self, reader: Language) -> impl Iterator<Item = (&Path, Language, &FreeMember)> {
+        let languages = std::iter::once(reader).chain(syntax::languages_read_by(reader));
         let types = languages.flat_map(|language| self.types_of(language).map(move |(path, free)| (path, language, free)));
-        types.filter(move |(.., free)| free.member.name == name)
+        types.filter(move |(_, language, free)| *language != reader || free.visibility != Visibility::OtherLanguages)
+    }
+
+    /// Those called `name`.
+    pub fn types_named(&self, reader: Language, name: &str) -> impl Iterator<Item = (&Path, Language, &FreeMember)> {
+        self.types_seen_from(reader).filter(move |(.., free)| free.member.name == name)
+    }
+
+    /// The text of the file at `path`: that of its tab, else the one on disk.
+    pub fn text_of(&self, path: &Path) -> Option<String> {
+        let unsaved = self.unsaved.iter().find(|tab| tab.path == path);
+        unsaved.map(|tab| tab.text.to_string()).or_else(|| std::fs::read_to_string(path).ok())
     }
 
     /// Reads the files of `project` in `language` and those it reads, at once.
     #[cfg(test)]
     pub fn of_project(language: Language, project: &Project) -> Self {
         let languages = std::iter::once(language).chain(syntax::languages_read_by(language));
-        let read = |language: Language| (language.id(), read_files(language, source_files(language, project), &[]));
-        Self { files: languages.map(read).collect() }
+        let read = |language: Language| (language.id(), read_files(language, source_files(language, project), &Self::default()));
+        Self { files: languages.map(read).collect(), unsaved: Vec::new() }
     }
 }
 
@@ -73,6 +97,8 @@ pub struct FreeMembersState {
     /// The languages whose files have not changed since they were read.
     read: HashSet<Language>,
     reading: Option<Receiver<ReadLanguages>>,
+    /// The revision of each tab but the edited one.
+    tabs: Vec<u64>,
 }
 
 impl FreeMembersState {
@@ -80,6 +106,27 @@ impl FreeMembersState {
     pub fn observe(&mut self, project_root: Option<&Path>) {
         if self.root.as_deref() != project_root {
             *self = Self { root: project_root.map(Path::to_path_buf), ..Self::default() };
+        }
+    }
+
+    /// Told of the open `tabs` and which of them is edited, once a frame.
+    pub fn observe_tabs(&mut self, tabs: &[Document], edited: Option<usize>) {
+        let others = || tabs.iter().enumerate().filter(|(at, _)| Some(*at) != edited).map(|(_, doc)| doc);
+        if others().map(|doc| doc.buffer.revision()).eq(self.tabs.iter().copied()) {
+            return;
+        }
+        self.tabs = others().map(|doc| doc.buffer.revision()).collect();
+        let unsaved: Vec<Unsaved> = others()
+            .filter(|doc| doc.is_dirty())
+            .map(|doc| Unsaved { path: doc.path.clone(), revision: doc.buffer.revision(), text: doc.buffer.rope().clone() })
+            .collect();
+        let known = &self.found.unsaved;
+        let is_in = |tab: &Unsaved, tabs: &[Unsaved]| tabs.iter().any(|other| other.revision == tab.revision);
+        let changed = unsaved.iter().filter(|tab| !is_in(tab, known)).chain(known.iter().filter(|tab| !is_in(tab, &unsaved)));
+        let changed: Vec<PathBuf> = changed.map(|tab| tab.path.clone()).collect();
+        if !changed.is_empty() {
+            self.files_changed(changed.iter());
+            self.found = Arc::new(FreeMembers { files: self.found.files.clone(), unsaved });
         }
     }
 
@@ -132,8 +179,7 @@ impl FreeMembersState {
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             let read = paths.into_iter().map(|(language, paths)| {
-                let known = found.files.get(language.id()).map_or(&[][..], Vec::as_slice);
-                (language, read_files(language, paths, known))
+                (language, read_files(language, paths, &found))
             });
             let _ = tx.send(read.collect());
         });
@@ -157,7 +203,7 @@ impl FreeMembersState {
             Ok(read) => {
                 let mut files = self.found.files.clone();
                 files.extend(read.into_iter().map(|(language, read)| (language.id(), read)));
-                self.found = Arc::new(FreeMembers { files });
+                self.found = Arc::new(FreeMembers { files, unsaved: self.found.unsaved.clone() });
             }
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => {}
@@ -183,17 +229,22 @@ fn source_files(language: Language, project: &Project) -> Vec<PathBuf> {
     files
 }
 
-/// The files at `paths`, those that are in `known` as they were not read again.
-fn read_files(language: Language, paths: Vec<PathBuf>, known: &[ReadFile]) -> Vec<ReadFile> {
-    let known: HashMap<&Path, &ReadFile> = known.iter().map(|file| (file.path.as_path(), file)).collect();
+/// The files at `paths`, those that `found` has as they are not read again.
+fn read_files(language: Language, paths: Vec<PathBuf>, found: &FreeMembers) -> Vec<ReadFile> {
+    let known: HashMap<&Path, &ReadFile> = found.files.get(language.id()).into_iter().flatten().map(|file| (file.path.as_path(), file)).collect();
     let Some(mut parser) = IncrementalParser::new(language) else { return Vec::new() };
     let read = |path: PathBuf| {
-        let metadata = std::fs::metadata(&path).ok()?;
-        let stamp = (metadata.modified().ok(), metadata.len());
+        let stamp = match found.unsaved.iter().find(|tab| tab.path == path) {
+            Some(tab) => (None, tab.revision),
+            None => {
+                let metadata = std::fs::metadata(&path).ok()?;
+                (metadata.modified().ok(), metadata.len())
+            }
+        };
         if let Some(file) = known.get(path.as_path()).filter(|file| file.stamp == stamp) {
             return Some((*file).clone());
         }
-        let source = std::fs::read_to_string(&path).ok()?;
+        let source = found.text_of(&path)?;
         let members = if syntax::may_have_free_members(&source, language) {
             syntax::free_members(&path, parser.parse(&source), &source, language)
         } else {

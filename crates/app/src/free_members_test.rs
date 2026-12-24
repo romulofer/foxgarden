@@ -59,3 +59,31 @@ fn a_language_without_any_and_another_project_leave_nothing() {
     state.observe(Some(other.path()));
     assert_eq!(names(&state), Vec::<String>::new());
 }
+
+#[test]
+fn a_tab_with_edits_counts_as_it_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mappers, shop) = (dir.path().join("Mappers.kt"), dir.path().join("Shop.kt"));
+    std::fs::write(&mappers, "fun Order.toDto() = 1\n").unwrap();
+    std::fs::write(&shop, "fun shop() = 1\n").unwrap();
+    let mut state = state_of(dir.path());
+    let open = |path: &Path| Document::open(path.to_path_buf(), test_support::languages()).unwrap();
+    let mut tabs = [open(&mappers), open(&shop)];
+    state.observe_tabs(&tabs, Some(0));
+    state.read_now(Language::Kotlin, &project(dir.path()));
+
+    tabs[0].buffer.replace("fun Order.toOther() = 1\n".into());
+    state.observe_tabs(&tabs, Some(0));
+    state.refresh(Language::Kotlin, &project(dir.path()), false);
+    assert!(state.reading.is_none(), "the edited file is told by its own text");
+    state.observe_tabs(&tabs, Some(1));
+    state.read_now(Language::Kotlin, &project(dir.path()));
+    assert_eq!(names(&state), ["shop", "toOther"]);
+    assert_eq!(state.found().text_of(&mappers).unwrap(), "fun Order.toOther() = 1\n");
+
+    // Closed without being saved.
+    state.observe_tabs(&tabs[1..], Some(0));
+    state.read_now(Language::Kotlin, &project(dir.path()));
+    assert_eq!(names(&state), ["shop", "toDto"]);
+    assert_eq!(state.found().text_of(&mappers).unwrap(), "fun Order.toDto() = 1\n");
+}

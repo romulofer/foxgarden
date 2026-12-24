@@ -46,9 +46,27 @@ impl Names<'_> {
         }
         let Some(site) = syntax::name_site(tree, text, language, byte) else { return Vec::new() };
         let library = self.library.filter(|_| letters >= MIN_LIBRARY_LETTERS);
+        if site.is_parameter {
+            return self.new_parameters(word, language, &site, library);
+        }
         let mut found = self.found(word, language, &site, library);
         self.tell_lambdas(&mut found, tree, text, language);
         found.iter().map(item).collect()
+    }
+
+    /// The new parameters that `word` starts, each of a type of the project or of
+    /// `library` that it is named after: `order: Order`.
+    fn new_parameters(&self, word: &str, language: Language, site: &NameSite, library: Option<&dyn TypeLibrary>) -> Vec<CompletionItem> {
+        let mut letters = word.chars();
+        // `Or` is no name for one.
+        let Some(first) = letters.next().filter(|first| first.is_lowercase()) else { return Vec::new() };
+        let word = first.to_uppercase().chain(letters).collect::<String>();
+        let types = self.found(&word, language, site, library).into_iter();
+        let written = types.filter_map(|free| {
+            let label = syntax::parameter_of_type(language, &free.member.name).into_iter().next()?;
+            Some(CompletionItem { label, kind: CompletionKind::NewName, ..item(&free) })
+        });
+        written.collect()
     }
 
     fn tell_lambdas(&self, found: &mut [FreeMember], tree: &Tree, text: &str, language: Language) {
@@ -57,15 +75,17 @@ impl Names<'_> {
         }
         let edited = ParsedFile { language, tree: tree.clone(), source: text.to_string() };
         let types = FunctionTypes { free_members: self.free_members, reader: language, path: self.path };
+        let read = |path: &Path, language: Language| read_and_parse(self.free_members, path, language);
         for free in found {
-            types.tell(std::slice::from_mut(&mut free.member), &edited, &read_and_parse);
+            types.tell(std::slice::from_mut(&mut free.member), &edited, &read);
         }
     }
 
     /// What a file that uses `name` at `byte` of `text` may import to have it,
     /// each in full. Nothing when it has it already.
     pub(super) fn imports_of(&self, name: &str, tree: &Tree, text: &str, language: Language, byte: usize) -> Vec<String> {
-        let Some(site) = syntax::name_site(tree, text, language, byte) else { return Vec::new() };
+        let site = syntax::name_site(tree, text, language, byte).filter(|site| !site.is_parameter);
+        let Some(site) = site else { return Vec::new() };
         let found = self.found(name, language, &site, self.library).into_iter();
         let called = found.filter(|free| free.member.name == name && !site.knows(&free.qualified_name));
         called.map(|free| free.qualified_name).collect()
@@ -88,10 +108,9 @@ impl Names<'_> {
 
     fn of_the_project(&self, word: &str, language: Language, site: &NameSite) -> Vec<&FreeMember> {
         let functions = self.free_members.of(language).filter(|(_, free)| !site.types_only && free.extends.is_empty());
-        let languages = std::iter::once(language).chain(syntax::languages_read_by(language));
-        let types = languages.flat_map(|language| self.free_members.types_of(language));
+        let types = self.free_members.types_seen_from(language).map(|(path, _, free)| (path, free));
         let is_visible = |free: &FreeMember| match free.visibility {
-            Visibility::Everywhere => true,
+            Visibility::Everywhere | Visibility::OtherLanguages => true,
             Visibility::Package => split_name(&free.qualified_name).0 == site.package,
             Visibility::File => false,
         };

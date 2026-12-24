@@ -458,6 +458,18 @@ fn tools_generate_getters_inserts_one_for_the_only_class() {
 }
 
 #[test]
+fn tools_override_method_offers_those_of_an_interface_of_the_project() {
+    let source = "class Till implements Payable {\n    \n}\n";
+    let mut app = E2e::launch(&[("Payable.java", "interface Payable {\n    int pay(long amount);\n}\n"), ("Till.java", source)]);
+    app.click_tree("Till.java");
+
+    app.select_in_active_tab(source.find("\n}").unwrap(), 0);
+    app.menu(t().menu.tools, t().menu.override_method);
+
+    assert!(app.shows_containing("pay("), "the picker is open");
+}
+
+#[test]
 fn tools_generate_doc_comment_documents_the_method_at_the_caret() {
     let source = "class Calc {\n    int add(int a, int b) {\n        return a + b;\n    }\n}\n";
     let mut app = E2e::launch(&[("Calc.java", source)]);

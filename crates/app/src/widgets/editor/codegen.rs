@@ -466,44 +466,11 @@ pub fn show_generate_accessors_dialog(
     }
 }
 
-/// Finds a source file carrying one of `extensions` (no leading dot)
-/// anywhere in `node`'s subtree whose name (without extension) is exactly
-/// `stem` — how a type's simple name (`syntax::supertype`,
-/// `syntax::receiver_type`) becomes a file to read its members from, for
-/// "Override Method" and dot-completion's cross-project member lookup
-/// alike. Deliberately limited to files already in the
-/// project's own (already-filtered, skip-list-applied) tree rather than a
-/// fresh filesystem walk — a library or standard-library type has no file
-/// in the project at all, so this correctly returns `None` for one rather
-/// than searching disk for it.
-pub fn find_source_file_by_stem(node: &FileNode, stem: &str, extensions: &[String]) -> Option<std::path::PathBuf> {
-    match node.kind {
-        FileKind::File => {
-            let matches_ext = node
-                .path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(|ext| extensions.iter().any(|wanted| wanted == ext));
-            let matches_stem = node.path.file_stem().and_then(|s| s.to_str()) == Some(stem);
-            (matches_ext && matches_stem).then(|| node.path.clone())
-        }
-        FileKind::Dir => node
-            .children
-            .iter()
-            .find_map(|child| find_source_file_by_stem(child, stem, extensions)),
-    }
-}
-
-/// The project file `type_name` of `language` is declared in, by the
-/// one-type-per-file naming convention: a file named after the type, with
-/// one of the language's own extensions.
-pub fn find_type_source(node: &FileNode, type_name: &str, language: Language) -> Option<std::path::PathBuf> {
-    find_source_file_by_stem(node, type_name, &syntax::source_file_extensions(language))
-}
-
-/// `find_type_source` in several languages, a file of the first of `languages`
-/// that has one before the others', and which it is. The tree is gone through
-/// once: most names asked for are a library's, which no file has.
+/// The project file the type `type_name` is declared in, by the
+/// one-type-per-file naming convention: a file named after it, with an extension
+/// of one of `languages`. A file of the first of them that has one comes before
+/// the others', and the answer tells which it is. The tree is gone through once:
+/// most names asked for are a library's, which no file has.
 pub fn find_type_source_of_any(
     node: &FileNode,
     type_name: &str,
@@ -545,10 +512,10 @@ pub struct OverrideMethodDialog {
 }
 
 impl OverrideMethodDialog {
-    /// Starts with every candidate checked, same convention as
-    /// `GenerateAccessorsDialog`/`GenerateMethodDialog`'s field lists.
-    pub fn new(language: Language, methods: Vec<TypeMember>, insertion_byte: usize) -> Self {
-        let checked = vec![true; methods.len()];
+    /// `methods` are the candidates, each with whether it starts out checked:
+    /// a library's class may have a hundred.
+    pub fn new(language: Language, methods: Vec<(TypeMember, bool)>, insertion_byte: usize) -> Self {
+        let (methods, checked) = methods.into_iter().unzip();
         Self {
             language,
             methods,
@@ -614,19 +581,21 @@ pub fn show_override_method_dialog(
         let dialog = override_method_dialog.as_ref().expect("guarded by is_open above");
 
         ui.label(t().codegen.override_for);
-        for (index, method) in dialog.methods().iter().enumerate() {
-            let params = method
-                .params
-                .iter()
-                .map(|(ty, name)| format!("{ty} {name}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let label = format!("{} {}({})", method.type_text, method.name, params);
-            let mut checked = dialog.checked()[index];
-            if ui.checkbox(&mut checked, label).changed() {
-                toggled = Some((index, checked));
+        egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.6).show(ui, |ui| {
+            for (index, method) in dialog.methods().iter().enumerate() {
+                let params = method
+                    .params
+                    .iter()
+                    .map(|(ty, name)| format!("{ty} {name}").trim_end().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let label = format!("{} {}({})", method.type_text, method.name, params);
+                let mut checked = dialog.checked()[index];
+                if ui.checkbox(&mut checked, label).changed() {
+                    toggled = Some((index, checked));
+                }
             }
-        }
+        });
 
         ui.separator();
         ui.horizontal(|ui| {

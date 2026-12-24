@@ -65,6 +65,7 @@ impl TypeLibraryState {
             root: project_root.map(Path::to_path_buf),
             sources: project_root.map(|root| {
                 let files = [fg_extension::PROJECT_CONFIG_FILE].into_iter().chain(languages.build_tool_marker_files());
+                let files = files.chain(languages.type_library_files().iter().map(String::as_str));
                 let ids = languages.languages().map(|registered| registered.language.id.clone());
                 let with_types = ids.filter(|id| languages.has_type_library(id));
                 Sources {

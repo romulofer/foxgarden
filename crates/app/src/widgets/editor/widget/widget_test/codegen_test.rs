@@ -572,3 +572,53 @@ fn override_method_on_a_superclass_not_found_in_the_project_reports_why() {
     assert!(override_method_dialog.is_none());
     assert_eq!(last_error, Some(msg::superclass_not_in_project("SomeLibraryClass")));
 }
+
+/// Of a Kotlin class, of what that extends, and of an interface next to it, all
+/// in files of the project, then of a library's.
+#[test]
+fn override_method_offers_what_every_supertype_leaves_open() {
+    struct Library;
+    impl fg_extension::TypeLibrary for Library {
+        fn has_type(&self, type_name: &str) -> bool {
+            type_name.split('<').next() == Some("org.lib.Handler")
+        }
+        fn members(&self, _: &str, _: &str, view: fg_extension::MemberView) -> Option<Vec<fg_extension::TypeMember>> {
+            let method = |name: &str, is_common| fg_extension::TypeMember {
+                name: name.to_string(),
+                kind: fg_extension::MemberKind::Method,
+                type_text: "void".to_string(),
+                params: Vec::new(),
+                read_only: false,
+                is_common,
+                lambda: None,
+            };
+            (view == fg_extension::MemberView::Overridable).then(|| vec![method("handle", false), method("run", false), method("toString", true)])
+        }
+        fn member_type(&self, _: &str, _: &str, _: &fg_extension::MemberStep) -> Option<(String, fg_extension::MemberView)> {
+            None
+        }
+    }
+    test_support::install_grammars();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Base.kt", "package shop\nabstract class Base : Root() {\n    open fun run() {}\n    fun fixed() {}\n    final override fun close() {}\n}\n"),
+        ("Root.java", "package shop;\npublic abstract class Root {\n    public void close() {}\n    public abstract int count();\n    void done() {}\n}\n"),
+        ("Named.java", "package shop;\ninterface Named<T> {\n    T name();\n    default void fixed() {}\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let source = "package shop;\nimport org.lib.Handler;\nclass Shop extends Base implements Named<Order>, Handler {\n    public final void done() {}\n}\nclass Alone extends Unknown {}\n";
+    let mut parser = IncrementalParser::new(Language::Java).unwrap();
+    let edited = Rc::new(ParsedFile { language: Language::Java, tree: parser.parse(source).clone(), source: source.to_string() });
+    let free_members = crate::free_members::FreeMembers::default();
+    let known = KnownTypes { project: Some(&project), library: Some(&Library), free_members: &free_members, path: Path::new("") };
+    let overridable = |type_name: &str| {
+        let methods = TypeLookup::new(Language::Java, known, edited.clone()).overridable(type_name)?;
+        Some(methods.into_iter().map(|(method, is_the_projects)| (format!("{} {}", method.type_text, method.name), is_the_projects)).collect::<Vec<_>>())
+    };
+
+    let expected = [("void run", true), ("Order name", true), ("int count", true), ("void handle", false)];
+    assert_eq!(overridable("Shop").unwrap(), expected.map(|(method, is_the_projects)| (method.to_string(), is_the_projects)));
+    assert_eq!(overridable("Alone"), None);
+}

@@ -2430,11 +2430,9 @@ pub fn show(
     // A Tools menu click (`override_method_request` — no keyboard shortcut,
     // same as the other Tools-only generation requests) looks up the
     // supertype of whichever type the cursor sits in (`syntax::
-    // enclosing_type` + `syntax::supertype`), finds *that* type's source file
-    // elsewhere in the open project (`codegen::find_type_source` — in-project
-    // supertypes only, a library type has no file to find and correctly
-    // falls through to the last error case), and offers its
-    // not-already-overridden methods in a picker. Every non-applicable step
+    // enclosing_type` + `syntax::supertype`), and offers
+    // what it and its other supertypes, the project's or a library's, have that
+    // is not overridden yet in a picker (`TypeLookup::overridable`). Every non-applicable step
     // reports specifically why through `last_error`, same reasoning as
     // accessor/method generation above: a silent no-op is easy to mistake
     // for "the shortcut doesn't work."
@@ -2444,7 +2442,8 @@ pub fn show(
             && let Some(tree) = parser.as_ref().and_then(|p| p.tree())
         {
             let text_now = doc.buffer.to_string();
-            let cursor_byte = shell_out.caret.map(|c| char_to_byte(&text_now, c.primary));
+            // Not `shell_out.caret`: the click on the menu took the focus.
+            let cursor_byte = text_area::peek_caret(ui.ctx(), widget_id).map(|c| char_to_byte(&text_now, c.primary));
             let enclosing = cursor_byte
                 .and_then(|c| syntax::enclosing_type(tree, &text_now, language, c))
                 .and_then(|ty| Some((ty.name, ty.insertion_byte?)));
@@ -2456,61 +2455,20 @@ pub fn show(
                         crate::errors::report(last_error, msg::no_superclass(&class_name));
                     }
                     Some(super_name) => {
-                        let super_path =
-                            project.and_then(|p| codegen::find_type_source(&p.tree, &super_name, language));
-                        match super_path {
-                            None => {
-                                crate::errors::report(last_error, msg::superclass_not_in_project(&super_name));
+                        let has_no_server = lsp.completion_server(doc) == crate::lsp_state::CompletionServer::Absent;
+                        config_properties.type_library.ensure_opened(language, has_no_server);
+                        let library = config_properties.type_library.library();
+                        let free_members = config_properties.free_members.found();
+                        let known = KnownTypes { project, library: library.as_deref(), free_members: &free_members, path: &doc.path };
+                        let edited = Rc::new(ParsedFile { language, tree: tree.clone(), source: text_now });
+                        match TypeLookup::new(language, known, edited).overridable(&class_name) {
+                            None => crate::errors::report(last_error, msg::superclass_not_in_project(&super_name)),
+                            Some(methods) if methods.is_empty() => {
+                                crate::errors::report(last_error, msg::no_overridable_methods(&super_name));
                             }
-                            Some(super_path) => match std::fs::read_to_string(&super_path) {
-                                Err(err) => {
-                                    crate::errors::report(
-                                        last_error,
-                                        msg::failed_to_read(&super_path.display().to_string(), &err.to_string()),
-                                    );
-                                }
-                                Ok(super_source) => {
-                                    let Some(mut super_parser) = IncrementalParser::new(language) else {
-                                        crate::errors::report(last_error, msg::no_grammar_for_language(language.id()));
-                                        return;
-                                    };
-                                    let super_tree = super_parser.parse(&super_source);
-                                    // With the type arguments it is extended with.
-                                    let extended = syntax::supertypes(tree, &text_now, language, &class_name).into_iter().next();
-                                    let extended = extended.filter(|extended| extended.source_name == super_name);
-                                    let inherited = syntax::type_members(
-                                        super_tree,
-                                        &super_source,
-                                        language,
-                                        extended.as_ref().map_or(&super_name, |extended| &extended.type_name),
-                                        MemberView::Overridable,
-                                        language,
-                                    );
-                                    let already_here = syntax::type_members(
-                                        tree,
-                                        &text_now,
-                                        language,
-                                        &class_name,
-                                        MemberView::Overridable,
-                                        language,
-                                    );
-                                    let candidates: Vec<_> = inherited
-                                        .into_iter()
-                                        .filter(|m| {
-                                            !already_here.iter().any(|existing| {
-                                                existing.name == m.name && existing.params.len() == m.params.len()
-                                            })
-                                        })
-                                        .collect();
-
-                                    if candidates.is_empty() {
-                                        crate::errors::report(last_error, msg::no_overridable_methods(&super_name));
-                                    } else {
-                                        *override_method_dialog =
-                                            Some(OverrideMethodDialog::new(language, candidates, insertion_byte));
-                                    }
-                                }
-                            },
+                            Some(methods) => {
+                                *override_method_dialog = Some(OverrideMethodDialog::new(language, methods, insertion_byte));
+                            }
                         }
                     }
                 },
@@ -2722,7 +2680,11 @@ pub fn show(
         }
     }
     if let Some(name) = code_action_gutter.looked_for() {
+        let word: String = old_text.chars().skip(name.start).take(name.len()).collect();
         find_imports(code_action_gutter, doc, parser, project, lsp, config_properties, &old_text, name);
+        if code_action_gutter.looked_for().is_none() && !code_action_gutter.is_picking() {
+            crate::errors::report(last_error, msg::no_import_found(&word));
+        }
     }
 
     // While Ctrl is held over an identifier the Ctrl+Click below would
@@ -3579,6 +3541,19 @@ impl TypePlace {
             _ => false,
         }
     }
+
+    /// `is`, whatever the type arguments.
+    fn is_of_type(&self, other: &Self) -> bool {
+        let without_arguments = |place: &Self| match place.clone() {
+            Self::Source { type_name, file } => Self::Source { type_name: before_arguments(&type_name), file },
+            Self::Library { type_name, file } => Self::Library { type_name: before_arguments(&type_name), file },
+        };
+        without_arguments(self).is(&without_arguments(other))
+    }
+}
+
+fn before_arguments(type_name: &str) -> String {
+    type_name.split('<').next().unwrap_or_default().to_string()
 }
 
 /// A type whose members another has.
@@ -3613,6 +3588,8 @@ struct TypeLookup<'a> {
     /// What each type gone through has for values of others, by where it is told
     /// of.
     extending_in: RefCell<Vec<(TypePlace, Rc<Vec<FreeMember>>)>>,
+    /// What each type that others hold is, by its name.
+    up_from_names: RefCell<Vec<(String, Vec<String>)>>,
 }
 
 /// A type, and where its members are told.
@@ -3648,6 +3625,7 @@ impl<'a> TypeLookup<'a> {
             at: None,
             around: RefCell::default(),
             extending_in: RefCell::default(),
+            up_from_names: RefCell::default(),
         }
     }
 
@@ -3733,6 +3711,12 @@ impl<'a> TypeLookup<'a> {
                 (found, places) = self.this_in_function(&file, at)?;
                 continue;
             }
+            if let StepKind::Common { others } = step.kind {
+                if let Some(common) = self.in_common(&places, others, &file, steps_left) {
+                    (found, places) = common;
+                }
+                continue;
+            }
             let returns = step.returns.take().and_then(|returns| self.follow_to_name(*returns, &file, steps_left));
             step.returns = returns.map(Box::new);
             if let StepKind::LambdaParameter(parameter) = &mut step.kind {
@@ -3771,6 +3755,44 @@ impl<'a> TypeLookup<'a> {
             }
         }
         Some((found, places))
+    }
+
+    /// The nearest type up from the one told of in `places` that each of `others`,
+    /// an answer about `asked`, is too. `None` when it is that type itself, or
+    /// there is none.
+    fn in_common(&self, places: &[TypePlace], others: Vec<ReceiverType>, asked: &Rc<ParsedFile>, steps_left: &mut usize) -> Option<Found> {
+        let all_up_from = |places: &[TypePlace]| -> Vec<TypePlace> {
+            let sources = self.up_from(places.to_vec()).filter(|ancestor| !ancestor.is_delegate).map(|ancestor| ancestor.place);
+            let with_the_librarys = |place: TypePlace| match (&place, self.known.library) {
+                (TypePlace::Library { type_name, file }, Some(library)) => {
+                    let names = library.type_and_supertypes(self.reader.id(), type_name).into_iter();
+                    names.map(|type_name| TypePlace::Library { type_name, file: file.clone() }).collect()
+                }
+                _ => vec![place],
+            };
+            sources.flat_map(with_the_librarys).collect()
+        };
+        let others: Vec<Vec<TypePlace>> =
+            others.into_iter().filter_map(|other| Some(all_up_from(&self.follow(other, asked, steps_left)?.1))).filter(|places| !places.is_empty()).collect();
+        let common = all_up_from(places).into_iter().find(|place| others.iter().all(|other| other.iter().any(|known| known.is_of_type(place))))?;
+        if places.iter().any(|place| place.is(&common)) {
+            return None;
+        }
+        let (type_name, is_librarys) = match &common {
+            TypePlace::Source { type_name, .. } => (type_name.clone(), false),
+            TypePlace::Library { type_name, .. } => (type_name.clone(), true),
+        };
+        let found = ReceiverType {
+            source_name: String::new(),
+            view: MemberView::Outside,
+            in_this_file: !is_librarys,
+            library_names: if is_librarys { vec![type_name.clone()] } else { Vec::new() },
+            type_name,
+            steps: Vec::new(),
+            is_the_receivers: false,
+            otherwise: None,
+        };
+        Some((found, vec![common]))
     }
 
     /// What `this` is in the function that starts at byte `at` of `file`. Each is
@@ -3942,7 +3964,7 @@ impl<'a> TypeLookup<'a> {
             let nearness = if free.extends.is_empty() {
                 step.is_unqualified.then_some(usize::MAX)?
             } else {
-                syntax::extended_type(language, free, types.get_or_init(|| self.names_up_from(found, places, language)))?
+                syntax::extended_type(language, free, types.get_or_init(|| self.names_up_from(found, places, language)), &|name| self.up_from_name(name, language))?
             };
             // `Order::toDto` names a function without calling it.
             let is_other_kind = free.member.kind != kind;
@@ -4046,7 +4068,7 @@ impl<'a> TypeLookup<'a> {
                         let declared = declared.iter().filter(|free| {
                             name.is_none_or(|name| free.member.name == name)
                                 && (free.visibility != Visibility::File || Rc::ptr_eq(file, &self.edited()))
-                                && syntax::extended_type(language, free, types).is_some()
+                                && syntax::extended_type(language, free, types, &|name| self.up_from_name(name, language)).is_some()
                         });
                         found.extend(declared.map(|free| (free.clone(), place.clone())));
                     }
@@ -4119,7 +4141,10 @@ impl<'a> TypeLookup<'a> {
         let aliases = syntax::import_aliases(&reading.tree, &reading.source, reading.language);
         let mut extending: Vec<(FreeMember, Option<String>)> = self
             .free_members(reading.language)
-            .filter(|(_, free)| !free.extends.is_empty() && syntax::extended_type(reading.language, free, &types).is_some())
+            .filter(|(_, free)| {
+                let up_from = |name: &str| self.up_from_name(name, reading.language);
+                !free.extends.is_empty() && syntax::extended_type(reading.language, free, &types, &up_from).is_some()
+            })
             .map(|(_, free)| {
                 let member = syntax::extending_member(reading.language, free, &types).unwrap_or_else(|| free.member.clone());
                 (FreeMember { member, ..free.clone() }, import_of(free, reading))
@@ -4244,6 +4269,19 @@ impl<'a> TypeLookup<'a> {
         names
     }
 
+    /// `names_up_from`, for a type an answer names in full.
+    fn up_from_name(&self, name: &str, language: Language) -> Vec<String> {
+        if let Some((_, known)) = self.up_from_names.borrow().iter().find(|(known, _)| known == name) {
+            return known.clone();
+        }
+        let edited = self.edited();
+        let found = syntax::written_type(&edited.tree, &edited.source, edited.language, name, MemberView::Outside);
+        let followed = found.and_then(|found| self.follow_to_places(found, &edited, &mut MAX_MEMBER_STEPS.clone()));
+        let names = followed.map(|(found, places)| self.names_up_from(&found, &places, language)).unwrap_or_default();
+        self.up_from_names.borrow_mut().push((name.to_string(), names.clone()));
+        names
+    }
+
     fn edited(&self) -> Rc<ParsedFile> {
         self.files.borrow().first().and_then(|(_, file)| file.clone()).expect("the edited file comes first")
     }
@@ -4268,8 +4306,21 @@ impl<'a> TypeLookup<'a> {
         let known = self.known.library.filter(|_| !of_project).and_then(|library| {
             found.library_names.iter().find(|name| library.has_type(name))
         });
-        let library = known.map(|name| TypePlace::Library { type_name: name.clone(), file: asked.clone() });
+        let known = known.cloned().or_else(|| self.of_a_whole_package(found).filter(|_| source.is_none()));
+        let library = known.map(|type_name| TypePlace::Library { type_name, file: asked.clone() });
         source.into_iter().chain(library).collect()
+    }
+
+    /// The library's name of the type `found`, by the packages that the files
+    /// gone through import whole: `LocalDate` for `T` came from one with an
+    /// `import java.time.*`, and the file that declares `T` knows nothing of it.
+    fn of_a_whole_package(&self, found: &ReceiverType) -> Option<String> {
+        let library = self.known.library.filter(|_| !found.type_name.is_empty() && !before_arguments(&found.type_name).contains('.'))?;
+        let files: Vec<Rc<ParsedFile>> = self.files.borrow().iter().filter_map(|(_, file)| file.clone()).collect();
+        files.iter().find_map(|file| {
+            let told = syntax::written_type(&file.tree, &file.source, file.language, &found.type_name, found.view)?;
+            told.library_names.into_iter().find(|name| library.has_type(name))
+        })
     }
 
     fn members(&self, place: &TypePlace, view: MemberView) -> Vec<TypeMember> {
@@ -4311,6 +4362,31 @@ impl<'a> TypeLookup<'a> {
         .take(MAX_SUPERTYPES)
     }
 
+    /// The methods that the type `type_name` of the edited file can still
+    /// override, each with whether the project declares it. `None` when no type
+    /// it extends is found.
+    fn overridable(&self, type_name: &str) -> Option<Vec<(TypeMember, bool)>> {
+        let own = TypePlace::Source { type_name: type_name.to_string(), file: self.edited() };
+        let methods = |place: &TypePlace, view| {
+            let members = self.members(place, view).into_iter();
+            members.filter(|member| member.kind == MemberKind::Method).collect::<Vec<_>>()
+        };
+        // By name and number of parameters: overridden already, or not to be.
+        let of = |method: &TypeMember| (method.name.clone(), method.params.len());
+        let mut settled: HashSet<(String, usize)> = methods(&own, MemberView::Inside).iter().map(of).collect();
+        let mut above = self.up_from(vec![own]).skip(1).filter(|ancestor| !ancestor.is_delegate).peekable();
+        above.peek()?;
+        let mut found = Vec::new();
+        for Ancestor { place, .. } in above {
+            let mut open = methods(&place, MemberView::Overridable);
+            open.retain(|method| !method.is_common && !settled.contains(&of(method)));
+            settled.extend(methods(&place, MemberView::Inherited).iter().chain(&open).map(of));
+            let is_the_projects = matches!(place, TypePlace::Source { .. });
+            found.extend(open.into_iter().map(|method| (method, is_the_projects)));
+        }
+        Some(found)
+    }
+
     /// The parse of the project file named after `type_name`.
     fn parse_type_source(&self, type_name: &str) -> Option<Rc<ParsedFile>> {
         self.gone_through(type_name, || {
@@ -4320,7 +4396,7 @@ impl<'a> TypeLookup<'a> {
             if path == self.known.path {
                 return Some(self.edited());
             }
-            read_and_parse(&path, language)
+            read_and_parse(self.known.free_members, &path, language)
         })
     }
 
@@ -4338,7 +4414,7 @@ impl<'a> TypeLookup<'a> {
 
     /// The parse of the file at `path`, kept under that name: no type has it.
     fn parse_file(&self, path: &Path, language: Language) -> Option<Rc<ParsedFile>> {
-        self.gone_through(&path.to_string_lossy(), || read_and_parse(path, language))
+        self.gone_through(&path.to_string_lossy(), || read_and_parse(self.known.free_members, path, language))
     }
 
     /// The file kept as `name`, else what `read` gives, kept from then on.
@@ -4352,8 +4428,8 @@ impl<'a> TypeLookup<'a> {
     }
 }
 
-pub(super) fn read_and_parse(path: &Path, language: Language) -> Option<Rc<ParsedFile>> {
-    let source = std::fs::read_to_string(path).ok()?;
+pub(super) fn read_and_parse(files: &FreeMembers, path: &Path, language: Language) -> Option<Rc<ParsedFile>> {
+    let source = files.text_of(path)?;
     let mut parser = IncrementalParser::new(language)?;
     let tree = parser.parse(&source).clone();
     Some(Rc::new(ParsedFile { language, tree, source }))

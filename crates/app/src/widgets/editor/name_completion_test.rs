@@ -113,6 +113,25 @@ fn a_java_file_is_offered_the_types_of_both_languages_and_of_the_libraries() {
 }
 
 #[test]
+fn a_java_file_alone_is_offered_the_class_for_a_kotlin_files_functions() {
+    assert_eq!(offered(Language::Java, "package shop;", "Mapp"), ["MappersKt shop.api.MappersKt"]);
+    assert_eq!(importable(Language::Java, "package shop;", "MappersKt"), ["shop.api.MappersKt"]);
+    assert_eq!(offered(Language::Kotlin, "package shop", "Mapp"), Vec::<String>::new());
+}
+
+#[test]
+fn a_kotlin_parameter_is_offered_with_its_type() {
+    let written = |body: &str| offered(Language::Kotlin, "package shop", body);
+    let all = ["order: Order shop.data.Order", "orderDto: OrderDto shop.api.OrderDto", "order: Order org.lib.Order"];
+    for body in ["fun take(ord", "class Till(id: Long, private val ord", "class Till(ord"] {
+        assert_eq!(written(body), all, "{body}");
+    }
+    assert_eq!(written("fun take(Ord"), Vec::<String>::new());
+    assert_eq!(written("val ord"), Vec::<String>::new());
+    assert_eq!(importable(Language::Kotlin, "package shop", "fun take(Order"), Vec::<String>::new());
+}
+
+#[test]
 fn a_name_the_file_has_stands_for_nothing_else() {
     let imported = ["OrderDto shop.api.OrderDto", "Order org.lib.Order"];
     assert_eq!(offered(Language::Java, "package shop;\n\nimport org.lib.Order;", "Ord"), imported);

@@ -23,7 +23,7 @@ pub use brackets::bracket_match;
 pub use calls::{CallArguments, call_arguments, call_targets, extension_targets, parameter_texts};
 pub use code_model::{
     argument_type, debug_variable_path, enclosing_type, file_icon, generate_code, generates_code, implicit_receivers, is_debuggable, is_source_root_dir, is_workspace_edit_command, comment_tokens, language_keywords, language_snippets, member_depends_on_arguments, member_type, receiver_type,
-    declared_lambda, declared_names, declared_types, extended_type, extending_member, free_member_depends_on_arguments, free_member_type, free_members, has_declared_types, has_free_members, described_function, hands_down_statics, import_aliases, member_extensions, receivers_around, name_site, languages_read_by, may_have_free_members, source_file_extensions, supertype, supertypes, this_in_function, type_members, types_with_fields, written_type,
+    declared_lambda, declared_names, declared_types, extended_type, extending_member, free_member_depends_on_arguments, free_member_type, free_members, has_declared_types, has_free_members, described_function, hands_down_statics, import_aliases, member_extensions, receivers_around, name_site, parameter_of_type, languages_read_by, may_have_free_members, source_file_extensions, supertype, supertypes, this_in_function, type_members, types_with_fields, written_type,
 };
 pub use counterparts::{counterpart_lines, counterparts, definitions, file_diagnostics};
 pub use server_diagnostics::is_spurious_server_diagnostic;

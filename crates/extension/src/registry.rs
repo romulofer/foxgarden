@@ -303,6 +303,7 @@ pub struct Registry {
     /// Languages at least one extension finds HTTP routes in, each once.
     http_route_languages: Vec<LanguageId>,
     type_library_languages: Vec<LanguageId>,
+    type_library_files: Vec<String>,
     free_member_languages: Vec<LanguageId>,
     declared_type_languages: Vec<LanguageId>,
     /// Debug adapters with the index of the extension that owns each; a
@@ -635,6 +636,7 @@ impl Registry {
                 self.debug_adapters.push((adapter, extension_index));
             }
         }
+        self.type_library_files.extend(contributions.type_library_files);
         for language_id in contributions.type_library_languages {
             if !self.type_library_languages.contains(&language_id) {
                 self.type_library_languages.push(language_id);
@@ -759,6 +761,12 @@ impl Registry {
     /// Whether any extension tells of the library types of `language_id`.
     pub fn has_type_library(&self, language_id: &str) -> bool {
         self.type_library_languages.iter().any(|id| id == language_id)
+    }
+
+    /// The files that change what `Extension::type_library` answers, besides the
+    /// build tools'.
+    pub fn type_library_files(&self) -> &[String] {
+        &self.type_library_files
     }
 
     /// Whether files in `language_id` declare functions outside of any type that

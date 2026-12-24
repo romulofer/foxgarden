@@ -163,6 +163,10 @@ pub enum StepKind {
     /// takes which stands for a value of the type, an interface with one method
     /// to implement.
     ValueTaken { index: usize, count: usize },
+    /// It has no name either: the nearest type that the one reached extends, or
+    /// is, together with each of `others`, as of `if (isCard) Card() else Cash()`.
+    /// One of them that is not found is as if it were not there.
+    Common { others: Vec<ReceiverType> },
     /// It has no name either, and comes first: what `this` is in the function
     /// that starts at byte `at` of the source the step is written in
     /// (`Extension::this_in_function`). Each may depend on those around it, so
@@ -217,6 +221,9 @@ pub enum Visibility {
     Package,
     /// In the file that declares it.
     File,
+    /// In files in another language than its own: Java's `OrdersKt`, for what
+    /// `Orders.kt` declares outside of any type.
+    OtherLanguages,
 }
 
 /// A place in a file where a name declared elsewhere may be written
@@ -230,6 +237,9 @@ pub struct NameSite {
     pub known: Vec<String>,
     /// Nothing but a type fits.
     pub types_only: bool,
+    /// What is written there is a new parameter, with its type after its name
+    /// (`Extension::parameter_of_type`).
+    pub is_parameter: bool,
 }
 
 impl NameSite {

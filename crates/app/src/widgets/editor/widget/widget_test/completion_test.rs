@@ -2064,6 +2064,62 @@ fn a_chain_goes_through_functions_declared_outside_of_any_type() {
     assert_eq!(offered_with_imports("", "order.createOrder(1)"), Vec::<String>::new());
 }
 
+/// A project with functions outside of any type, or in an `object`, and what a
+/// file in either language is offered of them.
+#[test]
+fn a_dot_finds_what_kotlin_declares_outside_of_a_class() {
+    test_support::install_grammars();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Order.java", "package shop;\npublic class Order extends Entity {\n    public Line getLine() { return null; }\n}\n"),
+        ("Entity.java", "package shop;\npublic class Entity {\n    public long id;\n}\n"),
+        ("Line.java", "package shop;\npublic class Line {\n    public int amount;\n}\n"),
+        (
+            "Mappers.kt",
+            "package shop\n\nfun Order.toLine(): Line = line\nfun <T> firstOf(all: List<T>): T = all[0]\nval lastLine: Line = TODO()\nfun List<Entity>.saved(): Line = TODO()\nfun MutableList<Entity>.filled(): Line = TODO()\n",
+        ),
+        ("Mapping.kt", "package shop\n\nobject Mapping {\n    fun Order.toText(): Line = line\n    fun make() = 1\n}\n"),
+        ("Named.kt", "@file:JvmName(\"Lines\")\npackage shop\n\nfun find(): Line = TODO()\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let offered = |language: Language, body: &str| -> Vec<String> {
+        let (file, source) = match language {
+            Language::Java => ("Shop.java", "package shop;\nimport java.util.List;\nclass Shop {\n    void run(Order order, List<Order> orders) { BODY.x; }\n}\n"),
+            _ => ("Shop.kt", "package shop\nclass Shop {\n    fun run(order: Order, orders: List<Order>, all: MutableList<Order>) { BODY.x }\n}\n"),
+        };
+        let source = source.replace("BODY", body);
+        let mut parser = IncrementalParser::new(language).unwrap();
+        let tree = parser.parse(&source).clone();
+        let end = source.find(".x").unwrap();
+        let receiver = source[..end].rsplit(|c: char| !c.is_alphanumeric()).next().unwrap();
+        let free_members = FreeMembers::of_project(language, &project);
+        let path = dir.path().join(file);
+        let known = KnownTypes { project: Some(&project), library: None, free_members: &free_members, path: &path };
+        let items = super::super::dot_completion_candidates(language, &tree, &source, end, receiver, known).unwrap_or_default();
+        items.into_iter().map(|item| item.label + &item.import.map_or(String::new(), |import| format!(" ({import})"))).collect()
+    };
+
+    for (body, expected) in [
+        ("MappersKt", &["toLine", "firstOf", "getLastLine", "saved", "filled"][..]),
+        ("MappersKt.toLine(order)", &["amount"]),
+        ("MappersKt.getLastLine()", &["amount"]),
+        ("MappersKt.firstOf(orders)", &["getLine", "id"]),
+        ("Lines.find()", &["amount"]),
+        ("NamedKt", &[]),
+    ] {
+        assert_eq!(offered(Language::Java, body), expected, "{body}");
+    }
+    let has = |body: &str, name: &str| offered(Language::Kotlin, body).iter().any(|offered| offered == name);
+    assert!(has("order", "toLine") && has("order", "toText (shop.Mapping.toText)"));
+    assert!(has("order.toText()", "amount") && !has("order", "make"));
+    // A list of orders is one of entities, but not one that takes them.
+    assert!(has("orders", "saved") && has("orders.saved()", "amount"));
+    assert!(!has("orders", "filled") && !has("all", "filled"));
+    assert_eq!(offered(Language::Kotlin, "MappersKt"), Vec::<String>::new());
+}
+
 /// Run with `--release --ignored --nocapture`: how long the project's files
 /// take to read, on a thread, and what a typed `.` then costs.
 #[test]
@@ -2373,4 +2429,44 @@ fn a_word_in_a_nested_type_is_offered_what_the_types_around_it_have() {
     assert_eq!(kotlin("first().xx"), ["perform"]);
     // Kotlin does not hand down what a companion has.
     assert_eq!(kotlin("Till.xx"), ["Paid"]);
+}
+
+/// `T` of a type in another file is told by a name that only the edited file's
+/// `import java.time.*` puts in a package.
+#[test]
+fn a_type_argument_of_a_whole_package_imported_is_found() {
+    struct Dates;
+    impl fg_extension::TypeLibrary for Dates {
+        fn has_type(&self, type_name: &str) -> bool {
+            type_name == "java.time.LocalDate"
+        }
+        fn members(&self, _: &str, type_name: &str, _: MemberView) -> Option<Vec<syntax::TypeMember>> {
+            let day = syntax::TypeMember {
+                name: "day".to_string(),
+                kind: syntax::MemberKind::Field,
+                type_text: "int".to_string(),
+                params: Vec::new(),
+                read_only: true,
+                is_common: false,
+                lambda: None,
+            };
+            self.has_type(type_name).then(|| vec![day])
+        }
+        fn member_type(&self, _: &str, _: &str, _: &fg_extension::MemberStep) -> Option<(String, MemberView)> {
+            None
+        }
+    }
+    test_support::install_grammars();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Reply.java"), "package shop;\npublic class Reply<T> {\n    public T data;\n}\n").unwrap();
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let found = |import: &str| {
+        let source = format!("package shop;\nimport {import};\nclass Till {{\n    void run(Reply<LocalDate> reply) {{\n        reply.data.x;\n    }}\n}}\n");
+        let end = source.find(".x;").unwrap();
+        let items = super::super::dot_completion_candidates(Language::Java, &tree_of(&source), &source, end, "data", known(Some(&project), Some(&Dates)));
+        labels(&items.unwrap_or_default())
+    };
+    assert_eq!(found("java.time.*"), ["day"]);
+    assert_eq!(found("java.time.LocalDate"), ["day"]);
+    assert_eq!(found("java.util.*"), Vec::<String>::new());
 }

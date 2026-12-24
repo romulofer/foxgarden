@@ -248,9 +248,10 @@ impl CompletionState {
         Self { names_of: Some(String::new()), ..Self::open(anchor_byte, candidates) }
     }
 
-    /// `open` for the name of a new declaration.
+    /// `open` for the name of a new declaration, which may be named after a type
+    /// that another file declares.
     pub(super) fn open_for_a_new_name(anchor_byte: usize, candidates: Vec<CompletionItem>) -> Self {
-        Self { declares: true, ..Self::open(anchor_byte, candidates) }
+        Self { declares: true, ..Self::open_for_a_word(anchor_byte, candidates) }
     }
 
     /// Takes what `find` gives for the word before `cursor_byte` and where it
@@ -271,7 +272,7 @@ impl CompletionState {
     /// Takes what `find` gives for a word that starts where this one does, once
     /// for each `library` (its address). They are the same whatever is typed.
     pub(super) fn follow_members(&mut self, text: &str, library: Option<usize>, find: impl FnOnce(usize) -> Vec<CompletionItem>) {
-        if self.names_of.is_none() || self.members_of == Some(library) {
+        if self.names_of.is_none() || self.declares || self.members_of == Some(library) {
             return;
         }
         let members = find(self.anchor_byte);

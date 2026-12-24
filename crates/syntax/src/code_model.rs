@@ -230,13 +230,26 @@ pub fn declared_names(tree: &Tree, source: &str, language: Language, byte: usize
     providers().extensions.iter().find_map(|extension| extension.declared_names(language.id(), tree, source, byte))
 }
 
+/// How a new parameter of the type `type_name` may be written
+/// (`Extension::parameter_of_type`).
+pub fn parameter_of_type(language: Language, type_name: &str) -> Vec<String> {
+    let providers = providers();
+    let mut written = providers.extensions.iter().map(|extension| extension.parameter_of_type(language.id(), type_name));
+    written.find(|written| !written.is_empty()).unwrap_or_default()
+}
+
 /// Which of `types`, a type and those it extends, `member` extends
 /// (`Extension::extended_type`).
-pub fn extended_type(language: Language, member: &FreeMember, types: &[String]) -> Option<usize> {
+pub fn extended_type(
+    language: Language,
+    member: &FreeMember,
+    types: &[String],
+    up_from: &dyn Fn(&str) -> Vec<String>,
+) -> Option<usize> {
     providers()
         .extensions
         .iter()
-        .find_map(|extension| extension.extended_type(language.id(), member, types))
+        .find_map(|extension| extension.extended_type(language.id(), member, types, up_from))
 }
 
 /// `member` as a list shows it for a value of `types`

@@ -244,53 +244,18 @@ fn dir(path: &str, children: Vec<FileNode>) -> FileNode {
     }
 }
 
-fn extensions(list: &[&str]) -> Vec<String> {
-    list.iter().map(|ext| ext.to_string()).collect()
-}
-
 #[test]
-fn find_source_file_by_stem_finds_a_nested_match() {
+fn find_type_source_of_any_goes_by_the_whole_name_and_the_languages_own_extensions() {
+    test_support::install_grammars();
     let tree = dir(
         "/root",
-        vec![file("/root/Main.java"), dir("/root/pkg", vec![file("/root/pkg/Base.java")])],
+        vec![file("/root/Main.java"), file("/root/Base.txt"), dir("/root/pkg", vec![file("/root/pkg/Base.java"), file("/root/pkg/Other.kt")])],
     );
+    let found = |name: &str, language| find_type_source_of_any(&tree, name, &[language]).map(|(path, _)| path);
 
-    assert_eq!(
-        find_source_file_by_stem(&tree, "Base", &extensions(&["java"])),
-        Some(std::path::PathBuf::from("/root/pkg/Base.java"))
-    );
-}
-
-#[test]
-fn find_source_file_by_stem_ignores_other_extensions_with_the_same_stem() {
-    let tree = dir("/root", vec![file("/root/Base.txt")]);
-    assert_eq!(find_source_file_by_stem(&tree, "Base", &extensions(&["java"])), None);
-}
-
-#[test]
-fn find_source_file_by_stem_returns_none_when_not_found() {
-    let tree = dir("/root", vec![file("/root/Main.java")]);
-    assert_eq!(find_source_file_by_stem(&tree, "NoSuchClass", &extensions(&["java"])), None);
-}
-
-#[test]
-fn find_source_file_by_stem_accepts_any_of_several_extensions() {
-    let tree = dir("/root", vec![file("/root/Main.kt"), file("/root/Base.kts")]);
-    assert_eq!(
-        find_source_file_by_stem(&tree, "Base", &extensions(&["kt", "kts"])),
-        Some(std::path::PathBuf::from("/root/Base.kts"))
-    );
-}
-
-#[test]
-fn find_type_source_uses_the_languages_own_extensions() {
-    test_support::install_grammars();
-    let tree = dir("/root", vec![file("/root/Base.java"), file("/root/pkg/Other.kt")]);
-    assert_eq!(
-        find_type_source(&tree, "Base", Language::Java),
-        Some(std::path::PathBuf::from("/root/Base.java"))
-    );
-    assert_eq!(find_type_source(&tree, "Base", Language::Kotlin), None);
+    assert_eq!(found("Base", Language::Java), Some(std::path::PathBuf::from("/root/pkg/Base.java")));
+    assert_eq!(found("Base", Language::Kotlin), None);
+    assert_eq!(found("NoSuchClass", Language::Java), None);
 }
 
 #[test]
@@ -316,7 +281,7 @@ fn find_type_source_of_any_prefers_the_first_language() {
 fn apply_override_dialog_generates_only_checked_methods() {
     let text = "class Foo extends Bar {\n}\n";
     let insertion_byte = text.rfind('}').unwrap();
-    let methods = vec![method("run", "void"), method("stop", "void")];
+    let methods = vec![(method("run", "void"), true), (method("stop", "void"), true)];
     let mut dialog = OverrideMethodDialog::new(java(), methods, insertion_byte);
     dialog.set_checked(1, false);
 
@@ -330,7 +295,7 @@ fn apply_override_dialog_generates_only_checked_methods() {
 fn apply_override_dialog_is_none_when_nothing_is_checked() {
     let text = "class Foo extends Bar {\n}\n";
     let insertion_byte = text.rfind('}').unwrap();
-    let mut dialog = OverrideMethodDialog::new(java(), vec![method("run", "void")], insertion_byte);
+    let mut dialog = OverrideMethodDialog::new(java(), vec![(method("run", "void"), true)], insertion_byte);
     dialog.set_checked(0, false);
 
     assert_eq!(apply_override_dialog(&dialog, text, "    "), None);
