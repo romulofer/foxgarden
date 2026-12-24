@@ -241,7 +241,7 @@ fn is_source_file(path: &Path, extensions: &[String]) -> bool {
     path.extension().is_some_and(|extension| extensions.iter().any(|known| extension == known.as_str()))
 }
 
-fn source_files(language: Language, project: &Project) -> Vec<PathBuf> {
+pub fn source_files(language: Language, project: &Project) -> Vec<PathBuf> {
     fn visit(node: &FileNode, extensions: &[String], files: &mut Vec<PathBuf>) {
         if node.kind == FileKind::Dir {
             node.children.iter().for_each(|child| visit(child, extensions, files));

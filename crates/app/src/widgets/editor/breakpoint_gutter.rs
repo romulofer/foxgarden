@@ -42,6 +42,7 @@ pub(super) fn show_breakpoint_gutter(
 ) {
     let radius = (BREAKPOINT_GUTTER_WIDTH * 0.35).min(out.row_height * 0.35);
 
+    let has_expressions = doc.language.is_some_and(syntax::is_read_by_debugger);
     let mut first = 0;
     // A wrapped line is several rows sharing one breakpoint, its dot on the
     // first of them.
@@ -75,6 +76,9 @@ pub(super) fn show_breakpoint_gutter(
         let mut toggled = response.clicked();
         response.context_menu(|ui| {
             let (toggle, dialogs): (_, &[_]) = match current {
+                None if !has_expressions => {
+                    (t().debug.add_breakpoint, &[(t().debug.add_conditional_breakpoint, Kind::HitCount)])
+                }
                 None => (
                     t().debug.add_breakpoint,
                     &[
@@ -82,6 +86,7 @@ pub(super) fn show_breakpoint_gutter(
                         (t().debug.add_log_point, Kind::LogMessage),
                     ],
                 ),
+                Some(_) if !has_expressions => (t().debug.remove_breakpoint, &[(t().debug.edit_breakpoint, Kind::HitCount)]),
                 Some(_) => (t().debug.remove_breakpoint, &[(t().debug.edit_breakpoint, Kind::Condition)]),
             };
             if ui.button(toggle).clicked() {

@@ -421,6 +421,22 @@ msg! {
 }
 
 msg! {
+    /// The language server runs without the plugin that debugs.
+    debug_adapter_missing(error: &str) {
+        pt: "O servidor de linguagem está sem o depurador. Reinstale-o em Configurações > Servidores de Linguagem… ({error})",
+        en: "The language server lacks its debugger. Reinstall it in Settings > Language Servers… ({error})",
+    }
+}
+
+msg! {
+    /// The debugger could not be told of the files it does not read itself.
+    debug_stand_ins_failed(error: &str) {
+        pt: "Os pontos de parada em Kotlin não valem nesta sessão: {error}",
+        en: "Breakpoints in Kotlin do nothing in this session: {error}",
+    }
+}
+
+msg! {
     /// Names a line's place in the breakpoint gutter, and heads the dialog
     /// that edits it.
     breakpoint_on_line(line: usize) {

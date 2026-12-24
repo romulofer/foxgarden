@@ -552,6 +552,8 @@ sys.stdin.buffer.read()
         virtual_documents: HashMap::new(),
         pending_resolves: Default::default(),
         problems: ProjectProblems::default(),
+        debugging: None,
+        startable: HashSet::new(),
     };
 
     let rx = state
@@ -624,6 +626,38 @@ fn servers_start_on_the_chosen_root_folder() {
     let roots = state.tree_marks(dir.path(), &registry).0;
     assert_eq!(roots.shared, Some(billing.clone()));
     assert!(roots.all_at(&billing));
+}
+
+#[test]
+fn a_server_is_started_to_debug_without_a_file_of_its_language() {
+    let dir = test_support::tempdir();
+    let registry = test_registry("fake", "fakelang");
+    let settings = LspSettings { enabled: true, ..Default::default() }.with_binary("fake", "foxgarden-no-such-server");
+    let mut state = LspState::default();
+    let sync = |state: &mut LspState, project: &Path| state.sync(&settings, Some(project), &mut [], &registry, &noop_waker());
+
+    assert!(state.debug_server("fakelang") == DebugServer::Absent, "nothing is known before the first sync");
+    assert!(sync(&mut state, dir.path()).is_empty());
+    assert!(state.debug_server("fakelang") == DebugServer::Stopped, "not needed, but it could run");
+    assert!(state.debug_server("otherlang") == DebugServer::Absent);
+
+    state.start_to_debug("fakelang", dir.path());
+    let another = test_support::tempdir();
+    assert!(sync(&mut state, another.path()).is_empty(), "another project is not debugged");
+    assert_eq!(sync(&mut state, dir.path()).len(), 1, "it was started, and cannot be");
+    assert_eq!(failed_root(&state, "fake"), dir.path());
+    assert!(state.debug_server("fakelang") == DebugServer::Absent);
+}
+
+#[test]
+fn a_server_that_is_turned_off_cannot_be_started_to_debug() {
+    let dir = test_support::tempdir();
+    let registry = test_registry("fake", "fakelang");
+    let settings = LspSettings::default().with_binary("fake", "foxgarden-no-such-server");
+    let mut state = LspState::default();
+    state.start_to_debug("fakelang", dir.path());
+    assert!(state.sync(&settings, Some(dir.path()), &mut [], &registry, &noop_waker()).is_empty());
+    assert!(state.debug_server("fakelang") == DebugServer::Absent);
 }
 
 #[test]

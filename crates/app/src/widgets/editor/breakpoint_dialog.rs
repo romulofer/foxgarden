@@ -63,12 +63,18 @@ pub fn show(ui: &egui::Ui, doc: &mut Document, pane: usize) {
     let Some(mut editing) = ui.ctx().data(|d| d.get_temp::<Editing>(id)) else {
         return;
     };
+    // The others are expressions, which the debugger has to understand.
+    let has_expressions = doc.language.is_some_and(syntax::is_read_by_debugger);
     let outcome = show_modal(ui, "breakpoint_dialog", Some(()), |ui, ()| {
         ui.heading(msg::breakpoint_on_line(editing.line + 1));
         ui.horizontal(|ui| {
-            ui.radio_value(&mut editing.kind, Kind::Condition, t().debug.condition);
+            if has_expressions {
+                ui.radio_value(&mut editing.kind, Kind::Condition, t().debug.condition);
+            }
             ui.radio_value(&mut editing.kind, Kind::HitCount, t().debug.hit_count);
-            ui.radio_value(&mut editing.kind, Kind::LogMessage, t().debug.log_message);
+            if has_expressions {
+                ui.radio_value(&mut editing.kind, Kind::LogMessage, t().debug.log_message);
+            }
         });
         let hint = match editing.kind {
             Kind::Condition => t().debug.condition_hint,

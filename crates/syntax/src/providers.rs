@@ -38,6 +38,8 @@ pub(crate) struct Providers {
     pub(crate) with_declared_types: std::collections::HashSet<String>,
     /// Languages a breakpoint gutter is drawn for.
     pub(crate) debuggable: std::collections::HashSet<String>,
+    /// Those of them a debugger evaluates expressions in.
+    pub(crate) read_by_debugger: std::collections::HashSet<String>,
     /// Directory names the project tree treats as source roots.
     pub(crate) source_root_dir_names: Vec<String>,
     /// Server commands that carry a `WorkspaceEdit` for the client to apply.
@@ -93,6 +95,9 @@ impl Providers {
             }
             if registry.is_debuggable(id) {
                 self.debuggable.insert(id.clone());
+            }
+            if registry.is_read_by_debugger(id) {
+                self.read_by_debugger.insert(id.clone());
             }
             if self.file_extensions.contains_key(id) {
                 continue;

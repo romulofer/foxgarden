@@ -95,12 +95,12 @@ fn the_shipped_extension_supplies_snippets_and_keywords_per_language() {
     assert!(language_keywords(Language::Yaml).is_empty());
 }
 
-/// Java has a debugger behind it; Kotlin has none, so it gets no breakpoint
-/// gutter.
+/// Java's debugger runs Kotlin too, but reads only Java: a language without a
+/// debugger gets no breakpoint gutter.
 #[test]
-fn only_java_is_debuggable() {
-    assert!(is_debuggable(Language::Java));
-    assert!(!is_debuggable(Language::Kotlin));
+fn java_and_kotlin_are_debuggable_and_only_java_is_read_by_the_debugger() {
+    assert!(is_debuggable(Language::Java) && is_read_by_debugger(Language::Java));
+    assert!(is_debuggable(Language::Kotlin) && !is_read_by_debugger(Language::Kotlin));
     assert!(!is_debuggable(Language::Yaml));
 }
 

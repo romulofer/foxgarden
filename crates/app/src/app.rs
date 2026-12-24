@@ -1844,7 +1844,8 @@ impl FoxGardenApp {
             self.debug_state.stop();
             let ctx = ctx.clone();
             let wake = std::sync::Arc::new(move || ctx.request_repaint());
-            match self.debug_state.start(&mut self.lsp, &self.state.languages, wake) {
+            let files = self.state.project.as_ref().map(|project| crate::debug_state::files_to_stand_in_for(project, &self.state.languages));
+            match self.debug_state.start(&mut self.lsp, &self.state.languages, root, files.unwrap_or_default(), wake) {
                 Ok(port) => Some(port),
                 Err(err) => return crate::errors::report(&mut self.last_error, err),
             }
@@ -3166,6 +3167,7 @@ impl eframe::App for FoxGardenApp {
         self.config_properties.free_members.observe_tabs(&self.state.open_tabs, self.state.active_tab);
         self.config_properties.poll();
         self.build_state.poll();
+        self.debug_state.reach_server(&mut self.lsp);
         self.debug_state.poll(&self.state.languages, self.state.breakpoints());
         if !self.build_state.is_debug_running() {
             self.debug_state.finish();

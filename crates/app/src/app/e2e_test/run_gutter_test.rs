@@ -140,7 +140,7 @@ fn a_markers_right_click_menu_debugs_and_says_why_it_cannot() {
     app.click_secondary(&msg::run_test("adds"));
     app.click(&msg::debug_test("adds"));
 
-    assert!(app.shows_containing("language server isn't ready"), "no server runs in this test");
+    assert!(app.shows(t().debug.needs_server), "no server runs in this test");
     assert!(!app.app().build_state.running(), "nothing is built for a session that cannot start");
 }
 
@@ -152,7 +152,7 @@ fn a_test_files_tab_offers_to_debug_its_tests() {
     app.click_tab_secondary("CalcTest.java");
     app.click(t().tabs.debug_file_tests);
 
-    assert!(app.shows_containing("language server isn't ready"));
+    assert!(app.shows(t().debug.needs_server));
 }
 
 #[test]

@@ -169,6 +169,25 @@ pub struct LspState {
     pending_resolves: PendingResolves,
     /// What the servers published, for the files no tab has open.
     problems: ProjectProblems,
+    /// The language whose server debugs the project last debugged, and that
+    /// project's root: it runs without a tab in its language too, and stays for
+    /// the next session.
+    debugging: Option<(String, PathBuf)>,
+    /// The servers that are turned on and have a program to run, needed or not,
+    /// as of the last `sync`.
+    startable: HashSet<String>,
+}
+
+/// How far the server of a debug adapter is on its way
+/// (`LspState::debug_server`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DebugServer {
+    /// None can run: it is not installed, turned off or failed.
+    Absent,
+    /// None runs yet, but one can.
+    Stopped,
+    Starting,
+    Ready,
 }
 
 /// Why a `textDocument/completion` request is sent (its `CompletionContext`).
@@ -229,6 +248,7 @@ impl LspState {
 
         // Rebuild the language → server_id cache used by request methods.
         self.lang_to_server.clear();
+        self.startable.clear();
         self.virtual_documents.clear();
         for server in registry.language_servers() {
             if let Some(documents) = &server.virtual_documents {
@@ -258,7 +278,10 @@ impl LspState {
             let needed = documents.iter().any(|doc| {
                 doc.language.is_some_and(|lang| server.language_ids.iter().any(|id| id == lang.id()))
                     && root.is_none_or(|(root, canonical)| doc.path.starts_with(root) || doc.path.starts_with(canonical))
-            });
+            }) || self
+                .debugging
+                .as_ref()
+                .is_some_and(|(language, debugged)| server.language_ids.contains(language) && project_root == Some(debugged));
             let runtime_release = project_root.and_then(|root| self.runtime_release.release_for(root, registry));
             let ctx = ServerStartContext {
                 configured_binary: settings.binary_for(&server.id).to_string(),
@@ -267,6 +290,9 @@ impl LspState {
                 installed_runtimes: installed_runtimes.clone(),
                 project_root: project_root.map(Path::to_path_buf),
             };
+            if can_start(server, settings, &ctx) {
+                self.startable.insert(server.id.clone());
+            }
             let config = desired_config(server, settings, root.map(|(root, _)| root.as_path()), needed, registry, ctx)
                 .map(|config| SessionConfig {
                     canonical_root: root.map_or_else(|| config.root.clone(), |(_, canonical)| canonical.clone()),
@@ -821,6 +847,22 @@ impl LspState {
         session.send_request(&route.method, json!({ "uri": uri })).ok()
     }
 
+    /// Starts the server of `language_id` at the next `sync`, if it does not
+    /// run, to debug the project at `root`.
+    pub fn start_to_debug(&mut self, language_id: &str, root: &Path) {
+        self.debugging = Some((language_id.to_string(), root.to_path_buf()));
+    }
+
+    pub fn debug_server(&self, language_id: &str) -> DebugServer {
+        let Some(id) = self.lang_to_server.get(language_id) else { return DebugServer::Absent };
+        match self.servers.get(id) {
+            Some(Slot::Ready { .. }) => DebugServer::Ready,
+            Some(Slot::Starting(_)) => DebugServer::Starting,
+            None | Some(Slot::Empty) if self.startable.contains(id) => DebugServer::Stopped,
+            None | Some(Slot::Empty | Slot::Failed { .. }) => DebugServer::Absent,
+        }
+    }
+
     /// Runs `command` (`DebugAdapterContribution::start_command`) on the
     /// server of `language_id` — a workspace command the server's debug
     /// plugin registers, not a real LSP method. It starts the plugin's own
@@ -999,6 +1041,13 @@ impl ServerRootCache {
     }
 }
 
+/// Whether `server` is turned on and has a program to run. One with no configured
+/// path starts from the `binary_name` it declares, looked up on `PATH`; one that
+/// declares none (the JVM ones, which are installed) waits for a path.
+fn can_start(server: &fg_extension::LanguageServerContribution, settings: &LspSettings, ctx: &ServerStartContext) -> bool {
+    settings.enabled && !(ctx.configured_binary.trim().is_empty() && server.binary_name.is_empty())
+}
+
 fn desired_config(
     server: &fg_extension::LanguageServerContribution,
     settings: &LspSettings,
@@ -1007,13 +1056,7 @@ fn desired_config(
     registry: &Registry,
     ctx: ServerStartContext,
 ) -> Option<SessionConfig> {
-    if !settings.enabled || !needed {
-        return None;
-    }
-    // A server with no configured path starts from the `binary_name` it
-    // declares, looked up on `PATH`; one that declares none (the JVM ones, which
-    // are installed) waits for a path.
-    if ctx.configured_binary.trim().is_empty() && server.binary_name.is_empty() {
+    if !needed || !can_start(server, settings, &ctx) {
         return None;
     }
     let root = root?;

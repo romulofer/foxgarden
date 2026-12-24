@@ -234,7 +234,8 @@ const LAZY: u64 = 1_000;
 /// Frame `n` has two variables: `in_frame_n`, an array of 250 elements, and
 /// `lazy`, whose value has to be asked for. An expression comes to itself and
 /// the frame it was evaluated in, `bad` to an error, and after `endless()`
-/// nothing is answered any more. `completions` may come next.
+/// nothing is answered any more. `completions` may come next. A step over a
+/// line ends 100 lines further up.
 fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -244,6 +245,7 @@ fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
             let mut writer = stream.try_clone().unwrap();
             let mut reader = std::io::BufReader::new(stream);
             let mut is_stuck = false;
+            let mut frames = frames.clone();
             let mut send = |message: Value| crate::lsp_client::write_message(&mut writer, &message).is_ok();
             while let Ok(Some(request)) = crate::lsp_client::read_message(&mut reader) {
                 let command = request["command"].as_str().unwrap().to_string();
@@ -278,6 +280,12 @@ fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
                     "configurationDone" if frames != json!([]) => {
                         send(json!({ "seq": 3, "type": "event", "event": "stopped", "body": { "threadId": 7 } }))
                     }
+                    "next" => {
+                        for frame in frames.as_array_mut().unwrap() {
+                            frame["line"] = json!(frame["line"].as_u64().unwrap().saturating_sub(100));
+                        }
+                        send(json!({ "seq": 3, "type": "event", "event": "stopped", "body": { "threadId": 7, "reason": "step" } }))
+                    }
                     "configurationDone" | "continue" => send(json!({ "seq": 3, "type": "event", "event": "terminated" })),
                     _ => true,
                 };
@@ -293,12 +301,13 @@ fn awaiting_program(adapter_port: u16) -> DebugState {
     let adapter = test_support::languages().debug_adapter().unwrap().clone();
     DebugState {
         phase: Phase::AwaitingProgram,
-        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter: Some((adapter, adapter_port)), wake: std::sync::Arc::new(|| ()) }),
+        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter: Some((adapter, adapter_port)), stand_ins: StandIns::default(), making_stand_ins: None, wake: std::sync::Arc::new(|| ()) }),
         last_sent_breakpoints: HashMap::new(),
         completes: false,
         notices: Vec::new(),
         output: Vec::new(),
         left_running: None,
+        stepping: None,
         slow_watches: HashSet::new(),
     }
 }
@@ -696,4 +705,89 @@ fn an_adapter_that_offers_no_completions_is_not_asked_for_any() {
     state.complete("i", "");
     settle(&mut state, &[]);
     assert_eq!(asked.try_iter().count(), 0);
+}
+
+/// A session paused at `line` of a Kotlin file of 5 lines, known by the name of
+/// its class.
+fn paused_in_kotlin(line: usize) -> (tempfile::TempDir, DebugState, Receiver<(String, Value)>) {
+    let (dir, doc) = test_support::temp_document("Shop.kt", "package shop\n\nclass Shop {\n    val a = 1\n}\n");
+    let stand_ins = StandIns::of(vec![(doc.path.clone(), Language::new("kotlin"))]).unwrap();
+    let path = stand_ins.roots()[0].join("shop/Shop");
+    let (port, asked) = agreeable_adapter(json!([{ "id": 0, "name": "Shop.a()", "line": line, "source": { "name": "Shop.kt", "path": path } }]));
+    let mut state = awaiting_program(port);
+    state.run.as_mut().unwrap().stand_ins = stand_ins;
+    let _program = std::net::TcpStream::connect(("127.0.0.1", state.run.as_ref().unwrap().relay.port())).unwrap();
+    poll_until(&mut state, "the pause", |state| state.is_paused());
+    (dir, state, asked)
+}
+
+#[test]
+fn a_pause_in_a_file_the_adapter_does_not_read_is_shown_in_it() {
+    let (dir, state, asked) = paused_in_kotlin(4);
+    assert_eq!(state.paused_location(), Some((dir.path().join("Shop.kt").as_path(), 3)));
+    assert_eq!(state.call_stack()[0].source_name, "Shop.kt");
+    let (_, attach) = asked.try_iter().find(|(command, _)| command == "attach").unwrap();
+    assert_eq!(attach["sourcePaths"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_step_goes_on_through_inlined_code_to_a_line_of_the_file() {
+    let (dir, mut state, asked) = paused_in_kotlin(304);
+    assert_eq!(state.paused_location(), None, "no line of the file");
+    state.step_over();
+    poll_until(&mut state, "the end of the step", DebugState::is_paused);
+    assert_eq!(state.paused_location(), Some((dir.path().join("Shop.kt").as_path(), 3)));
+    assert_eq!(asked.try_iter().filter(|(command, _)| command == "next").count(), 3);
+}
+
+#[test]
+fn variables_in_such_a_file_have_the_names_of_its_language() {
+    let group = |names: &[&str]| VariableGroup {
+        name: "Local".to_string(),
+        variables: parse_variables(&json!({ "variables": names.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>() })),
+    };
+    let mut groups = vec![group(&["$i$f$map", "$this$toDto", "order"])];
+    name_variables(&mut groups, Language::new("kotlin"));
+    let names: Vec<&str> = groups[0].variables.iter().map(|variable| variable.name.as_str()).collect();
+    assert_eq!(names, ["this@toDto", "order"]);
+}
+
+#[test]
+fn a_session_without_its_language_server_is_not_started_and_says_what_is_missing() {
+    let dir = test_support::tempdir();
+    let mut state = DebugState::default();
+    let started = state.start(&mut LspState::default(), test_support::languages(), dir.path(), Vec::new(), std::sync::Arc::new(|| ()));
+    assert_eq!(started, Err(fg_i18n::t().debug.needs_server.to_string()));
+    assert!(state.can_start());
+}
+
+#[test]
+fn a_path_is_the_names_in_it_and_nothing_else_is_one() {
+    let names = |expression: &str| names_in(expression).unwrap_or_default().join(" ");
+    assert_eq!(names("order"), "order");
+    assert_eq!(names(" order?.id "), "order id");
+    assert_eq!(names("this@toDto.id"), "this@toDto id");
+    for other in ["", "order.", "a + b", "order.id()", "1", "a..b", "\"a\"", "!a"] {
+        assert_eq!(names(other), "", "{other}");
+    }
+}
+
+#[test]
+fn where_the_adapter_does_not_read_the_language_a_variables_value_is_not_evaluated() {
+    let (_dir, mut state, asked) = paused_in_kotlin(4);
+    let mut value_of = |expression: &str| {
+        state.evaluate(expression.to_string());
+        poll_until(&mut state, "its value", |state| state.asked().is_some_and(|(_, value)| value.is_some()));
+        state.asked().unwrap().1.unwrap().clone().map(|variable| (variable.name, variable.value))
+    };
+    let shown = |name: &str, value: &str| Ok((name.to_string(), value.to_string()));
+    assert_eq!(value_of("in_frame_0"), shown("in_frame_0", "int[250]"));
+    // By way of its value, which has to be asked for.
+    assert_eq!(value_of("lazy"), shown("lazy", "Foo@1 \"a foo\""));
+    assert_eq!(value_of("lazy?.field"), shown("lazy?.field", "1"));
+    assert!(!asked.try_iter().any(|(command, _)| command == "evaluate"));
+    assert_eq!(value_of("bad"), Err(fg_i18n::t().debug.only_variables.to_string()), "the adapter does not know either");
+
+    state.sync_watches(&["lazy.field".to_string()]);
+    assert_eq!(state.watched("lazy.field").unwrap().as_ref().unwrap().value, "1");
 }

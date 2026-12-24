@@ -648,6 +648,22 @@ impl ExtensionHandle {
         self.extension.debug_variable_path(language_id, tree, source, byte, paused_byte)
     }
 
+    /// The paths under which a debug adapter that does not read `language_id`
+    /// looks for the file at `path`, its own first.
+    pub fn debug_source_names(&self, language_id: &str, path: &Path, source: &str) -> Vec<String> {
+        self.extension.debug_source_names(language_id, path, source)
+    }
+
+    /// What such an adapter is given in place of the file at `path`.
+    pub fn debug_stand_in(&self, language_id: &str, path: &Path, source: &str) -> Option<String> {
+        self.extension.debug_stand_in(language_id, path, source)
+    }
+
+    /// What the debugger's variable `name` is shown as, empty for not at all.
+    pub fn debug_variable_name(&self, language_id: &str, name: &str) -> Option<String> {
+        self.extension.debug_variable_name(language_id, name)
+    }
+
     /// The one type `type_name` extends or implements first.
     pub fn supertype(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, type_name: &str) -> Option<String> {
         self.extension.supertype(language_id, tree, source, type_name)

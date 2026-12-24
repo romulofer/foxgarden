@@ -574,6 +574,7 @@ impl Registry {
             .chain(&contributions.free_member_languages)
             .chain(&contributions.declared_type_languages)
             .chain(contributions.debug_adapters.iter().map(|adapter| &adapter.language_id))
+            .chain(contributions.debug_adapters.iter().flat_map(|adapter| &adapter.also_debugs))
             .chain(contributions.file_icons.iter().map(|icon| &icon.language_id))
             .chain(contributions.injections.iter().map(|injection| &injection.language_id))
         {
@@ -784,6 +785,13 @@ impl Registry {
     /// Whether any extension can debug `language_id` — what decides which
     /// files get a breakpoint gutter.
     pub fn is_debuggable(&self, language_id: &str) -> bool {
+        self.is_read_by_debugger(language_id)
+            || self.debug_adapters.iter().any(|(adapter, _)| adapter.also_debugs.iter().any(|id| id == language_id))
+    }
+
+    /// Whether a debug adapter reads `language_id` itself, and so evaluates
+    /// expressions in it: what a condition or a log point takes.
+    pub fn is_read_by_debugger(&self, language_id: &str) -> bool {
         self.debug_adapters.iter().any(|(adapter, _)| adapter.language_id == language_id)
     }
 

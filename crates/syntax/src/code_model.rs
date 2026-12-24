@@ -15,6 +15,8 @@
 //! merging answers: two extensions listing the same type's members would
 //! only list them twice.
 
+use std::path::Path;
+
 use fg_core::Language;
 use fg_extension::{CodeGeneration, FreeMember, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember};
 use tree_sitter::Tree;
@@ -349,6 +351,36 @@ pub fn language_snippets(language: Language) -> Vec<fg_extension::Snippet> {
 /// breakpoint gutter.
 pub fn is_debuggable(language: Language) -> bool {
     providers().debuggable.contains(language.id())
+}
+
+/// Whether a debugger evaluates expressions in `language`, which a breakpoint's
+/// condition and a log point need.
+pub fn is_read_by_debugger(language: Language) -> bool {
+    providers().read_by_debugger.contains(language.id())
+}
+
+/// The paths under which a debugger that does not read `language` looks for the
+/// file at `path` in the source folders, its own first.
+pub fn debug_source_names(path: &Path, source: &str, language: Language) -> Vec<String> {
+    providers()
+        .extensions
+        .iter()
+        .map(|extension| extension.debug_source_names(language.id(), path, source))
+        .find(|names| !names.is_empty())
+        .unwrap_or_default()
+}
+
+/// What such a debugger is given in place of the file at `path`
+/// (`Extension::debug_stand_in`).
+pub fn debug_stand_in(path: &Path, source: &str, language: Language) -> Option<String> {
+    providers().extensions.iter().find_map(|extension| extension.debug_stand_in(language.id(), path, source))
+}
+
+/// What the debugger's variable `name`, in code in `language`, is shown as;
+/// `None` when it is not to be shown.
+pub fn debug_variable_name(name: String, language: Language) -> Option<String> {
+    let shown = providers().extensions.iter().find_map(|extension| extension.debug_variable_name(language.id(), &name));
+    Some(shown.unwrap_or(name)).filter(|name| !name.is_empty())
 }
 
 /// Whether an extension treats directories named `name` as source roots.

@@ -85,8 +85,10 @@ struct Session {
 }
 
 impl Session {
-    /// A project of `files` with `open` the only tab, its language server up.
+    /// A project of `files` with `open` the only tab, its language server up if
+    /// that is a Java file.
     fn open(tool: &str, files: &[(&str, &str)], open: &str, breakpoint: usize) -> Self {
+        test_support::install_grammars();
         let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
         let dir = test_support::tempdir();
         for (path, content) in files {
@@ -103,11 +105,17 @@ impl Session {
         .with_binary("jdtls", &binary.display().to_string());
         *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
         let mut lsp = LspState::default();
-        sync_until_java_ready(&mut lsp, &settings, dir.path(), &mut doc, test_support::languages());
+        let is_served = open.ends_with(".java");
+        if is_served {
+            sync_until_java_ready(&mut lsp, &settings, dir.path(), &mut doc, test_support::languages());
+        } else {
+            let docs = std::slice::from_mut(&mut doc);
+            assert_eq!(lsp.sync(&settings, Some(dir.path()), docs, test_support::languages(), &noop_waker()), [""; 0]);
+        }
         // java-debug finds a paused frame's source file only once the project
         // is imported.
         let deadline = Instant::now() + Duration::from_secs(90);
-        while !matches!(lsp.servers.get("jdtls"), Some(Slot::Ready { service_ready: true, .. })) {
+        while is_served && !matches!(lsp.servers.get("jdtls"), Some(Slot::Ready { service_ready: true, .. })) {
             let _ = lsp.sync(&settings, Some(dir.path()), std::slice::from_mut(&mut doc), test_support::languages(), &noop_waker());
             assert!(Instant::now() < deadline, "jdtls never finished importing the fixture");
             std::thread::sleep(Duration::from_millis(10));
@@ -126,9 +134,11 @@ impl Session {
     }
 
     fn debug_port(&mut self) -> u16 {
+        let project = fg_core::Project::open(self.dir.path().to_path_buf()).expect("open the fixture");
+        let files = crate::debug_state::files_to_stand_in_for(&project, test_support::languages());
         self.debug
-            .start(&mut self.lsp, test_support::languages(), noop_waker())
-            .expect("the Java session is ready")
+            .start(&mut self.lsp, test_support::languages(), self.dir.path(), files, noop_waker())
+            .expect("nothing else is debugged")
     }
 
     /// What `app.rs` does every frame.
@@ -136,6 +146,7 @@ impl Session {
         let docs = std::slice::from_mut(&mut self.doc);
         let _ = self.lsp.sync(&self.settings, Some(self.dir.path()), docs, test_support::languages(), &noop_waker());
         self.build.poll();
+        self.debug.reach_server(&mut self.lsp);
         let closed = self.closed.iter().map(|(path, breakpoints)| (path.as_path(), breakpoints));
         let breakpoints = closed.chain([(self.doc.path.as_path(), &self.doc.breakpoints)]);
         self.debug.poll(test_support::languages(), breakpoints.clone());
@@ -841,4 +852,191 @@ fn java_debug_against_a_real_server_completes_an_expression() {
     session.wait_for_variable("once");
     let offered = session.completions("o", "");
     assert!(!offered.is_empty() && offered.iter().all(|target| target.text != "once"), "{:?}", offered.first());
+}
+
+const KOTLIN_POM: &str = r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>com.example</groupId>
+  <artifactId>not-the-folder-name</artifactId>
+  <version>1.0.0</version>
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <kotlin.version>2.0.21</kotlin.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.jetbrains.kotlin</groupId>
+      <artifactId>kotlin-stdlib</artifactId>
+      <version>${kotlin.version}</version>
+    </dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.jetbrains.kotlin</groupId>
+        <artifactId>kotlin-maven-plugin</artifactId>
+        <version>${kotlin.version}</version>
+        <executions>
+          <execution>
+            <id>compile</id>
+            <phase>process-sources</phase>
+            <goals><goal>compile</goal></goals>
+            <configuration>
+              <jvmTarget>17</jvmTarget>
+              <sourceDirs>
+                <sourceDir>src/main/kotlin</sourceDir>
+                <sourceDir>src/main/java</sourceDir>
+              </sourceDirs>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>
+"#;
+
+const KOTLIN_MAIN: &str = r#"package com.example
+
+data class Order(val id: Int, val name: String)
+
+class Shop(private val orders: List<Order>) {
+    fun total(limit: Int): Int {
+        var sum = 0
+        val big = orders.filter {
+            it.id > limit
+        }
+        for (order in big) {
+            sum += order.id
+        }
+        return sum
+    }
+}
+
+fun Shop.twice(limit: Int): Int {
+    val total = total(limit)
+    return Helper.twice(total)
+}
+
+fun main() {
+    val shop = Shop(listOf(Order(1, "a"), Order(2, "b"), Order(3, "c")))
+    println("twice ${shop.twice(1)}")
+    val later = object : Runnable {
+        override fun run() {
+            println("later")
+        }
+    }
+    later.run()
+}
+"#;
+
+const JAVA_HELPER: &str = "package com.example;
+public class Helper {
+    public static int twice(int n) {
+        return n * 2;
+    }
+}
+";
+
+impl Session {
+    /// The program of `KOTLIN_MAIN`, about to be debugged. The file is not where
+    /// its package says, which Kotlin allows.
+    fn of_kotlin(breakpoint: usize) -> Self {
+        let main = "src/main/kotlin/Main.kt";
+        let helper = "src/main/java/com/example/Helper.java";
+        Self::open("maven", &[("pom.xml", KOTLIN_POM), (main, KOTLIN_MAIN), (helper, JAVA_HELPER)], main, breakpoint)
+    }
+
+    fn debug_kotlin(&mut self) {
+        let port = self.debug_port();
+        let config = fg_core::RunConfig { main_class: "com.example.MainKt".to_string(), ..Default::default() };
+        self.build.start_debug_run(self.dir.path(), &self.tool, config, port).unwrap();
+    }
+
+    fn names_shown(&mut self) -> Vec<String> {
+        self.wait("the variables", |s| !s.debug.variables_loading());
+        self.debug.variables().iter().flat_map(|group| &group.variables).map(|variable| variable.name.clone()).collect()
+    }
+}
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_debugs_kotlin_and_the_java_it_calls() {
+    // In the loop. No tab is a Java file, so the server is started for this.
+    let mut session = Session::of_kotlin(11);
+    let helper = session.dir.path().join("src/main/java/com/example/Helper.java");
+    session.closed = Some((helper.clone(), [(3, fg_core::Breakpoint::default())].into()));
+    session.debug_kotlin();
+
+    session.wait_for_pause_at(11);
+    assert_eq!(session.names_shown(), ["order", "sum", "big", "limit", "this"].map(str::to_string), "none of the compiler's own");
+    for (expression, expected) in [("order.id", "2"), ("order?.name", "\"b\""), ("sum", "0"), ("orders", "Arrays$ArrayList"), ("this.orders", "Arrays$")] {
+        let value = session.evaluate(expression).unwrap();
+        assert!(value.name == expression && value.value.starts_with(expected), "{value:?}");
+    }
+    assert!(session.evaluate("order").unwrap().value.contains("Order(id=2, name=b)"));
+    // What the pointer asks for.
+    let text = session.doc.buffer.to_string();
+    let mut parser = syntax::IncrementalParser::new(session.doc.language.unwrap()).unwrap();
+    parser.parse(&text);
+    let paused = text.find("sum += order.id").unwrap();
+    for (name, value) in [("sum +=", "0"), ("order.id", "Order"), ("limit\n", "1")] {
+        let byte = text.find(name).unwrap();
+        let path = syntax::debug_variable_path(parser.tree().unwrap(), &text, parser.language(), byte, paused).unwrap();
+        let Some(Found::Variable(variable)) = session.debug.find_variable(&path, &mut Vec::new()) else { panic!("no {name}") };
+        assert!(name.starts_with(&variable.name) && variable.value.contains(value), "{variable:?}");
+    }
+    assert_eq!(session.evaluate("order.nothing").unwrap_err(), fg_i18n::t().debug.only_variables);
+    session.watches.push("order.id".to_string());
+    assert_eq!(session.watched("order.id").unwrap().value, "2");
+    let frame = &session.debug.call_stack()[1];
+    assert_eq!((frame.name.as_str(), frame.location.as_ref().unwrap().line), ("MainKt.twice(Shop,int)", 18));
+    session.debug.step_over();
+    session.wait_for_pause_at(10);
+    session.debug.continue_();
+    session.wait_for_pause_at(11);
+    session.debug.step_out();
+    session.wait_for_pause_at(18);
+    assert_eq!(session.names_shown(), ["->total()", "this@twice", "limit"].map(str::to_string), "what it returned first");
+    session.debug.continue_();
+
+    session.wait("the pause in Java", |s| s.debug.is_paused());
+    assert_eq!(session.debug.paused_location().unwrap(), (helper.as_path(), 3));
+    assert_eq!(session.debug.call_stack()[1].location.as_ref().unwrap().line, 19);
+    session.continue_to_the_end();
+    assert!(session.build.output().contains("twice 10"), "{}", session.build.output());
+}
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_steps_through_kotlins_inlined_functions_by_the_files_lines() {
+    let mut session = Session::of_kotlin(7);
+    session.doc.breakpoints.insert(27, fg_core::Breakpoint::default());
+    session.debug_kotlin();
+
+    session.wait_for_pause_at(7);
+    // Into `filter`'s lambda, once for each order, and out of it.
+    for line in [8, 8, 8, 7] {
+        session.debug.step_over();
+        session.wait_for_pause_at(line);
+    }
+    session.debug.continue_();
+    // In a class without a name, whose file only its own name tells.
+    session.wait_for_pause_at(27);
+    session.continue_to_the_end();
+}
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_steps_into_a_kotlin_function() {
+    let mut session = Session::of_kotlin(24);
+    session.debug_kotlin();
+
+    session.wait_for_pause_at(24);
+    session.debug.step_into();
+    session.wait_for_pause_at(18);
+    session.debug.step_into();
+    session.wait_for_pause_at(6);
+    session.continue_to_the_end();
 }

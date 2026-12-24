@@ -22,14 +22,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use fg_core::{Breakpoint, Breakpoints};
+use fg_core::{Breakpoint, Breakpoints, Language, Project};
 use fg_extension::{DebugAdapterContribution, DebugAttach, Registry};
 use serde_json::{Value, json};
 
 use crate::dap_client::{DapResult, DapSession};
 use crate::debug_relay::DebugRelay;
+use crate::debug_stand_ins::StandIns;
 use crate::lsp_client::{ResponseError, Waker};
-use crate::lsp_state::LspState;
+use crate::lsp_state::{DebugServer, LspState};
 
 /// What `poll`'s caller (the debug toolbar, `PLAN.md` Track 23)
 /// shows the user right now.
@@ -48,6 +49,12 @@ pub enum DebugStatus {
 /// already uses.
 enum Phase {
     Idle,
+    /// Waiting for the language server that has the adapter, which may have to
+    /// be started first (`DebugState::reach_server`).
+    AwaitingServer {
+        adapter: DebugAdapterContribution,
+        since: Instant,
+    },
     /// Waiting on the response to the adapter's start command
     /// (`DebugAdapterContribution::start_command`): the port to connect to.
     RequestingPort {
@@ -215,6 +222,24 @@ impl PausedFrame {
             (None, Some(expression)) => (expression, "watch"),
             (None, None) => return,
         };
+        if frame.language.is_some() {
+            let mut wanted = Vec::new();
+            let value = match self.find_expression(expression, &mut wanted) {
+                Some(Found::Variable(variable)) => Some(VariableEntry { name: expression.to_string(), ..variable.clone() }),
+                Some(Found::LoadingFieldsOf(_)) => {
+                    for variable in wanted {
+                        self.children.entry(variable.reference).or_insert_with(|| Children::of(variable)).ask(session);
+                    }
+                    return;
+                }
+                None => None,
+            };
+            if let Some(value) = value {
+                let (expression, is_watch) = (expression.to_string(), asked.is_none());
+                self.keep_value(&expression, is_watch, self.selected, Ok(value));
+                return;
+            }
+        }
         let args = json!({ "expression": expression, "frameId": frame.id, "context": context });
         if let Ok(rx) = session.send_request("evaluate", args) {
             self.evaluating = Some(Evaluation {
@@ -224,6 +249,65 @@ impl PausedFrame {
                 since: Instant::now(),
                 rx,
             });
+        }
+    }
+
+    /// The variable `path` leads to, as for `DebugState::find_variable`. With
+    /// `runs_code`, the value of a lazy one is asked for too.
+    fn find_variable(&self, path: &[String], wanted: &mut Vec<VariableEntry>, runs_code: bool) -> Option<Found<'_>> {
+        let (first, fields) = path.split_first()?;
+        let mut variable = self.variables.iter().flat_map(|group| &group.variables).find(|variable| variable.name == *first)?;
+        let mut fields = fields.iter();
+        loop {
+            if variable.lazy {
+                match self.children.get(&variable.reference) {
+                    Some(value) if !value.entries.is_empty() => variable = &value.entries[0],
+                    None if runs_code => {
+                        wanted.push(variable.clone());
+                        return Some(Found::LoadingFieldsOf(variable));
+                    }
+                    Some(value) if runs_code && value.is_loading() => return Some(Found::LoadingFieldsOf(variable)),
+                    _ => return Some(Found::Variable(variable)),
+                }
+            }
+            let Some(field) = fields.next() else { return Some(Found::Variable(variable)) };
+            if variable.reference == 0 {
+                return None;
+            }
+            let Some(children) = self.children.get(&variable.reference) else {
+                wanted.push(variable.clone());
+                return Some(Found::LoadingFieldsOf(variable));
+            };
+            if children.is_loading() {
+                return Some(Found::LoadingFieldsOf(variable));
+            }
+            variable = children.entries.iter().find(|child| child.name == *field)?;
+        }
+    }
+
+    /// What `expression` comes to in a frame whose language the adapter does not
+    /// read, from the variables themselves: `order.id`, or `orders` of `this`.
+    /// `None` when it is something else or has no value.
+    fn find_expression(&self, expression: &str, wanted: &mut Vec<VariableEntry>) -> Option<Found<'_>> {
+        let mut path = names_in(expression)?;
+        if !self.variables.iter().any(|group| group.variables.iter().any(|variable| variable.name == path[0])) {
+            path.insert(0, "this".to_string());
+        }
+        self.find_variable(&path, wanted, true)
+    }
+
+    /// Keeps what `expression` came to, asked for in frame number `frame`.
+    fn keep_value(&mut self, expression: &str, is_watch: bool, frame: usize, value: Evaluated) {
+        // Another frame may have been selected since, or something else asked.
+        let wanted = frame == self.selected;
+        if wanted && is_watch {
+            self.outdated.remove(expression);
+            self.watched.insert(expression.to_string(), value);
+        } else if wanted
+            && let Some((asked, shown @ None)) = &mut self.asked
+            && asked == expression
+        {
+            *shown = Some(value);
         }
     }
 
@@ -242,17 +326,11 @@ impl PausedFrame {
             self.variables_fetched = false;
             self.outdated.extend(self.watched.keys().cloned());
         }
-        // Another frame may have been selected since, or something else asked.
-        let wanted = *frame == self.selected;
-        if wanted && *is_watch {
-            self.outdated.remove(expression);
-            self.watched.insert(expression.clone(), value);
-        } else if wanted
-            && let Some((asked, shown @ None)) = &mut self.asked
-            && asked == expression
-        {
-            *shown = Some(value);
-        }
+        let (expression, is_watch, frame) = (expression.clone(), *is_watch, *frame);
+        // The adapter's own error is about code it made up.
+        let is_read = self.stack.get(frame).is_none_or(|frame| frame.language.is_none());
+        let value = value.map_err(|error| if is_read { error } else { fg_i18n::t().debug.only_variables.to_string() });
+        self.keep_value(&expression, is_watch, frame, value);
         self.evaluating = None;
     }
 
@@ -300,6 +378,13 @@ pub struct StackFrameSummary {
     /// The source file's name as the adapter gives it, e.g. `ArrayList.java`.
     pub source_name: String,
     pub location: Option<SourceLocation>,
+    /// The language of the file it is in, for one the adapter does not read.
+    pub language: Option<Language>,
+    /// It is in a library's function that was compiled into the file, on none of
+    /// the file's lines.
+    pub is_inlined: bool,
+    /// 0-indexed; `None` for code that is on no line.
+    line: Option<usize>,
 }
 
 /// One DAP `scopes` entry (e.g. "Locals", "Arguments") together with the
@@ -370,6 +455,16 @@ pub enum SlowWatch {
     Skipped,
 }
 
+/// The names in `expression` if it is nothing but a variable and its properties:
+/// `order.id`, `order?.id`.
+fn names_in(expression: &str) -> Option<Vec<String>> {
+    let names = expression.trim().split('.').map(|name| name.strip_suffix('?').unwrap_or(name));
+    let is_name = |name: &&str| {
+        !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '@'))
+    };
+    names.map(|name| Some(name).filter(is_name).map(str::to_string)).collect()
+}
+
 /// Completions the adapter is looking for.
 struct Completing {
     typed: String,
@@ -409,6 +504,10 @@ pub struct Children {
 }
 
 impl Children {
+    fn of(variable: VariableEntry) -> Self {
+        Self { of: variable, entries: Vec::new(), error: None, wanted: false, rx: None }
+    }
+
     pub fn is_loading(&self) -> bool {
         self.wanted || self.rx.is_some()
     }
@@ -449,10 +548,26 @@ enum VarFetch {
     },
 }
 
+/// The step the user asked for last, while it has not ended on a line to show.
+#[derive(Clone, Copy)]
+struct Step {
+    command: &'static str,
+    since: Instant,
+}
+
+/// How long a step may go on by itself through inlined code.
+const STEP_TIME_LIMIT: Duration = Duration::from_secs(3);
+
+/// How long a server that was asked for may take to begin to start.
+const SERVER_GRACE: Duration = Duration::from_secs(1);
+
 /// What a debug session keeps from one attached program to the next.
 struct Run {
     relay: DebugRelay,
     adapter: Option<(DebugAdapterContribution, u16)>,
+    stand_ins: StandIns,
+    /// Those still being made; the program waits for them.
+    making_stand_ins: Option<Receiver<std::io::Result<StandIns>>>,
     /// Called when the adapter sends something, for `poll` to be.
     wake: Waker,
 }
@@ -477,6 +592,7 @@ pub struct DebugState {
     /// What was still being evaluated when the user told the program to go on:
     /// java-debug holds that back until it is over.
     left_running: Option<Evaluation>,
+    stepping: Option<Step>,
     /// The watches that once took longer than `WATCH_TIME_LIMIT`. Kept from one
     /// session to the next, or one that never returns would block them all.
     slow_watches: HashSet<String>,
@@ -492,6 +608,7 @@ impl Default for DebugState {
             notices: Vec::new(),
             output: Vec::new(),
             left_running: None,
+            stepping: None,
             slow_watches: HashSet::new(),
         }
     }
@@ -503,6 +620,7 @@ impl DebugState {
     pub fn status(&self) -> DebugStatus {
         match &self.phase {
             Phase::Idle => DebugStatus::Idle,
+            Phase::AwaitingServer { .. } => DebugStatus::Starting("starting the language server…"),
             Phase::RequestingPort { .. } => DebugStatus::Starting("requesting a debug port…"),
             Phase::AwaitingProgram => DebugStatus::Starting("waiting for the program…"),
             Phase::AwaitingInitializeResponse { .. } => DebugStatus::Starting("connected, initializing…"),
@@ -520,6 +638,12 @@ impl DebugState {
         matches!(self.phase, Phase::Idle | Phase::Failed(_))
     }
 
+    fn end_run(&mut self) {
+        if let Some(run) = self.run.take() {
+            run.stand_ins.remove_in_background();
+        }
+    }
+
     /// Drains a session's own terminal failure exactly once — the same
     /// "returned once, not re-surfaced every frame" contract `LspState::
     /// sync`'s own `Vec<String>` return already holds itself to, needed here
@@ -531,7 +655,7 @@ impl DebugState {
     pub fn take_failure(&mut self) -> Option<String> {
         match std::mem::replace(&mut self.phase, Phase::Idle) {
             Phase::Failed(message) => {
-                self.run = None;
+                self.end_run();
                 Some(message)
             }
             other => {
@@ -564,12 +688,19 @@ impl DebugState {
 
     /// Kicks off a new debug session and returns the port the program to debug
     /// must connect to (`Extension::debug_command`), which the caller then
-    /// starts. `lsp` must have a `Ready` session for the debug adapter's
-    /// language — the same precondition `LspState::request_start_debug_session`
-    /// already enforces, surfaced here as a real error message instead of a
-    /// silent no-op, and before anything is built. `wake` is called whenever
-    /// `poll` has something new to read.
-    pub fn start(&mut self, lsp: &mut LspState, registry: &Registry, wake: Waker) -> Result<u16, String> {
+    /// starts. The language server that has the adapter is started for the
+    /// project at `root` if it does not run (`reach_server`); an error, before
+    /// anything is built, when it cannot. `files` are the
+    /// project's in the languages of `DebugAdapterContribution::also_debugs`.
+    /// `wake` is called whenever `poll` has something new to read.
+    pub fn start(
+        &mut self,
+        lsp: &mut LspState,
+        registry: &Registry,
+        root: &Path,
+        files: Vec<(PathBuf, Language)>,
+        wake: Waker,
+    ) -> Result<u16, String> {
         if !self.can_start() {
             return Err("a debug session is already starting or running".to_string());
         }
@@ -577,15 +708,44 @@ impl DebugState {
             .debug_adapter()
             .cloned()
             .ok_or_else(|| "no installed extension can debug".to_string())?;
+        if lsp.debug_server(&adapter.language_id) == DebugServer::Absent {
+            return Err(fg_i18n::t().debug.needs_server.to_string());
+        }
         let relay = DebugRelay::listen().map_err(|error| format!("could not listen for the program to debug: {error}"))?;
-        let rx = lsp
-            .request_start_debug_session(&adapter.language_id, &adapter.start_command)
-            .ok_or_else(|| format!("the {} language server isn't ready yet", adapter.language_id))?;
+        lsp.start_to_debug(&adapter.language_id, root);
+        let making_stand_ins = (!files.is_empty()).then(|| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let wake = wake.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(StandIns::of(files));
+                wake();
+            });
+            rx
+        });
         let port = relay.port();
         self.last_sent_breakpoints.clear();
-        self.run = Some(Run { relay, adapter: None, wake });
-        self.phase = Phase::RequestingPort { rx, adapter };
+        self.run = Some(Run { relay, adapter: None, stand_ins: StandIns::default(), making_stand_ins, wake });
+        self.phase = Phase::AwaitingServer { adapter, since: Instant::now() };
+        self.reach_server(lsp);
         Ok(port)
+    }
+
+    /// Asks the adapter's language server for a debug port once it is ready.
+    /// Called once a frame before `poll`, after `LspState::sync`.
+    pub fn reach_server(&mut self, lsp: &mut LspState) {
+        let Phase::AwaitingServer { adapter, since } = &self.phase else { return };
+        match lsp.debug_server(&adapter.language_id) {
+            DebugServer::Ready => {
+                if let Some(rx) = lsp.request_start_debug_session(&adapter.language_id, &adapter.start_command) {
+                    self.phase = Phase::RequestingPort { rx, adapter: adapter.clone() };
+                }
+            }
+            DebugServer::Absent => self.phase = Phase::Failed(fg_i18n::t().debug.needs_server.to_string()),
+            DebugServer::Stopped if since.elapsed() >= SERVER_GRACE => {
+                self.phase = Phase::Failed(fg_i18n::t().debug.needs_server.to_string());
+            }
+            DebugServer::Stopped | DebugServer::Starting => {}
+        }
     }
 
     /// Ends the session when the build panel no longer runs its program: the
@@ -604,8 +764,9 @@ impl DebugState {
     /// `DapSession`'s own drop note), so this never leaves a stuck phase
     /// behind even if the adapter never answers.
     pub fn stop(&mut self) {
-        self.run = None;
+        self.end_run();
         self.left_running = None;
+        self.stepping = None;
         if let Phase::Attached { mut session, .. }
         | Phase::AwaitingConfigurationDone { mut session, .. }
         | Phase::Attaching { mut session, .. }
@@ -644,7 +805,7 @@ impl DebugState {
                 initial_breakpoints,
                 breakpoints_sent,
                 &mut self.last_sent_breakpoints,
-                &log_message_for(registry, &self.run),
+                &Adapter::of(registry, &self.run),
             ),
             Phase::AwaitingConfigurationDone { session, rx } => poll_awaiting_configuration_done(session, rx),
             Phase::Attached {
@@ -653,10 +814,16 @@ impl DebugState {
                 stack_trace_rx,
                 var_fetch,
             } => {
-                let told = Told { notices: &mut self.notices, output: &mut self.output, left_running: &mut self.left_running };
+                let told = Told {
+                    notices: &mut self.notices,
+                    output: &mut self.output,
+                    left_running: &mut self.left_running,
+                    stepping: &mut self.stepping,
+                    stand_ins: self.run.as_ref().map(|run| &run.stand_ins),
+                };
                 poll_attached(registry, session, paused, stack_trace_rx, var_fetch, told)
             }
-            other @ (Phase::Idle | Phase::Failed(_)) => other,
+            other @ (Phase::Idle | Phase::AwaitingServer { .. } | Phase::Failed(_)) => other,
         };
         self.notice_slow_evaluation();
     }
@@ -709,6 +876,10 @@ impl DebugState {
                     _ => Phase::Failed(format!("the language server returned an unusable debug port: {body}")),
                 }
             }
+            // The server does not know the command of a plugin it did not load.
+            Ok(Err(error)) if error.message.contains(&adapter.start_command) => {
+                Phase::Failed(fg_i18n::msg::debug_adapter_missing(&error.message))
+            }
             Ok(Err(error)) => Phase::Failed(format!("{} failed: {}", adapter.start_command, error.message)),
             Err(TryRecvError::Empty) => Phase::RequestingPort { rx, adapter },
             Err(TryRecvError::Disconnected) => Phase::Failed("the language server session ended".to_string()),
@@ -721,9 +892,18 @@ impl DebugState {
         registry: &Registry,
         breakpoints: impl Iterator<Item = (&'a Path, &'a Breakpoints)>,
     ) -> Phase {
-        let Some(Run { relay, adapter: Some((adapter, adapter_port)), wake }) = &self.run else {
+        let Some(Run { relay, adapter: Some((adapter, adapter_port)), stand_ins, making_stand_ins, wake }) = &mut self.run else {
             return Phase::Idle;
         };
+        match making_stand_ins.as_ref().map(Receiver::try_recv) {
+            None => {}
+            Some(Err(TryRecvError::Empty)) => return Phase::AwaitingProgram,
+            // The adapter's own language can be debugged without them.
+            Some(Ok(Err(error))) => self.notices.push(fg_i18n::msg::debug_stand_ins_failed(&error.to_string())),
+            Some(Err(TryRecvError::Disconnected)) => {}
+            Some(Ok(Ok(made))) => *stand_ins = made,
+        }
+        *making_stand_ins = None;
         let port = match relay.accept_program() {
             Ok(Some(port)) => port,
             Ok(None) => return Phase::AwaitingProgram,
@@ -731,7 +911,7 @@ impl DebugState {
         };
         // This program's adapter session has been told nothing yet.
         self.last_sent_breakpoints.clear();
-        let attach = DebugAttach { host: "127.0.0.1".to_string(), port };
+        let attach = DebugAttach { host: "127.0.0.1".to_string(), port, source_roots: stand_ins.roots().to_vec() };
         let Some(attach_args) = registry
             .debug_attach_arguments(&adapter.adapter_id, &attach)
             .and_then(|json| serde_json::from_str(&json).ok())
@@ -912,28 +1092,7 @@ impl DebugState {
     /// field of the one before. What has to be there first is added to `wanted`,
     /// for `load_children`.
     pub fn find_variable(&self, path: &[String], wanted: &mut Vec<VariableEntry>) -> Option<Found<'_>> {
-        let (first, fields) = path.split_first()?;
-        let mut variable = self.variables().iter().flat_map(|group| &group.variables).find(|variable| variable.name == *first)?;
-        for field in fields {
-            if variable.lazy {
-                match self.children(variable).and_then(|value| value.entries.first()) {
-                    Some(resolved) => variable = resolved,
-                    None => return Some(Found::Variable(variable)),
-                }
-            }
-            if variable.reference == 0 {
-                return None;
-            }
-            let Some(children) = self.children(variable) else {
-                wanted.push(variable.clone());
-                return Some(Found::LoadingFieldsOf(variable));
-            };
-            if children.is_loading() {
-                return Some(Found::LoadingFieldsOf(variable));
-            }
-            variable = children.entries.iter().find(|child| child.name == *field)?;
-        }
-        Some(Found::Variable(variable))
+        self.paused_frame()?.find_variable(path, wanted, false)
     }
 
     /// Asks for the fields or elements of `variable`: the first of them, or
@@ -942,13 +1101,7 @@ impl DebugState {
         let Phase::Attached { session, paused: Some(frame), var_fetch, .. } = &mut self.phase else {
             return;
         };
-        let children = frame.children.entry(variable.reference).or_insert_with(|| Children {
-            of: variable,
-            entries: Vec::new(),
-            error: None,
-            wanted: false,
-            rx: None,
-        });
+        let children = frame.children.entry(variable.reference).or_insert_with(|| Children::of(variable));
         children.wanted = children.rx.is_none();
         frame.ask_next(session, var_fetch, None);
     }
@@ -988,7 +1141,7 @@ impl DebugState {
     /// four are `{"threadId": <paused thread>}` DAP requests that only make
     /// sense while genuinely paused, and all four optimistically clear
     /// `paused` the same way.
-    fn send_paused_thread_command(&mut self, command: &str) {
+    fn send_paused_thread_command(&mut self, command: &'static str) {
         let Phase::Attached {
             session,
             paused,
@@ -1002,6 +1155,7 @@ impl DebugState {
         *stack_trace_rx = None;
         *var_fetch = VarFetch::Idle;
         self.left_running = frame.evaluating;
+        self.stepping = (command != "continue").then(|| Step { command, since: Instant::now() });
         let _ = session.send_request(command, json!({ "threadId": frame.thread_id }));
     }
 
@@ -1018,25 +1172,34 @@ impl DebugState {
         registry: &Registry,
         current: impl Iterator<Item = (&'a Path, &'a Breakpoints)>,
     ) {
-        let log_message = log_message_for(registry, &self.run);
+        let adapter = Adapter::of(registry, &self.run);
         let Phase::Attached { session, .. } = &mut self.phase else {
             return;
         };
         for (path, lines) in breakpoints_to_resend(&self.last_sent_breakpoints, current) {
             if let Some(kept) = self.last_sent_breakpoints.get(&path).and_then(|sent| without_recounted(sent, &lines)) {
-                let _ = session.send_request("setBreakpoints", set_breakpoints_args(&path, &kept, &log_message));
+                adapter.send_breakpoints(session, &path, &kept);
             }
-            let _ = session.send_request("setBreakpoints", set_breakpoints_args(&path, &lines, &log_message));
+            adapter.send_breakpoints(session, &path, &lines);
             self.last_sent_breakpoints.insert(path, lines);
         }
     }
+}
+
+/// The files of `project` that the debug adapter does not read itself.
+pub fn files_to_stand_in_for(project: &Project, registry: &Registry) -> Vec<(PathBuf, Language)> {
+    let languages = registry.debug_adapter().map_or(&[][..], |adapter| &adapter.also_debugs);
+    let languages = languages.iter().filter_map(|id| Some(Language::new(registry.language(id)?.static_id)));
+    languages
+        .flat_map(|language| crate::free_members::source_files(language, project).into_iter().map(move |path| (path, language)))
+        .collect()
 }
 
 /// `setBreakpoints`' own DAP request arguments for one source file. Each
 /// line is sent one-past its own value because `initialize`'s own
 /// `linesStartAt1: true` (Phase 1) makes DAP line numbers 1-indexed, while
 /// `Document::breakpoints` stays 0-indexed like every other line-number field
-/// in this codebase. `log_message` is `log_message_for` the adapter.
+/// in this codebase. `log_message` writes one as the adapter must be sent it.
 fn set_breakpoints_args(path: &Path, breakpoints: &Breakpoints, log_message: &dyn Fn(&str) -> String) -> Value {
     let sent: Vec<Value> = breakpoints
         .iter()
@@ -1050,11 +1213,25 @@ fn set_breakpoints_args(path: &Path, breakpoints: &Breakpoints, log_message: &dy
     json!({ "source": { "path": path.display().to_string() }, "breakpoints": sent })
 }
 
-/// How `run`'s adapter must be sent a log point's message.
-fn log_message_for<'a>(registry: &'a Registry, run: &'a Option<Run>) -> impl Fn(&str) -> String + 'a {
-    let adapter = run.as_ref().and_then(|run| run.adapter.as_ref());
-    let adapter_id = adapter.map_or("", |(adapter, _)| adapter.adapter_id.as_str());
-    move |message| registry.debug_log_message(adapter_id, message)
+/// How a run's adapter must be sent breakpoints.
+struct Adapter<'a> {
+    registry: &'a Registry,
+    id: &'a str,
+    stand_ins: Option<&'a StandIns>,
+}
+
+impl<'a> Adapter<'a> {
+    fn of(registry: &'a Registry, run: &'a Option<Run>) -> Self {
+        let adapter = run.as_ref().and_then(|run| run.adapter.as_ref());
+        let id = adapter.map_or("", |(adapter, _)| adapter.adapter_id.as_str());
+        Self { registry, id, stand_ins: run.as_ref().map(|run| &run.stand_ins) }
+    }
+
+    fn send_breakpoints(&self, session: &mut DapSession, path: &Path, breakpoints: &Breakpoints) {
+        let path = self.stand_ins.map_or_else(|| path.to_path_buf(), |stand_ins| stand_ins.to_send(path));
+        let args = set_breakpoints_args(&path, breakpoints, &|message| self.registry.debug_log_message(self.id, message));
+        let _ = session.send_request("setBreakpoints", args);
+    }
 }
 
 /// `now` without the breakpoints `sent` had on the same line with another hit
@@ -1139,7 +1316,7 @@ fn poll_attaching(
     initial_breakpoints: Vec<(PathBuf, Breakpoints)>,
     mut breakpoints_sent: bool,
     last_sent_breakpoints: &mut HashMap<PathBuf, Breakpoints>,
-    log_message: &dyn Fn(&str) -> String,
+    adapter: &Adapter,
 ) -> Phase {
     for (event, _body) in session.poll_events() {
         if event == "initialized" {
@@ -1152,7 +1329,7 @@ fn poll_attaching(
     // against resending on every later poll of this same phase).
     if initialized_event_seen && !breakpoints_sent {
         for (path, lines) in &initial_breakpoints {
-            let _ = session.send_request("setBreakpoints", set_breakpoints_args(path, lines, log_message));
+            adapter.send_breakpoints(&mut session, path, lines);
             last_sent_breakpoints.insert(path.clone(), lines.clone());
         }
         breakpoints_sent = true;
@@ -1211,6 +1388,8 @@ struct Told<'a> {
     notices: &'a mut Vec<String>,
     output: &'a mut Vec<String>,
     left_running: &'a mut Option<Evaluation>,
+    stepping: &'a mut Option<Step>,
+    stand_ins: Option<&'a StandIns>,
 }
 
 fn poll_attached(
@@ -1226,6 +1405,9 @@ fn poll_attached(
             // The program's end, not the run's: a test run may start another.
             "terminated" | "exited" => return Phase::AwaitingProgram,
             "stopped" => {
+                if body.get("reason").and_then(Value::as_str) != Some("step") {
+                    *told.stepping = None;
+                }
                 if let Some(thread_id) = parse_stopped_thread_id(&body) {
                     // No `levels` field: DAP treats an absent/zero `levels`
                     // as "every remaining frame from `startFrame`", which is
@@ -1261,7 +1443,17 @@ fn poll_attached(
     if let Some((thread_id, rx)) = &stack_trace_rx {
         match rx.try_recv() {
             Ok(reply) => {
-                let stack = reply.map(|body| parse_call_stack(&body, registry)).unwrap_or_default();
+                let mut stack = reply.map(|body| parse_call_stack(&body, registry)).unwrap_or_default();
+                if let Some(stand_ins) = told.stand_ins {
+                    stack.iter_mut().for_each(|frame| find_source(frame, stand_ins));
+                }
+                let step = told.stepping.filter(|step| step.since.elapsed() < STEP_TIME_LIMIT);
+                if let Some(step) = step.filter(|_| stack.first().is_some_and(|frame| frame.is_inlined)) {
+                    // There is no line to show: on to the next one.
+                    let _ = session.send_request(step.command, json!({ "threadId": thread_id }));
+                    return Phase::Attached { session, paused: None, stack_trace_rx: None, var_fetch: VarFetch::Idle };
+                }
+                *told.stepping = None;
                 let last = paused.replace(Box::new(PausedFrame::new(*thread_id, stack)));
                 if let Some(evaluating) = last.and_then(|frame| frame.evaluating) {
                     *told.left_running = Some(evaluating);
@@ -1360,6 +1552,18 @@ fn poll_var_fetch(session: &mut DapSession, var_fetch: VarFetch, frame: &mut Pau
     }
 }
 
+/// Gives compiled variables the names they have in `language`, without those
+/// that are in no source.
+fn name_variables(groups: &mut [VariableGroup], language: Language) {
+    for group in groups {
+        group.variables.retain_mut(|variable| {
+            let name = syntax::debug_variable_name(std::mem::take(&mut variable.name), language);
+            variable.name = name.unwrap_or_default();
+            !variable.name.is_empty()
+        });
+    }
+}
+
 /// Sends the next pending scope's own `variables` request, or — once
 /// `remaining` is empty — writes the finished `collected` groups straight
 /// into `frame` and reports the chain as idle again.
@@ -1371,6 +1575,9 @@ fn advance_variables_fetch(
 ) -> VarFetch {
     if remaining.is_empty() {
         frame.variables = collected;
+        if let Some(language) = frame.stack.get(frame.selected).and_then(|frame| frame.language) {
+            name_variables(&mut frame.variables, language);
+        }
         frame.variables_fetched = true;
         return VarFetch::Idle;
     }
@@ -1425,9 +1632,24 @@ fn parse_call_stack(body: &Value, registry: &Registry) -> Vec<StackFrameSummary>
                 name,
                 source_name: source("name").unwrap_or_default().to_string(),
                 location,
+                language: None,
+                is_inlined: false,
+                line: line.checked_sub(1).map(|line| line as usize),
             })
         })
         .collect()
+}
+
+/// Puts `frame` in the file it is in, if that is one of `stand_ins`.
+fn find_source(frame: &mut StackFrameSummary, stand_ins: &StandIns) {
+    let Some(line) = frame.line else { return };
+    let Some(found) = stand_ins.find(&frame.name, frame.location.as_ref().map(|location| location.path.as_path()), line) else {
+        return;
+    };
+    frame.source_name = found.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    frame.language = Some(found.language);
+    frame.is_inlined = found.is_inlined;
+    frame.location = (!found.is_inlined).then_some(SourceLocation { path: found.path, virtual_uri: None, line });
 }
 
 /// The file `uri`'s text is saved in once fetched; `None` when no language

@@ -3,6 +3,7 @@ mod auto_save;
 mod completion_resolve;
 mod dap_client;
 mod debug_relay;
+mod debug_stand_ins;
 mod debug_state;
 mod errors;
 mod file_watch;

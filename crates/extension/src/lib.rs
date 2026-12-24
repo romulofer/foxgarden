@@ -497,6 +497,11 @@ pub struct DebugAdapterContribution {
     /// The `workspace/executeCommand` the language server answers with the
     /// TCP port its debug adapter listens on, once started.
     pub start_command: String,
+    /// Other languages whose code runs in the same programs. The adapter does
+    /// not read their files: it is given [`Extension::debug_stand_in`] for one
+    /// with breakpoints, and evaluates no expression of theirs, so they have no
+    /// conditions and no log points.
+    pub also_debugs: Vec<LanguageId>,
 }
 
 /// What a debug session runs.
@@ -513,6 +518,9 @@ pub enum DebugTarget<'a> {
 pub struct DebugAttach {
     pub host: String,
     pub port: u16,
+    /// Folders where the adapter finds the names of
+    /// [`Extension::debug_source_names`], for the files it does not read.
+    pub source_roots: Vec<PathBuf>,
 }
 
 /// One extension.
@@ -1192,6 +1200,29 @@ pub trait Extension: Send + Sync {
         _byte: usize,
         _paused_byte: usize,
     ) -> Option<Vec<String>> {
+        None
+    }
+
+    /// The paths, with `/`, under which a debug adapter that does not read
+    /// `language_id` (`DebugAdapterContribution::also_debugs`) looks in the
+    /// source folders for the file at `path` when the program pauses in its
+    /// code. The first is the file's own. Asked of every such file of a project
+    /// when a session starts, off the UI thread.
+    fn debug_source_names(&self, _language_id: &str, _path: &Path, _source: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// What such an adapter is given in place of the file at `path` to set
+    /// breakpoints in it: a file in the adapter's own language that has, on each
+    /// line, code of the class that line is compiled into.
+    fn debug_stand_in(&self, _language_id: &str, _path: &Path, _source: &str) -> Option<String> {
+        None
+    }
+
+    /// What a variable the debugger calls `name`, in code in `language_id`, is
+    /// shown as. Empty for one the compiler made up, which is not shown. `None`,
+    /// the default, for `name` itself.
+    fn debug_variable_name(&self, _language_id: &str, _name: &str) -> Option<String> {
         None
     }
 

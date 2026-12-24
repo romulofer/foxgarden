@@ -659,6 +659,11 @@ pub struct Debug {
     pub condition_hint: &'static str,
     pub hit_count_hint: &'static str,
     pub log_message_hint: &'static str,
+    /// The language server that has the debugger does not start.
+    pub needs_server: &'static str,
+    /// Why an expression has no value where the debugger does not know the
+    /// language.
+    pub only_variables: &'static str,
 }
 
 /// Brazilian Portuguese — the primary language.
@@ -1066,6 +1071,8 @@ pub const PT_BR: Strings = Strings {
         condition_hint: "pausa só quando for verdadeira; vazio: pausa sempre",
         hit_count_hint: "pausa só na n-ésima vez; vazio: pausa sempre",
         log_message_hint: "imprime sem pausar, ex.: i vale {i}",
+        needs_server: "Depurar precisa do servidor de linguagem do Java. Instale-o ou ative-o em Configurações > Servidores de Linguagem…",
+        only_variables: "Aqui só variáveis e suas propriedades têm valor, como order.id.",
     },
     runtimes: Runtimes {
         none_registered: "Nenhum registrado ainda.",
@@ -1535,6 +1542,8 @@ pub const EN_US: Strings = Strings {
         condition_hint: "pauses only when true; empty: always pauses",
         hit_count_hint: "pauses the nth time only; empty: always pauses",
         log_message_hint: "prints without pausing, e.g. i is {i}",
+        needs_server: "Debugging needs the Java language server. Install it or turn it on in Settings > Language Servers…",
+        only_variables: "Only variables and their properties have a value here, like order.id.",
     },
     runtimes: Runtimes {
         none_registered: "None registered yet.",

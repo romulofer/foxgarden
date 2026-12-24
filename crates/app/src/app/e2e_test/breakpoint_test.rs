@@ -74,6 +74,26 @@ fn a_breakpoint_becomes_a_log_point_and_then_a_counted_one() {
 }
 
 #[test]
+fn a_breakpoint_in_kotlin_counts_hits_and_takes_no_expression() {
+    let mut app = E2e::launch(&[("A.kt", "class A {\n    fun f() {\n        one()\n    }\n}\n")]);
+    app.click_tree("A.kt");
+
+    app.click_secondary(&msg::breakpoint_on_line(3));
+    assert!(!app.shows(t().debug.add_log_point), "the debugger does not read Kotlin");
+    app.click(t().debug.add_conditional_breakpoint);
+    assert!(!app.shows(t().debug.condition) && !app.shows(t().debug.log_message));
+    app.type_text("3");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert_eq!(breakpoints(&app), Breakpoints::from([(2, Breakpoint::OnHit(3))]));
+
+    app.click_secondary(&msg::breakpoint_on_line(3));
+    app.click(t().debug.edit_breakpoint);
+    app.replace_focused_text(" ");
+    app.click(t().common.ok);
+    assert_eq!(breakpoints(&app), Breakpoints::from([(2, Breakpoint::Always)]));
+}
+
+#[test]
 fn a_breakpoint_is_still_there_when_its_file_is_opened_again() {
     let mut app = E2e::launch(&[("A.java", CODE)]);
     app.click_tree("A.java");

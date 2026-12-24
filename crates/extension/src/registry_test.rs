@@ -1151,18 +1151,27 @@ fn debuggable_languages_are_the_ones_an_extension_declares_and_must_be_registere
     let mut registry = Registry::new();
     registry
         .register(Box::new(FakeExtension::new("elves", || Contributions {
-            languages: vec![lang("elvish", &["elv"]), lang("orcish", &["orc"])],
-            debug_adapters: vec![adapter("elvish")],
+            languages: vec![lang("elvish", &["elv"]), lang("orcish", &["orc"]), lang("dwarvish", &["dwa"])],
+            debug_adapters: vec![DebugAdapterContribution { also_debugs: vec!["dwarvish".to_string()], ..adapter("elvish") }],
             ..Default::default()
         })))
         .unwrap();
-    assert!(registry.is_debuggable("elvish"));
+    assert!(registry.is_debuggable("elvish") && registry.is_read_by_debugger("elvish"));
     assert!(!registry.is_debuggable("orcish"));
+    assert!(registry.is_debuggable("dwarvish") && !registry.is_read_by_debugger("dwarvish"));
 
     let mut other = Registry::new();
     assert!(matches!(
         other.register(Box::new(FakeExtension::new("ghosts", || Contributions {
             debug_adapters: vec![adapter("nowhere")],
+            ..Default::default()
+        }))),
+        Err(RegisterError::UnknownLanguage { .. })
+    ));
+    assert!(matches!(
+        other.register(Box::new(FakeExtension::new("elves", || Contributions {
+            languages: vec![lang("elvish", &["elv"])],
+            debug_adapters: vec![DebugAdapterContribution { also_debugs: vec!["nowhere".to_string()], ..adapter("elvish") }],
             ..Default::default()
         }))),
         Err(RegisterError::UnknownLanguage { .. })
@@ -1174,6 +1183,7 @@ fn adapter(language_id: &str) -> DebugAdapterContribution {
         language_id: language_id.to_string(),
         adapter_id: format!("{language_id}-dap"),
         start_command: format!("{language_id}.startDebugging"),
+        also_debugs: Vec::new(),
     }
 }
 
@@ -1205,7 +1215,7 @@ fn the_first_registered_debug_adapter_starts_sessions_and_its_owner_writes_the_a
     }
     let mut registry = Registry::new();
     registry.register(Box::new(Launcher)).unwrap();
-    let attach = DebugAttach { host: "127.0.0.1".to_string(), port: 5005 };
+    let attach = DebugAttach { host: "127.0.0.1".to_string(), port: 5005, source_roots: Vec::new() };
 
     assert_eq!(registry.debug_adapter().unwrap().adapter_id, "elvish-dap");
     assert_eq!(registry.debug_attach_arguments("elvish-dap", &attach).as_deref(), Some("{\"port\":5005}"));
