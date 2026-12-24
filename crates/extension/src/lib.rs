@@ -920,6 +920,14 @@ pub trait Extension: Send + Sync {
         None
     }
 
+    /// What the word that starts at `byte`, written alone, may be a member of,
+    /// the nearest first: what `this` is in each function around it, and the
+    /// type around. Empty where no value is written, and for every language this
+    /// extension does not own.
+    fn implicit_receivers(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Vec<ReceiverType> {
+        Vec::new()
+    }
+
     /// What the call whose arguments start at `start`, right after their `(`,
     /// may be of, the likeliest first: the core shows the parameters of the
     /// first that has any method. Empty for anything that is no call.

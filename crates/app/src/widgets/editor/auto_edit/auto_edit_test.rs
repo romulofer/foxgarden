@@ -724,3 +724,11 @@ fn smart_home_operates_on_the_cursors_own_line_in_a_multiline_buffer() {
     let cursor = text.find("bar").unwrap() + 1; // mid "bar"
     assert_eq!(smart_home_target(text, cursor), text.find("bar").unwrap());
 }
+
+#[test]
+fn enter_between_spaced_braces_leaves_no_space_behind() {
+    // `csrf { | }`, as a function accepted in the popup goes in.
+    let (corrected, cursor) = apply_auto_indent("  csrf {  }", "  csrf { \n }", Some(10), IndentSettings::default());
+    assert_eq!(corrected, "  csrf {\n      \n  }");
+    assert_eq!(cursor, Some(15));
+}

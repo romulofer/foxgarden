@@ -44,6 +44,10 @@ pub struct TypeMember {
     /// Every value has it, whatever its type (Java's `hashCode`): listed after
     /// the others.
     pub is_common: bool,
+    /// A call of it is made of nothing but a function written after its name,
+    /// as `edit { }` is in Kotlin: the only one it has to be given. Accepted in
+    /// a list, it goes in that way.
+    pub takes_lambda: bool,
 }
 
 /// Which of a type's members a question is about. The extension decides

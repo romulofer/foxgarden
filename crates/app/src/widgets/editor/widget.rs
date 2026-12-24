@@ -789,7 +789,7 @@ pub fn show(
                     let current_run = &old_text[anchor_byte..cursor_byte];
                     let mut state = word_popup(&old_text, anchor_byte, current_run, doc.language, parser, custom_templates);
                     state.ask_server(doc, lsp, cursor_byte, crate::lsp_state::CompletionTrigger::Typing);
-                    follow_names(&mut state, doc, parser, lsp, config_properties, &old_text, cursor_byte);
+                    follow_names(&mut state, doc, parser, project, lsp, config_properties, &old_text, cursor_byte);
                     Some(state)
                 });
         }
@@ -1865,7 +1865,7 @@ pub fn show(
     if let Some(state) = completion.as_mut() {
         state.poll_lsp();
         let cursor_byte = shell_out.caret.map_or(0, |c| char_to_byte(&old_text, c.primary));
-        follow_names(state, doc, parser, lsp, config_properties, &old_text, cursor_byte);
+        follow_names(state, doc, parser, project, lsp, config_properties, &old_text, cursor_byte);
         let has_a_use = !state.visible(&old_text, cursor_byte).is_empty()
             || (!ends_the_word && state.may_still_fill(&old_text, cursor_byte, lsp.completion_server(doc)));
         if !has_a_use {
@@ -1974,7 +1974,7 @@ pub fn show(
                 // `import` it needs. Without one, `follow_names` finds the
                 // types.
                 state.ask_server(doc, lsp, cursor_byte, crate::lsp_state::CompletionTrigger::Typing);
-                follow_names(&mut state, doc, parser, lsp, config_properties, &old_text, cursor_byte);
+                follow_names(&mut state, doc, parser, project, lsp, config_properties, &old_text, cursor_byte);
                 *completion = Some(state);
             }
         }
@@ -3195,6 +3195,7 @@ fn word_popup(
         detail: None,
         has_params: false,
         is_common: false,
+        takes_lambda: false,
         import: None,
     }));
     CompletionState::open_for_a_new_name(anchor_byte, candidates)
@@ -3223,6 +3224,7 @@ fn word_completion_candidates(
             detail: None,
             has_params: false,
             is_common: false,
+            takes_lambda: false,
             import: None,
         })
         .collect();
@@ -3240,6 +3242,7 @@ fn word_completion_candidates(
         detail: None,
         has_params: false,
         is_common: false,
+        takes_lambda: false,
         import: None,
     }));
 
@@ -3250,18 +3253,22 @@ fn word_completion_candidates(
         detail: None,
         has_params: false,
         is_common: false,
+        takes_lambda: false,
         import: None,
     }));
 
     candidates
 }
 
-/// Has `state`, the popup of a word, show what other files declare that starts
-/// like it, unless a language server tells of them.
+/// Has `state`, the popup of a word, show the members it may name and what
+/// other files declare that starts like it, unless a language server tells of
+/// them.
+#[expect(clippy::too_many_arguments, reason = "all of it is `show`'s own state, asked while a popup is open")]
 fn follow_names(
     state: &mut CompletionState,
     doc: &Document,
     parser: &Option<IncrementalParser>,
+    project: Option<&Project>,
     lsp: &crate::lsp_state::LspState,
     config_properties: &crate::panels::config_properties::ConfigPropertiesState,
     text: &str,
@@ -3269,8 +3276,13 @@ fn follow_names(
 ) {
     let Some(tree) = parser.as_ref().and_then(|parser| parser.tree()) else { return };
     let Some(language) = doc.language.filter(|_| !lsp.completion_server(doc).knows_the_project()) else { return };
+    let library = config_properties.type_library.library();
+    state.follow_members(text, library.as_ref().map(address_of), |byte| {
+        let free_members = config_properties.free_members.found();
+        let known = KnownTypes { project, library: library.as_deref(), free_members: &free_members, path: &doc.path };
+        implicit_members(language, tree, text, byte, known)
+    });
     state.follow_names(text, cursor_byte, |word, byte| {
-        let library = config_properties.type_library.library();
         let free_members = config_properties.free_members.found();
         let names = Names { free_members: &free_members, library: library.as_deref(), path: &doc.path };
         names.fitting(word, tree, text, language, byte)
@@ -3373,8 +3385,9 @@ fn ends_a_receiver(before: &str) -> bool {
 /// type's members come from this file, from the project file named after the
 /// type (`codegen::find_type_source_of_any`), be it in another language that
 /// `language` reads, or from the library, plus, for a value, the
-/// inherited ones found the same way and the functions of the project that
-/// extend one of those types (`syntax::FreeMember`). Anything unresolvable, or without members, is
+/// inherited ones found the same way and the functions of the project and its
+/// libraries that extend one of those types (`syntax::FreeMember`). Anything
+/// unresolvable, or without members, is
 /// `None`: don't open the popup, not an error. A language no extension models
 /// never resolves at all.
 fn dot_completion_candidates(
@@ -3392,31 +3405,28 @@ fn dot_completion_candidates(
         source: source.to_string(),
     });
     let types = TypeLookup::new(language, known, edited.clone());
-    let mut steps_left = MAX_MEMBER_STEPS;
-    let (resolved, places) = types.follow(found, &edited, &mut steps_left)?;
+    Some(types.offered(found, &edited)?).filter(|items| !items.is_empty())
+}
 
-    let own: Vec<TypeMember> = places.iter().flat_map(|place| types.members(place, resolved.view)).collect();
-    let inherited_view = inherited_view(resolved.view);
-    let extending = match resolved.view {
-        MemberView::Inside | MemberView::Outside => types.extending(&resolved, &places, &edited),
-        _ => Vec::new(),
-    };
-    let mut members = own;
-    if let Some(view) = inherited_view {
-        let own_places = places.len();
-        for Ancestor { place, is_delegate } in types.up_from(places).skip(own_places) {
-            let mut inherited = types.members(&place, if is_delegate { MemberView::Outside } else { view });
-            inherited.retain(|member| !is_delegate || member.kind == MemberKind::Method);
-            inherited.retain(|member| !members.iter().any(|own| is_overridden_by(member, own)));
-            members.extend(inherited);
-        }
+/// What the word that starts at `byte` may name without a receiver: the members
+/// of what `this` is there and around it (`syntax::implicit_receivers`). A
+/// nearer one hides those of its name, and what every value has is left out:
+/// nobody looks for `equals` there.
+fn implicit_members(language: Language, tree: &Tree, source: &str, byte: usize, known: KnownTypes) -> Vec<CompletionItem> {
+    let receivers = syntax::implicit_receivers(tree, source, language, byte);
+    if receivers.is_empty() {
+        return Vec::new();
     }
-
-    // A type's own member is the one meant.
-    let extending = extending.into_iter().filter(|(free, _)| !members.iter().any(|own| is_overridden_by(&free.member, own)));
-    let extending: Vec<CompletionItem> =
-        extending.map(|(free, import)| CompletionItem { import, ..CompletionItem::of_member(free.member) }).collect();
-    Some(members.into_iter().map(CompletionItem::of_member).chain(extending).collect()).filter(|items: &Vec<_>| !items.is_empty())
+    let edited = Rc::new(ParsedFile { language, tree: tree.clone(), source: source.to_string() });
+    let types = TypeLookup::new(language, known, edited.clone());
+    let mut offered: Vec<CompletionItem> = Vec::new();
+    for receiver in receivers {
+        let nearer: HashSet<(String, bool)> =
+            offered.iter().map(|item| (item.label.clone(), item.kind == CompletionKind::Method)).collect();
+        let items = types.offered(receiver, &edited).unwrap_or_default().into_iter();
+        offered.extend(items.filter(|item| !item.is_common && !nearer.contains(&(item.label.clone(), item.kind == CompletionKind::Method))));
+    }
+    offered
 }
 
 /// What a type seen as `view` has of those it extends.
@@ -3426,6 +3436,11 @@ fn inherited_view(view: MemberView) -> Option<MemberView> {
         MemberView::Outside => Some(MemberView::Outside),
         MemberView::Static | MemberView::Constructors | MemberView::Overridable => None,
     }
+}
+
+/// What tells `library` from another one opened later.
+fn address_of(library: &std::sync::Arc<dyn TypeLibrary>) -> usize {
+    std::sync::Arc::as_ptr(library).addr()
 }
 
 /// Looks up what the call `info` wants to know of may take, in the project's
@@ -3438,7 +3453,7 @@ fn find_signatures(
     lsp: &crate::lsp_state::LspState,
     config_properties: &mut crate::panels::config_properties::ConfigPropertiesState,
 ) {
-    let address = |library: &Option<std::sync::Arc<dyn TypeLibrary>>| library.as_ref().map(|library| std::sync::Arc::as_ptr(library).addr());
+    let address = |library: &Option<std::sync::Arc<dyn TypeLibrary>>| library.as_ref().map(address_of);
     config_properties.type_library.poll();
     if info.wanted(address(&config_properties.type_library.library())).is_none() {
         return;
@@ -3563,6 +3578,37 @@ impl<'a> TypeLookup<'a> {
         found.each().into_iter().find_map(|found| self.follow_one(found, asked, steps_left))
     }
 
+    /// The members of what `found`, an answer about the file `edited`, leads
+    /// to, with what the project and its libraries add to that type. `None` for
+    /// a type that is not found.
+    fn offered(&self, found: ReceiverType, edited: &Rc<ParsedFile>) -> Option<Vec<CompletionItem>> {
+        let mut steps_left = MAX_MEMBER_STEPS;
+        let (resolved, places) = self.follow(found, edited, &mut steps_left)?;
+
+        let own: Vec<TypeMember> = places.iter().flat_map(|place| self.members(place, resolved.view)).collect();
+        let inherited_view = inherited_view(resolved.view);
+        let extending = match resolved.view {
+            MemberView::Inside | MemberView::Outside => self.extending(&resolved, &places, edited),
+            _ => Vec::new(),
+        };
+        let mut members = own;
+        if let Some(view) = inherited_view {
+            let own_places = places.len();
+            for Ancestor { place, is_delegate } in self.up_from(places).skip(own_places) {
+                let mut inherited = self.members(&place, if is_delegate { MemberView::Outside } else { view });
+                inherited.retain(|member| !is_delegate || member.kind == MemberKind::Method);
+                inherited.retain(|member| !members.iter().any(|own| is_overridden_by(member, own)));
+                members.extend(inherited);
+            }
+        }
+
+        // A type's own member is the one meant.
+        let extending = extending.into_iter().filter(|(free, _)| !members.iter().any(|own| is_overridden_by(&free.member, own)));
+        let extending: Vec<CompletionItem> =
+            extending.map(|(free, import)| CompletionItem { import, ..CompletionItem::of_member(free.member) }).collect();
+        Some(members.into_iter().map(CompletionItem::of_member).chain(extending).collect())
+    }
+
     /// `follow`, for the first type that `found` may be.
     fn follow_one(
         &self,
@@ -3634,6 +3680,7 @@ impl<'a> TypeLookup<'a> {
             .filter(|ancestor| is_call || !ancestor.is_delegate)
             .find_map(|ancestor| self.member_type(&ancestor.place, step, written_in, steps_left))
             .or_else(|| self.free_member_type(found, places, step, written_in, steps_left))
+            .or_else(|| self.library_extension_type(places, step, written_in, steps_left))
     }
 
     /// `follow`, for a type that is told to a library: of the names it may have
@@ -3752,9 +3799,33 @@ impl<'a> TypeLookup<'a> {
         Some((syntax::free_member_type(&file.tree, &file.source, language, free, step, types)?, file))
     }
 
-    /// The functions and properties of the project that extend `found`, told of
-    /// in `places`, or a type it extends, each with what `reading` has to import
-    /// to use it. Of two alike the one it needs no import for is left.
+    /// The type of the member `step`, written in `written_in`, that a library
+    /// declares outside of any type for the type told of in `places` or one that
+    /// extends it. One that `written_in` imports comes before the others.
+    fn library_extension_type(
+        &self,
+        places: &[TypePlace],
+        step: &MemberStep,
+        written_in: &Rc<ParsedFile>,
+        steps_left: &mut usize,
+    ) -> Option<(ReceiverType, Rc<ParsedFile>)> {
+        let library = self.known.library?;
+        self.up_from(places.to_vec()).find_map(|ancestor| {
+            let TypePlace::Library { type_name, .. } = &ancestor.place else { return None };
+            let mut found = library.extending(written_in.language.id(), type_name, Some(&step.name));
+            found.dedup_by(|a, b| a.qualified_name == b.qualified_name);
+            found.sort_by_key(|free| import_of(free, written_in).is_some());
+            found.into_iter().find_map(|free| {
+                let mut step = MemberStep { name: free.qualified_name, ..step.clone() };
+                self.member_type(&ancestor.place, &mut step, written_in, steps_left)
+            })
+        })
+    }
+
+    /// The functions and properties of the project and of its libraries that
+    /// extend `found`, told of in `places`, or a type it extends, each with what
+    /// `reading` has to import to use it. Of two alike the one it needs no
+    /// import for is left.
     fn extending(&self, found: &ReceiverType, places: &[TypePlace], reading: &ParsedFile) -> Vec<(FreeMember, Option<String>)> {
         if !syntax::has_free_members(reading.language) {
             return Vec::new();
@@ -3765,6 +3836,13 @@ impl<'a> TypeLookup<'a> {
             .filter(|(_, free)| !free.extends.is_empty() && syntax::extended_type(reading.language, free, &types).is_some())
             .map(|(_, free)| (free.clone(), import_of(free, reading)))
             .collect();
+        if let Some(library) = self.known.library {
+            for ancestor in self.up_from(places.to_vec()) {
+                let TypePlace::Library { type_name, .. } = &ancestor.place else { continue };
+                let of_library = library.extending(reading.language.id(), type_name, None).into_iter();
+                extending.extend(of_library.map(|free| (free.clone(), import_of(&free, reading))));
+            }
+        }
         extending.sort_by_key(|(_, import)| import.is_some());
         let mut kept: Vec<(FreeMember, Option<String>)> = Vec::new();
         for (free, import) in extending {

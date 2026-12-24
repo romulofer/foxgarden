@@ -37,6 +37,17 @@ pub trait TypeLibrary: Send + Sync {
         vec![type_name.to_string()]
     }
 
+    /// The functions and properties a library declares outside of any type for
+    /// the values of `type_name`, or of a type it extends, and that a file in
+    /// `language_id` has to import: those called `name`, or all for `None`,
+    /// each with the type it extends. The nearest type's come first.
+    ///
+    /// A [`MemberStep`] whose `name` is the `qualified_name` of one stands for
+    /// it in [`Self::member_type`] and [`Self::depends_on_arguments`].
+    fn extending(&self, _language_id: &str, _type_name: &str, _name: Option<&str>) -> Vec<FreeMember> {
+        Vec::new()
+    }
+
     /// The types, and the functions called on nothing, that a file in
     /// `language_id` can use and whose names fit `typed` ([`crate::match_name`]),
     /// its first letter as written. The best `limit` of them, best first; those

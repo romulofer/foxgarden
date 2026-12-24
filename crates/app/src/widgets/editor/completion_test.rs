@@ -12,6 +12,7 @@ fn item(label: &str) -> CompletionItem {
         detail: None,
         has_params: false,
         is_common: false,
+        takes_lambda: false,
         import: None,
     }
 }
@@ -23,6 +24,7 @@ fn method_item(label: &str, has_params: bool) -> CompletionItem {
         detail: None,
         has_params,
         is_common: false,
+        takes_lambda: false,
         import: None,
     }
 }
@@ -215,6 +217,37 @@ fn insert_completion_a_parameterized_method_places_the_cursor_between_the_parens
 }
 
 #[test]
+fn a_method_given_a_lambda_goes_in_with_one() {
+    let csrf = CompletionItem { takes_lambda: true, ..method_item("csrf", true) };
+    let accepted = |text: &str| {
+        let (typed, after) = text.split_once('|').unwrap();
+        let end = typed.chars().count();
+        let (text, cursor) = insert_completion(&format!("{typed}{after}"), end - 2, end, &csrf);
+        let at = char_to_byte(&text, cursor);
+        format!("{}|{}", &text[..at], &text[at..])
+    };
+    assert_eq!(accepted("http.cs|"), "http.csrf { | }");
+    assert_eq!(accepted("cs|\n}"), "csrf { | }\n}");
+    // One that has its function already keeps it.
+    assert_eq!(accepted("cs| { disable() }"), "csrf| { disable() }");
+    assert_eq!(accepted("cs|{ }"), "csrf|{ }");
+    assert_eq!(accepted("cs|(by)"), "csrf|(by)");
+}
+
+#[test]
+fn a_method_that_is_called_already_keeps_its_arguments() {
+    for has_params in [true, false] {
+        let (text, cursor) = insert_completion("foo.co(1)", 4, 6, &method_item("compute", has_params));
+        assert_eq!((text.as_str(), cursor), ("foo.compute(1)", 11));
+    }
+    // Another block's brace is not the call's.
+    let (text, _) = insert_completion("if (co) { }", 4, 6, &method_item("isOpen", false));
+    assert_eq!(text, "if (isOpen()) { }");
+    let (text, _) = insert_completion("for (a in co {", 10, 12, &method_item("all", false));
+    assert_eq!(text, "for (a in all() {");
+}
+
+#[test]
 fn bare_label_and_has_params_strips_a_signature_decorated_label() {
     let (name, has_params) = bare_label_and_has_params("add(E e) : boolean");
     assert_eq!(name, "add");
@@ -297,6 +330,7 @@ fn lsp_item(label: &str, detail: Option<&str>) -> LspCandidate {
             detail: detail.map(str::to_string),
             has_params: false,
             is_common: false,
+            takes_lambda: false,
             import: None,
         },
         additional_edits: Vec::new(),
@@ -335,6 +369,7 @@ fn a_later_reply_replaces_the_earlier_one_and_keeps_local_templates() {
         detail: None,
         has_params: false,
         is_common: false,
+        takes_lambda: false,
         import: None,
     };
     let mut state = CompletionState::open(0, vec![template]);
@@ -366,6 +401,7 @@ fn annotation(path: &str) -> CompletionItem {
         detail: Some(path.to_string()),
         has_params: false,
         is_common: false,
+        takes_lambda: false,
         import: None,
     }
 }
@@ -566,6 +602,40 @@ fn a_words_popup_looks_names_up_once_for_each_word() {
 
     let mut members = CompletionState::open(0, vec![item("id")]);
     members.follow_names("Or", 2, |_, _| unreachable!("not a word's"));
+}
+
+#[test]
+fn a_words_popup_has_the_members_it_may_name() {
+    let member = |label: &str, kind| CompletionItem { kind, detail: Some("Order".to_string()), ..item(label) };
+    let rows = |state: &CompletionState, prefix: &str| -> Vec<(String, CompletionKind)> {
+        state.visible(prefix, prefix.len()).into_iter().map(|item| (item.label.clone(), item.kind)).collect()
+    };
+    let text = "or order orderBy(1) = this.orderAll + orderBy (2) it::orderAll";
+    let words = ["order", "orderBy", "orderAll", "orderly"].map(item).to_vec();
+    let mut state = CompletionState::open_for_a_word(0, words);
+    let members = || vec![member("order", CompletionKind::Method), member("orderBy", CompletionKind::Method), member("orderAll", CompletionKind::Method)];
+    state.follow_members(text, None, |byte| {
+        assert_eq!(byte, 0);
+        members()
+    });
+    // `order` is also the name of a value, which the method is not.
+    let expected = [
+        ("order", CompletionKind::Word),
+        ("order", CompletionKind::Method),
+        ("orderBy", CompletionKind::Method),
+        ("orderly", CompletionKind::Word),
+        ("orderAll", CompletionKind::Method),
+    ];
+    assert_eq!(rows(&state, "or"), expected.map(|(label, kind)| (label.to_string(), kind)));
+
+    state.follow_members(text, None, |_| unreachable!("the same library"));
+    state.follow_names("orderA", 6, |_, _| vec![CompletionItem { kind: CompletionKind::Type, ..item("orderAll") }]);
+    assert_eq!(rows(&state, "orderA"), [("orderAll".to_string(), CompletionKind::Method)], "a member hides what is declared elsewhere");
+    state.follow_members(text, Some(1), |_| Vec::new());
+    assert_eq!(rows(&state, "orderB"), [("orderBy".to_string(), CompletionKind::Word)], "another library");
+
+    let mut members_of_value = CompletionState::open(0, vec![item("id")]);
+    members_of_value.follow_members(text, None, |_| unreachable!("not a word's"));
 }
 
 #[test]

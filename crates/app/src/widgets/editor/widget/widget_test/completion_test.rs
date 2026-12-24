@@ -1570,6 +1570,7 @@ impl fg_extension::TypeLibrary for FakeLibrary {
             params: Vec::new(),
             read_only: false,
             is_common: type_name == "java.lang.Object",
+            takes_lambda: false,
         });
         Some(members.collect())
     }
@@ -1935,4 +1936,130 @@ fn enter_after_a_name_typed_in_full_starts_a_new_line() {
     assert_eq!(typed_in("", "Order order\nx"), "class Foo {\n    // Order amount\n    Order order\n    x\n}\n");
     assert_eq!(typed_in("int a = ", "amount\nx"), "class Foo {\n    // Order amount\n    int a = amount\n    x\n}\n");
     assert_eq!(typed_in("", "Order ord\n x"), "class Foo {\n    // Order amount\n    Order order x\n}\n", "one not finished is accepted");
+}
+
+/// A library whose functions have to be imported: `invoke` and two `copy` of
+/// its `Http`.
+struct Dsl;
+
+impl Dsl {
+    fn told(type_name: &str) -> &'static [(&'static str, &'static str)] {
+        match type_name {
+            "org.web.Http" => &[
+                ("url", "org.web.Url"),
+                ("org.web.invoke", "org.web.HttpDsl"),
+                ("org.old.copy", "org.web.Url"),
+                ("org.web.copy", "org.web.Http"),
+                ("org.web.url", "org.web.Http"),
+            ],
+            "org.web.HttpDsl" => &[("csrf", "org.web.Url"), ("org.web.token", "org.web.Url")],
+            "org.web.Url" => &[("host", "")],
+            _ => &[],
+        }
+    }
+
+    fn member(name: &str) -> TypeMember {
+        TypeMember {
+            name: name.to_string(),
+            kind: MemberKind::Method,
+            type_text: String::new(),
+            params: Vec::new(),
+            read_only: false,
+            is_common: false,
+            takes_lambda: false,
+        }
+    }
+}
+
+impl fg_extension::TypeLibrary for Dsl {
+    fn has_type(&self, type_name: &str) -> bool {
+        !Self::told(type_name).is_empty()
+    }
+
+    fn members(&self, _language_id: &str, type_name: &str, _view: MemberView) -> Option<Vec<TypeMember>> {
+        Some(Self::told(type_name).iter().filter(|(name, _)| !name.contains('.')).map(|(name, _)| Self::member(name)).collect())
+    }
+
+    fn member_type(&self, _language_id: &str, type_name: &str, step: &MemberStep) -> Option<(String, MemberView)> {
+        let (_, type_text) = Self::told(type_name).iter().find(|(name, _)| *name == step.name)?;
+        Some((type_text.to_string(), MemberView::Outside))
+    }
+
+    fn extending(&self, _language_id: &str, type_name: &str, name: Option<&str>) -> Vec<FreeMember> {
+        let told = Self::told(type_name).iter().filter_map(|(qualified_name, _)| {
+            let (_, own) = qualified_name.rsplit_once('.')?;
+            Some(FreeMember {
+                member: Self::member(own),
+                extends: vec![type_name.to_string()],
+                qualified_name: qualified_name.to_string(),
+                visibility: Visibility::Everywhere,
+            })
+        });
+        told.filter(|free| name.is_none_or(|name| free.member.name == name)).collect()
+    }
+}
+
+#[test]
+fn a_dot_goes_through_the_functions_a_library_has_to_import() {
+    test_support::install_grammars();
+    let offered = |imports: &str, body: &str| {
+        let source = format!("package shop\n\nimport org.web.Http\n{imports}\nclass Shop {{\n    fun run(http: Http) {{\n        {body}\n    }}\n}}\n");
+        let mut parser = IncrementalParser::new(Language::Kotlin).unwrap();
+        let tree = parser.parse(&source).clone();
+        let end = source.find(".x").unwrap();
+        let receiver = source[..end].rsplit(|c: char| !c.is_alphanumeric()).next().unwrap();
+        let items = super::super::dot_completion_candidates(Language::Kotlin, &tree, &source, end, receiver, known(None, Some(&Dsl)));
+        let items = items.unwrap_or_default().into_iter();
+        items.map(|item| item.label + &item.import.map_or(String::new(), |import| format!(" ({import})"))).collect::<Vec<_>>()
+    };
+
+    // A member of the type's own is the one meant.
+    let of_http = ["url", "invoke (org.web.invoke)", "copy (org.old.copy)", "copy (org.web.copy)"];
+    assert_eq!(offered("", "http.x"), of_http);
+    // One at hand hides the others of its name.
+    assert_eq!(offered("import org.web.copy\n", "http.x"), ["url", "copy", "invoke (org.web.invoke)"]);
+    assert_eq!(offered("import org.web.*\n", "http.x"), ["url", "invoke", "copy"]);
+    for (imports, body, expected) in [
+        ("import org.web.copy", "http.copy().x", &["url", "copy", "invoke (org.web.invoke)"][..]),
+        ("import org.old.copy", "http.copy().x", &["host"]),
+        ("import org.web.invoke", "http { this.x }", &["csrf", "token (org.web.token)"]),
+        ("import org.web.invoke", "http { csrf().x }", &["host"]),
+        ("import org.web.invoke", "http { token().x }", &["host"]),
+        ("", "http.missing().x", &[]),
+    ] {
+        assert_eq!(offered(imports, body), expected, "{imports}: {body}");
+    }
+}
+
+#[test]
+fn a_word_alone_is_offered_what_each_this_around_it_has() {
+    test_support::install_grammars();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Store.java", "class Store {\n    protected Order last;\n    private int hidden;\n    static int COUNT;\n    Order findLast(int id) { return null; }\n    void close() { }\n}\n"),
+        ("Order.java", "class Order {\n    int total;\n    void close(int by) { }\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let offered = |language: Language, source: String| {
+        let mut parser = IncrementalParser::new(language).unwrap();
+        let tree = parser.parse(&source).clone();
+        let byte = source.find("xx").unwrap();
+        let items = super::super::implicit_members(language, &tree, &source, byte, known(Some(&project), Some(&Dsl))).into_iter();
+        items.map(|item| item.label + &item.import.map_or(String::new(), |import| format!(" ({import})"))).collect::<Vec<_>>()
+    };
+
+    let java = |member: &str| offered(Language::Java, format!("class Shop extends Store {{\n    int own;\n    {member}\n}}\n"));
+    assert_eq!(java("void run() {\n        xx\n    }"), ["own", "run", "last", "COUNT", "findLast", "close"]);
+    assert_eq!(java("void run(xx order) { }"), Vec::<String>::new());
+
+    let kotlin = |body: &str| {
+        offered(Language::Kotlin, format!("import org.web.Http\nimport org.web.invoke\n\nclass Till(val http: Http) : Store() {{\n    fun run(order: Order) {{\n        {body}\n    }}\n}}\n"))
+    };
+    let of_till = ["http", "run", "last", "findLast", "close"];
+    assert_eq!(kotlin("xx"), of_till);
+    assert_eq!(kotlin("http { xx }"), [&["csrf", "token (org.web.token)"][..], &of_till].concat());
+    // The nearest one's `close` is the one meant.
+    assert_eq!(kotlin("order.apply { xx }"), [&["total", "close"][..], &of_till[..4]].concat());
 }

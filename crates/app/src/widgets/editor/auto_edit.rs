@@ -78,12 +78,14 @@ pub(super) fn apply_auto_indent<'t>(
     // Give it its own line at the opening line's indentation instead.
     let rest = &text[inserted_end..];
     let rest_after_ws = rest.trim_start_matches([' ', '\t']);
-    let corrected = if !extra_indent.is_empty() && rest_after_ws.starts_with('}') {
-        format!("{}{new_indent}\n{leading_ws}{rest_after_ws}", &text[..inserted_end])
-    } else {
-        format!("{}{new_indent}{rest}", &text[..inserted_end])
-    };
     let new_cursor_char = cursor_char + new_indent.chars().count();
+    if !extra_indent.is_empty() && rest_after_ws.starts_with('}') {
+        // `{ | }` has a space that would be left behind.
+        let opened = text[..inserted_start].trim_end_matches([' ', '\t']);
+        let corrected = format!("{opened}\n{new_indent}\n{leading_ws}{rest_after_ws}");
+        return (Cow::Owned(corrected), Some(new_cursor_char - (inserted_start - opened.len())));
+    }
+    let corrected = format!("{}{new_indent}{rest}", &text[..inserted_end]);
     (Cow::Owned(corrected), Some(new_cursor_char))
 }
 

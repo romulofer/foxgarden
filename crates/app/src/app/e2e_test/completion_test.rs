@@ -416,6 +416,7 @@ impl fg_extension::TypeLibrary for Strings {
             params: Vec::new(),
             read_only: false,
             is_common,
+            takes_lambda: false,
         };
         self.has_type(type_name).then(|| vec![member("wait", true), member("concat", false)])
     }

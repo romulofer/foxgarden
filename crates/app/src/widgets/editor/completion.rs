@@ -64,6 +64,9 @@ pub struct CompletionItem {
     /// Whether every value has it (`TypeMember::is_common`): listed after the
     /// others.
     pub is_common: bool,
+    /// `Method` only: it is called with a function written after its name
+    /// (`TypeMember::takes_lambda`), so it goes in as `name { }`.
+    pub takes_lambda: bool,
     /// What the file has to import to use it, in full.
     pub import: Option<String>,
 }
@@ -82,6 +85,7 @@ impl CompletionItem {
             detail: Some(member.type_text).filter(|text| !text.is_empty()),
             has_params,
             is_common: member.is_common,
+            takes_lambda: member.takes_lambda,
             import: None,
         }
     }
@@ -104,6 +108,15 @@ pub struct CompletionState {
     local: Vec<CompletionItem>,
     /// What other files declare that starts like the word (`follow_names`).
     names: Vec<CompletionItem>,
+    /// What the word may name without a receiver: the members of each `this`
+    /// around it (`follow_members`).
+    members: Vec<CompletionItem>,
+    /// The library `members` was looked up in, by its address, itself `None`
+    /// when there was none; `None` before the first time.
+    members_of: Option<Option<usize>>,
+    /// The words the text has as the name of a value, which a method of that
+    /// name does not stand for.
+    values: HashSet<String>,
     /// The word `names` was looked up for; `None` for a popup that is not a
     /// word's.
     names_of: Option<String>,
@@ -211,6 +224,9 @@ impl CompletionState {
             local: candidates.clone(),
             candidates,
             names: Vec::new(),
+            members: Vec::new(),
+            members_of: None,
+            values: HashSet::new(),
             names_of: None,
             declares: false,
             lsp: Vec::new(),
@@ -244,6 +260,21 @@ impl CompletionState {
         self.names_of = Some(word.to_string());
         if !(names.is_empty() && self.names.is_empty()) {
             self.names = names;
+            self.gather_candidates();
+        }
+    }
+
+    /// Takes what `find` gives for a word that starts where this one does, once
+    /// for each `library` (its address). They are the same whatever is typed.
+    pub(super) fn follow_members(&mut self, text: &str, library: Option<usize>, find: impl FnOnce(usize) -> Vec<CompletionItem>) {
+        if self.names_of.is_none() || self.members_of == Some(library) {
+            return;
+        }
+        let members = find(self.anchor_byte);
+        self.members_of = Some(library);
+        if !(members.is_empty() && self.members.is_empty()) {
+            self.members = members;
+            self.values = words_naming_values(text);
             self.gather_candidates();
         }
     }
@@ -372,17 +403,20 @@ impl CompletionState {
         self.gather_candidates();
     }
 
-    /// Puts `local`, `names` and `lsp` together. A name that has an import
-    /// takes the place of the same word of the buffer.
+    /// Puts `local`, `members`, `names` and `lsp` together. A member, or a name
+    /// that has an import, takes the place of the same word of the buffer.
     fn gather_candidates(&mut self) {
         let lsp_labels: HashSet<&str> = self.lsp.iter().map(|c| c.item.label.as_str()).collect();
-        let named: HashSet<&str> = self.names.iter().map(|c| c.label.as_str()).collect();
+        let is_the_word = |c: &&CompletionItem| c.kind != CompletionKind::Method || !self.values.contains(&c.label);
+        let members: HashSet<&str> = self.members.iter().map(|c| c.label.as_str()).collect();
+        let named: HashSet<&str> = self.members.iter().filter(is_the_word).chain(&self.names).map(|c| c.label.as_str()).collect();
         let local = self.local.iter().filter(|c| match c.kind {
             CompletionKind::Template | CompletionKind::Annotation | CompletionKind::NewName => true,
             CompletionKind::Word => !lsp_labels.contains(c.label.as_str()) && !named.contains(c.label.as_str()),
             _ => !lsp_labels.contains(c.label.as_str()),
         });
-        let names = self.names.iter().filter(|c| !lsp_labels.contains(c.label.as_str()));
+        let names = self.names.iter().filter(|c| !members.contains(c.label.as_str()));
+        let names = self.members.iter().chain(names).filter(|c| !lsp_labels.contains(c.label.as_str()));
         let new_names: HashSet<&str> = self.local.iter().filter(|c| c.kind == CompletionKind::NewName).map(|c| c.label.as_str()).collect();
         let lsp = self.lsp.iter().map(|c| &c.item).filter(|item| !new_names.contains(item.label.as_str()));
         self.candidates = local.chain(names).chain(lsp).cloned().collect();
@@ -575,8 +609,10 @@ pub(crate) fn show_list(
 /// exactly this, no new parameter needed.
 fn row_text(item: &CompletionItem, ui: &egui::Ui) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
+    // `first { }` and `first()` are two rows.
+    let block = if item.takes_lambda { " { }" } else { "" };
     job.append(
-        &item.label,
+        &format!("{}{block}", item.label),
         0.0,
         egui::TextFormat::simple(egui::FontId::default(), ui.visuals().text_color()),
     );
@@ -588,6 +624,26 @@ fn row_text(item: &CompletionItem, ui: &egui::Ui) -> egui::text::LayoutJob {
         );
     }
     job
+}
+
+/// The words of `text` that stand for a value somewhere: neither called nor
+/// written after a `.` or a `::`.
+fn words_naming_values(text: &str) -> HashSet<String> {
+    let is_of_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut words = HashSet::new();
+    let mut rest = text;
+    let mut before = None;
+    while let Some(start) = rest.find(is_of_word) {
+        let before_word = rest[..start].chars().next_back().or(before);
+        let (word, after) = rest[start..].split_at(rest[start..].find(|c| !is_of_word(c)).unwrap_or(rest.len() - start));
+        let is_called = after.trim_start_matches(' ').starts_with(['(', '{', '<']);
+        if !is_called && !matches!(before_word, Some('.' | ':')) && !words.contains(word) {
+            words.insert(word.to_string());
+        }
+        before = word.chars().next_back();
+        rest = after;
+    }
+    words
 }
 
 /// Whether the server's `item` is the annotation the popup already has as
@@ -630,9 +686,10 @@ fn is_known_to_fit(item: &CompletionItem) -> bool {
 /// Applies `item` at the popup's position: replaces
 /// `text[anchor_char..cursor_char]` with `item.label`, plain prefix-replace
 /// for `Word`/`Keyword`/`Field`. For `Method`, appends `()` and places the
-/// cursor between the parens (`has_params`) or right after — built as
-/// `"{label}(${cursor})"` run through `templates::expand`'s own
-/// marker-strip-and-locate step, rather than a second cursor mechanism.
+/// cursor between the parens (`has_params`) or right after, or `{ }` with the
+/// cursor in it (`takes_lambda`) — built as `"{label}(${cursor})"` run through
+/// `templates::expand`'s own marker-strip-and-locate step, rather than a second
+/// cursor mechanism. What is called already keeps the arguments it has.
 /// `Template` never reaches this function — its caller calls
 /// `templates::expand` directly instead.
 pub(super) fn insert_completion(
@@ -644,14 +701,14 @@ pub(super) fn insert_completion(
     let anchor_byte = char_to_byte(text, anchor_char);
     let cursor_byte = char_to_byte(text, cursor_char);
 
-    let body = if item.kind == CompletionKind::Method {
-        if item.has_params {
-            format!("{}({CURSOR_MARKER})", item.label)
-        } else {
-            format!("{}()", item.label)
-        }
-    } else {
-        item.label.clone()
+    let after = &text[cursor_byte..];
+    let is_called = after.starts_with('(') || (item.takes_lambda && after.trim_start_matches(' ').starts_with('{'));
+    let body = match item.kind {
+        CompletionKind::Method if is_called => item.label.clone(),
+        CompletionKind::Method if item.takes_lambda => format!("{} {{ {CURSOR_MARKER} }}", item.label),
+        CompletionKind::Method if item.has_params => format!("{}({CURSOR_MARKER})", item.label),
+        CompletionKind::Method => format!("{}()", item.label),
+        _ => item.label.clone(),
     };
     let cursor_offset = body
         .find(CURSOR_MARKER)
@@ -757,6 +814,7 @@ fn completion_item_from_lsp(item: lsp_types::CompletionItem) -> (CompletionItem,
         detail: item.detail,
         has_params,
         is_common: false,
+        takes_lambda: false,
         import: None,
     };
     (item, insertion)

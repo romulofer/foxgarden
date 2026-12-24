@@ -669,6 +669,11 @@ impl ExtensionHandle {
         self.extension.argument_type(language_id, tree, source, range)
     }
 
+    /// What the word that starts at `byte`, written alone, may be a member of.
+    pub fn implicit_receivers(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, byte: usize) -> Vec<ReceiverType> {
+        self.extension.implicit_receivers(language_id, tree, source, byte)
+    }
+
     /// What the call whose arguments start at `start` may be of.
     pub fn call_targets(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, start: usize) -> Vec<crate::CallTarget> {
         self.extension.call_targets(language_id, tree, source, start)

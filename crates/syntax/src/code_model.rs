@@ -99,6 +99,17 @@ pub fn receiver_type(tree: &Tree, source: &str, language: Language, byte: usize,
         .find_map(|extension| extension.receiver_type(language.id(), tree, source, byte, receiver))
 }
 
+/// What the word that starts at `byte`, written alone, may be a member of, the
+/// nearest first (`Extension::implicit_receivers`).
+pub fn implicit_receivers(tree: &Tree, source: &str, language: Language, byte: usize) -> Vec<ReceiverType> {
+    providers()
+        .extensions
+        .iter()
+        .map(|extension| extension.implicit_receivers(language.id(), tree, source, byte))
+        .find(|receivers| !receivers.is_empty())
+        .unwrap_or_default()
+}
+
 /// The type of the member `step`, written in a file of the language `reader`,
 /// that `type_name` itself declares in `source` (`Extension::member_type`).
 pub fn member_type(

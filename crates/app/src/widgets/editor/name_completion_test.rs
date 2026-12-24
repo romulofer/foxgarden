@@ -23,7 +23,7 @@ impl TypeLibrary for Library {
     fn names(&self, _language_id: &str, prefix: &str, limit: usize) -> Vec<FreeMember> {
         let all = [("org.lib", "Order", MemberKind::Type), ("org.lib", "orderOf", MemberKind::Method), ("java.util", "List", MemberKind::Type)];
         let found = all.into_iter().filter(|(_, name, _)| fit(name, prefix).is_some()).map(|(package, name, kind)| FreeMember {
-            member: TypeMember { name: name.to_string(), kind, type_text: String::new(), params: Vec::new(), read_only: true, is_common: false },
+            member: TypeMember { name: name.to_string(), kind, type_text: String::new(), params: Vec::new(), read_only: true, is_common: false, takes_lambda: false },
             extends: Vec::new(),
             qualified_name: format!("{package}.{name}"),
             visibility: Visibility::Everywhere,
