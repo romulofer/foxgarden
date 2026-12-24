@@ -28,7 +28,7 @@ pub(super) fn import_candidates(language: Language) -> Vec<CompletionItem> {
             detail: Some(candidate.qualified_name.clone()),
             has_params: false,
             is_common: false,
-            takes_lambda: false,
+            lambda: None,
             import: Some(candidate.qualified_name),
         })
         .collect()

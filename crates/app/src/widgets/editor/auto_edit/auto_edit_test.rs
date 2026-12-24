@@ -732,3 +732,20 @@ fn enter_between_spaced_braces_leaves_no_space_behind() {
     assert_eq!(corrected, "  csrf {\n      \n  }");
     assert_eq!(cursor, Some(15));
 }
+
+#[test]
+fn enter_after_the_parameters_of_a_function_goes_into_it() {
+    let after = |text: &str| {
+        let (before, rest) = text.split_once('|').unwrap();
+        let cursor = before.chars().count();
+        let (old, new) = (format!("{before}{rest}"), format!("{before}\n{rest}"));
+        let (corrected, caret) = apply_auto_indent(&old, &new, Some(cursor + 1), IndentSettings::default());
+        let at = char_to_byte(&corrected, caret.unwrap_or(cursor + 1));
+        format!("{}|{}", &corrected[..at], &corrected[at..])
+    };
+    assert_eq!(after("  fold(0) { sum, order -> | }"), "  fold(0) { sum, order ->\n      |\n  }");
+    assert_eq!(after("  fold(0) { sum, order ->|"), "  fold(0) { sum, order ->\n      |");
+    // No function's parameters.
+    assert_eq!(after("  case 1 ->|"), "  case 1 ->\n  |");
+    assert_eq!(after("  { a -> b } ->|"), "  { a -> b } ->\n  |");
+}

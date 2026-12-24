@@ -3195,7 +3195,7 @@ fn word_popup(
         detail: None,
         has_params: false,
         is_common: false,
-        takes_lambda: false,
+        lambda: None,
         import: None,
     }));
     CompletionState::open_for_a_new_name(anchor_byte, candidates)
@@ -3224,7 +3224,7 @@ fn word_completion_candidates(
             detail: None,
             has_params: false,
             is_common: false,
-            takes_lambda: false,
+            lambda: None,
             import: None,
         })
         .collect();
@@ -3242,7 +3242,7 @@ fn word_completion_candidates(
         detail: None,
         has_params: false,
         is_common: false,
-        takes_lambda: false,
+        lambda: None,
         import: None,
     }));
 
@@ -3253,7 +3253,7 @@ fn word_completion_candidates(
         detail: None,
         has_params: false,
         is_common: false,
-        takes_lambda: false,
+        lambda: None,
         import: None,
     }));
 

@@ -31,7 +31,7 @@ pub use diagnostics::syntax_errors;
 pub use document_parser::{IncrementalParser, byte_to_point, diff_edit};
 pub use folding::{FoldRange, foldable_ranges};
 pub use fg_extension::{
-    CallTarget, CodeGeneration, Counterpart, DocStub, FileDiagnostic, FreeMember, GivenValue, LambdaParameter, ProblemSeverity, HttpRoute, ImportCandidate, ImportEdit, MemberKind, MemberStep, MemberView, NameSite, ProjectFix, ReceiverType, RunKind, RunTarget, StepKind, Snippet, TypeDeclaration, TypeFields, TypeMember, Visibility,
+    CallTarget, CodeGeneration, Counterpart, DocStub, FileDiagnostic, FreeMember, GivenValue, LambdaParameter, ProblemSeverity, HttpRoute, ImportCandidate, ImportEdit, MemberKind, MemberStep, MemberView, NameSite, ProjectFix, ReceiverType, RunKind, RunTarget, StepKind, Snippet, TakenLambda, TypeDeclaration, TypeFields, TypeMember, Visibility,
     split_name,
 };
 pub use grammars::{GrammarError, install as install_grammars};

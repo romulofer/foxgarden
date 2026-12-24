@@ -46,7 +46,7 @@ pub(super) fn properties_completion_candidates(properties: &[ConfigProperty]) ->
             detail: property_detail(p),
             has_params: false,
             is_common: false,
-            takes_lambda: false,
+            lambda: None,
             import: None,
         })
         .collect()
@@ -90,7 +90,7 @@ pub(super) fn yaml_completion_candidates(
             detail: if is_leaf_here { property_detail(p) } else { None },
             has_params: false,
             is_common: false,
-            takes_lambda: false,
+            lambda: None,
             import: None,
         });
     }

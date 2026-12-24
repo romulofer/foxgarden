@@ -1240,6 +1240,29 @@ fn a_dot_goes_through_the_projects_own_generic_types() {
     assert_eq!(kotlin("cell.last.data"), ["total"], "told by its value");
 }
 
+/// `T` is an `Order` where the `Cell` is used, and its value is named so.
+#[test]
+fn the_parameters_of_a_lambda_are_named_by_what_the_type_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Cell.kt", "package api\nclass Cell<T> {\n    fun each(by: (at: Int, T) -> Unit) { }\n    fun put(at: Int, by: () -> T) { }\n}\n"),
+        ("Held.java", "package api;\nclass Held<T> {\n    void visit(java.util.function.BiConsumer<T, T> by) { }\n}\n"),
+        ("Order.java", "package shop;\nclass Order { }\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let accepted = |body: &str| {
+        let source = format!("package shop\nclass Shop(val cell: Cell<Order>, val held: Held<Order>) {{\n    fun run() {{\n        {body}.x\n    }}\n}}\n");
+        let dot = source.find(".x").unwrap();
+        let tree = kotlin_tree_of(&source);
+        let items = super::super::dot_completion_candidates(Language::Kotlin, &tree, &source, dot, body, known(Some(&project), None));
+        items.unwrap_or_default().iter().map(|item| insert_completion("", 0, 0, item).0).collect::<Vec<_>>()
+    };
+    assert_eq!(accepted("cell"), ["each { at, order ->  }", "put() { }"]);
+    assert_eq!(accepted("held"), ["visit { order1, order2 ->  }"]);
+}
+
 /// The type arguments of `Reply` are nowhere written: what it is given tells
 /// them, which can be of a type of another file.
 #[test]
@@ -1609,7 +1632,7 @@ impl fg_extension::TypeLibrary for FakeLibrary {
             params: Vec::new(),
             read_only: false,
             is_common: type_name == "java.lang.Object",
-            takes_lambda: false,
+            lambda: None,
         });
         Some(members.collect())
     }
@@ -2005,7 +2028,7 @@ impl Dsl {
             params: Vec::new(),
             read_only: false,
             is_common: false,
-            takes_lambda: false,
+            lambda: None,
         }
     }
 }

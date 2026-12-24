@@ -44,10 +44,20 @@ pub struct TypeMember {
     /// Every value has it, whatever its type (Java's `hashCode`): listed after
     /// the others.
     pub is_common: bool,
-    /// A call of it is made of nothing but a function written after its name,
-    /// as `edit { }` is in Kotlin: the only one it has to be given. Accepted in
-    /// a list, it goes in that way.
-    pub takes_lambda: bool,
+    /// The function that may be written after a call of it, as Kotlin does:
+    /// `edit { }`. Accepted in a list, it goes in that way.
+    pub lambda: Option<TakenLambda>,
+}
+
+/// The function a call is given last, written after its parentheses.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct TakenLambda {
+    /// The names for its parameters, where they have to be written: `index` and
+    /// `order` of `forEachIndexed { index, order -> }`.
+    pub names: Vec<String>,
+    /// Whether the call has to be given other values before it:
+    /// `fold(0) { sum, order -> }`.
+    pub after_others: bool,
 }
 
 /// Which of a type's members a question is about. The extension decides

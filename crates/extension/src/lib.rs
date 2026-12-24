@@ -53,7 +53,7 @@ pub use analyzers::{
 pub use arguments::split_arguments;
 pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
-    CallTarget, CodeGeneration, FreeMember, GivenValue, LambdaParameter, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, StepKind, TypeDeclaration, TypeFields, TypeMember,
+    CallTarget, CodeGeneration, FreeMember, GivenValue, LambdaParameter, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, StepKind, TakenLambda, TypeDeclaration, TypeFields, TypeMember,
     Visibility, split_name,
 };
 pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};

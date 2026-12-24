@@ -11,7 +11,7 @@ fn signature(params: &[(&str, &str)]) -> Signature {
         params: params.iter().map(|(type_, name)| (type_.to_string(), name.to_string())).collect(),
         read_only: false,
         is_common: false,
-        takes_lambda: false,
+        lambda: None,
     };
     Signature::of_member(Language::Java, &member)
 }

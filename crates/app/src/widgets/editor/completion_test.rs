@@ -12,7 +12,7 @@ fn item(label: &str) -> CompletionItem {
         detail: None,
         has_params: false,
         is_common: false,
-        takes_lambda: false,
+        lambda: None,
         import: None,
     }
 }
@@ -24,7 +24,7 @@ fn method_item(label: &str, has_params: bool) -> CompletionItem {
         detail: None,
         has_params,
         is_common: false,
-        takes_lambda: false,
+        lambda: None,
         import: None,
     }
 }
@@ -218,20 +218,29 @@ fn insert_completion_a_parameterized_method_places_the_cursor_between_the_parens
 
 #[test]
 fn a_method_given_a_lambda_goes_in_with_one() {
-    let csrf = CompletionItem { takes_lambda: true, ..method_item("csrf", true) };
-    let accepted = |text: &str| {
+    let accepted = |text: &str, names: &[&str], after_others: bool| {
+        let names = names.iter().map(|name| name.to_string()).collect();
+        let item = CompletionItem { lambda: Some(TakenLambda { names, after_others }), ..method_item("csrf", true) };
         let (typed, after) = text.split_once('|').unwrap();
         let end = typed.chars().count();
-        let (text, cursor) = insert_completion(&format!("{typed}{after}"), end - 2, end, &csrf);
+        let (text, cursor) = insert_completion(&format!("{typed}{after}"), end - 2, end, &item);
         let at = char_to_byte(&text, cursor);
         format!("{}|{}", &text[..at], &text[at..])
     };
-    assert_eq!(accepted("http.cs|"), "http.csrf { | }");
-    assert_eq!(accepted("cs|\n}"), "csrf { | }\n}");
+    let alone = |text: &str| accepted(text, &[], false);
+    assert_eq!(alone("http.cs|"), "http.csrf { | }");
+    assert_eq!(alone("cs|\n}"), "csrf { | }\n}");
     // One that has its function already keeps it.
-    assert_eq!(accepted("cs| { disable() }"), "csrf| { disable() }");
-    assert_eq!(accepted("cs|{ }"), "csrf|{ }");
-    assert_eq!(accepted("cs|(by)"), "csrf|(by)");
+    assert_eq!(alone("cs| { disable() }"), "csrf| { disable() }");
+    assert_eq!(alone("cs|{ }"), "csrf|{ }");
+    assert_eq!(alone("cs|(by)"), "csrf|(by)");
+    // More than one parameter has to be named.
+    assert_eq!(accepted("cs|", &["at", "order"], false), "csrf { at, order -> | }");
+    // Other values come first.
+    assert_eq!(accepted("cs|", &[], true), "csrf(|) { }");
+    assert_eq!(accepted("cs|", &["sum", "order"], true), "csrf(|) { sum, order -> }");
+    assert_eq!(accepted("cs| { it }", &[], true), "csrf(|) { it }");
+    assert_eq!(accepted("cs|(1) { it }", &[], true), "csrf|(1) { it }");
 }
 
 #[test]
@@ -330,7 +339,7 @@ fn lsp_item(label: &str, detail: Option<&str>) -> LspCandidate {
             detail: detail.map(str::to_string),
             has_params: false,
             is_common: false,
-            takes_lambda: false,
+            lambda: None,
             import: None,
         },
         additional_edits: Vec::new(),
@@ -369,7 +378,7 @@ fn a_later_reply_replaces_the_earlier_one_and_keeps_local_templates() {
         detail: None,
         has_params: false,
         is_common: false,
-        takes_lambda: false,
+        lambda: None,
         import: None,
     };
     let mut state = CompletionState::open(0, vec![template]);
@@ -401,7 +410,7 @@ fn annotation(path: &str) -> CompletionItem {
         detail: Some(path.to_string()),
         has_params: false,
         is_common: false,
-        takes_lambda: false,
+        lambda: None,
         import: None,
     }
 }

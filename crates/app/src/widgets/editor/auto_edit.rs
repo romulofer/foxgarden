@@ -63,7 +63,7 @@ pub(super) fn apply_auto_indent<'t>(
         .find(|c: char| c != ' ' && c != '\t')
         .unwrap_or(current_line_before_cursor.len());
     let leading_ws = &current_line_before_cursor[..leading_ws_len];
-    let extra_indent = if current_line_before_cursor.trim_end().ends_with('{') {
+    let extra_indent = if opens_a_block(current_line_before_cursor.trim_end()) {
         indent_settings.unit()
     } else {
         String::new()
@@ -87,6 +87,22 @@ pub(super) fn apply_auto_indent<'t>(
     }
     let corrected = format!("{}{new_indent}{rest}", &text[..inserted_end]);
     (Cow::Owned(corrected), Some(new_cursor_char))
+}
+
+/// Whether what is written after `line` is inside of it: it ends with a `{`, or
+/// with the parameters of a function that a `{` starts, `{ a, b ->`.
+fn opens_a_block(line: &str) -> bool {
+    let Some(before) = line.strip_suffix("->") else { return line.ends_with('{') };
+    let mut depth = 0usize;
+    for c in before.chars().rev() {
+        match c {
+            '}' => depth += 1,
+            '{' if depth == 0 => return true,
+            '{' => depth -= 1,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Merges the line below `cursor_char` onto the current line — `Ctrl+J`'s

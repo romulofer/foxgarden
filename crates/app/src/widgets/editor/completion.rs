@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use fg_core::Document;
 use fg_extension::{NameMatch, match_name};
 use ropey::Rope;
-use syntax::{MemberKind, TypeMember};
+use syntax::{MemberKind, TakenLambda, TypeMember};
 
 use super::templates::CURSOR_MARKER;
 use super::server_insertion::{self, ServerInsertion};
@@ -65,8 +65,8 @@ pub struct CompletionItem {
     /// others.
     pub is_common: bool,
     /// `Method` only: it is called with a function written after its name
-    /// (`TypeMember::takes_lambda`), so it goes in as `name { }`.
-    pub takes_lambda: bool,
+    /// (`TypeMember::lambda`), so it goes in as `name { }` or `name() { }`.
+    pub lambda: Option<TakenLambda>,
     /// What the file has to import to use it, in full.
     pub import: Option<String>,
 }
@@ -85,7 +85,7 @@ impl CompletionItem {
             detail: Some(member.type_text).filter(|text| !text.is_empty()),
             has_params,
             is_common: member.is_common,
-            takes_lambda: member.takes_lambda,
+            lambda: member.lambda,
             import: None,
         }
     }
@@ -610,7 +610,10 @@ pub(crate) fn show_list(
 fn row_text(item: &CompletionItem, ui: &egui::Ui) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
     // `first { }` and `first()` are two rows.
-    let block = if item.takes_lambda { " { }" } else { "" };
+    let block = item.lambda.as_ref().map(|lambda| {
+        let others = if lambda.after_others { "(…)" } else { "" };
+        format!("{others} {{ {}}}", lambda_header(lambda))
+    }).unwrap_or_default();
     job.append(
         &format!("{}{block}", item.label),
         0.0,
@@ -624,6 +627,11 @@ fn row_text(item: &CompletionItem, ui: &egui::Ui) -> egui::text::LayoutJob {
         );
     }
     job
+}
+
+/// What is written in `lambda` before its body: `index, order -> `.
+fn lambda_header(lambda: &TakenLambda) -> String {
+    if lambda.names.is_empty() { String::new() } else { format!("{} -> ", lambda.names.join(", ")) }
 }
 
 /// The words of `text` that stand for a value somewhere: neither called nor
@@ -687,7 +695,8 @@ fn is_known_to_fit(item: &CompletionItem) -> bool {
 /// `text[anchor_char..cursor_char]` with `item.label`, plain prefix-replace
 /// for `Word`/`Keyword`/`Field`. For `Method`, appends `()` and places the
 /// cursor between the parens (`has_params`) or right after, or `{ }` with the
-/// cursor in it (`takes_lambda`) — built as `"{label}(${cursor})"` run through
+/// cursor in it (`lambda`; between the parens before it when other values are
+/// needed) — built as `"{label}(${cursor})"` run through
 /// `templates::expand`'s own marker-strip-and-locate step, rather than a second
 /// cursor mechanism. What is called already keeps the arguments it has.
 /// `Template` never reaches this function — its caller calls
@@ -702,12 +711,20 @@ pub(super) fn insert_completion(
     let cursor_byte = char_to_byte(text, cursor_char);
 
     let after = &text[cursor_byte..];
-    let is_called = after.starts_with('(') || (item.takes_lambda && after.trim_start_matches(' ').starts_with('{'));
-    let body = match item.kind {
-        CompletionKind::Method if is_called => item.label.clone(),
-        CompletionKind::Method if item.takes_lambda => format!("{} {{ {CURSOR_MARKER} }}", item.label),
-        CompletionKind::Method if item.has_params => format!("{}({CURSOR_MARKER})", item.label),
-        CompletionKind::Method => format!("{}()", item.label),
+    let has_lambda = item.lambda.is_some() && after.trim_start_matches(' ').starts_with('{');
+    let needs_others = item.lambda.as_ref().is_some_and(|lambda| lambda.after_others);
+    let is_called = after.starts_with('(') || (has_lambda && !needs_others);
+    let body = match (item.kind, &item.lambda) {
+        (CompletionKind::Method, _) if is_called => item.label.clone(),
+        (CompletionKind::Method, Some(lambda)) if !has_lambda => {
+            let header = lambda_header(lambda);
+            match lambda.after_others {
+                true => format!("{}({CURSOR_MARKER}) {{ {header}}}", item.label),
+                false => format!("{} {{ {header}{CURSOR_MARKER} }}", item.label),
+            }
+        }
+        (CompletionKind::Method, _) if item.has_params => format!("{}({CURSOR_MARKER})", item.label),
+        (CompletionKind::Method, _) => format!("{}()", item.label),
         _ => item.label.clone(),
     };
     let cursor_offset = body
@@ -814,7 +831,7 @@ fn completion_item_from_lsp(item: lsp_types::CompletionItem) -> (CompletionItem,
         detail: item.detail,
         has_params,
         is_common: false,
-        takes_lambda: false,
+        lambda: None,
         import: None,
     };
     (item, insertion)
