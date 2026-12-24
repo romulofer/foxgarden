@@ -297,7 +297,12 @@ fn an_unprompted_notification_wakes_the_event_loop() {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(wakes.load(Ordering::SeqCst) >= 1, "the notification woke nothing");
+    // The reader wakes the loop right after it hands the message over.
+    let handed_over = std::time::Instant::now();
+    while wakes.load(Ordering::SeqCst) == 0 {
+        assert!(handed_over.elapsed() < std::time::Duration::from_secs(5), "the notification woke nothing");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 #[test]
