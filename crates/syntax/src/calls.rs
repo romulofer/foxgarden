@@ -112,6 +112,17 @@ fn is_called(tree: &Tree, source: &str, open: Node) -> bool {
     }
 }
 
+/// What the word that starts at `byte` may name of what extends a type
+/// (`Extension::extension_targets`).
+pub fn extension_targets(tree: &Tree, source: &str, language: Language, byte: usize) -> Vec<CallTarget> {
+    providers()
+        .extensions
+        .iter()
+        .map(|extension| extension.extension_targets(language.id(), tree, source, byte))
+        .find(|targets| !targets.is_empty())
+        .unwrap_or_default()
+}
+
 /// What the call whose arguments start at `start` may be of
 /// (`Extension::call_targets`).
 pub fn call_targets(tree: &Tree, source: &str, language: Language, start: usize) -> Vec<CallTarget> {

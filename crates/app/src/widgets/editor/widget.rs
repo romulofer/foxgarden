@@ -3313,7 +3313,9 @@ fn find_imports(
     let free_members = config_properties.free_members.found();
     let names = Names { free_members: &free_members, library: library.as_deref(), path: &doc.path };
     let range = char_to_byte(text, name.start)..char_to_byte(text, name.end);
-    let imports = names.imports_of(&text[range.clone()], tree, text, language, range.start);
+    let mut imports = names.imports_of(&text[range.clone()], tree, text, language, range.start);
+    let known = KnownTypes { project, library: library.as_deref(), free_members: &free_members, path: &doc.path };
+    imports.extend(extension_imports(language, tree, text, range.start, known));
     let is_all = !config_properties.type_library.loading() && !config_properties.free_members.reading();
     gutter.set_imports(doc, imports, is_all);
 }
@@ -3427,6 +3429,35 @@ fn implicit_members(language: Language, tree: &Tree, source: &str, byte: usize, 
         offered.extend(items.filter(|item| !item.is_common && !nearer.contains(&(item.label.clone(), item.kind == CompletionKind::Method))));
     }
     offered
+}
+
+/// What the file may import of what extends the type of the value that the word
+/// at `byte` is called on, or of a `this` around it (`syntax::extension_targets`),
+/// each in full: those of the nearest that has the function.
+fn extension_imports(language: Language, tree: &Tree, source: &str, byte: usize, known: KnownTypes) -> Vec<String> {
+    let targets = syntax::extension_targets(tree, source, language, byte);
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    let edited = Rc::new(ParsedFile { language, tree: tree.clone(), source: source.to_string() });
+    let types = TypeLookup::new(language, known, edited.clone());
+    for CallTarget { owner, name, .. } in targets {
+        let mut items = types.offered(owner, &edited).unwrap_or_default();
+        items.retain(|item| item.label == name);
+        // A function is the one called, where a property may have a value to call.
+        let is_told = items.iter().any(|item| item.kind == CompletionKind::Method);
+        let mut imports: Vec<String> = Vec::new();
+        for import in items.into_iter().filter_map(|item| item.import) {
+            // Overloads read the same.
+            if !imports.contains(&import) {
+                imports.push(import);
+            }
+        }
+        if is_told || !imports.is_empty() {
+            return imports;
+        }
+    }
+    Vec::new()
 }
 
 /// What a type seen as `view` has of those it extends.

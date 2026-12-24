@@ -679,6 +679,11 @@ impl ExtensionHandle {
         self.extension.call_targets(language_id, tree, source, start)
     }
 
+    /// What the word that starts at `byte` may name of what extends a type.
+    pub fn extension_targets(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, byte: usize) -> Vec<crate::CallTarget> {
+        self.extension.extension_targets(language_id, tree, source, byte)
+    }
+
     /// A parameter as `language_id` writes it.
     pub fn parameter_text(&self, language_id: &str, type_text: &str, name: &str) -> Option<String> {
         self.extension.parameter_text(language_id, type_text, name)

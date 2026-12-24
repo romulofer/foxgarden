@@ -586,6 +586,28 @@ fn alt_enter_on_a_name_without_its_import_offers_it_without_a_server() {
 }
 
 #[test]
+fn alt_enter_on_a_function_that_extends_a_type_imports_it() {
+    let before = "package shop\n\nclass Shop {\n    fun run(order: Order) = order.toDt";
+    let mut app = E2e::launch(&[
+        ("Order.kt", "package shop\n\nclass Order\n"),
+        ("Orders.kt", "package shop.data\n\nimport shop.Order\n\nfun Order.toDto(): String = \"\"\nfun Int.toDto(): String = \"\"\n"),
+        ("Shop.kt", &format!("{before}o()\n}}\n")),
+    ]);
+    app.click_tree("Shop.kt");
+    app.read_free_members(fg_core::Language::Kotlin);
+
+    app.type_into_active_tab(before.chars().count(), "");
+    app.press(egui::Modifiers::ALT, egui::Key::Enter);
+    assert!(app.shows_containing("shop.data.toDto"));
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    let text = app.active_tab_text();
+    assert_eq!(text, "package shop\n\nimport shop.data.toDto\n\nclass Shop {\n    fun run(order: Order) = order.toDto()\n}\n");
+    app.press(egui::Modifiers::ALT, egui::Key::Enter);
+    assert!(!app.shows_containing("Import shop.data.toDto"));
+}
+
+#[test]
 fn one_import_after_another_is_offered() {
     let before = "package shop;\n\nclass Shop {\n    ";
     let mut app = E2e::launch(&[

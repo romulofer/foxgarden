@@ -2032,6 +2032,32 @@ fn a_dot_goes_through_the_functions_a_library_has_to_import() {
 }
 
 #[test]
+fn a_function_that_extends_a_type_can_be_imported_where_it_is_called() {
+    test_support::install_grammars();
+    let offered = |imports: &str, body: &str| {
+        let marked = format!("package shop\n\nimport org.web.Http\n{imports}\nclass Shop {{\n    fun run(http: Http) {{\n        {body}\n    }}\n}}\n");
+        let byte = marked.find('|').unwrap();
+        let source = marked.replacen('|', "", 1);
+        let mut parser = IncrementalParser::new(Language::Kotlin).unwrap();
+        let tree = parser.parse(&source).clone();
+        super::super::extension_imports(Language::Kotlin, &tree, &source, byte, known(None, Some(&Dsl)))
+    };
+    for (imports, body, expected) in [
+        ("", "http.|copy()", &["org.old.copy", "org.web.copy"][..]),
+        ("", "|http { csrf() }", &["org.web.invoke"]),
+        ("import org.web.invoke", "http { |token() }", &["org.web.token"]),
+        // It has one already.
+        ("import org.web.copy", "http.|copy()", &[]),
+        ("import org.web.invoke", "|http { csrf() }", &[]),
+        ("", "http.|url", &[]),
+        ("", "|http.copy()", &[]),
+        ("", "missing.|copy()", &[]),
+    ] {
+        assert_eq!(offered(imports, body), expected, "{imports}: {body}");
+    }
+}
+
+#[test]
 fn a_word_alone_is_offered_what_each_this_around_it_has() {
     test_support::install_grammars();
     let dir = tempfile::tempdir().unwrap();

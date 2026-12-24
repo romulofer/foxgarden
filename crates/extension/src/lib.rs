@@ -935,6 +935,15 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
+    /// What the word that starts at `byte` may name of what extends a type
+    /// ([`FreeMember::extends`]): each type with the name to look for, which is
+    /// another one than the word where `http { }` stands for `http.invoke { }`.
+    /// The core offers the imports of those the file does not have. Empty where
+    /// nothing is called and for every language without such functions.
+    fn extension_targets(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Vec<CallTarget> {
+        Vec::new()
+    }
+
     /// A parameter as `language_id` writes it, `Long id` or `id: Long`. Either
     /// part may be empty when it is not known. `None` for a language that is
     /// not this extension's.
