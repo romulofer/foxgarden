@@ -193,6 +193,14 @@ msg! {
 }
 
 msg! {
+    /// On a type the file uses without having it.
+    name_without_import(name: &str) {
+        pt: "{name} não está importado. Alt+Enter mostra de onde importar.",
+        en: "{name} is not imported. Alt+Enter shows where it can be imported from.",
+    }
+}
+
+msg! {
     /// A quick fix changed `file`, one of the project's own.
     file_updated(file: &str) {
         pt: "{file} atualizado",

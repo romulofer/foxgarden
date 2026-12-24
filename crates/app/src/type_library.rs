@@ -20,6 +20,8 @@ struct Sources {
     languages: Vec<LanguageId>,
     /// The files that say which libraries the project has.
     files: Vec<PathBuf>,
+    /// The names of those that count in any folder.
+    names: Vec<String>,
 }
 
 /// When each of `Sources::files` was last changed.
@@ -73,15 +75,29 @@ impl TypeLibraryState {
                     build_tool: languages.detect_build_tool(root),
                     languages: with_types.collect(),
                     files: files.map(|file| root.join(file)).collect(),
+                    names: languages.type_library_files().to_vec(),
                 }
             }),
             ..Self::default()
         };
     }
 
+    /// Told of files that changed on disk.
+    pub fn files_changed<'a>(&mut self, mut paths: impl Iterator<Item = &'a PathBuf>) {
+        let Some(sources) = &self.sources else { return };
+        if paths.any(|path| sources.names.iter().any(|name| path.file_name().is_some_and(|file| file == name.as_str()))) {
+            (self.own_types, self.dependencies) = (None, None);
+        }
+    }
+
     /// The library as far as it is known.
     pub fn library(&self) -> Option<Arc<dyn TypeLibrary>> {
         self.library.clone()
+    }
+
+    /// Whether that is all of it, the project's dependencies included.
+    pub fn is_complete(&self) -> bool {
+        self.library.is_some() && self.dependencies.is_some() && !self.loading()
     }
 
     /// Whether it is being opened.
@@ -163,6 +179,7 @@ impl TypeLibraryState {
     #[cfg(test)]
     pub fn set_library(&mut self, library: Arc<dyn TypeLibrary>) {
         self.library = Some(library);
+        self.dependencies = self.stamp().or_else(|| Some(Vec::new()));
     }
 }
 

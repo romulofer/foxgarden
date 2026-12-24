@@ -30,6 +30,7 @@ pub(super) fn import_candidates(language: Language) -> Vec<CompletionItem> {
             is_common: false,
             lambda: None,
             import: Some(candidate.qualified_name),
+            written: None,
         })
         .collect()
 }

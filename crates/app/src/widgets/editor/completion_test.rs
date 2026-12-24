@@ -14,6 +14,7 @@ fn item(label: &str) -> CompletionItem {
         is_common: false,
         lambda: None,
         import: None,
+        written: None,
     }
 }
 
@@ -26,6 +27,7 @@ fn method_item(label: &str, has_params: bool) -> CompletionItem {
         is_common: false,
         lambda: None,
         import: None,
+        written: None,
     }
 }
 
@@ -210,6 +212,12 @@ fn insert_completion_a_zero_arg_method_places_the_cursor_after_the_closing_paren
 }
 
 #[test]
+fn what_an_item_is_written_as_goes_in_for_its_label() {
+    let item = CompletionItem { written: Some("Mappers.toDto".to_string()), ..method_item("toDto", true) };
+    assert_eq!(insert_completion("x = toD", 4, 7, &item), ("x = Mappers.toDto()".to_string(), 18));
+}
+
+#[test]
 fn insert_completion_a_parameterized_method_places_the_cursor_between_the_parens() {
     let (text, cursor) = insert_completion("foo.co", 4, 6, &method_item("compute", true));
     assert_eq!(text, "foo.compute()");
@@ -341,6 +349,7 @@ fn lsp_item(label: &str, detail: Option<&str>) -> LspCandidate {
             is_common: false,
             lambda: None,
             import: None,
+            written: None,
         },
         additional_edits: Vec::new(),
         unresolved: None,
@@ -380,6 +389,7 @@ fn a_later_reply_replaces_the_earlier_one_and_keeps_local_templates() {
         is_common: false,
         lambda: None,
         import: None,
+        written: None,
     };
     let mut state = CompletionState::open(0, vec![template]);
     state.merge_candidates(vec![lsp_item("ArrayDeque", None), lsp_item("sout", None)]);
@@ -412,6 +422,7 @@ fn annotation(path: &str) -> CompletionItem {
         is_common: false,
         lambda: None,
         import: None,
+        written: None,
     }
 }
 

@@ -19,6 +19,7 @@ use fg_extension::Registry;
 
 use crate::free_members::FreeMembersState;
 use crate::type_library::TypeLibraryState;
+use crate::widgets::editor::MissingImports;
 
 /// One project's own scanned properties, plus whichever project root
 /// they're for — a fresh `open_project` (a different root) must invalidate
@@ -43,6 +44,8 @@ pub struct ConfigPropertiesState {
     pub type_library: TypeLibraryState,
     /// What the project itself declares outside of any type.
     pub free_members: FreeMembersState,
+    /// The marks on what a file uses of the two without an import.
+    pub missing_imports: MissingImports,
 }
 
 impl ConfigPropertiesState {

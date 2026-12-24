@@ -22,6 +22,9 @@ const MAX_NAMES: usize = 50;
 /// first time, a tenth of a millisecond.
 const MAX_LIBRARY_NAMES: usize = 30;
 
+/// How many of the project's methods that are called on a type. They come last.
+const MAX_STATICS: usize = 20;
+
 /// The shortest words that are looked up in the project and in the libraries,
 /// where shorter ones start hundreds of names.
 const MIN_LETTERS: usize = 2;
@@ -51,7 +54,7 @@ impl Names<'_> {
         }
         let mut found = self.found(word, language, &site, library);
         self.tell_lambdas(&mut found, tree, text, language);
-        found.iter().map(item).collect()
+        found.iter().map(|free| item(free, &site)).collect()
     }
 
     /// The new parameters that `word` starts, each of a type of the project or of
@@ -64,7 +67,7 @@ impl Names<'_> {
         let types = self.found(&word, language, site, library).into_iter();
         let written = types.filter_map(|free| {
             let label = syntax::parameter_of_type(language, &free.member.name).into_iter().next()?;
-            Some(CompletionItem { label, kind: CompletionKind::NewName, ..item(&free) })
+            Some(CompletionItem { label, kind: CompletionKind::NewName, ..item(&free, site) })
         });
         written.collect()
     }
@@ -91,6 +94,15 @@ impl Names<'_> {
         called.map(|free| free.qualified_name).collect()
     }
 
+    /// Whether a file whose names are those of `site` may import a type called
+    /// `name`, and has none, then whether there is a function called that.
+    pub(super) fn types_to_import(&self, name: &str, language: Language, site: &NameSite) -> (bool, bool) {
+        let found = self.found(name, language, site, self.library);
+        let called = found.iter().filter(|free| free.member.name == name && free.holder.is_none());
+        let (types, functions): (Vec<_>, Vec<_>) = called.partition(|free| free.member.kind == MemberKind::Type);
+        (!types.is_empty() && !types.iter().any(|free| site.knows(&free.qualified_name)), !functions.is_empty())
+    }
+
     /// What fits `word`, written where `site` is, of the project and `library`.
     fn found(&self, word: &str, language: Language, site: &NameSite, library: Option<&dyn TypeLibrary>) -> Vec<FreeMember> {
         let library = library.map(|library| library.names(language.id(), word, MAX_LIBRARY_NAMES)).unwrap_or_default();
@@ -100,6 +112,10 @@ impl Names<'_> {
         // One the file can use already is the one its name stands for.
         let known: Vec<&str> = found.iter().filter(|free| site.knows(&free.qualified_name)).map(|free| free.member.name.as_str()).collect();
         let is_hidden = |free: &FreeMember| {
+            if let Some(holder) = free.holder.as_ref().filter(|_| !site.knows(&free.qualified_name)) {
+                // Another type of its name is the one that would be meant.
+                return site.has(split_name(holder).1) && !site.knows(holder);
+            }
             let name = free.member.name.as_str();
             (known.contains(&name) || site.has(name)) && !site.knows(&free.qualified_name)
         };
@@ -109,32 +125,47 @@ impl Names<'_> {
     fn of_the_project(&self, word: &str, language: Language, site: &NameSite) -> Vec<&FreeMember> {
         let functions = self.free_members.of(language).filter(|(_, free)| !site.types_only && free.extends.is_empty());
         let types = self.free_members.types_seen_from(language).map(|(path, _, free)| (path, free));
+        let has_statics = !site.types_only && word.chars().count() >= MIN_LIBRARY_LETTERS;
         let is_visible = |free: &FreeMember| match free.visibility {
             Visibility::Everywhere | Visibility::OtherLanguages => true,
             Visibility::Package => split_name(&free.qualified_name).0 == site.package,
             Visibility::File => false,
         };
-        let mut found: Vec<(NameMatch, &FreeMember)> = types
-            .chain(functions)
-            .filter_map(|(path, free)| Some((fit(&free.member.name, word)?, path, free)))
-            .filter(|(_, path, free)| *path != self.path && is_visible(free))
-            .map(|(fit, _, free)| (fit, free))
-            .collect();
-        found.sort_by_key(|(fit, free)| (*fit, free.member.name.len(), &free.qualified_name));
-        let mut found: Vec<&FreeMember> = found.into_iter().map(|(_, free)| free).collect();
-        // Overloads read the same.
-        found.dedup_by(|a, b| a.qualified_name == b.qualified_name);
-        found.truncate(MAX_NAMES);
+        let is_wanted = |(path, free): &(&Path, &FreeMember)| *path != self.path && is_visible(free);
+        let mut found = best(types.chain(functions), word, MAX_NAMES, is_wanted);
+        if has_statics {
+            let statics = self.free_members.statics_seen_from(language, &site.package);
+            found.extend(best(statics, word, MAX_STATICS, |(path, _)| *path != self.path));
+        }
         found
     }
 }
 
-/// How `name` fits `word`, its first letter as written.
-fn fit(name: &str, word: &str) -> Option<NameMatch> {
-    match_name(name, word).filter(|_| name.chars().next() == word.chars().next())
+/// The `limit` of `names` that fit `word` best, of those that are `wanted`: asked
+/// last, as few fit and a path takes long to compare.
+fn best<'a>(
+    names: impl Iterator<Item = (&'a Path, &'a FreeMember)>,
+    word: &str,
+    limit: usize,
+    wanted: impl Fn(&(&Path, &FreeMember)) -> bool,
+) -> Vec<&'a FreeMember> {
+    let fitting = names.filter_map(|name| Some((fit(&name.1.member.name, word)?, name)));
+    let mut found: Vec<(NameMatch, &FreeMember)> = fitting.filter(|(_, name)| wanted(name)).map(|(fit, (_, free))| (fit, free)).collect();
+    found.sort_by_key(|(fit, free)| (*fit, free.member.name.len(), &free.qualified_name));
+    let mut found: Vec<&FreeMember> = found.into_iter().map(|(_, free)| free).collect();
+    // Overloads read the same.
+    found.dedup_by(|a, b| a.qualified_name == b.qualified_name);
+    found.truncate(limit);
+    found
 }
 
-fn item(free: &FreeMember) -> CompletionItem {
+/// How `name` fits `word`, its first letter as written.
+fn fit(name: &str, word: &str) -> Option<NameMatch> {
+    if name.chars().next() == word.chars().next() { match_name(name, word) } else { None }
+}
+
+/// `free` as a file whose names are those of `site` uses it.
+fn item(free: &FreeMember, site: &NameSite) -> CompletionItem {
     let is_type = free.member.kind == MemberKind::Type;
     let mut item = CompletionItem::of_member(free.member.clone());
     if is_type {
@@ -142,6 +173,12 @@ fn item(free: &FreeMember) -> CompletionItem {
         item.detail = Some(split_name(&free.qualified_name).0.to_string()).filter(|package| !package.is_empty());
     }
     item.import = Some(free.qualified_name.clone());
+    if let Some(holder) = free.holder.as_ref().filter(|_| !site.knows(&free.qualified_name)) {
+        let (_, name) = split_name(holder);
+        item.written = Some(format!("{name}.{}", item.label));
+        item.detail = Some(item.detail.map_or_else(|| name.to_string(), |gives| format!("{name} · {gives}")));
+        item.import = Some(holder.clone());
+    }
     item
 }
 

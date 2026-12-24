@@ -16,7 +16,7 @@
 //! only list them twice.
 
 use fg_core::Language;
-use fg_extension::{CodeGeneration, FreeMember, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda, TypeDeclaration, TypeFields, TypeMember};
+use fg_extension::{CodeGeneration, FreeMember, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember};
 use tree_sitter::Tree;
 
 use crate::providers::providers;
@@ -216,6 +216,17 @@ pub fn declared_lambda(tree: &Tree, source: &str, language: Language, member: &T
 /// (`Extension::name_site`).
 pub fn name_site(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<NameSite> {
     providers().extensions.iter().find_map(|extension| extension.name_site(language.id(), tree, source, byte))
+}
+
+/// Where `source` names types that nothing in it declares
+/// (`Extension::types_in_use`).
+pub fn types_in_use(tree: &Tree, source: &str, language: Language) -> Vec<TypeInUse> {
+    providers()
+        .extensions
+        .iter()
+        .map(|extension| extension.types_in_use(language.id(), tree, source))
+        .find(|used| !used.is_empty())
+        .unwrap_or_default()
 }
 
 /// What `this` is in the function that starts at byte `at`

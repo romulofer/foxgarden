@@ -739,6 +739,10 @@ impl ExtensionHandle {
         self.extension.declared_types(language_id, path, source)
     }
 
+    pub fn types_in_use(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str) -> Vec<crate::TypeInUse> {
+        self.extension.types_in_use(language_id, tree, source)
+    }
+
     pub fn name_site(
         &self,
         language_id: &str,

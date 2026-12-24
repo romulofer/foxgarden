@@ -56,7 +56,20 @@ pub trait TypeLibrary: Send + Sync {
         Vec::new()
     }
 
-    /// The types, and the functions called on nothing, that a file in
+    /// Whether `name`, in full, stands for a type, one that `has_type` does not
+    /// know as it is another name for that included.
+    fn has_type_name(&self, name: &str) -> bool {
+        self.has_type(name)
+    }
+
+    /// Whether it has any type in the package `name`. A file that imports one it
+    /// does not know may have any name from there.
+    fn has_package(&self, _name: &str) -> bool {
+        false
+    }
+
+    /// The types, and the functions called on nothing or on a type
+    /// ([`FreeMember::holder`]), that a file in
     /// `language_id` can use and whose names fit `typed` ([`crate::match_name`]),
     /// its first letter as written. The best `limit` of them, best first; those
     /// hardly meant are `is_common`, which lists them after all others. Asked

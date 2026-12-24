@@ -77,6 +77,7 @@ pub(super) fn folder_entries(folder: &Path, current: &Path, implied_extensions: 
                     is_common: false,
                     lambda: None,
                     import: None,
+                    written: None,
                 });
             }
             let stem = implied_extensions
@@ -90,6 +91,7 @@ pub(super) fn folder_entries(folder: &Path, current: &Path, implied_extensions: 
                 is_common: false,
                 lambda: None,
                 import: None,
+                written: None,
             })
         })
         .collect();

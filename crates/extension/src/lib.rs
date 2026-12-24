@@ -53,7 +53,7 @@ pub use analyzers::{
 pub use arguments::split_arguments;
 pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
-    CallTarget, CodeGeneration, FreeMember, GivenValue, LambdaParameter, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, StepKind, TakenLambda, TypeDeclaration, TypeFields, TypeMember,
+    CallTarget, CodeGeneration, FreeMember, GivenValue, LambdaParameter, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, StepKind, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember,
     Visibility, split_name,
 };
 pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
@@ -1014,7 +1014,9 @@ pub trait Extension: Send + Sync {
 
     /// The types `source`, the file at `path`, declares outside of any other,
     /// each a [`FreeMember`] of the kind [`MemberKind::Type`] that extends none,
-    /// with a `lambda` when a function may stand for a value of it.
+    /// with a `lambda` when a function may stand for a value of it. Then the
+    /// methods that any file may call without a value of such a type, each with
+    /// the type as its [`FreeMember::holder`].
     /// Called for every file of the languages in
     /// `Contributions::declared_type_languages`, off the UI thread, and without
     /// a tree: a project has thousands of files, and parsing one takes far
@@ -1035,6 +1037,13 @@ pub trait Extension: Send + Sync {
     /// string, after a `.`, or where it is the name of a new declaration.
     fn name_site(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Option<NameSite> {
         None
+    }
+
+    /// Where `source` names types that nothing in it declares, each by the first
+    /// part of its name: `Map` of `Map.Entry`. Not those written in full, and
+    /// none that is not sure to be a type.
+    fn types_in_use(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str) -> Vec<TypeInUse> {
+        Vec::new()
     }
 
     /// The function that `described`, the `detail` a language server gives with a

@@ -48,6 +48,7 @@ pub(super) fn properties_completion_candidates(properties: &[ConfigProperty]) ->
             is_common: false,
             lambda: None,
             import: None,
+            written: None,
         })
         .collect()
 }
@@ -92,6 +93,7 @@ pub(super) fn yaml_completion_candidates(
             is_common: false,
             lambda: None,
             import: None,
+            written: None,
         });
     }
 

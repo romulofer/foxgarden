@@ -2323,6 +2323,7 @@ impl eframe::App for FoxGardenApp {
         );
         self.lsp.files_changed_on_disk(&file_events.changed);
         self.config_properties.free_members.files_changed(file_events.changed.keys());
+        self.config_properties.type_library.files_changed(file_events.changed.keys());
         // Rebuilding the tree is a full directory walk, and a single
         // external action (a `git checkout`, an unzip) arrives as a burst
         // of individual create/delete events — so the rebuild is deferred

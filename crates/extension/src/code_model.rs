@@ -211,6 +211,10 @@ pub struct FreeMember {
     /// What another file imports it by (`Extension::import_edit`).
     pub qualified_name: String,
     pub visibility: Visibility,
+    /// The type it is written after, in full, `shop.Mappers` for
+    /// `Mappers.toDto(order)`. Another file imports that one then, unless it has
+    /// the member itself already. `None` for one that is written alone.
+    pub holder: Option<String>,
 }
 
 /// Where a [`FreeMember`] can be used.
@@ -255,6 +259,17 @@ impl NameSite {
     pub fn has(&self, name: &str) -> bool {
         self.known.iter().any(|known| split_name(known).1 == name)
     }
+}
+
+/// A type that a file names (`Extension::types_in_use`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeInUse {
+    pub range: std::ops::Range<usize>,
+    /// It is in the body of a type of the file, so it may be one declared
+    /// inside of what that extends.
+    pub is_in_a_body: bool,
+    /// It is called, so it may be a function too: `Column()` in Kotlin.
+    pub is_called: bool,
 }
 
 /// The package of `qualified_name`, empty when it has none, and its own name.
@@ -329,6 +344,9 @@ pub struct ReceiverType {
     /// written alone in a lambda is a member of depends on the function the
     /// lambda is given to: that function's `this`, else the type around.
     pub otherwise: Option<Box<ReceiverType>>,
+    /// Of a supertype that only hands its methods on: the types whose methods
+    /// it keeps to itself.
+    pub excluded: Vec<ReceiverType>,
 }
 
 impl ReceiverType {

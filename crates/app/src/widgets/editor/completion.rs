@@ -70,6 +70,8 @@ pub struct CompletionItem {
     pub lambda: Option<TakenLambda>,
     /// What the file has to import to use it, in full.
     pub import: Option<String>,
+    /// What goes in where that is not the label: `Mappers.toDto` for `toDto`.
+    pub written: Option<String>,
 }
 
 impl CompletionItem {
@@ -88,6 +90,7 @@ impl CompletionItem {
             is_common: member.is_common,
             lambda: member.lambda.filter(|lambda| lambda.told_by.is_empty()),
             import: None,
+            written: None,
         }
     }
 }
@@ -701,7 +704,7 @@ fn is_known_to_fit(item: &CompletionItem) -> bool {
 }
 
 /// Applies `item` at the popup's position: replaces
-/// `text[anchor_char..cursor_char]` with `item.label`, plain prefix-replace
+/// `text[anchor_char..cursor_char]` with `item.label` (or `item.written`), plain prefix-replace
 /// for `Word`/`Keyword`/`Field`. For `Method`, appends `()` and places the
 /// cursor between the parens (`has_params`) or right after, or `{ }` with the
 /// cursor in it (`lambda`; between the parens before it when other values are
@@ -719,22 +722,23 @@ pub(super) fn insert_completion(
     let anchor_byte = char_to_byte(text, anchor_char);
     let cursor_byte = char_to_byte(text, cursor_char);
 
+    let name = item.written.as_ref().unwrap_or(&item.label);
     let after = &text[cursor_byte..];
     let has_lambda = item.lambda.is_some() && after.trim_start_matches(' ').starts_with('{');
     let needs_others = item.lambda.as_ref().is_some_and(|lambda| lambda.after_others);
     let is_called = after.starts_with('(') || (has_lambda && !needs_others);
     let body = match (item.kind, &item.lambda) {
-        (CompletionKind::Method, _) if is_called => item.label.clone(),
+        (CompletionKind::Method, _) if is_called => name.clone(),
         (CompletionKind::Method, Some(lambda)) if !has_lambda => {
             let header = lambda_header(lambda);
             match lambda.after_others {
-                true => format!("{}({CURSOR_MARKER}) {{ {header}}}", item.label),
-                false => format!("{} {{ {header}{CURSOR_MARKER} }}", item.label),
+                true => format!("{}({CURSOR_MARKER}) {{ {header}}}", name),
+                false => format!("{} {{ {header}{CURSOR_MARKER} }}", name),
             }
         }
-        (CompletionKind::Method, _) if item.has_params => format!("{}({CURSOR_MARKER})", item.label),
-        (CompletionKind::Method, _) => format!("{}()", item.label),
-        _ => item.label.clone(),
+        (CompletionKind::Method, _) if item.has_params => format!("{}({CURSOR_MARKER})", name),
+        (CompletionKind::Method, _) => format!("{}()", name),
+        _ => name.clone(),
     };
     let cursor_offset = body
         .find(CURSOR_MARKER)
@@ -842,6 +846,7 @@ fn completion_item_from_lsp(item: lsp_types::CompletionItem) -> (CompletionItem,
         is_common: false,
         lambda: None,
         import: None,
+        written: None,
     };
     (item, insertion)
 }

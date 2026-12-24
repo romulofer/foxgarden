@@ -25,6 +25,7 @@ mod find;
 mod folding;
 mod function_types;
 mod hover;
+mod missing_imports;
 mod multi_cursor;
 mod name_completion;
 mod painting;
@@ -55,6 +56,7 @@ pub use codegen::{
 pub use completion::CompletionState;
 pub(crate) use completion::show_list as show_completion_list;
 pub use hover::HoverState;
+pub use missing_imports::MissingImports;
 pub use parameter_info::ParameterInfoState;
 pub use peek::PeekState;
 pub use references::FindReferencesState;

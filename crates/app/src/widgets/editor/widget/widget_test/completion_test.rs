@@ -1666,9 +1666,11 @@ fn a_dot_offers_what_lombok_takes_from_other_types() {
         ("Entity.java", "import lombok.experimental.SuperBuilder;\n@SuperBuilder\nabstract class Entity {\n    Long id;\n}\n"),
         ("Sale.java", "import lombok.experimental.SuperBuilder;\n@SuperBuilder\nclass Sale extends Entity {\n    int total;\n}\n"),
         ("Order.java", "import lombok.experimental.*;\n@SuperBuilder @FieldNameConstants\nclass Order extends Sale {\n    Customer customer;\n}\n"),
-        ("Customer.java", "import lombok.experimental.Delegate;\nclass Customer {\n    @Delegate private Address address;\n    String name;\n}\n"),
+        ("Customer.java", "import lombok.experimental.Delegate;\nclass Customer {\n    @Delegate(excludes = Closed.class) private Address address;\n    String name;\n}\n"),
         ("Address.java", "class Address extends Place {\n    int number;\n    static void check() { }\n    Street street() { return null; }\n}\n"),
-        ("Place.java", "class Place {\n    int floor;\n    int height(int above) { return 0; }\n}\n"),
+        ("Place.java", "class Place {\n    int floor;\n    int height(int above) { return 0; }\n    Street way() { return null; }\n    Street way(int from) { return null; }\n    Street wall() { return null; }\n}\n"),
+        ("Closed.java", "interface Closed extends Walled {\n    Street way();\n}\n"),
+        ("Walled.java", "interface Walled {\n    Street wall();\n}\n"),
         ("Street.java", "class Street {\n    String name;\n}\n"),
     ] {
         std::fs::write(dir.path().join(name), source).unwrap();
@@ -1685,7 +1687,9 @@ fn a_dot_offers_what_lombok_takes_from_other_types() {
         ("Sale.builder().id(1L)@.", &["total", "build", "id"]),
         ("Order.Fields@.", &["customer"]),
         // Neither its fields nor what is static.
-        ("customer@.", &["name", "street", "height"]),
+        ("customer@.", &["name", "street", "height", "way"]),
+        ("customer.way(1)@.", &["name"]),
+        ("customer.way()@.", &[]),
         ("customer.street()@.", &["name"]),
         ("customer.number@.", &[]),
     ] {
@@ -2263,6 +2267,7 @@ impl fg_extension::TypeLibrary for Dsl {
                 type_parameters: Vec::new(),
                 qualified_name: qualified_name.to_string(),
                 visibility: Visibility::Everywhere,
+                holder: None,
             })
         });
         told.filter(|free| name.is_none_or(|name| free.member.name == name)).collect()

@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use fg_core::{Document, FileKind, FileNode, Language, Project};
 use ropey::Rope;
-use syntax::{FreeMember, IncrementalParser, Visibility};
+use syntax::{FreeMember, IncrementalParser, MemberKind, Visibility};
 
 /// What tells a changed file from the one read: its time and size, or only the
 /// revision of the buffer it was read from.
@@ -25,9 +25,13 @@ type Stamp = (Option<SystemTime>, u64);
 struct ReadFile {
     path: PathBuf,
     stamp: Stamp,
+    /// What the outermost of its types are declared in.
+    package: String,
     /// Functions and properties.
     members: Arc<Vec<FreeMember>>,
     types: Arc<Vec<FreeMember>>,
+    /// The methods called on one of the types.
+    statics: Option<Arc<Vec<FreeMember>>>,
 }
 
 /// The buffer of a tab that differs from its file.
@@ -60,6 +64,15 @@ impl FreeMembers {
         files.flat_map(|file| file.types.iter().map(|type_| (file.path.as_path(), type_)))
     }
 
+    /// The methods called on a type that a file in `reader`, one of `package`,
+    /// may use, each with the file that declares it.
+    pub fn statics_seen_from(&self, reader: Language, package: &str) -> impl Iterator<Item = (&Path, &FreeMember)> {
+        let languages = std::iter::once(reader).chain(syntax::languages_read_by(reader));
+        let files = languages.flat_map(|language| self.files.get(language.id()).into_iter().flatten());
+        let seen = move |file: &ReadFile, free: &FreeMember| free.visibility == Visibility::Everywhere || file.package == package;
+        files.flat_map(move |file| file.statics.iter().flat_map(|statics| statics.iter()).filter(move |free| seen(file, free)).map(|free| (file.path.as_path(), free)))
+    }
+
     /// The types that a file in `reader` may use, each with the file that
     /// declares it and that one's language.
     pub fn types_seen_from(&self, reader: Language) -> impl Iterator<Item = (&Path, Language, &FreeMember)> {
@@ -77,6 +90,11 @@ impl FreeMembers {
     pub fn text_of(&self, path: &Path) -> Option<String> {
         let unsaved = self.unsaved.iter().find(|tab| tab.path == path);
         unsaved.map(|tab| tab.text.to_string()).or_else(|| std::fs::read_to_string(path).ok())
+    }
+
+    #[cfg(test)]
+    pub fn paths(&self, language: Language) -> impl Iterator<Item = &Path> {
+        self.files.get(language.id()).into_iter().flatten().map(|file| file.path.as_path())
     }
 
     /// Reads the files of `project` in `language` and those it reads, at once.
@@ -152,6 +170,13 @@ impl FreeMembersState {
     /// Whether files are being read.
     pub fn reading(&self) -> bool {
         self.reading.is_some()
+    }
+
+    /// Whether `found` has the types of `language` and of those it reads as they
+    /// are now.
+    pub fn has_types_of(&self, language: Language) -> bool {
+        let mut languages = std::iter::once(language).chain(syntax::languages_read_by(language));
+        self.reading.is_none() && languages.all(|language| self.read.contains(&language) && self.found.files.contains_key(language.id()))
     }
 
     /// Reads the files of `project` in `language`, one of which was just edited,
@@ -250,8 +275,10 @@ fn read_files(language: Language, paths: Vec<PathBuf>, found: &FreeMembers) -> V
         } else {
             Vec::new()
         };
-        let types = syntax::declared_types(&path, &source, language);
-        Some(ReadFile { path, stamp, members: Arc::new(members), types: Arc::new(types) })
+        let declared = syntax::declared_types(&path, &source, language).into_iter();
+        let (types, statics): (Vec<_>, Vec<_>) = declared.partition(|free| free.member.kind == MemberKind::Type);
+        let package = types.first().map(|free| syntax::split_name(&free.qualified_name).0.to_string()).unwrap_or_default();
+        Some(ReadFile { path, stamp, package, members: Arc::new(members), types: Arc::new(types), statics: (!statics.is_empty()).then(|| Arc::new(statics)) })
     };
     paths.into_iter().filter_map(read).collect()
 }

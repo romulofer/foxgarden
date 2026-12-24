@@ -2067,6 +2067,8 @@ pub fn show(
         }
     }
 
+    super::missing_imports::mark(ui.ctx(), doc, parser.as_ref(), project, lsp, config_properties, &old_text);
+
     // Dot-completion's own trigger: typing `.` right after something with
     // members (`ends_a_receiver`) opens the popup anchored at the cursor
     // (right after the dot — nothing typed yet, so every resolved member
@@ -3166,6 +3168,7 @@ fn word_popup(
         is_common: false,
         lambda: None,
         import: None,
+        written: None,
     }));
     CompletionState::open_for_a_new_name(anchor_byte, candidates)
 }
@@ -3198,6 +3201,7 @@ fn word_completion_candidates(
             is_common: false,
             lambda: None,
             import: None,
+            written: None,
         })
         .collect();
 
@@ -3216,6 +3220,7 @@ fn word_completion_candidates(
         is_common: false,
         lambda: None,
         import: None,
+        written: None,
     }));
 
     candidates.extend(keywords.into_iter().map(|label| CompletionItem {
@@ -3226,6 +3231,7 @@ fn word_completion_candidates(
         is_common: false,
         lambda: None,
         import: None,
+        written: None,
     }));
 
     candidates
@@ -3499,6 +3505,44 @@ fn called_members(language: Language, tree: &Tree, source: &str, start: usize, k
     of_types.or_else(|| unqualified.map(|name| types.free_overloads(&name, &edited))).unwrap_or_default()
 }
 
+/// The types that a file has from what its own extend, declared inside of them.
+pub(super) struct TypesInherited<'a> {
+    /// By their own names. Constants too, which read the same.
+    names: HashSet<String>,
+    /// What of the library is extended, by its names in full.
+    of_library: Vec<String>,
+    library: &'a dyn TypeLibrary,
+}
+
+impl TypesInherited<'_> {
+    pub fn has(&self, name: &str) -> bool {
+        self.names.contains(name) || self.of_library.iter().any(|holder| self.library.has_type(&format!("{holder}.{name}")))
+    }
+}
+
+/// Those of the file at `path`, whose text is `source`. `None` when something it
+/// extends is not found.
+pub(super) fn types_inherited<'a>(
+    language: Language,
+    tree: &Tree,
+    source: &str,
+    library: &'a dyn TypeLibrary,
+    free_members: &FreeMembers,
+    path: &Path,
+) -> Option<TypesInherited<'a>> {
+    let edited = Rc::new(ParsedFile { language, tree: tree.clone(), source: source.to_string() });
+    let types = TypeLookup::new(language, KnownTypes { project: None, library: Some(library), free_members, path }, edited);
+    let mut inherited = TypesInherited { names: HashSet::new(), of_library: Vec::new(), library };
+    for place in types.ancestors()? {
+        inherited.names.extend(types.members(&place, MemberView::StaticInside).into_iter().map(|member| member.name));
+        if let TypePlace::Library { type_name, .. } = &place {
+            let all = library.type_and_supertypes(language.id(), type_name);
+            inherited.of_library.extend(all.iter().map(|name| before_arguments(name)));
+        }
+    }
+    Some(inherited)
+}
+
 /// Where the types a file uses are told, apart from the file itself.
 #[derive(Clone, Copy)]
 struct KnownTypes<'a> {
@@ -3513,6 +3557,10 @@ struct KnownTypes<'a> {
 /// be given the other's value, and a lambda's value is followed again for each
 /// one after it.
 const MAX_MEMBER_STEPS: usize = 256;
+
+/// How many types those of one file may extend for the names they have to be
+/// looked for.
+const MAX_ANCESTORS: usize = 200;
 
 /// How many types a type's inherited members are looked for in.
 const MAX_SUPERTYPES: usize = 32;
@@ -3559,9 +3607,26 @@ fn before_arguments(type_name: &str) -> String {
 /// A type whose members another has.
 struct Ancestor {
     place: TypePlace,
-    /// The other does not extend it: it hands calls on to one, so only the
-    /// methods are its own too.
-    is_delegate: bool,
+    /// Set where the other does not extend it, but hands calls on to one: only
+    /// the methods are its own too, and none of these.
+    delegate: Option<Rc<Vec<TypeMember>>>,
+}
+
+impl Ancestor {
+    /// Those of its `members` that the other has too.
+    fn handed_on(&self, mut members: Vec<TypeMember>) -> Vec<TypeMember> {
+        if let Some(excluded) = &self.delegate {
+            members.retain(|member| member.kind == MemberKind::Method && !excluded.iter().any(|known| is_overridden_by(member, known)));
+        }
+        members
+    }
+
+    /// Whether the other has `step` where this one does.
+    fn hands_on(&self, step: &MemberStep) -> bool {
+        let Some(excluded) = &self.delegate else { return true };
+        let is_it = |known: &TypeMember| known.name == step.name && Some(known.params.len()) == step.arguments;
+        step.arguments.is_some() && !excluded.iter().any(is_it)
+    }
 }
 
 /// Finds the types dot-completion goes through in the project's files and its
@@ -3665,9 +3730,9 @@ impl<'a> TypeLookup<'a> {
         let mut members = own;
         if let Some(view) = inherited_view {
             let own_places = places.len();
-            for Ancestor { place, is_delegate } in self.up_from(places).skip(own_places) {
-                let mut inherited = self.members(&place, if is_delegate { MemberView::Outside } else { view });
-                inherited.retain(|member| !is_delegate || member.kind == MemberKind::Method);
+            for ancestor in self.up_from(places).skip(own_places) {
+                let view = if ancestor.delegate.is_some() { MemberView::Outside } else { view };
+                let mut inherited = ancestor.handed_on(self.members(&ancestor.place, view));
                 inherited.retain(|member| !members.iter().any(|own| is_overridden_by(member, own)));
                 members.extend(inherited);
             }
@@ -3762,7 +3827,7 @@ impl<'a> TypeLookup<'a> {
     /// there is none.
     fn in_common(&self, places: &[TypePlace], others: Vec<ReceiverType>, asked: &Rc<ParsedFile>, steps_left: &mut usize) -> Option<Found> {
         let all_up_from = |places: &[TypePlace]| -> Vec<TypePlace> {
-            let sources = self.up_from(places.to_vec()).filter(|ancestor| !ancestor.is_delegate).map(|ancestor| ancestor.place);
+            let sources = self.up_from(places.to_vec()).filter(|ancestor| ancestor.delegate.is_none()).map(|ancestor| ancestor.place);
             let with_the_librarys = |place: TypePlace| match (&place, self.known.library) {
                 (TypePlace::Library { type_name, file }, Some(library)) => {
                     let names = library.type_and_supertypes(self.reader.id(), type_name).into_iter();
@@ -3791,6 +3856,7 @@ impl<'a> TypeLookup<'a> {
             steps: Vec::new(),
             is_the_receivers: false,
             otherwise: None,
+            excluded: Vec::new(),
         };
         Some((found, vec![common]))
     }
@@ -3849,10 +3915,13 @@ impl<'a> TypeLookup<'a> {
         written_in: &Rc<ParsedFile>,
         steps_left: &mut usize,
     ) -> Option<(ReceiverType, Rc<ParsedFile>)> {
-        let is_call = step.arguments.is_some();
         self.up_from(places.to_vec())
-            .filter(|ancestor| is_call || !ancestor.is_delegate)
-            .find_map(|ancestor| self.member_type(&ancestor.place, step, written_in, steps_left))
+            .find_map(|ancestor| {
+                if !ancestor.hands_on(step) {
+                    return None;
+                }
+                self.member_type(&ancestor.place, step, written_in, steps_left)
+            })
             .or_else(|| self.member_extension_type(found, places, step, written_in, steps_left))
             .or_else(|| self.free_member_type(found, places, step, written_in, steps_left))
             .or_else(|| self.library_extension_type(places, step, written_in, steps_left))
@@ -4217,8 +4286,9 @@ impl<'a> TypeLookup<'a> {
         };
         places.iter().for_each(|place| add(named(place, owner.view)));
         if let Some(view) = inherited_view(owner.view) {
-            for Ancestor { place, is_delegate } in self.up_from(places.clone()).skip(places.len()) {
-                add(named(&place, if is_delegate { MemberView::Outside } else { view }));
+            for ancestor in self.up_from(places.clone()).skip(places.len()) {
+                let view = if ancestor.delegate.is_some() { MemberView::Outside } else { view };
+                add(ancestor.handed_on(named(&ancestor.place, view)));
             }
             let extending = self.extending(&owner, &places, asked).into_iter().map(|(free, _)| free.member);
             add(extending.filter(|member| member.kind == MemberKind::Method && member.name == name).collect());
@@ -4255,7 +4325,7 @@ impl<'a> TypeLookup<'a> {
         // Its own too when no place tells of it: its file may be named after
         // another type.
         let mut names: Vec<String> = Some(found.type_name.clone()).filter(|name| !name.is_empty()).into_iter().collect();
-        for ancestor in self.up_from(places.to_vec()).filter(|ancestor| !ancestor.is_delegate) {
+        for ancestor in self.up_from(places.to_vec()).filter(|ancestor| ancestor.delegate.is_none()) {
             match (ancestor.place, self.known.library) {
                 (TypePlace::Source { type_name, .. }, _) => names.push(type_name),
                 (TypePlace::Library { type_name, .. }, Some(library)) => {
@@ -4339,20 +4409,21 @@ impl<'a> TypeLookup<'a> {
     /// on and then the libraries', which tell what they inherit themselves.
     fn up_from(&self, places: Vec<TypePlace>) -> impl Iterator<Item = Ancestor> {
         let mut seen = places.clone();
-        let own = places.into_iter().map(|place| Ancestor { place, is_delegate: false });
+        let own = places.into_iter().map(|place| Ancestor { place, delegate: None });
         let is_source = |ancestor: &Ancestor| matches!(ancestor.place, TypePlace::Source { .. });
         let (mut next, mut of_libraries): (VecDeque<_>, VecDeque<_>) = own.partition(is_source);
         std::iter::from_fn(move || {
             let ancestor = next.pop_front().or_else(|| of_libraries.pop_front())?;
             if let TypePlace::Source { type_name, file } = &ancestor.place {
                 for supertype in syntax::supertypes(&file.tree, &file.source, file.language, type_name) {
-                    let is_delegate = ancestor.is_delegate || supertype.view == MemberView::Outside;
+                    let is_delegate = supertype.view == MemberView::Outside;
+                    let delegate = ancestor.delegate.clone().or_else(|| is_delegate.then(|| Rc::new(self.excluded_by(&supertype, file))));
                     for place in self.places_of(&supertype, file) {
                         if seen.iter().any(|known| known.is(&place)) {
                             continue;
                         }
                         seen.push(place.clone());
-                        let found = Ancestor { place, is_delegate };
+                        let found = Ancestor { place, delegate: delegate.clone() };
                         if is_source(&found) { next.push_back(found) } else { of_libraries.push_back(found) }
                     }
                 }
@@ -4360,6 +4431,44 @@ impl<'a> TypeLookup<'a> {
             Some(ancestor)
         })
         .take(MAX_SUPERTYPES)
+    }
+
+    /// What the types that the edited file declares are and extend. `None` when
+    /// one of those is not found.
+    fn ancestors(&self) -> Option<Vec<TypePlace>> {
+        let file = self.edited();
+        let own = syntax::declared_types(self.known.path, &file.source, file.language).into_iter();
+        let own: Vec<FreeMember> = own.filter(|free| free.member.kind == MemberKind::Type && free.visibility != Visibility::OtherLanguages).collect();
+        let package = own.first().map(|first| syntax::split_name(&first.qualified_name).0.to_string()).unwrap_or_default();
+        let path = |free: &FreeMember| free.qualified_name[package.len()..].trim_start_matches('.').to_string();
+        let mut places: Vec<TypePlace> = own.iter().map(|free| TypePlace::Source { type_name: path(free), file: file.clone() }).collect();
+        let mut at = 0;
+        while let Some(place) = places.get(at).cloned() {
+            at += 1;
+            let TypePlace::Source { type_name, file } = place else { continue };
+            for supertype in syntax::supertypes(&file.tree, &file.source, file.language, &type_name) {
+                let found = self.places_of(&supertype, &file);
+                if found.is_empty() || places.len() > MAX_ANCESTORS {
+                    return None;
+                }
+                for place in found {
+                    if !places.iter().any(|known| known.is_of_type(&place)) {
+                        places.push(place);
+                    }
+                }
+            }
+        }
+        Some(places)
+    }
+
+    /// The methods of the types that `supertype`, told of in `file`, excludes.
+    fn excluded_by(&self, supertype: &ReceiverType, file: &Rc<ParsedFile>) -> Vec<TypeMember> {
+        let places: Vec<TypePlace> = supertype.excluded.iter().flat_map(|excluded| self.places_of(excluded, file)).collect();
+        if places.is_empty() {
+            return Vec::new();
+        }
+        let all: Vec<Ancestor> = self.up_from(places).collect();
+        all.iter().flat_map(|ancestor| self.members(&ancestor.place, MemberView::Outside)).collect()
     }
 
     /// The methods that the type `type_name` of the edited file can still
@@ -4374,7 +4483,7 @@ impl<'a> TypeLookup<'a> {
         // By name and number of parameters: overridden already, or not to be.
         let of = |method: &TypeMember| (method.name.clone(), method.params.len());
         let mut settled: HashSet<(String, usize)> = methods(&own, MemberView::Inside).iter().map(of).collect();
-        let mut above = self.up_from(vec![own]).skip(1).filter(|ancestor| !ancestor.is_delegate).peekable();
+        let mut above = self.up_from(vec![own]).skip(1).filter(|ancestor| ancestor.delegate.is_none()).peekable();
         above.peek()?;
         let mut found = Vec::new();
         for Ancestor { place, .. } in above {
