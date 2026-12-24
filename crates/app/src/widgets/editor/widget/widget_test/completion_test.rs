@@ -1313,6 +1313,8 @@ fn a_lambdas_parameter_is_what_the_projects_function_gives_it() {
         ("Order.java", "package shop;\nclass Order {\n    Customer customer;\n}\n"),
         ("Customer.java", "package shop;\nclass Customer {\n    int age;\n}\n"),
         ("Cell.kt", "package api\nclass Cell<T>(val value: T) {\n    fun each(by: (T) -> Unit) { }\n}\n"),
+        ("Held.java", "package api;\nclass Held<T> {\n    Held(T first, java.util.function.Consumer<T> by) { }\n    static class Part { Part(java.util.function.Consumer<Customer> by) { } }\n}\n"),
+        ("Page.kt", "package api\nclass Page<T>(val title: String = \"\", by: Page<T>.(T) -> Unit)\nfun interface Check { fun check(customer: Customer): Boolean }\n"),
         ("Tools.kt", "package shop\nfun <T> held(data: T): Cell<T> = Cell(data)\nfun Order.owner(by: (Customer) -> Unit) { }\nfun <T> T.logged(): T = this\nfun opened(by: (Order) -> Unit) { }\n"),
     ] {
         std::fs::write(dir.path().join(name), source).unwrap();
@@ -1328,9 +1330,27 @@ fn a_lambdas_parameter_is_what_the_projects_function_gives_it() {
         "Reply.ok(order).turned(o -> o.customer).data@.",
         "own(c -> c@.);",
         "new Cell<>(order.customer).each(c -> c@.);",
+        // Given to what creates a value.
+        "new Held<>(order.customer, c -> c@.);",
+        "new Held<Customer>(null, c -> { c@. });",
+        "new Held.Part(c -> c@.);",
     ] {
         assert_eq!(offered_after(Language::Java, till, body, &project), Some(vec!["age".to_string()]), "{body}");
     }
+    for source in [
+        "class Mine extends Held<Customer> {\n    Mine() {\n        BODY\n    }\n}\n",
+        "class Outer {\n    static class Mine extends Held<Customer> {\n        Mine() {\n            BODY\n        }\n    }\n}\n",
+    ] {
+        for body in ["super(null, c -> c@.);", "super(null, c -> c@.)", "super(null, c -> { c@. });"] {
+            assert_eq!(offered_after(Language::Java, source, body, &project), Some(vec!["age".to_string()]), "{body} {source}");
+        }
+    }
+    let sum = "enum Sum {\n    BODY\n    Sum(int at, java.util.function.Consumer<Customer> by) { }\n    Sum() { AFTER }\n}\n";
+    for body in ["ADD(1, c -> c@.);", "ADD(1, c -> { c@. }), LESS(2, c -> { });"] {
+        assert_eq!(offered_after(Language::Java, &sum.replace("AFTER", ""), body, &project), Some(vec!["age".to_string()]), "{body}");
+    }
+    let this = sum.replace("BODY", "ADD;").replace("AFTER", "BODY");
+    assert_eq!(offered_after(Language::Java, &this, "this(1, c -> c@.);", &project), Some(vec!["age".to_string()]));
 
     let free_members = FreeMembers::of_project(Language::Kotlin, &project);
     let shop = "package shop\nclass Shop(val order: Order, val cell: Cell<Customer>) {\n    fun run() {\n        BODY\n    }\n}\n";
@@ -1344,8 +1364,27 @@ fn a_lambdas_parameter_is_what_the_projects_function_gives_it() {
         "order.owner { it@. }",
         "order.customer.logged()@.",
         "opened { it.customer@. }",
+        "Held(order.customer) { it@. }",
+        "Page<Customer> { it@. }",
+        "Page<Customer>(\"a\") { c -> c@. }",
+        "Rule<Customer> { it@. }",
+        "Held.Part { it@. }",
+        "api.Page<Customer> { it@. }",
+        "api.Page<Customer>(\"a\") { c -> c@. }",
+        "val page = object : Page<Customer>(\"a\", { it@. }) { }",
+        "val all: List<Customer> = order.all\n        all.sortedWith(compareBy { it@. })",
     ] {
         let offered = offered_with(Language::Kotlin, shop, body, KnownTypes { free_members: &free_members, ..known(Some(&project), None) }).unwrap_or_default();
+        assert_eq!(offered.first().map(String::as_str), Some("age"), "{body}: {offered:?}");
+    }
+    for (source, body) in [
+        ("BODY\n", "class Mine : Page<Customer>(\"a\", { it@. })"),
+        ("BODY\n", "class Mine(val at: Int) : Page<Customer>(\"a\", { c -> c@. }) { }"),
+        ("class Mine : Page<Customer> {\n    BODY\n}\n", "constructor() : super(\"a\", { it@. })"),
+        ("class Mine(at: Int, by: (Customer) -> Unit) {\n    BODY\n}\n", "constructor() : this(1, { it@. })"),
+        ("enum class Mine(at: Int, by: (Customer) -> Unit) {\n    BODY\n}\n", "ADD(1, { it@. }), LESS(2, { })"),
+    ] {
+        let offered = offered_with(Language::Kotlin, source, body, KnownTypes { free_members: &free_members, ..known(Some(&project), None) }).unwrap_or_default();
         assert_eq!(offered.first().map(String::as_str), Some("age"), "{body}: {offered:?}");
     }
 }
