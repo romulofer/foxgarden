@@ -25,9 +25,10 @@ pub(super) fn import_candidates(language: Language) -> Vec<CompletionItem> {
         .map(|candidate| CompletionItem {
             label: candidate.name,
             kind: CompletionKind::Annotation,
-            detail: Some(candidate.qualified_name),
+            detail: Some(candidate.qualified_name.clone()),
             has_params: false,
             is_common: false,
+            import: Some(candidate.qualified_name),
         })
         .collect()
 }
@@ -53,7 +54,7 @@ pub(super) fn apply_with_import(
     completed_text: String,
     cursor_after_label: usize,
 ) -> (String, usize) {
-    let Some(qualified_name) = item.detail.as_deref() else {
+    let Some(qualified_name) = item.import.as_deref() else {
         return (completed_text, cursor_after_label);
     };
     let Some(edit) = import_edit(tree, old_text, language, qualified_name) else {

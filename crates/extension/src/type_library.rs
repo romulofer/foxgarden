@@ -23,6 +23,13 @@ pub trait TypeLibrary: Send + Sync {
     /// no such member, or its type is not told.
     fn member_type(&self, language_id: &str, type_name: &str, step: &MemberStep) -> Option<(String, MemberView)>;
 
+    /// `type_name` and every type it extends or implements, the nearest first,
+    /// each named as the library does. For the project's functions that extend
+    /// one of them ([`crate::FreeMember`]).
+    fn type_and_supertypes(&self, _language_id: &str, type_name: &str) -> Vec<String> {
+        vec![type_name.to_string()]
+    }
+
     /// Whether [`Self::member_type`] tells more once `step.given` has the types
     /// of the values it is called with, as for Java's `List.of(order)`. They
     /// are not looked for otherwise.

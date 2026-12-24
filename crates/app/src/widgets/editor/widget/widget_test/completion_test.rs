@@ -31,7 +31,13 @@ fn dot_completion_candidates(
     receiver: &str,
     project: Option<&fg_core::Project>,
 ) -> Option<Vec<CompletionItem>> {
-    super::super::dot_completion_candidates(language, tree, source, cursor_byte, receiver, project, None)
+    super::super::dot_completion_candidates(language, tree, source, cursor_byte, receiver, known(project, None))
+}
+
+/// Without what the project's files declare outside of any type.
+fn known<'a>(project: Option<&'a fg_core::Project>, library: Option<&'a dyn fg_extension::TypeLibrary>) -> KnownTypes<'a> {
+    static NONE: std::sync::LazyLock<FreeMembers> = std::sync::LazyLock::new(FreeMembers::default);
+    KnownTypes { project, library, free_members: &NONE, path: Path::new("") }
 }
 
 #[test]
@@ -1339,7 +1345,7 @@ fn a_dot_offers_the_members_of_a_librarys_type() {
         let source = format!("import java.util.List;\nclass Shop {{\n    List<Order> all;\n    void run(Order order, Orders orders) {{\n        {body}.x;\n    }}\n}}\n");
         let receiver = body.rsplit(|c: char| !c.is_alphanumeric()).next().unwrap();
         let end = source.find(".x;").unwrap();
-        let items = super::super::dot_completion_candidates(Language::Java, &tree_of(&source), &source, end, receiver, Some(&project), library)?;
+        let items = super::super::dot_completion_candidates(Language::Java, &tree_of(&source), &source, end, receiver, known(Some(&project), library))?;
         let state = CompletionState::open(0, items);
         Some(state.visible("", 0).into_iter().map(|item| item.label.clone()).collect::<Vec<_>>())
     };
@@ -1402,7 +1408,7 @@ fn a_dot_after_a_call_follows_the_values_it_is_given() {
     let offered = |head: &str, body: &str| {
         let source = format!("import org.data.Samples;\nimport static org.data.Samples.*;\n{head} {{\n    void run(Order order) {{\n        {body}.x;\n    }}\n}}\n");
         let end = source.find(".x;").unwrap();
-        let items = super::super::dot_completion_candidates(Language::Java, &tree_of(&source), &source, end, "", Some(&project), Some(&Generic))?;
+        let items = super::super::dot_completion_candidates(Language::Java, &tree_of(&source), &source, end, "", known(Some(&project), Some(&Generic)))?;
         Some(labels(&items))
     };
 
@@ -1448,7 +1454,7 @@ fn a_dot_goes_through_the_other_languages_files() {
         let end = source.find(".x").unwrap();
         let receiver = source[..end].rsplit(|c: char| !c.is_alphanumeric()).next().unwrap();
         let library: Option<&dyn fg_extension::TypeLibrary> = Some(&FakeLibrary);
-        let items = super::super::dot_completion_candidates(language, &tree, &source, end, receiver, Some(&project), library)?;
+        let items = super::super::dot_completion_candidates(language, &tree, &source, end, receiver, known(Some(&project), library))?;
         Some(labels(&items.into_iter().filter(|item| !item.is_common).collect::<Vec<_>>()))
     };
     let kotlin = |body: &str| offered(Language::Kotlin, format!("class Shop {{\n    fun run(order: Order, customer: Customer) {{\n        {body}.x\n    }}\n}}\n"));
@@ -1487,5 +1493,158 @@ fn a_dot_goes_through_the_other_languages_files() {
         ("customer.last", &[]),
     ] {
         assert_eq!(java(body).unwrap_or_default(), expected, "{body}");
+    }
+}
+
+/// A library that has `List` and what it extends.
+struct Lists;
+
+impl fg_extension::TypeLibrary for Lists {
+    fn has_type(&self, type_name: &str) -> bool {
+        type_name.starts_with("java.util.List<")
+    }
+
+    fn members(&self, _language_id: &str, _type_name: &str, _view: MemberView) -> Option<Vec<TypeMember>> {
+        None
+    }
+
+    fn member_type(&self, _language_id: &str, _type_name: &str, _step: &MemberStep) -> Option<(String, MemberView)> {
+        None
+    }
+
+    fn type_and_supertypes(&self, _language_id: &str, type_name: &str) -> Vec<String> {
+        vec![type_name.to_string(), type_name.replace("List", "Collection")]
+    }
+}
+
+/// The project the tests of functions declared outside of any type read.
+fn project_with_free_members() -> (tempfile::TempDir, fg_core::Project) {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Order.kt", "package shop\n\nopen class Order(val id: Long) : Entity() {\n    fun close() = Unit\n}\n"),
+        ("Entity.kt", "package shop\n\nopen class Entity {\n    val version = 1\n}\n"),
+        ("OrderDto.kt", "package shop.api\n\nclass OrderDto(val total: Int)\n"),
+        (
+            "Mappers.kt",
+            "package shop.api\n\nimport shop.Order\n\nfun Order.toDto() = OrderDto(1)\nfun Order.close() = 1\nprivate fun Order.hidden() = 1\nfun List<Order>.toDtos(): List<OrderDto> = map { it.toDto() }\nfun Collection<Order>.oldest(): Order = first()\nfun createOrder(id: Long): Order = Order(id)\nval defaultOrder = createOrder(1)\n",
+        ),
+        ("Entities.kt", "package shop\n\nfun Entity.reload(): Entity = this\nfun Any.describe(): String = toString()\n"),
+        ("Shop.kt", "package shop\n\nfun Order.onlyOnDisk() = 1\n"),
+        ("Legacy.java", "package shop;\n\npublic class Legacy {\n    public Order getOrder() { return null; }\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    (dir, project)
+}
+
+/// What `.` after `body` in `Shop.kt` offers, each name with what it imports.
+fn offered_with_imports(header: &str, body: &str) -> Vec<String> {
+    test_support::install_grammars();
+    let (dir, project) = project_with_free_members();
+    let source = format!("package shop\n\n{header}\nclass Shop {{\n    fun run(order: Order, orders: List<Order>, legacy: Legacy) {{\n        {body}.x\n    }}\n}}\n");
+    let mut parser = IncrementalParser::new(Language::Kotlin).unwrap();
+    let tree = parser.parse(&source).clone();
+    let end = source.find(".x\n").unwrap();
+    let receiver = source[..end].rsplit(|c: char| !c.is_alphanumeric()).next().unwrap();
+    let free_members = FreeMembers::of_project(Language::Kotlin, &project);
+    let path = dir.path().join("Shop.kt");
+    let known = KnownTypes { project: Some(&project), library: Some(&Lists), free_members: &free_members, path: &path };
+    let items = super::super::dot_completion_candidates(Language::Kotlin, &tree, &source, end, receiver, known).unwrap_or_default();
+    items.into_iter().map(|item| item.label + &item.import.map_or(String::new(), |import| format!(" ({import})"))).collect()
+}
+
+#[test]
+fn a_dot_offers_the_projects_functions_that_extend_the_type() {
+    let to_dto = "toDto (shop.api.toDto)";
+    let of_order = ["id", "close", "version", "reload", "describe", to_dto];
+    let sorted = |names: &[&str]| {
+        let mut names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+        names.sort_unstable();
+        names
+    };
+    let offered = |header: &str, body: &str| {
+        let mut names = offered_with_imports(header, body);
+        names.sort_unstable();
+        names
+    };
+    // Not the `private` one, nor one the edited file no longer has.
+    assert_eq!(offered("", "order"), sorted(&of_order));
+    // Imported already, by itself or with its package.
+    let imported = ["id", "close", "version", "reload", "describe", "toDto"];
+    assert_eq!(offered("import shop.api.toDto", "order"), sorted(&imported));
+    assert_eq!(offered("import shop.api.*", "order"), sorted(&imported));
+    // Those the file declares itself, `private` too.
+    let with_own = [&of_order[..], &["mine"]].concat();
+    assert_eq!(offered("private fun Order.mine() = 1", "order"), sorted(&with_own));
+    assert_eq!(offered("", "orders"), sorted(&["describe", "oldest (shop.api.oldest)", "toDtos (shop.api.toDtos)"]));
+    // `Order` has nothing without a value but its own.
+    assert_eq!(offered("", "Order"), Vec::<String>::new());
+}
+
+#[test]
+fn a_chain_goes_through_functions_declared_outside_of_any_type() {
+    let has = |header: &str, body: &str, name: &str| {
+        let names = offered_with_imports(header, body);
+        assert!(names.iter().any(|offered| offered == name), "{header} {body}: {names:?}");
+    };
+    has("import shop.api.toDto", "order.toDto()", "total");
+    // Also before its import is there.
+    has("", "order.toDto()", "total");
+    has("", "order.reload()", "version");
+    has("", "orders.toDtos().first()", "total");
+    has("", "orders.oldest()", "id");
+    has("", "orders.map { it.toDto() }.first()", "total");
+    has("", "orders.map(Order::toDto).first()", "total");
+    has("", "createOrder(1)", "id");
+    has("", "createOrder(1).toDto()", "total");
+    has("", "defaultOrder", "id");
+    has("", "legacy.order.toDto()", "total");
+    has("fun make() = Order(1)", "make()", "id");
+    has("fun Order.copied() = createOrder(id)", "order.copied()", "id");
+    // A value is not what a function without one is called on.
+    assert_eq!(offered_with_imports("", "order.createOrder(1)"), Vec::<String>::new());
+}
+
+/// Run with `--release --ignored --nocapture`: how long the project's files
+/// take to read, on a thread, and what a typed `.` then costs.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn the_cost_of_a_large_projects_free_members() {
+    test_support::install_grammars();
+    let dir = tempfile::tempdir().unwrap();
+    let body: String = (0..60).map(|at| format!("    fun member{at}(order: Type{at}): Int = order.id + {at}\n")).collect();
+    for file in 0..3000 {
+        let functions = format!("\nfun Type{file}.toDto(): Type1 = Type1()\nfun List<Type{file}>.total() = 1\nfun Any.of{file}() = 1\n");
+        let functions = if file % 10 == 0 { functions.as_str() } else { "" };
+        let source = format!("package shop.p{file}\n\nclass Type{file} {{\n{body}}}\n{functions}");
+        std::fs::write(dir.path().join(format!("Type{file}.kt")), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let mut state = crate::free_members::FreeMembersState::default();
+    for round in ["first", "again"] {
+        state.tree_changed();
+        let start = std::time::Instant::now();
+        state.refresh(Language::Kotlin, &project);
+        let on_the_ui_thread = start.elapsed();
+        state.read_now(Language::Kotlin, &project);
+        println!("read {round}: {on_the_ui_thread:?} on the UI thread, {:?} in all", start.elapsed());
+    }
+    let free_members = state.found();
+    for body in ["order", "order.toDto()", "order.toDto().toDto().toDto()"] {
+        let source = format!("package shop\n\nclass Shop {{\n    fun run(order: Type10) {{\n        {body}.x\n    }}\n}}\n");
+        let mut parser = IncrementalParser::new(Language::Kotlin).unwrap();
+        let tree = parser.parse(&source).clone();
+        let end = source.find(".x\n").unwrap();
+        let known = KnownTypes { project: Some(&project), library: None, free_members: &free_members, path: Path::new("") };
+        let mut times: Vec<_> = (0..51)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let items = super::super::dot_completion_candidates(Language::Kotlin, &tree, &source, end, "", known);
+                (start.elapsed(), items.map_or(0, |items| items.len()))
+            })
+            .collect();
+        times.sort_unstable();
+        println!("{body}. : {:?}", times[25]);
     }
 }

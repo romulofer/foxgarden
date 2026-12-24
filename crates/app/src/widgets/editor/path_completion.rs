@@ -75,6 +75,7 @@ pub(super) fn folder_entries(folder: &Path, current: &Path, implied_extensions: 
                     detail: None,
                     has_params: false,
                     is_common: false,
+                    import: None,
                 });
             }
             let stem = implied_extensions
@@ -86,6 +87,7 @@ pub(super) fn folder_entries(folder: &Path, current: &Path, implied_extensions: 
                 detail: stem.map(|_| name.clone()),
                 has_params: false,
                 is_common: false,
+                import: None,
             })
         })
         .collect();

@@ -52,7 +52,7 @@ pub use analyzers::{
 pub use arguments::split_arguments;
 pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
-    CodeGeneration, GivenValue, MemberKind, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
+    CodeGeneration, FreeMember, GivenValue, MemberKind, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember,
 };
 pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
@@ -428,6 +428,9 @@ pub struct Contributions {
     /// (`Extension::type_library`), which only a project with files in one of
     /// them has opened.
     pub type_library_languages: Vec<LanguageId>,
+    /// Languages whose files declare functions outside of any type
+    /// (`Extension::free_members`). Only their files are read for these.
+    pub free_member_languages: Vec<LanguageId>,
     /// How the editor debugs a language — what decides which files get a
     /// breakpoint gutter and how a session is started.
     pub debug_adapters: Vec<DebugAdapterContribution>,
@@ -916,6 +919,39 @@ pub trait Extension: Send + Sync {
         _source: &str,
         _type_name: &str,
         _step: &MemberStep,
+    ) -> Option<ReceiverType> {
+        None
+    }
+
+    /// The functions and properties `source`, the file at `path`, declares
+    /// outside of any type, in source order. Called for every file of the
+    /// languages in `Contributions::free_member_languages`, off the UI thread,
+    /// and for the one being edited.
+    fn free_members(&self, _language_id: &str, _path: &Path, _tree: &tree_sitter::Tree, _source: &str) -> Vec<FreeMember> {
+        Vec::new()
+    }
+
+    /// Whether `source` may have any [`Self::free_members`], told without a
+    /// parse: most files of a project have none.
+    fn may_have_free_members(&self, _language_id: &str, _source: &str) -> bool {
+        true
+    }
+
+    /// Which of `types`, a type and those it extends, `member` extends: the
+    /// first of them. They are named as in `FreeMember::extends`, by either kind
+    /// of name.
+    fn extended_type(&self, _language_id: &str, _member: &FreeMember, _types: &[String]) -> Option<usize> {
+        None
+    }
+
+    /// The type of `member`, one of the [`Self::free_members`] of `source`, as
+    /// [`Self::member_type`] tells it.
+    fn free_member_type(
+        &self,
+        _language_id: &str,
+        _tree: &tree_sitter::Tree,
+        _source: &str,
+        _member: &FreeMember,
     ) -> Option<ReceiverType> {
         None
     }

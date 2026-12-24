@@ -114,6 +114,14 @@ impl E2e {
 
     /// Has `library` tell of the project's library types: opening the real one
     /// takes a thread, and finds what this machine has.
+    /// Reads what the project's files in `language` declare outside of any
+    /// type, which a thread does at the first edit.
+    pub(super) fn read_free_members(&mut self, language: fg_core::Language) {
+        let state = self.harness.state_mut();
+        let project = state.state.project.as_ref().expect("an open project");
+        state.config_properties.free_members.read_now(language, project);
+    }
+
     pub(super) fn set_type_library(&mut self, library: std::sync::Arc<dyn fg_extension::TypeLibrary>) {
         self.harness.state_mut().config_properties.type_library.set_library(library);
     }

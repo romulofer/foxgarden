@@ -101,6 +101,24 @@ pub struct MemberStep {
     /// The values it is called with, first to last. Empty when they are not
     /// known, whatever `arguments` says.
     pub given: Vec<GivenValue>,
+    /// It is written alone, as `create` is in `create().bar`: it may also be a
+    /// [`FreeMember`] that extends no type.
+    pub is_unqualified: bool,
+}
+
+/// A function or property that a file declares outside of any type, which the
+/// other files of the project can use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FreeMember {
+    pub member: TypeMember,
+    /// The names of the type it extends, whose values list it as if it were a
+    /// member of theirs: the one `Extension::type_members` would know it by,
+    /// then those a [`crate::TypeLibrary`] may. Empty when it extends none.
+    pub extends: Vec<String>,
+    /// What another file imports it by (`Extension::import_edit`).
+    pub qualified_name: String,
+    /// Only the file that declares it can use it.
+    pub is_private: bool,
 }
 
 /// One of the values a member is called with.

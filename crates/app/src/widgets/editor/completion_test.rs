@@ -12,6 +12,7 @@ fn item(label: &str) -> CompletionItem {
         detail: None,
         has_params: false,
         is_common: false,
+        import: None,
     }
 }
 
@@ -22,6 +23,7 @@ fn method_item(label: &str, has_params: bool) -> CompletionItem {
         detail: None,
         has_params,
         is_common: false,
+        import: None,
     }
 }
 
@@ -288,6 +290,7 @@ fn lsp_item(label: &str, detail: Option<&str>) -> LspCandidate {
             detail: detail.map(str::to_string),
             has_params: false,
             is_common: false,
+            import: None,
         },
         additional_edits: Vec::new(),
         unresolved: None,
@@ -325,6 +328,7 @@ fn a_later_reply_replaces_the_earlier_one_and_keeps_local_templates() {
         detail: None,
         has_params: false,
         is_common: false,
+        import: None,
     };
     let mut state = CompletionState::open(0, vec![template]);
     state.merge_candidates(vec![lsp_item("ArrayDeque", None), lsp_item("sout", None)]);
@@ -355,6 +359,7 @@ fn annotation(path: &str) -> CompletionItem {
         detail: Some(path.to_string()),
         has_params: false,
         is_common: false,
+        import: None,
     }
 }
 

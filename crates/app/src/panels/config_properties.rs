@@ -17,6 +17,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use fg_core::{BuildToolHandle, ConfigProperty, ExtensionHandle};
 use fg_extension::Registry;
 
+use crate::free_members::FreeMembersState;
 use crate::type_library::TypeLibraryState;
 
 /// One project's own scanned properties, plus whichever project root
@@ -40,6 +41,8 @@ pub struct ConfigPropertiesState {
     build_tool: Option<(PathBuf, Option<BuildToolHandle>)>,
     /// The other thing the project's libraries tell the editor.
     pub type_library: TypeLibraryState,
+    /// What the project itself declares outside of any type.
+    pub free_members: FreeMembersState,
 }
 
 impl ConfigPropertiesState {
@@ -77,6 +80,7 @@ impl ConfigPropertiesState {
     /// tool is detected again only when `project_root` changes.
     pub fn observe(&mut self, languages: &Registry, project_root: Option<&Path>) {
         self.type_library.observe(languages, project_root);
+        self.free_members.observe(project_root);
         if self.extensions.is_none() {
             self.extensions = Some(languages.handles());
         }
@@ -128,6 +132,7 @@ impl ConfigPropertiesState {
     /// running" shape `static_analysis::poll_checkstyle`/`poll_pmd` use.
     pub fn poll(&mut self) {
         self.type_library.poll();
+        self.free_members.poll();
         let Some(rx) = self.scan_rx.as_ref() else { return };
         match rx.try_recv() {
             Ok(properties) => {

@@ -56,6 +56,8 @@ pub struct CompletionItem {
     /// Whether every value has it (`TypeMember::is_common`): listed after the
     /// others.
     pub is_common: bool,
+    /// What the file has to import to use it, in full.
+    pub import: Option<String>,
 }
 
 /// Per-tab completion-popup state — `None` (via the caller's
@@ -680,6 +682,7 @@ fn completion_item_from_lsp(item: lsp_types::CompletionItem) -> (CompletionItem,
         detail: item.detail,
         has_params,
         is_common: false,
+        import: None,
     };
     (item, insertion)
 }

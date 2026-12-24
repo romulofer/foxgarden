@@ -492,3 +492,23 @@ fn a_dot_in_a_java_file_offers_a_kotlin_types_properties_as_getters() {
 
     assert!(app.active_tab_text().contains("customer.getLast()"), "{}", app.active_tab_text());
 }
+
+#[test]
+fn accepting_a_kotlin_extension_function_imports_it() {
+    let before = "package shop\n\nclass Shop {\n    fun run(order: Order) {\n        ";
+    let mut app = E2e::launch(&[
+        ("Mappers.kt", "package shop.api\n\nimport shop.Order\n\nfun Order.toDto(): Dto = Dto()\n"),
+        ("Order.kt", "package shop\n\nclass Order(val id: Long)\n"),
+        ("Shop.kt", &format!("{before}\n    }}\n}}\n")),
+    ]);
+    app.click_tree("Shop.kt");
+    app.read_free_members(fg_core::Language::Kotlin);
+
+    app.type_into_active_tab(before.chars().count(), "order.to");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    app.type_text(".x");
+
+    let text = app.active_tab_text();
+    assert!(text.starts_with("package shop\n\nimport shop.api.toDto\n\nclass Shop"), "{text}");
+    assert!(text.contains("        order.toDto().x\n"), "{text}");
+}

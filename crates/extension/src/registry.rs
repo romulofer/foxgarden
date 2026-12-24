@@ -303,6 +303,7 @@ pub struct Registry {
     /// Languages at least one extension finds HTTP routes in, each once.
     http_route_languages: Vec<LanguageId>,
     type_library_languages: Vec<LanguageId>,
+    free_member_languages: Vec<LanguageId>,
     /// Debug adapters with the index of the extension that owns each; a
     /// language is listed once, the first registration winning.
     debug_adapters: Vec<(DebugAdapterContribution, usize)>,
@@ -568,6 +569,7 @@ impl Registry {
             .http_route_languages
             .iter()
             .chain(&contributions.type_library_languages)
+            .chain(&contributions.free_member_languages)
             .chain(contributions.debug_adapters.iter().map(|adapter| &adapter.language_id))
             .chain(contributions.file_icons.iter().map(|icon| &icon.language_id))
             .chain(contributions.injections.iter().map(|injection| &injection.language_id))
@@ -634,6 +636,11 @@ impl Registry {
         for language_id in contributions.type_library_languages {
             if !self.type_library_languages.contains(&language_id) {
                 self.type_library_languages.push(language_id);
+            }
+        }
+        for language_id in contributions.free_member_languages {
+            if !self.free_member_languages.contains(&language_id) {
+                self.free_member_languages.push(language_id);
             }
         }
         for language_id in contributions.http_route_languages {
@@ -745,6 +752,12 @@ impl Registry {
     /// Whether any extension tells of the library types of `language_id`.
     pub fn has_type_library(&self, language_id: &str) -> bool {
         self.type_library_languages.iter().any(|id| id == language_id)
+    }
+
+    /// Whether files in `language_id` declare functions outside of any type that
+    /// an extension tells of.
+    pub fn has_free_members(&self, language_id: &str) -> bool {
+        self.free_member_languages.iter().any(|id| id == language_id)
     }
 
     /// Whether any extension can debug `language_id` — what decides which

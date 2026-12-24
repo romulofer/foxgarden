@@ -16,7 +16,7 @@
 //! only list them twice.
 
 use fg_core::Language;
-use fg_extension::{CodeGeneration, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember};
+use fg_extension::{CodeGeneration, FreeMember, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember};
 use tree_sitter::Tree;
 
 use crate::providers::providers;
@@ -113,6 +113,47 @@ pub fn member_type(
         .extensions
         .iter()
         .find_map(|extension| extension.member_type(reader.id(), language.id(), tree, source, type_name, step))
+}
+
+/// Whether files in `language` declare functions outside of any type
+/// (`Contributions::free_member_languages`).
+pub fn has_free_members(language: Language) -> bool {
+    providers().with_free_members.contains(language.id())
+}
+
+/// The functions and properties the file at `path` declares outside of any type
+/// (`Extension::free_members`).
+pub fn free_members(path: &std::path::Path, tree: &Tree, source: &str, language: Language) -> Vec<FreeMember> {
+    providers()
+        .extensions
+        .iter()
+        .map(|extension| extension.free_members(language.id(), path, tree, source))
+        .find(|members| !members.is_empty())
+        .unwrap_or_default()
+}
+
+/// Whether `source` may have any `free_members`, told without a parse.
+pub fn may_have_free_members(source: &str, language: Language) -> bool {
+    has_free_members(language)
+        && providers().extensions.iter().all(|extension| extension.may_have_free_members(language.id(), source))
+}
+
+/// Which of `types`, a type and those it extends, `member` extends
+/// (`Extension::extended_type`).
+pub fn extended_type(language: Language, member: &FreeMember, types: &[String]) -> Option<usize> {
+    providers()
+        .extensions
+        .iter()
+        .find_map(|extension| extension.extended_type(language.id(), member, types))
+}
+
+/// The type of `member`, one of the `free_members` of `source`
+/// (`Extension::free_member_type`).
+pub fn free_member_type(tree: &Tree, source: &str, language: Language, member: &FreeMember) -> Option<ReceiverType> {
+    providers()
+        .extensions
+        .iter()
+        .find_map(|extension| extension.free_member_type(language.id(), tree, source, member))
 }
 
 /// The names that lead a debugger paused at `paused_byte` to the variable

@@ -32,6 +32,8 @@ pub(crate) struct Providers {
     pub(crate) keywords: HashMap<String, Vec<String>>,
     /// Each language's comment markers, for Ctrl+/.
     pub(crate) comments: HashMap<String, fg_extension::CommentTokens>,
+    /// Languages whose files declare functions outside of any type.
+    pub(crate) with_free_members: std::collections::HashSet<String>,
     /// Languages a breakpoint gutter is drawn for.
     pub(crate) debuggable: std::collections::HashSet<String>,
     /// Directory names the project tree treats as source roots.
@@ -81,6 +83,9 @@ impl Providers {
                 }
             }
             self.comments.entry(id.clone()).or_insert_with(|| registered.language.comments.clone());
+            if registry.has_free_members(id) {
+                self.with_free_members.insert(id.clone());
+            }
             if registry.is_debuggable(id) {
                 self.debuggable.insert(id.clone());
             }

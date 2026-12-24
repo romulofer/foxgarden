@@ -690,6 +690,34 @@ impl ExtensionHandle {
     }
 
     /// `type_name`'s own members as `view` sees them, as `reader` writes them.
+    pub fn free_members(
+        &self,
+        language_id: &str,
+        path: &Path,
+        tree: &tree_sitter::Tree,
+        source: &str,
+    ) -> Vec<crate::FreeMember> {
+        self.extension.free_members(language_id, path, tree, source)
+    }
+
+    pub fn may_have_free_members(&self, language_id: &str, source: &str) -> bool {
+        self.extension.may_have_free_members(language_id, source)
+    }
+
+    pub fn extended_type(&self, language_id: &str, member: &crate::FreeMember, types: &[String]) -> Option<usize> {
+        self.extension.extended_type(language_id, member, types)
+    }
+
+    pub fn free_member_type(
+        &self,
+        language_id: &str,
+        tree: &tree_sitter::Tree,
+        source: &str,
+        member: &crate::FreeMember,
+    ) -> Option<crate::ReceiverType> {
+        self.extension.free_member_type(language_id, tree, source, member)
+    }
+
     pub fn type_members(
         &self,
         reader: &str,
