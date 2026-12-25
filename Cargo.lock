@@ -1388,10 +1388,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "foxgarden-gradle-logic"
+version = "0.1.0"
+
+[[package]]
 name = "foxgarden-kmp"
 version = "0.1.0"
 dependencies = [
  "fg-extension",
+ "foxgarden-gradle-logic",
  "quick-xml",
 ]
 
@@ -1431,6 +1436,7 @@ dependencies = [
  "directories",
  "fg-extension",
  "flate2",
+ "foxgarden-gradle-logic",
  "quick-xml",
  "serde",
  "serde_json",
