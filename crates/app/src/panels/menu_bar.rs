@@ -107,6 +107,8 @@ pub struct MenuBarOutcome {
     pub build_request: bool,
     /// Run > Run Project (`PLAN.md` Track 22 Phase 2).
     pub run_project_request: bool,
+    /// Run > Run File: the active one, as a program.
+    pub run_file_request: bool,
     /// Run > Run Tests (`PLAN.md` Track 22 Phase 3).
     pub run_tests_request: bool,
     /// Run > Run with Coverage (`PLAN.md` Track 13 Phase 1, Maven-only).

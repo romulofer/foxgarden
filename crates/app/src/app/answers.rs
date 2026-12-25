@@ -291,6 +291,10 @@ impl FoxGardenApp {
             self.run_project(ui.ctx(), None, false);
         }
 
+        if menu_outcome.run_file_request {
+            self.run_file(ui.ctx(), false);
+        }
+
         if menu_outcome.run_tests_request
             && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
         {

@@ -3,6 +3,7 @@
 //! without a `main` to pick, answers with a toast.
 
 use super::common_test::E2e;
+use crate::app::running::Launch;
 use egui::{Key, Modifiers};
 use fg_core::{Breakpoint, Breakpoints, RunConfigKind};
 use fg_i18n::{msg, t};
@@ -239,7 +240,7 @@ const GAME: &str = "function love.draw()\nend\n";
 
 /// The tool that the last run was handed to. These ask for the debugger, which
 /// none of their tools has, so nothing starts.
-fn tool_run(app: &E2e) -> Option<&str> {
+pub(super) fn tool_run(app: &E2e) -> Option<&str> {
     app.app().last_launch.as_ref().map(|last| last.tool.id)
 }
 
@@ -260,4 +261,59 @@ fn a_lua_script_runs_with_lua_in_a_project_that_another_tool_builds() {
     app.click_tree("gen.lua");
     app.press(Modifiers::NONE, Key::F5);
     assert_eq!(tool_run(&app), Some("lua"));
+}
+
+const SCRIPT: &str = "console.log('hi');\n";
+
+fn program_run(app: &E2e) -> Option<String> {
+    match &app.app().last_launch.as_ref()?.what {
+        Launch::Config(config) => Some(config.name.clone()),
+        Launch::Task(_) => None,
+    }
+}
+
+#[test]
+fn a_plain_run_takes_the_script_on_screen_in_a_folder_of_no_tool() {
+    let mut app = E2e::launch(&[("a.js", SCRIPT), ("b.js", SCRIPT)]);
+    app.click_tree("a.js");
+    app.click_tree("b.js");
+    app.press(Modifiers::NONE, Key::F5);
+    assert_eq!((tool_run(&app), program_run(&app).as_deref()), (Some("node"), Some("b.js")));
+}
+
+#[test]
+fn a_plain_run_of_a_project_does_not_guess_that_its_open_file_is_a_program() {
+    let mut app = E2e::launch(&[("vite.config.js", SCRIPT), ("package.json", "{}")]);
+    app.click_tree("vite.config.js");
+    app.press(Modifiers::NONE, Key::F5);
+    assert_eq!(tool_run(&app), None);
+    assert!(app.shows_containing(t().errors.no_run_config));
+}
+
+#[test]
+fn debug_file_runs_the_open_file_without_a_marker_in_it() {
+    let mut app = E2e::launch(&[("seed.js", SCRIPT), ("pom.xml", POM)]);
+    app.click_tree("seed.js");
+    app.press(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+    app.type_text(t().tabs.debug_file);
+    app.press(Modifiers::NONE, Key::Enter);
+    assert_eq!((tool_run(&app), program_run(&app).as_deref()), (Some("node"), Some("seed.js")));
+}
+
+#[test]
+fn a_file_that_is_no_program_says_so_and_its_tab_does_not_offer_to_run_it() {
+    let mut app = E2e::launch(&[("notes.json", "{}"), ("seed.js", SCRIPT)]);
+    app.click_tree("notes.json");
+    app.menu(t().menu.run, t().tabs.run_file);
+    assert!(app.shows_containing(t().errors.file_does_not_run));
+
+    app.click_tab_secondary("notes.json");
+    assert!(app.shows(t().tabs.reveal_in_tree), "the menu is open");
+    assert!(!app.shows(t().tabs.run_file));
+    app.press(Modifiers::NONE, Key::Escape);
+
+    app.click_tree("seed.js");
+    app.click_tab_secondary("seed.js");
+    assert!(app.shows(t().tabs.run_file));
+    assert!(!app.shows(t().tabs.debug_file), "nothing debugs it");
 }

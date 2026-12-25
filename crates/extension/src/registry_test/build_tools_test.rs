@@ -395,3 +395,30 @@ fn what_an_extension_runs_by_itself_does_not_wait_for_the_projects_own_tool() {
     assert_eq!(tool("door.rune", Some("khazad")), Some("delve"), "in the notation of the other extension");
     assert_eq!(tool("Moria", Some("runes")), None);
 }
+
+#[test]
+fn tests_are_the_projects_own_tools_before_the_one_their_extension_names() {
+    let mut registry = Registry::new();
+    registry.register(Box::new(FakeToolchain)).unwrap();
+    registry.register(Box::new(FakeRunes)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let tool = |filter: &str, extension: Option<&str>| registry.tool_to_test(dir.path(), filter, extension).map(|tool| tool.id);
+
+    assert_eq!(tool("door.rune", Some("runes")), Some("read"), "with no tool in the folder at all");
+    assert_eq!(tool("Moria", None), None);
+    std::fs::write(dir.path().join("delve.toml"), "").unwrap();
+    assert_eq!(tool("door.rune", None), Some("delve"));
+    assert_eq!(tool("door.rune", Some("runes")), Some("read"), "in a notation the project's tool does not know");
+}
+
+#[test]
+fn a_file_is_a_program_where_an_extension_runs_it_as_it_is() {
+    let mut registry = Registry::new();
+    registry.register(Box::new(FakeToolchain)).unwrap();
+    registry.register(Box::new(FakeRunes)).unwrap();
+    let root = Path::new("/moria");
+
+    let (extension, target) = registry.file_entry_point(root, Path::new("/moria/door.rune")).unwrap();
+    assert_eq!((extension, target.entry_point.as_str(), target.label.as_str()), ("runes", "/moria/door.rune", "door.rune"));
+    assert!(registry.file_entry_point(root, Path::new("/moria/Moria.dwarf")).is_none());
+}

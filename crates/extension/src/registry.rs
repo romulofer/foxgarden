@@ -556,17 +556,46 @@ impl Registry {
     /// own. With `extension_id`, whose notation the entry point is in, only that
     /// extension's tools count.
     pub fn tool_to_run(&self, project_root: &Path, entry_point: &str, extension_id: Option<&str>) -> Option<BuildToolHandle> {
-        let named = self
-            .extensions
+        match self.named_tool(project_root, entry_point, extension_id) {
+            Some((_, tool_id)) => self.build_tool(&tool_id),
+            None => self.projects_tool(project_root, extension_id),
+        }
+    }
+
+    /// The tool that runs the tests `filter` names: the project's own, which may
+    /// run them in a way of its own, else the one an extension names for them, in
+    /// a folder that no tool claims.
+    pub fn tool_to_test(&self, project_root: &Path, filter: &str, extension_id: Option<&str>) -> Option<BuildToolHandle> {
+        self.projects_tool(project_root, extension_id).or_else(|| {
+            let (_, tool_id) = self.named_tool(project_root, filter, extension_id)?;
+            self.build_tool(&tool_id)
+        })
+    }
+
+    /// `file` as a program, for a language whose files run as they are, with the
+    /// id of the extension that runs it. `None` where a file is only part of one.
+    pub fn file_entry_point(&self, project_root: &Path, file: &Path) -> Option<(&str, crate::RunTarget)> {
+        let entry_point = file.display().to_string();
+        let (extension_id, _) = self.named_tool(project_root, &entry_point, None)?;
+        let label = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+        Some((extension_id, crate::RunTarget { line: 0, kind: crate::RunKind::Main, entry_point, label }))
+    }
+
+    fn projects_tool(&self, project_root: &Path, extension_id: Option<&str>) -> Option<BuildToolHandle> {
+        match extension_id {
+            Some(id) => self.detect_build_tool_of(project_root, id),
+            None => self.detect_build_tool(project_root),
+        }
+    }
+
+    /// What [`Extension::run_tool`] answers, of the first extension that does,
+    /// with its id.
+    fn named_tool(&self, project_root: &Path, entry_point: &str, extension_id: Option<&str>) -> Option<(&str, String)> {
+        self.extensions
             .iter()
             .zip(&self.manifests)
             .filter(|(_, manifest)| extension_id.is_none_or(|id| manifest.id == id))
-            .find_map(|(extension, _)| extension.run_tool(project_root, entry_point));
-        match (named, extension_id) {
-            (Some(tool_id), _) => self.build_tool(&tool_id),
-            (None, Some(id)) => self.detect_build_tool_of(project_root, id),
-            (None, None) => self.detect_build_tool(project_root),
-        }
+            .find_map(|(extension, manifest)| Some((manifest.id.as_str(), extension.run_tool(project_root, entry_point)?)))
     }
 
     /// What the project at `project_root` runs, by what its extensions tell of it

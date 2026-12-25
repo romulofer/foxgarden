@@ -165,7 +165,10 @@ pub trait Extension: Send + Sync {
     /// project at `project_root` is built with, and even if none is found there:
     /// a script or a game that needs no build file, in a folder of a project of
     /// another kind. `None`, the default, leaves it to the project's own tool,
-    /// as for an entry point that only the build can start.
+    /// as for an entry point that only the build can start. Also asked with a
+    /// test's entry point, where the project's tools have none of this
+    /// extension's, and with a file's path: one that is named a tool can be run
+    /// as it is, whether a run marker is in it or not.
     fn run_tool(&self, _project_root: &Path, _entry_point: &str) -> Option<BuildToolId> {
         None
     }

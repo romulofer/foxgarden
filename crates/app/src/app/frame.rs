@@ -4,11 +4,10 @@
 use std::path::PathBuf;
 
 use fg_core::RunConfigKind;
-use fg_i18n::{msg, t};
+use fg_i18n::msg;
 
 use super::FoxGardenApp;
 use crate::app::files::{open_path, show_external_change_banner};
-use crate::app::running::Launch;
 use crate::debug_state;
 use crate::panels::bottom_dock::BottomTab;
 use crate::panels::build_panel::BuildPanelAction;
@@ -443,39 +442,11 @@ impl FoxGardenApp {
             }
         });
 
-        // The run gutter's ▶ (`widgets::editor::run_gutter`): launches the
-        // clicked entry point through exactly the same compile-then-`java`
-        // machinery Run > Run Project uses, by the run configuration of that
-        // entry point where there is one (`config_of_marker`).
-        //
-        // The build tool is looked up among the marker's own extension's
-        // tools only: the entry point is in that extension's notation, and
-        // another extension's tool claiming the directory first could not
-        // launch it. A program that needs no build runs in a project of any
-        // kind (`Registry::tool_to_run`); tests are the project's own tool's.
         if let Some(line) = counterpart_request.take() {
             self.go_to_counterpart_at(line);
         }
-        if let Some(crate::widgets::editor::RunRequest { marker: entry, debug }) = run_request.take() {
-            match self.state.project.as_ref().map(|p| p.root.clone()) {
-                Some(root) => {
-                    let extension_id = Some(entry.extension_id.as_ref());
-                    let tool = match entry.target.kind {
-                        fg_extension::RunKind::Main => {
-                            self.state.languages.tool_to_run(&root, &entry.target.entry_point, extension_id)
-                        }
-                        _ => self.state.languages.detect_build_tool_of(&root, &entry.extension_id),
-                    };
-                    match tool {
-                        Some(tool) => {
-                            let launch = Launch::Config(self.config_of_marker(&root, &entry.target));
-                            self.launch(ui.ctx(), &root, &tool, launch, debug);
-                        }
-                        None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
-                    }
-                }
-                None => crate::errors::report(&mut self.last_error, t().errors.no_project_open.to_string()),
-            }
+        if let Some(request) = run_request.take() {
+            self.run_marker(ui.ctx(), &request.marker, request.debug);
         }
     }
 

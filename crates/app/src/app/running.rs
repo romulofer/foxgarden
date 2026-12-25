@@ -135,8 +135,9 @@ impl FoxGardenApp {
         let languages = &self.state.languages;
         let tool = match &config {
             Some(config) if config.kind == RunConfigKind::Program => languages.tool_to_run(&root, &config.main_class, None),
+            Some(config) if config.kind == RunConfigKind::Tests => languages.tool_to_test(&root, &config.tests, None),
             Some(_) => languages.detect_build_tool(&root),
-            None => match run_configs::only_entry_point(&self.state, &self.parsers) {
+            None => match run_configs::only_entry_point(&self.state, &self.parsers).or_else(|| self.active_script(&root)) {
                 Some(only) => {
                     config = Some(only.to_config());
                     languages.tool_to_run(&root, &only.main_class, Some(&only.extension_id))
@@ -148,6 +149,56 @@ impl FoxGardenApp {
             (Some(tool), Some(config)) => self.launch(ctx, &root, &tool, Launch::Config(config), debug),
             (Some(_), None) => crate::errors::report(&mut self.last_error, t().errors.no_run_config.to_string()),
             (None, _) => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
+        }
+    }
+
+    /// The active file, in a folder that is no project of any tool: a script by
+    /// itself, which a plain Run runs even where it holds no entry point.
+    fn active_script(&self, root: &Path) -> Option<run_configs::EntryPoint> {
+        if self.state.languages.detect_build_tool(root).is_some() {
+            return None;
+        }
+        run_configs::program_of_file(&self.state, &self.parsers, self.state.active_tab?).map(Into::into)
+    }
+
+    /// Runs the active file as a program, whatever the project's run
+    /// configurations are.
+    pub(super) fn run_file(&mut self, ctx: &egui::Context, debug: bool) {
+        let program =
+            self.state.active_tab.and_then(|index| run_configs::program_of_file(&self.state, &self.parsers, index));
+        match program {
+            Some(marker) => self.run_marker(ctx, &marker, debug),
+            None => crate::errors::report(&mut self.last_error, t().errors.file_does_not_run.to_string()),
+        }
+    }
+
+    /// Runs an entry point or tests of a file, as a ▶ or a tab's menu asks:
+    /// through the same compile-then-launch machinery Run > Run Project uses, by
+    /// the run configuration of that entry point where there is one
+    /// (`config_of_marker`).
+    ///
+    /// The build tool is looked up among the marker's own extension's tools
+    /// only: the entry point is in that extension's notation, and another
+    /// extension's tool claiming the directory first could not launch it. A
+    /// program that needs no build runs in a project of any kind
+    /// (`Registry::tool_to_run`); tests are the project's own tool's, if it has
+    /// one (`Registry::tool_to_test`).
+    pub(super) fn run_marker(&mut self, ctx: &egui::Context, marker: &syntax::RunMarker, debug: bool) {
+        let Some(root) = self.state.project.as_ref().map(|project| project.root.clone()) else {
+            return crate::errors::report(&mut self.last_error, t().errors.no_project_open.to_string());
+        };
+        let extension_id = Some(marker.extension_id.as_ref());
+        let entry_point = &marker.target.entry_point;
+        let tool = match marker.target.kind {
+            fg_extension::RunKind::Main => self.state.languages.tool_to_run(&root, entry_point, extension_id),
+            _ => self.state.languages.tool_to_test(&root, entry_point, extension_id),
+        };
+        match tool {
+            Some(tool) => {
+                let launch = Launch::Config(self.config_of_marker(&root, &marker.target));
+                self.launch(ctx, &root, &tool, launch, debug);
+            }
+            None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
         }
     }
 

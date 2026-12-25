@@ -242,6 +242,8 @@ impl FoxGardenApp {
             Command::Build => menu_outcome.build_request = true,
             Command::RunProject => menu_outcome.run_project_request = true,
             Command::DebugProject => self.run_project(ctx, None, true),
+            Command::RunFile => self.run_file(ctx, false),
+            Command::DebugFile => self.run_file(ctx, true),
             Command::RunAgain => self.run_again(ctx, None),
             Command::RunTests => menu_outcome.run_tests_request = true,
             Command::FoldAll => menu_outcome.fold_all_request = true,

@@ -11,6 +11,7 @@
 //! a network.
 
 use super::common_test::{E2e, MAIN_JAVA};
+use super::run_configs_test::tool_run;
 use fg_i18n::{msg, t};
 
 const WITH_MAIN: &str =
@@ -119,17 +120,31 @@ fn a_python_file_without_a_main_guard_gets_no_marker() {
     assert!(!app.shows(&msg::run_main_class("lib.py")), "nothing to run from a module with no guard");
 }
 
+/// An interpreter that may not be executed, so nothing starts, and a toast says so.
+#[cfg(unix)]
+const NO_INTERPRETER: (&str, &str) = (".venv/bin/python", "");
+
+#[cfg(unix)]
 #[test]
-fn clicking_a_python_marker_outside_a_python_project_reports_no_build_tool() {
-    let mut app = E2e::launch(&[("tool.py", PYTHON_SCRIPT)]);
+fn a_python_marker_runs_in_a_folder_that_is_no_python_project() {
+    let mut app = E2e::launch(&[("tool.py", PYTHON_SCRIPT), NO_INTERPRETER]);
     app.click_tree("tool.py");
 
     app.click(&msg::run_main_class("tool.py"));
 
-    assert!(
-        app.shows(&crate::errors::no_build_tool(test_support::languages())),
-        "a folder with no pyproject.toml, requirements.txt or main.py is not a Python project"
-    );
+    assert_eq!(tool_run(&app), Some("python"));
+    assert!(!app.shows(&crate::errors::no_build_tool(test_support::languages())));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pytest_marker_runs_in_a_folder_that_is_no_python_project() {
+    let mut app = E2e::launch(&[("test_calc.py", "def test_adds():\n    assert True\n"), NO_INTERPRETER]);
+    app.click_tree("test_calc.py");
+
+    app.click(&msg::run_test("test_adds"));
+
+    assert_eq!(tool_run(&app), Some("python"));
 }
 
 #[test]
@@ -165,13 +180,15 @@ fn a_language_no_adapter_debugs_offers_only_to_run() {
     assert!(!app.shows(&msg::debug_main_class("tool.lua")));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_python_marker_offers_to_debug_without_a_language_server() {
-    let mut app = E2e::launch(&[("tool.py", PYTHON_SCRIPT)]);
+    let mut app = E2e::launch(&[("tool.py", PYTHON_SCRIPT), NO_INTERPRETER]);
     app.click_tree("tool.py");
 
     app.click_secondary(&msg::run_main_class("tool.py"));
     app.click(&msg::debug_main_class("tool.py"));
 
-    assert!(app.shows(&crate::errors::no_build_tool(test_support::languages())), "a lone script is no project");
+    assert_eq!(tool_run(&app), Some("python"));
+    assert!(!app.shows(t().debug.needs_server));
 }

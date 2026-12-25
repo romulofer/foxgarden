@@ -39,6 +39,8 @@ pub enum Command {
     Build,
     RunProject,
     DebugProject,
+    RunFile,
+    DebugFile,
     RunAgain,
     RunTests,
     RunSourceSetTests,
@@ -57,7 +59,7 @@ impl Command {
     /// Every command, in the order the palette lists them with an empty
     /// query: the file/editing ones first, then panels, then the
     /// build/analysis actions.
-    pub const ALL: [Command; 33] = [
+    pub const ALL: [Command; 35] = [
         Command::Save,
         Command::SaveAll,
         Command::CloseTab,
@@ -82,6 +84,8 @@ impl Command {
         Command::Build,
         Command::RunProject,
         Command::DebugProject,
+        Command::RunFile,
+        Command::DebugFile,
         Command::RunAgain,
         Command::RunTests,
         Command::RunSourceSetTests,
@@ -120,6 +124,8 @@ impl Command {
             Command::Build => strings.menu.build,
             Command::RunProject => strings.menu.run_project,
             Command::DebugProject => strings.menu.debug_project,
+            Command::RunFile => strings.tabs.run_file,
+            Command::DebugFile => strings.tabs.debug_file,
             Command::RunAgain => strings.common.run_again,
             Command::RunTests => strings.menu.run_tests,
             Command::RunSourceSetTests => strings.palettes.run_source_set_tests,

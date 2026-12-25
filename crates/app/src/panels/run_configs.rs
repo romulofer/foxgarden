@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use fg_core::{EditorState, FileKind, FileNode, RunConfig, RunConfigKind};
 use fg_extension::RunKind;
-use syntax::IncrementalParser;
+use syntax::{IncrementalParser, RunMarker};
 
 use crate::widgets::modal::show_modal;
 
@@ -31,6 +31,16 @@ impl EntryPoint {
             name: self.label.clone(),
             main_class: self.main_class.clone(),
             ..RunConfig::default()
+        }
+    }
+}
+
+impl From<RunMarker> for EntryPoint {
+    fn from(marker: RunMarker) -> Self {
+        EntryPoint {
+            label: marker.target.label,
+            main_class: marker.target.entry_point,
+            extension_id: marker.extension_id.to_string(),
         }
     }
 }
@@ -220,6 +230,27 @@ pub fn only_entry_point(state: &EditorState, parsers: &[Option<IncrementalParser
     only(open).or_else(|| only(of_the_project(state))).or_else(|| if is_any_open { None } else { only(by_reading_files(state)) })
 }
 
+/// The open file at `index` as a program: by its own entry point, the first
+/// where it has more, else as it is, if its language runs files that way. A file
+/// of tests is not one. Walks the file's tree, so ask on a click.
+pub fn program_of_file(state: &EditorState, parsers: &[Option<IncrementalParser>], index: usize) -> Option<RunMarker> {
+    let doc = state.open_tabs.get(index)?;
+    let parser = parsers.get(index).and_then(Option::as_ref);
+    let marked = parser.and_then(|parser| {
+        Some(syntax::main_entries(parser.tree()?, &doc.buffer.to_string(), parser.language(), doc.path()))
+    });
+    let marked = marked.unwrap_or_default();
+    let has_markers = !marked.is_empty();
+    if let Some(main) = marked.into_iter().find(|marker| marker.target.kind == RunKind::Main) {
+        return Some(main);
+    }
+    if has_markers {
+        return None;
+    }
+    let (extension_id, target) = state.languages.file_entry_point(&state.project.as_ref()?.root, doc.path())?;
+    Some(RunMarker { extension_id: extension_id.into(), target })
+}
+
 /// Those of the open tabs, the active one before the others, as their parse
 /// trees already stand.
 fn of_open_files(state: &EditorState, parsers: &[Option<IncrementalParser>]) -> Vec<EntryPoint> {
@@ -279,14 +310,10 @@ fn by_reading_files(state: &EditorState) -> Vec<EntryPoint> {
     found
 }
 
-fn push_mains(found: &mut Vec<EntryPoint>, markers: Vec<syntax::RunMarker>) {
+fn push_mains(found: &mut Vec<EntryPoint>, markers: Vec<RunMarker>) {
     for marker in markers {
         if marker.target.kind == RunKind::Main && !found.iter().any(|e| e.main_class == marker.target.entry_point) {
-            found.push(EntryPoint {
-                label: marker.target.label,
-                main_class: marker.target.entry_point,
-                extension_id: marker.extension_id.to_string(),
-            });
+            found.push(EntryPoint::from(marker));
         }
     }
 }

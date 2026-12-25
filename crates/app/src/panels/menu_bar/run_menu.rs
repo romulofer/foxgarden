@@ -125,6 +125,11 @@ pub(super) fn show_run_menu(
         outcome.run_project_request = true;
         ui.close();
     }
+    let has_file = state.project.is_some() && state.active_tab.is_some();
+    if ui.add_enabled(has_file && !any_running, egui::Button::new(t().tabs.run_file)).clicked() {
+        outcome.run_file_request = true;
+        ui.close();
+    }
     if ui
         .add_enabled(
             state.project.is_some() && !any_running,

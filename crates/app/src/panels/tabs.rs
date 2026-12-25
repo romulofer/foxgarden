@@ -228,6 +228,16 @@ pub fn show(
                                         let tree = parser.tree()?;
                                         syntax::file_test_marker(tree, &doc.buffer.to_string(), parser.language(), doc.path())
                                     });
+                                    if let Some(marker) = crate::panels::run_configs::program_of_file(state, parsers, index) {
+                                        let debuggable = doc.language.is_some_and(syntax::is_debuggable);
+                                        if ui.button(t().tabs.run_file).clicked() {
+                                            *run_request = Some(editor::RunRequest { marker, debug: false });
+                                            ui.close();
+                                        } else if debuggable && ui.button(t().tabs.debug_file).clicked() {
+                                            *run_request = Some(editor::RunRequest { marker, debug: true });
+                                            ui.close();
+                                        }
+                                    }
                                     if let Some(marker) = file_tests {
                                         let debuggable = doc.language.is_some_and(syntax::is_debuggable);
                                         if ui.button(t().tabs.run_file_tests).clicked() {

@@ -306,6 +306,9 @@ pub struct Tabs {
     pub close_to_the_right: &'static str,
     pub copy_path: &'static str,
     pub reveal_in_tree: &'static str,
+    /// Runs the file as a program, in the Run menu and the palette too.
+    pub run_file: &'static str,
+    pub debug_file: &'static str,
     pub run_file_tests: &'static str,
     pub debug_file_tests: &'static str,
     /// Second line of a run marker's tooltip, where its right-click menu also
@@ -586,6 +589,8 @@ pub struct Errors {
     /// root to resolve a classpath against, so nothing to run.
     pub no_project_open: &'static str,
     pub no_run_config: &'static str,
+    /// Run File, on one that is not a program.
+    pub file_does_not_run: &'static str,
     /// Debug, with the run configuration of a build tool's task chosen.
     pub task_cannot_be_debugged: &'static str,
     pub no_dockerfile_detected: &'static str,
