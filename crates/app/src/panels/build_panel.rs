@@ -624,7 +624,7 @@ impl BuildState {
         }
         let failed: Vec<&fg_core::TestCase> = cases.iter().filter(|case| has_failed(case)).collect();
         if !failed.is_empty() {
-            self.failed_tests = tool.failed_tests_filter(project_root, &failed).map(|filter| (filter, failed.len()));
+            self.failed_tests = tool.failed_tests_filter(project_root, &failed, filter).map(|filter| (filter, failed.len()));
         }
         self.push_test_rows(&cases, |case| {
             tool.test_failure_location(project_root, case).map(|at| (at.path, at.line))
@@ -655,7 +655,7 @@ impl BuildState {
             problem: None,
         });
         for case in cases.iter().filter(|case| has_failed(case)) {
-            let label = format!("{}.{}", case.classname, case.name);
+            let label = if case.classname.is_empty() { case.name.clone() } else { format!("{}.{}", case.classname, case.name) };
             let problem = locate(case).map(|(path, line)| BuildProblem {
                 path,
                 line,

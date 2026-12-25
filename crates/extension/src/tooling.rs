@@ -1136,8 +1136,8 @@ impl BuildToolHandle {
     }
 
     /// The filter that runs `failed` again (see [`Extension::failed_tests_filter`]).
-    pub fn failed_tests_filter(&self, project_root: &Path, failed: &[&TestCase]) -> Option<String> {
-        self.extension.failed_tests_filter(self.id, project_root, failed)
+    pub fn failed_tests_filter(&self, project_root: &Path, failed: &[&TestCase], ran: Option<&str>) -> Option<String> {
+        self.extension.failed_tests_filter(self.id, project_root, failed, ran)
     }
 
     /// Where `case` lives, for click-to-jump. `None` is normal: a generated

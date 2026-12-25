@@ -567,3 +567,35 @@ exit 1
     harness.run();
     assert!(harness.query_by_label(&fg_i18n::msg::run_failed_tests(1)).is_none());
 }
+
+/// The report of a test outside of any group names neither the file nor a
+/// group: the filter of the run tells the file, and the row shows the name alone.
+#[cfg(unix)]
+#[test]
+fn failed_tests_whose_report_does_not_name_their_file_run_again_in_the_one_that_ran() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = test_support::tempdir();
+    let root = dir.path().to_path_buf();
+    test_support::write_file(&root, "package.json", r#"{"devDependencies":{"jest":"^30"}}"#);
+    let test = test_support::write_file(&root, "calc.test.js", "");
+    // Jest's report, at the path of the `--outputFile=` it is given.
+    let script = r#"#!/bin/sh
+for arg in "$@"; do case "$arg" in --outputFile=*) out="${arg#--outputFile=}";; esac; done
+echo '{"testResults":[{"name":"","assertionResults":[{"title":"adds","status":"failed","ancestorTitles":[]}]}]}' > "$out"
+exit 1
+"#;
+    let jest = test_support::write_file(&root, "node_modules/.bin/jest", script);
+    std::fs::set_permissions(&jest, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tool = fg_languages::builtin_registry().detect_build_tool(&root).unwrap();
+    let mut state = BuildState::default();
+    state.start_filtered_test(&root, &tool, &test.display().to_string()).unwrap();
+    while state.running() {
+        state.poll();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(state.output().contains("FAILED  adds"), "{}", state.output());
+    let (filter, count) = state.failed_tests.clone().unwrap();
+    assert_eq!(count, 1);
+    assert!(filter.starts_with(&format!("{}\n", test.display())), "{filter}");
+}

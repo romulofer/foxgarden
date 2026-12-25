@@ -691,9 +691,11 @@ pub trait Extension: Send + Sync {
 
     /// The filter for [`Extension::test_command`] that runs `failed` again,
     /// tests of the last run. It may cover more than those, where a report does
-    /// not tell what a test is called in the source, but never fewer. `None`
-    /// when the tool cannot narrow a run to them.
-    fn failed_tests_filter(&self, _tool_id: &str, _project_root: &Path, _failed: &[&TestCase]) -> Option<String> {
+    /// not tell what a test is called in the source, but never fewer. `ran` is
+    /// the filter of that run, `None` when it was of the whole project: it says
+    /// which file the tests are in, where the report does not. `None` when the
+    /// tool cannot narrow a run to them.
+    fn failed_tests_filter(&self, _tool_id: &str, _project_root: &Path, _failed: &[&TestCase], _ran: Option<&str>) -> Option<String> {
         None
     }
 
