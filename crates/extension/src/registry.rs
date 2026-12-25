@@ -826,6 +826,16 @@ impl Registry {
             .unwrap_or_default()
     }
 
+    /// The program that formats `file` for the project at `project_root`, from
+    /// the first extension that knows one. An extension that may not start
+    /// programs is not asked.
+    pub fn formatter(&self, language_id: &str, project_root: &Path, file: &Path) -> Option<Result<crate::CommandSpec, String>> {
+        self.extensions
+            .iter()
+            .filter(|extension| extension.capabilities().contains(&crate::Capability::ProcessExec))
+            .find_map(|extension| extension.formatter(language_id, project_root, file))
+    }
+
     /// Command names whose first argument is a `WorkspaceEdit` the client
     /// applies.
     pub fn workspace_edit_commands(&self) -> &[String] {

@@ -131,7 +131,7 @@ impl E2e {
     /// (the caret blink, an in-flight `git diff`) would make `run` panic on
     /// its step limit, and none of that is a test failure — the accessibility
     /// tree is already up to date either way.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         self.harness.run_ok();
     }
 

@@ -118,6 +118,7 @@ const AUTO_SAVE_IDLE_SECONDS_KEY: &str = "auto_save_idle_seconds";
 const TRIM_TRAILING_WHITESPACE_KEY: &str = "trim_trailing_whitespace_on_save";
 /// Settings > Insert Final Newline on Save. Absent means on.
 const INSERT_FINAL_NEWLINE_KEY: &str = "insert_final_newline_on_save";
+const FORMAT_ON_SAVE_KEY: &str = "format_on_save";
 
 /// Settings' checkbox for an extension's save action `id`, stored as
 /// `"true"`/`"false"`. Absent means the action's own default.
@@ -261,6 +262,8 @@ pub struct FoxGardenApp {
     /// box` this owns no popup of its own, just the request `resolve_
     /// pending_rename` (this file's own update loop) polls.
     rename: RenameState,
+    /// Format Document and Format on Save.
+    formatting: crate::formatting::Formatting,
     /// The gutter lightbulb + quick-fix picker for whichever tab is
     /// currently focused — `widgets::editor::code_action::
     /// CodeActionGutter` (`PLAN.md` Track 15 Phase 1). Owns its own
@@ -1288,6 +1291,9 @@ fn restore_settings(
     if let Some(insert) = storage.get_string(INSERT_FINAL_NEWLINE_KEY) {
         save_options.insert_final_newline = insert == "true";
     }
+    if let Some(format) = storage.get_string(FORMAT_ON_SAVE_KEY) {
+        save_options.format_on_save = format == "true";
+    }
     save_options.save_actions = languages
         .save_actions()
         .iter()
@@ -1419,6 +1425,7 @@ fn persist_settings(
         save_options.trim_trailing_whitespace.to_string(),
     );
     storage.set_string(INSERT_FINAL_NEWLINE_KEY, save_options.insert_final_newline.to_string());
+    storage.set_string(FORMAT_ON_SAVE_KEY, save_options.format_on_save.to_string());
     for action in languages.save_actions() {
         storage.set_string(
             &save_action_key(&action.id),
@@ -1588,6 +1595,7 @@ impl FoxGardenApp {
             find_references: FindReferencesState::default(),
             rename_box: RenameBox::default(),
             rename: RenameState::default(),
+            formatting: Default::default(),
             code_action_gutter: CodeActionGutter::default(),
             pending_editor_input: Vec::new(),
             cached_clipboard_text: None,
@@ -2162,12 +2170,11 @@ impl FoxGardenApp {
                 &mut self.last_error,
                 &self.save_options,
             ),
-            Command::SaveAll => tabs::save_all_dirty_tabs(
+            Command::SaveAll => tabs::save_all_tabs(
                 ctx,
                 &mut self.state,
                 &mut self.parsers,
                 &mut self.last_error,
-                &HashSet::new(),
                 &self.save_options,
             ),
             Command::CloseTab => {
@@ -2218,8 +2225,18 @@ impl FoxGardenApp {
             Command::Find => menu_outcome.find_request = Some(FindMode::Find),
             Command::Replace => menu_outcome.find_request = Some(FindMode::Replace),
             Command::FindInFiles => menu_outcome.find_in_files_request = true,
+            Command::FormatDocument => menu_outcome.format_document_request = true,
             Command::SortLines => menu_outcome.sort_lines_request = true,
             Command::UniqueLines => menu_outcome.unique_lines_request = true,
+        }
+    }
+
+    /// Has the focused file formatted; `formatting` starts it further down the
+    /// frame. The keyboard goes back to the file, which a menu took it from.
+    fn format_document(&mut self) {
+        if let Some(doc) = self.state.active_tab.and_then(|active| self.state.open_tabs.get_mut(active)) {
+            doc.format_request = Some(fg_core::FormatRequest::Asked);
+            self.pending_focus = Some(doc.path.clone());
         }
     }
 
@@ -2412,6 +2429,12 @@ impl eframe::App for FoxGardenApp {
         if !terminal_focused && ui.input(|i| shortcut::pressed(i, egui::Key::M, |held| held.command && held.shift)) {
             self.bottom_dock.toggle(BottomTab::Problems);
         }
+        if !terminal_focused
+            && ui.memory(|m| m.top_modal_layer().is_none())
+            && ui.input(|i| shortcut::pressed(i, egui::Key::I, |held| held.command && held.shift))
+        {
+            self.format_document();
+        }
         if !terminal_focused && ui.input(|i| shortcut::pressed(i, egui::Key::E, |held| held.command && held.shift)) {
             self.http_routes
                 .toggle(self.state.project.as_ref().map(|p| &p.tree), &self.state.languages);
@@ -2588,6 +2611,7 @@ impl eframe::App for FoxGardenApp {
             || self.peek.wants_repaint()
             || self.find_references.wants_repaint()
             || self.rename.wants_repaint()
+            || self.formatting.wants_repaint()
             || self.code_action_gutter.wants_repaint()
             // The language server's answer and the program's arrival have no
             // waker (the debug adapter's messages do).
@@ -3038,6 +3062,9 @@ impl eframe::App for FoxGardenApp {
             if let Some(doc) = self.state.open_tabs.iter().find(|d| d.path() == path.as_path()) {
                 self.pending_navigation = Some((path, position.byte_in(doc)));
             }
+        }
+        if menu_outcome.format_document_request {
+            self.format_document();
         }
         if menu_outcome.find_in_files_request {
             self.open_find_in_files(ui.ctx());
@@ -3641,6 +3668,19 @@ impl eframe::App for FoxGardenApp {
         }
         if let Some(Err(err)) = self.rename.poll(ui.ctx(), &mut self.state, &mut self.parsers) {
             crate::errors::report(&mut self.last_error, msg::failed_to_rename(&err));
+        }
+
+        self.formatting
+            .start_requested(ui.ctx(), &mut self.state, &mut self.lsp, self.indent_settings, &mut self.last_error);
+        let saved = self
+            .formatting
+            .poll(ui.ctx(), &mut self.state, &mut self.parsers, &mut self.last_error, &self.save_options);
+        // Changed and saved within this frame: `check_for_saves` never sees
+        // such a file unsaved.
+        for path in saved {
+            if let Some(root) = diff_root.clone() {
+                self.diff.run(path, root);
+            }
         }
 
         // Quick-fix intention actions (`PLAN.md` Track 15 Phase 1): a

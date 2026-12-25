@@ -4,11 +4,13 @@ const TRIM_ONLY: SaveOptions = SaveOptions {
     trim_trailing_whitespace: true,
     insert_final_newline: false,
     save_actions: Vec::new(),
+    format_on_save: false,
 };
 const NO_NORMALIZING: SaveOptions = SaveOptions {
     trim_trailing_whitespace: false,
     insert_final_newline: false,
     save_actions: Vec::new(),
+    format_on_save: false,
 };
 
 #[test]

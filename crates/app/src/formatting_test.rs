@@ -1,0 +1,215 @@
+use super::*;
+
+use fg_core::Diagnostic;
+use std::sync::mpsc::Sender;
+
+const UNTIDY: &str = "class A{int x;}\n";
+const TIDY: &str = "class A {\n    int x;\n}\n";
+
+/// A tab on `A.java` whose formatter answers when the test says so.
+struct Fixture {
+    _dir: tempfile::TempDir,
+    ctx: egui::Context,
+    state: EditorState,
+    parsers: Vec<Option<IncrementalParser>>,
+    formatting: Formatting,
+    errors: Option<String>,
+    options: SaveOptions,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        test_support::install_grammars();
+        let (dir, mut doc) = test_support::temp_document("A.java", UNTIDY);
+        let parsers = vec![tabs::open_parser_for(&mut doc)];
+        let mut state = test_support::editor_state();
+        state.open_tabs.push(doc);
+        state.active_tab = Some(0);
+        Self {
+            _dir: dir,
+            ctx: egui::Context::default(),
+            state,
+            parsers,
+            formatting: Formatting::default(),
+            errors: None,
+            options: SaveOptions { format_on_save: true, ..SaveOptions::default() },
+        }
+    }
+
+    fn doc(&mut self) -> &mut Document {
+        &mut self.state.open_tabs[0]
+    }
+
+    fn text(&self) -> String {
+        self.state.open_tabs[0].buffer.to_string()
+    }
+
+    fn on_disk(&self) -> String {
+        std::fs::read_to_string(&self.state.open_tabs[0].path).unwrap()
+    }
+
+    fn start(&mut self, request: FormatRequest) -> Sender<Result<String, String>> {
+        let (tx, rx) = channel();
+        let (path, asked) = (self.state.open_tabs[0].path.clone(), self.text());
+        self.formatting.running.push(Running { path, request, asked, answer: Answer::Program(rx) });
+        tx
+    }
+
+    fn poll(&mut self) -> Vec<PathBuf> {
+        self.formatting.poll(&self.ctx, &mut self.state, &mut self.parsers, &mut self.errors, &self.options)
+    }
+}
+
+#[test]
+fn what_was_asked_for_is_left_unsaved() {
+    let mut f = Fixture::new();
+    let answer = f.start(FormatRequest::Asked);
+    assert!(f.poll().is_empty());
+    assert!(f.formatting.wants_repaint(), "no answer yet");
+
+    answer.send(Ok(TIDY.to_string())).unwrap();
+    assert!(f.poll().is_empty());
+    assert_eq!(f.text(), TIDY);
+    assert!(f.doc().is_dirty());
+    assert_eq!(f.on_disk(), UNTIDY);
+    assert!(f.doc().lsp_sync_pending, "a server hears of the new text");
+    assert_eq!(f.doc().detected_indent.map(|indent| indent.width), Some(4), "the file is indented now");
+    assert!(!f.formatting.wants_repaint());
+}
+
+#[test]
+fn a_saved_file_is_saved_again_once_formatted() {
+    let mut f = Fixture::new();
+    f.start(FormatRequest::Saved).send(Ok(TIDY.to_string())).unwrap();
+    let path = f.doc().path.clone();
+    assert_eq!(f.poll(), [path]);
+    assert_eq!(f.on_disk(), TIDY);
+    assert!(!f.doc().is_dirty());
+    assert_eq!(f.doc().format_request, None, "that save asks for nothing");
+}
+
+#[test]
+fn a_file_that_is_tidy_already_is_not_touched() {
+    let mut f = Fixture::new();
+    let revision = f.doc().buffer.revision();
+    f.start(FormatRequest::Saved).send(Ok(UNTIDY.to_string())).unwrap();
+    assert!(f.poll().is_empty());
+    assert_eq!(f.doc().buffer.revision(), revision);
+}
+
+#[test]
+fn an_answer_to_an_older_text_is_dropped() {
+    for (request, asked_again) in [(FormatRequest::Asked, Some(FormatRequest::Asked)), (FormatRequest::Saved, None)] {
+        let mut f = Fixture::new();
+        let answer = f.start(request);
+        let typed = format!("{UNTIDY}// typed\n");
+        f.doc().buffer.replace(ropey::Rope::from_str(&typed));
+        answer.send(Ok(TIDY.to_string())).unwrap();
+        assert!(f.poll().is_empty());
+        assert_eq!(f.text(), typed);
+        assert_eq!(f.doc().format_request, asked_again);
+    }
+}
+
+#[test]
+fn a_failure_is_told_unless_code_that_is_not_finished_was_saved() {
+    let problem = Diagnostic { range: 0..1, severity: fg_core::Severity::Error, message: "syntax".to_string(), server: None };
+    for (request, unfinished, told) in [
+        (FormatRequest::Asked, true, true),
+        (FormatRequest::Saved, false, true),
+        (FormatRequest::Saved, true, false),
+    ] {
+        let mut f = Fixture::new();
+        f.doc().diagnostics = if unfinished { vec![problem.clone()] } else { Vec::new() };
+        f.start(request).send(Err("'}' expected".to_string())).unwrap();
+        f.poll();
+        assert_eq!(f.errors.is_some_and(|error| error.contains("A.java") && error.contains("'}' expected")), told, "{request:?} {unfinished}");
+    }
+}
+
+#[test]
+fn a_failure_names_the_file_once() {
+    let mut f = Fixture::new();
+    let error = format!("{}: SyntaxError (2:1)", f.doc().path.display());
+    f.start(FormatRequest::Asked).send(Err(error)).unwrap();
+    f.poll();
+    assert_eq!(f.errors, Some(msg::failed_to_format("A.java", "SyntaxError (2:1)")));
+}
+
+#[test]
+fn a_file_closed_in_the_meantime_is_left_alone() {
+    let mut f = Fixture::new();
+    f.start(FormatRequest::Saved).send(Ok(TIDY.to_string())).unwrap();
+    f.state.close_tab(0);
+    f.parsers.clear();
+    assert!(f.poll().is_empty());
+    assert_eq!(f.errors, None);
+}
+
+#[test]
+fn a_servers_answer_is_edits_or_nothing() {
+    let (tx, rx) = channel();
+    let answer = Answer::Server(rx);
+    let at = |character: u32| serde_json::json!({ "line": 0, "character": character });
+    tx.send(Ok(serde_json::json!([{ "range": { "start": at(1), "end": at(3) }, "newText": " " }]))).unwrap();
+    assert_eq!(answer.poll("a  b"), Some(Ok("a b".to_string())));
+    tx.send(Ok(serde_json::Value::Null)).unwrap();
+    assert_eq!(answer.poll("a  b"), Some(Ok("a  b".to_string())));
+    tx.send(Err(ResponseError { code: -32603, message: "no".to_string() })).unwrap();
+    assert_eq!(answer.poll("a  b"), Some(Err("no".to_string())));
+}
+
+#[test]
+fn a_file_nothing_formats_is_told_only_to_who_asked() {
+    for (request, told) in [(FormatRequest::Asked, true), (FormatRequest::Saved, false)] {
+        let mut f = Fixture::new();
+        f.doc().format_request = Some(request);
+        let mut lsp = LspState::default();
+        f.formatting.start_requested(&f.ctx, &mut f.state, &mut lsp, IndentSettings::default(), &mut f.errors);
+        assert_eq!(f.doc().format_request, None);
+        assert!(!f.formatting.wants_repaint());
+        assert_eq!(f.errors.is_some_and(|error| error.contains("A.java")), told);
+    }
+}
+
+#[cfg(unix)]
+mod programs {
+    use super::*;
+
+    fn sh(script: &str, text: &str, time_limit: Duration) -> Result<String, String> {
+        run(&CommandSpec::new("sh", "/").args(["-c", script]), text.to_string(), time_limit)
+    }
+
+    /// More than any pipe holds: neither side may wait for the other.
+    #[test]
+    fn a_long_text_goes_through() {
+        let text = "a line of text\n".repeat(100_000);
+        assert_eq!(sh("cat", &text, TIME_LIMIT), Ok(text));
+    }
+
+    #[test]
+    fn the_first_line_of_what_went_wrong_is_told() {
+        let script = "echo; echo '[error] a.ts: SyntaxError (2:1)' >&2; echo '[error]   1 | x' >&2; exit 2";
+        assert_eq!(sh(script, "x", TIME_LIMIT), Err("a.ts: SyntaxError (2:1)".to_string()));
+        assert!(sh("exit 3", "x", TIME_LIMIT).unwrap_err().contains('3'));
+    }
+
+    #[test]
+    fn a_program_that_writes_nothing_does_not_empty_the_file() {
+        assert!(sh("cat > /dev/null", "x", TIME_LIMIT).is_err());
+        assert_eq!(sh("cat", "\n", TIME_LIMIT), Ok("\n".to_string()));
+    }
+
+    #[test]
+    fn one_that_never_answers_is_stopped() {
+        let started = std::time::Instant::now();
+        assert_eq!(sh("sleep 60", "x", Duration::from_millis(100)), Err(msg::formatter_timed_out("sh")));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_named() {
+        let command = CommandSpec::new("/nowhere/prettier", "/");
+        assert!(run(&command, String::new(), TIME_LIMIT).unwrap_err().starts_with("prettier: "));
+    }
+}

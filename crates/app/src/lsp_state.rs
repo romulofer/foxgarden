@@ -34,6 +34,7 @@ use crate::file_watch::ChangedFiles;
 use crate::completion_resolve::{PendingResolve, PendingResolves, ResolvedEdit};
 use crate::lsp_client::{LspSession, ResponseError, Waker};
 use crate::lsp_settings::LspSettings;
+use crate::style::indent::IndentSettings;
 
 mod file_watchers;
 mod project_problems;
@@ -110,6 +111,8 @@ enum Slot {
         resolves_completions: bool,
         /// Whether the server answers `textDocument/signatureHelp`.
         offers_signature_help: bool,
+        /// Whether the server answers `textDocument/formatting`.
+        offers_formatting: bool,
         /// For a server that gives diagnostics only when asked.
         pull_diagnostics: Option<Box<PullDiagnostics>>,
         /// The files the server asked to be told about when they change on
@@ -734,6 +737,39 @@ impl LspState {
             .ok()
     }
 
+    /// Asks for `doc` formatted (`textDocument/formatting`), indented as
+    /// `indent` says. `None` when no server that formats is up for it.
+    pub fn request_formatting(
+        &mut self,
+        doc: &mut Document,
+        indent: IndentSettings,
+    ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
+        let server_id = doc.language.and_then(|lang| self.lang_to_server.get(lang.id())).cloned()?;
+        let slot = self.servers.get_mut(&server_id)?;
+        if !matches!(slot, Slot::Ready { offers_formatting: true, .. }) {
+            return None;
+        }
+        let lang_id = doc.language.map(|l| l.id()).unwrap_or("");
+        let display_name = slot_display_name(slot).to_string();
+        if !sync_one_document(slot, lang_id, &display_name, doc, &mut Vec::new()) {
+            return None;
+        }
+        let Slot::Ready { session, .. } = slot else { return None };
+        let params = lsp_types::DocumentFormattingParams {
+            text_document: TextDocumentIdentifier { uri: file_uri(&doc.path).ok()? },
+            options: lsp_types::FormattingOptions {
+                tab_size: indent.width as u32,
+                insert_spaces: !indent.use_tabs,
+                // The HTML server takes away the one there is, which saving
+                // puts back.
+                insert_final_newline: Some(doc.buffer.to_string().ends_with('\n')),
+                ..Default::default()
+            },
+            work_done_progress_params: Default::default(),
+        };
+        session.send_request(lsp_types::request::Formatting::METHOD, serde_json::to_value(params).ok()?).ok()
+    }
+
     /// Whether a language server that is up and running answers for `doc`'s
     /// language — the condition under which a quick fix can ever be offered
     /// on one of its lines. Two map lookups, cheap enough to ask every frame.
@@ -1140,7 +1176,8 @@ fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
                 let sync_kind = advertised_sync_kind(&result);
                 let save = SaveNotice::wanted_by(&result);
                 let resolves_completions = resolves_completions(&result);
-                let offers_signature_help = offers_signature_help(&result);
+                let offers_signature_help = offers(&result, "signatureHelpProvider");
+                let offers_formatting = offers(&result, "documentFormattingProvider");
                 let pull_diagnostics = PullDiagnostics::offered_by(&result).map(Box::new);
                 if let Err(error) = running.session.initialized() {
                     let config = running.config.clone();
@@ -1160,6 +1197,7 @@ fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
                         save,
                         resolves_completions,
                         offers_signature_help,
+                        offers_formatting,
                         pull_diagnostics,
                         file_watchers: FileWatchers::default(),
                         status_message: None,
@@ -1467,9 +1505,9 @@ fn resolves_completions(initialize_result: &serde_json::Value) -> bool {
     initialize_result.pointer("/capabilities/completionProvider/resolveProvider") == Some(&serde_json::Value::Bool(true))
 }
 
-/// Whether `initialize`'s reply offers `textDocument/signatureHelp`.
-fn offers_signature_help(initialize_result: &serde_json::Value) -> bool {
-    initialize_result.pointer("/capabilities/signatureHelpProvider").is_some_and(|offered| !matches!(offered, serde_json::Value::Null | serde_json::Value::Bool(false)))
+/// Whether `initialize`'s reply offers what the capability `provider` stands for.
+fn offers(initialize_result: &serde_json::Value, provider: &str) -> bool {
+    initialize_result["capabilities"].get(provider).is_some_and(|offered| !matches!(offered, serde_json::Value::Null | serde_json::Value::Bool(false)))
 }
 
 /// The one `TextDocumentContentChangeEvent` that turns `old` into `new`:

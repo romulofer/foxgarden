@@ -36,8 +36,8 @@ pub(crate) fn follow_rewrite(ctx: &egui::Context, doc: &mut Document, before: &s
 }
 
 /// Where a char offset of `before` lands in `after`: moved along behind all
-/// that changed, as by an import added above, and between two changes by those
-/// on its own line.
+/// that changed, as by an import added above, and between two changes with the
+/// line it is on, which formatting may have moved or broken up.
 pub(super) fn offset_after_rewrite(before: &str, after: &str) -> impl Fn(usize) -> usize {
     let edit = syntax::diff_edit(before, after);
     let start = before[..edit.start_byte].chars().count();
@@ -50,11 +50,36 @@ pub(super) fn offset_after_rewrite(before: &str, after: &str) -> impl Fn(usize) 
             offset - old_end + new_end
         } else if offset <= start {
             offset
-        } else if before.len_lines() == after.len_lines() {
-            offset_after_line_edits(&before, &after, offset)
         } else {
-            offset.min(new_end)
+            offset_after_line_moves(&before, &after, offset)
         }
+    }
+}
+
+/// Where char `offset` of `before` lands in `after`, whose lines are not the
+/// same ones: with the text of its line where that is still there, whatever its
+/// indentation, else behind as much of the rewritten lines' text as it was.
+fn offset_after_line_moves(before: &Rope, after: &Rope, offset: usize) -> usize {
+    let trimmed = |text: &Rope| -> Vec<String> { text.lines().map(|line| line.to_string().trim().to_string()).collect() };
+    let ops = similar::capture_diff_slices(similar::Algorithm::Patience, &trimmed(before), &trimmed(after));
+    let line = before.char_to_line(offset);
+    let Some(op) = ops.iter().find(|op| op.old_range().contains(&line)) else {
+        return after.len_chars();
+    };
+    let (from, to) = (op.old_range(), op.new_range());
+    if from.len() == to.len() {
+        let new_line = to.start + line - from.start;
+        let column = offset - before.line_to_char(line);
+        return after.line_to_char(new_line) + column_after(&line_content(before, line), &line_content(after, new_line), column);
+    }
+    let is_text = |c: &char| !c.is_whitespace();
+    let old_start = before.line_to_char(from.start);
+    let passed = before.slice(old_start..offset).chars().filter(is_text).count();
+    let (new_start, new_end) = (after.line_to_char(to.start), after.line_to_char(to.end));
+    let rewritten = after.slice(new_start..new_end);
+    match passed.checked_sub(1) {
+        Some(last) => rewritten.chars().enumerate().filter(|(_, c)| is_text(c)).nth(last).map_or(new_end, |(at, _)| new_start + at + 1),
+        None => new_start,
     }
 }
 
@@ -72,16 +97,18 @@ pub(super) fn offset_after_line_edits(before: &Rope, after: &Rope, offset: usize
         return after.len_chars();
     }
     let column = offset - before.line_to_char(line);
-    let old_line = line_content(before, line);
-    let new_line = line_content(after, line);
-    let unchanged = old_line.iter().zip(&new_line).take_while(|(a, b)| a == b).count();
-    let new_column = if column < unchanged {
+    after.line_to_char(line) + column_after(&line_content(before, line), &line_content(after, line), column)
+}
+
+/// Where `column` of `old_line` lands in `new_line`, what became of it.
+fn column_after(old_line: &[char], new_line: &[char], column: usize) -> usize {
+    let unchanged = old_line.iter().zip(new_line).take_while(|(a, b)| a == b).count();
+    if column < unchanged {
         column
     } else {
         let moved = column as isize + new_line.len() as isize - old_line.len() as isize;
         moved.clamp(unchanged as isize, new_line.len() as isize) as usize
-    };
-    after.line_to_char(line) + new_column
+    }
 }
 
 /// Line `line`'s characters without its line break.

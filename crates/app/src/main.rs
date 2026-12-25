@@ -8,6 +8,7 @@ mod debug_state;
 mod errors;
 mod file_watch;
 mod folder_picker;
+mod formatting;
 mod free_members;
 mod glob;
 mod goto_definition;

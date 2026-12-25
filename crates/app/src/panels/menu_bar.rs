@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 
 use fg_core::EditorState;
 use fg_extension::DebugAdapterContribution;
@@ -60,6 +59,7 @@ pub struct MenuBarOutcome {
     pub find_request: Option<FindMode>,
     /// Edit > Find in Files… (Ctrl+Shift+F).
     pub find_in_files_request: bool,
+    pub format_document_request: bool,
     pub sort_lines_request: bool,
     pub unique_lines_request: bool,
     pub open_run_configs_request: bool,
@@ -252,18 +252,7 @@ pub fn show(
                 )
                 .clicked()
             {
-                // No conflict set here: this is an explicit "save
-                // everything" the user just asked for, unlike auto-save,
-                // which deliberately skips a tab whose file changed on disk
-                // rather than silently picking a winner.
-                tabs::save_all_dirty_tabs(
-                    ui.ctx(),
-                    state,
-                    parsers,
-                    last_error,
-                    &HashSet::new(),
-                    &*save_options,
-                );
+                tabs::save_all_tabs(ui.ctx(), state, parsers, last_error, &*save_options);
                 ui.close();
             }
             if ui
@@ -407,6 +396,13 @@ pub fn show(
             {
                 ui.close();
             }
+            if ui
+                .checkbox(&mut save_options.format_on_save, t().menu.format_on_save)
+                .on_hover_text(t().menu.format_on_save_hint)
+                .changed()
+            {
+                ui.close();
+            }
             // One checkbox per extension save action, labeled in the
             // extension's own words.
             for action in save_actions {
@@ -480,6 +476,14 @@ pub fn show(
                 .clicked()
             {
                 outcome.find_in_files_request = true;
+                ui.close();
+            }
+            let formattable = state.active_tab.is_some_and(|active| !state.open_tabs[active].read_only);
+            if ui
+                .add_enabled(formattable, egui::Button::new(t().menu.format_document).shortcut_text("Ctrl+Shift+I"))
+                .clicked()
+            {
+                outcome.format_document_request = true;
                 ui.close();
             }
             ui.separator();

@@ -1434,6 +1434,19 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
+    /// The program that formats `file`, a `language_id` file of the project at
+    /// `project_root`, the way the project asks for (its Prettier, its Ruff):
+    /// it is given the text, which may not be saved yet, on its standard input
+    /// and writes the formatted one to its standard output. `None` when the
+    /// project names none, so that the language server is asked instead, and
+    /// for languages this extension knows no formatter of. `Err` is a message
+    /// for the user: the project names one that is not installed, and another's
+    /// style would not be its own. Asked on the UI thread, so it may look at
+    /// the file system but starts no process.
+    fn formatter(&self, _language_id: &str, _project_root: &Path, _file: &Path) -> Option<Result<CommandSpec, String>> {
+        None
+    }
+
     /// A documentation-comment skeleton for the declaration `byte` sits in:
     /// the innermost type or method, with a line per parameter, return value
     /// and declared exception to fill in. `None` when `byte` is in no

@@ -191,6 +191,13 @@ pub(super) fn show_context_menu(
             }
             ui.close();
         }
+        if ui
+            .add_enabled(!doc.read_only, egui::Button::new(t().menu.format_document).shortcut_text("Ctrl+Shift+I"))
+            .clicked()
+        {
+            doc.format_request = Some(fg_core::FormatRequest::Asked);
+            ui.close();
+        }
 
         ui.separator();
 
@@ -210,6 +217,7 @@ pub(super) fn show_context_menu(
             // `manual_cursor_range` apply) would keep working off pre-trim
             // content while `doc.buffer` has already moved on.
             *text = doc.buffer.to_string();
+            crate::panels::tabs::format_saved(doc, save_options);
             ui.close();
         }
     });

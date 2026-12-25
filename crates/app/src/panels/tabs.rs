@@ -2,7 +2,7 @@ use fg_i18n::{msg, t};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use fg_core::{Document, EditorState};
+use fg_core::{Document, EditorState, FormatRequest};
 use ropey::Rope;
 use syntax::IncrementalParser;
 
@@ -414,14 +414,7 @@ pub fn show(
     }
     let save_all_requested = ui.input(|i| shortcut::pressed(i, egui::Key::S, |held| held.command && held.shift));
     if save_all_requested {
-        save_all_dirty_tabs(
-            ui.ctx(),
-            state,
-            parsers,
-            last_error,
-            &HashSet::new(),
-            save_options,
-        );
+        save_all_tabs(ui.ctx(), state, parsers, last_error, save_options);
     }
 
     let reopen_closed_tab_requested =
@@ -595,6 +588,33 @@ pub fn save_active_tab(
 ) {
     if let Some(active) = state.active_tab {
         save_tab(ctx, state, parsers, active, last_error, save_options);
+        format_saved(&mut state.open_tabs[active], save_options);
+    }
+}
+
+/// Has `doc`, which the user just saved, formatted if they want that. Not for
+/// the saves the editor makes by itself (auto-save, before a run): those would
+/// change the text while the user is somewhere else.
+pub(crate) fn format_saved(doc: &mut Document, save_options: &fg_core::SaveOptions) {
+    if save_options.format_on_save && !doc.is_dirty() {
+        doc.format_request = Some(FormatRequest::Saved);
+    }
+}
+
+/// File > Save All: every tab with unsaved changes. No conflict set, since the
+/// user just asked for everything to be saved, unlike auto-save, which skips a
+/// tab whose file changed on disk rather than silently picking a winner.
+pub fn save_all_tabs(
+    ctx: &egui::Context,
+    state: &mut EditorState,
+    parsers: &mut [Option<IncrementalParser>],
+    last_error: &mut Option<String>,
+    save_options: &fg_core::SaveOptions,
+) {
+    let dirty: Vec<usize> = (0..state.open_tabs.len()).filter(|index| state.open_tabs[*index].is_dirty()).collect();
+    save_all_dirty_tabs(ctx, state, parsers, last_error, &HashSet::new(), save_options);
+    for index in dirty {
+        format_saved(&mut state.open_tabs[index], save_options);
     }
 }
 

@@ -539,6 +539,7 @@ sys.stdin.buffer.read()
                 save: SaveNotice::No,
                 resolves_completions: false,
                 offers_signature_help: true,
+                offers_formatting: true,
                 pull_diagnostics: None,
                 file_watchers: Default::default(),
                 status_message: None,
@@ -763,6 +764,7 @@ fn a_document_outside_the_servers_root_is_never_opened_on_it() {
         save: SaveNotice::No,
         resolves_completions: false,
         offers_signature_help: true,
+        offers_formatting: true,
         pull_diagnostics: None,
         file_watchers: Default::default(),
         status_message: None,
@@ -827,6 +829,7 @@ fn a_server_asked_for_diagnostics_is_told_which_unopened_files_changed_on_disk()
         save: SaveNotice::No,
         resolves_completions: false,
         offers_signature_help: true,
+        offers_formatting: true,
         pull_diagnostics,
         file_watchers: Default::default(),
         status_message: None,
@@ -871,6 +874,7 @@ fn a_server_is_told_of_the_changed_files_its_watchers_registered() {
             save: SaveNotice::No,
             resolves_completions: false,
             offers_signature_help: true,
+            offers_formatting: true,
             pull_diagnostics: None,
             file_watchers: Default::default(),
             status_message: None,
@@ -907,6 +911,7 @@ fn ready_slot_around(session: LspSession) -> Slot {
         save: SaveNotice::No,
         resolves_completions: false,
         offers_signature_help: true,
+        offers_formatting: true,
         pull_diagnostics: None,
         file_watchers: Default::default(),
         status_message: None,
@@ -2552,6 +2557,45 @@ fn svelte_completion_against_a_real_server_offers_html_tags() {
     assert!(labels.iter().any(|l| l == "div"), "no `div` among {} completions", labels.len());
 }
 
+/// `source` in `file`, formatted by the server named `server_id`.
+#[cfg(unix)]
+fn formatted_by(dir: &Path, file: &str, source: &str, server_id: &str) -> String {
+    let path = test_support::write_file(dir, file, source);
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    let settings = LspSettings { enabled: true, ..Default::default() };
+    let mut state = LspState::default();
+    sync_until_ready(&mut state, server_id, &settings, dir, &mut doc, test_support::languages());
+    let indent = IndentSettings { width: 3, ..IndentSettings::default() };
+    let rx = state.request_formatting(&mut doc, indent).expect("the server offers to format");
+    let reply = rx.recv_timeout(Duration::from_secs(60)).expect("the server answers").expect("the server replies");
+    let edits: Vec<lsp_types::TextEdit> = serde_json::from_value(reply).expect("a list of edits");
+    crate::workspace_edit::apply_text_edits(source, &edits).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an npm install of the web language servers; set FOXGARDEN_NODE_MODULES and run with --ignored"]
+fn the_web_servers_format_with_the_indentation_they_are_given() {
+    for (file, source, server_id, expected) in [
+        ("a.ts", "function a(){\nreturn  1\n}\n", "typescript-language-server", "function a() {\n   return 1\n}\n"),
+        ("a.html", "<ul><li>a</li></ul>\n", "vscode-html-language-server", "<ul>\n   <li>a</li>\n</ul>\n"),
+        ("a.css", "a{color:red}\n", "vscode-css-language-server", "a {\n   color: red\n}\n"),
+        ("A.svelte", "<ul><li   id='a'>a</li></ul>\n", "svelte-language-server", "<ul><li id=\"a\">a</li></ul>\n"),
+    ] {
+        let dir = project_with_node_modules();
+        assert_eq!(formatted_by(dir.path(), file, source, server_id), expected, "{file}");
+    }
+}
+
+#[test]
+fn a_server_is_asked_to_format_only_where_it_offers_to() {
+    let provider = |provider: serde_json::Value| serde_json::json!({ "capabilities": { "documentFormattingProvider": provider } });
+    assert!(offers(&provider(serde_json::json!(true)), "documentFormattingProvider"));
+    assert!(offers(&provider(serde_json::json!({ "workDoneProgress": true })), "documentFormattingProvider"));
+    assert!(!offers(&provider(serde_json::json!(false)), "documentFormattingProvider"));
+    assert!(!offers(&serde_json::json!({ "capabilities": {} }), "documentFormattingProvider"));
+}
+
 /// One past the end of an LF-terminated line is not a column on that line;
 /// it used to resolve to the start of the next one.
 #[test]
@@ -2781,6 +2825,26 @@ pub(crate) mod led_server_test;
 
 #[path = "lsp_state_test/lombok_project_test.rs"]
 pub(crate) mod lombok_project_test;
+
+#[test]
+#[ignore = "needs a real jdtls install and a JDK 21; run with --ignored"]
+fn java_is_formatted_by_a_real_server_with_the_indentation_it_is_given() {
+    let binary = real_server_binary("FOXGARDEN_JDTLS", "jdtls-1.60.0/bin/jdtls");
+    let source = "public class Sample{\nint  size( ){return 1;}\n}\n";
+    let dir = test_support::tempdir();
+    let path = test_support::write_file(dir.path(), "Sample.java", source);
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    let mut settings = LspSettings { enabled: true, ..Default::default() }.with_binary("jdtls", &binary.display().to_string());
+    *settings.runtime_home_mut("jdtls") = std::env::var("FOXGARDEN_JDTLS_JAVA_HOME").unwrap_or_default();
+
+    let mut state = LspState::default();
+    sync_until_java_ready(&mut state, &settings, dir.path(), &mut doc, test_support::languages());
+    let indent = IndentSettings { width: 3, ..IndentSettings::default() };
+    let reply = state.request_formatting(&mut doc, indent).expect("the server offers to format").recv_timeout(Duration::from_secs(60));
+    let edits: Vec<lsp_types::TextEdit> = serde_json::from_value(reply.unwrap().unwrap()).unwrap();
+    let formatted = crate::workspace_edit::apply_text_edits(source, &edits).unwrap();
+    assert_eq!(formatted, "public class Sample {\n   int size() {\n      return 1;\n   }\n}\n");
+}
 
 /// What jdt.ls itself says a call takes reads as `parameter_info` expects.
 #[test]

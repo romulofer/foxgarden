@@ -66,6 +66,9 @@ pub struct Document {
     /// The file on disk was brought in line with the buffer (a save, a
     /// reload); the app consumes it to send a `didSave`.
     pub lsp_save_pending: bool,
+    /// The user asked for the file to be formatted, or saved it with
+    /// `SaveOptions::format_on_save` on; the app starts the formatter.
+    pub format_request: Option<FormatRequest>,
     /// Per-line added/removed/modified marks from an externally-run `git
     /// diff` (`fg_core::git_diff_hunks`, `PLAN.md` Track 9 Phase 1) — a
     /// batch result refreshed wholesale on open/save/reload, the same
@@ -188,6 +191,7 @@ impl Document {
             lsp_version: 0,
             lsp_sync_pending: false,
             lsp_save_pending: false,
+            format_request: None,
             diff_hunks: Vec::new(),
             blame: Vec::new(),
             extra_selections: Vec::new(),
@@ -270,6 +274,20 @@ pub struct SaveOptions {
     /// them: the editor applies them first, since their edits come from the
     /// file's syntax tree.
     pub save_actions: Vec<String>,
+    /// Whether a file the user saves is formatted too, and saved again when
+    /// that changed it. Off until asked for: it rewrites whole files.
+    /// `Document::save` ignores it as well, since a formatter takes a while.
+    pub format_on_save: bool,
+}
+
+/// Why a file is to be formatted (`Document::format_request`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatRequest {
+    /// The user asked for it: what comes of it stays unsaved, and why nothing
+    /// does is told.
+    Asked,
+    /// It was just saved.
+    Saved,
 }
 
 impl Default for SaveOptions {
@@ -278,6 +296,7 @@ impl Default for SaveOptions {
             trim_trailing_whitespace: true,
             insert_final_newline: true,
             save_actions: Vec::new(),
+            format_on_save: false,
         }
     }
 }

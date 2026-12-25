@@ -454,6 +454,7 @@ fn persisted_settings_round_trip() {
         trim_trailing_whitespace: false,
         insert_final_newline: false,
         save_actions: vec!["ts.semicolons".to_string()],
+        format_on_save: true,
     };
     persist_settings(
         &mut storage,

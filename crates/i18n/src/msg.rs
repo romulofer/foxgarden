@@ -178,6 +178,35 @@ msg! {
 }
 
 msg! {
+    failed_to_format(file: &str, err: &str) {
+        pt: "falha ao formatar {file}: {err}",
+        en: "failed to format {file}: {err}",
+    }
+}
+
+msg! {
+    /// Neither the project nor a language server formats the file.
+    no_formatter(file: &str) {
+        pt: "nada formata {file}: o projeto não tem um formatador para ele, e nenhum language server em execução o formata",
+        en: "nothing formats {file}: the project has no formatter for it, and no running language server does it",
+    }
+}
+
+msg! {
+    formatter_not_ready(file: &str) {
+        pt: "o language server de {file} ainda está iniciando; tente formatar de novo em instantes",
+        en: "the language server of {file} is still starting; try formatting again in a moment",
+    }
+}
+
+msg! {
+    formatter_timed_out(program: &str) {
+        pt: "{program} não respondeu a tempo",
+        en: "{program} did not answer in time",
+    }
+}
+
+msg! {
     failed_to_apply_code_action(err: &str) {
         pt: "falha ao aplicar correção: {err}",
         en: "failed to apply quick fix: {err}",

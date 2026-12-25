@@ -55,3 +55,25 @@ fn a_rename_in_several_places_keeps_the_caret_on_its_line() {
     assert_eq!(rewritten(before, after, 13), 17);
     assert_eq!(rewritten(before, after, 16), 22);
 }
+
+/// `|` marks the caret.
+fn followed(before: &str, after: &str) {
+    let offset = |marked: &str| marked.chars().position(|c| c == '|').unwrap();
+    let plain = |marked: &str| marked.replace('|', "");
+    assert_eq!(rewritten(&plain(before), &plain(after), offset(before)), offset(after), "{before:?}");
+}
+
+#[test]
+fn formatting_keeps_the_caret_on_its_code() {
+    // Moved down and indented otherwise.
+    followed("import b\nclass A{\n  int x|y;\n}\nend", "import b\n\nclass A {\n    int x|y;\n}\n\nend");
+    // Broken up into several lines, and joined.
+    followed("a\nf(one, t|wo)\nb c\nd", "a\nf(\n  one,\n  t|wo\n)\nb  c\nd");
+    followed("a\nf(\n  one,\n  t|wo\n)\nb c\nd", "a\nf(one, t|wo)\nb  c\nd");
+}
+
+#[test]
+fn a_caret_between_two_changes_far_apart_stays_with_its_line() {
+    followed("a\nkeep |me\nb\nc", "new\na\nkeep |me\nc c");
+    followed("a\n|\nb b", "new\na\n|\nb");
+}

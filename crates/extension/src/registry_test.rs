@@ -1676,6 +1676,41 @@ fn a_project_setting_is_offered_only_where_its_build_tool_builds() {
     assert_eq!(settings.iter().map(|s| s.label("en-US")).collect::<Vec<_>>(), ["elvish.level"]);
 }
 
+/// Formats Elvish with `quill`, if it may start programs.
+struct Formatter(Vec<crate::Capability>);
+
+impl Extension for Formatter {
+    fn manifest(&self) -> ExtensionManifest {
+        FakeExtension::new("formatter", Contributions::default).manifest()
+    }
+
+    fn capabilities(&self) -> Vec<crate::Capability> {
+        self.0.clone()
+    }
+
+    fn contributions(&self) -> Contributions {
+        Contributions::default()
+    }
+
+    fn formatter(&self, language_id: &str, project_root: &Path, _file: &Path) -> Option<Result<crate::CommandSpec, String>> {
+        (language_id == "elvish").then(|| Ok(crate::CommandSpec::new("quill", project_root)))
+    }
+}
+
+#[test]
+fn a_formatter_comes_from_an_extension_that_may_start_programs() {
+    let formatter = |capabilities: Vec<crate::Capability>, language: &str| {
+        let mut registry = Registry::new();
+        registry.register(Box::new(FakeExtension::new("rivendell", elvish))).unwrap();
+        registry.register(Box::new(Formatter(capabilities))).unwrap();
+        registry.formatter(language, Path::new("/p"), Path::new("/p/a.elv")).map(|command| command.unwrap().program)
+    };
+    let may = vec![crate::Capability::ProcessExec];
+    assert_eq!(formatter(may.clone(), "elvish"), Some("quill".into()));
+    assert_eq!(formatter(may, "dwarvish"), None);
+    assert_eq!(formatter(Vec::new(), "elvish"), None);
+}
+
 /// Finds something to choose for its own setting only.
 struct PathFinder;
 

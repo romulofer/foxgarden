@@ -144,6 +144,8 @@ pub struct Menu {
     pub trim_trailing_whitespace_hint: &'static str,
     pub insert_final_newline: &'static str,
     pub insert_final_newline_hint: &'static str,
+    pub format_on_save: &'static str,
+    pub format_on_save_hint: &'static str,
     pub language: &'static str,
     /// Settings > Accessibility… — the low-vision settings dialog
     /// (`panels::menu_bar::show_accessibility_settings`).
@@ -168,6 +170,7 @@ pub struct Menu {
     pub find: &'static str,
     pub replace: &'static str,
     pub find_in_files: &'static str,
+    pub format_document: &'static str,
     pub sort_lines: &'static str,
     pub unique_lines: &'static str,
 
@@ -251,7 +254,7 @@ pub struct About {
     /// The shortcut reference lines, in display order. A fixed-size array
     /// rather than a slice so a language that forgets a line fails to
     /// compile instead of silently showing a shorter list.
-    pub shortcuts: [&'static str; 26],
+    pub shortcuts: [&'static str; 27],
 }
 
 /// The project tree and its toolbar.
@@ -727,6 +730,8 @@ pub const PT_BR: Strings = Strings {
         trim_trailing_whitespace_hint: "Remove espaços e tabulações no fim de cada linha ao salvar. Desligue para não gerar diferenças em linhas que você não editou.",
         insert_final_newline: "Inserir Quebra de Linha Final ao Salvar",
         insert_final_newline_hint: "Ao salvar, termina o arquivo com uma quebra de linha se ele ainda não terminar com uma.",
+        format_on_save: "Formatar ao Salvar",
+        format_on_save_hint: "Formata cada arquivo que você salva com o formatador do projeto (Prettier, Ruff, Black) ou, sem um, com o language server. O salvamento automático não formata.",
         language: "Idioma",
         accessibility: "Acessibilidade…",
         language_servers: "Servidores de Linguagem…",
@@ -747,6 +752,7 @@ pub const PT_BR: Strings = Strings {
         find: "Localizar…",
         replace: "Substituir…",
         find_in_files: "Localizar nos Arquivos…",
+        format_document: "Formatar Documento",
         sort_lines: "Ordenar Linhas",
         unique_lines: "Remover Linhas Duplicadas",
 
@@ -827,6 +833,7 @@ pub const PT_BR: Strings = Strings {
             "Ctrl+E — ir para um arquivo recente",
             "Ctrl+Shift+E — buscar rotas HTTP",
             "Ctrl+/ — comentar/descomentar linhas",
+            "Ctrl+Shift+I — formatar o documento",
             "Ctrl+Shift+G — gerar getters e setters (Java)",
             "Ctrl+Shift+U/L — converter a seleção para MAIÚSCULAS/minúsculas",
             "Menu Ferramentas — gerar só getters/setters, ou Iniciais Maiúsculas",
@@ -1219,6 +1226,8 @@ pub const EN_US: Strings = Strings {
         trim_trailing_whitespace_hint: "Strips spaces and tabs at the end of every line when saving. Turn off to avoid touching lines you didn't edit.",
         insert_final_newline: "Insert Final Newline on Save",
         insert_final_newline_hint: "When saving, ends the file with a line break if it does not already end with one.",
+        format_on_save: "Format on Save",
+        format_on_save_hint: "Formats each file you save with the project's formatter (Prettier, Ruff, Black) or, without one, with the language server. Auto-save does not format.",
         language: "Language",
         accessibility: "Accessibility…",
         language_servers: "Language Servers…",
@@ -1239,6 +1248,7 @@ pub const EN_US: Strings = Strings {
         find: "Find…",
         replace: "Replace…",
         find_in_files: "Find in Files…",
+        format_document: "Format Document",
         sort_lines: "Sort Lines",
         unique_lines: "Unique Lines",
 
@@ -1319,6 +1329,7 @@ pub const EN_US: Strings = Strings {
             "Ctrl+E — go to a recent file",
             "Ctrl+Shift+E — search HTTP routes",
             "Ctrl+/ — toggle line comments",
+            "Ctrl+Shift+I — format the document",
             "Ctrl+Shift+G — generate getters and setters (Java)",
             "Ctrl+Shift+U/L — convert selection to UPPER/lowercase",
             "Tools menu — generate just getters/setters, or Title Case",
