@@ -204,6 +204,20 @@ fn typing_an_html_start_tag_writes_its_end_tag_and_typing_that_goes_past_it() {
     assert_eq!(app.active_tab_text(), "<ul><li>one</li></ul>\n");
 }
 
+#[test]
+fn typing_a_component_and_a_svelte_block_closes_their_tags() {
+    let files = [("Card.tsx", "const Card = () => ();\n"), ("Page.svelte", "<main></main>\n")];
+    let mut app = E2e::launch(&files);
+
+    app.click_tree("Card.tsx");
+    app.type_into_active_tab("const Card = () => (".len(), "<ul><Item>one</");
+    assert_eq!(app.active_tab_text(), "const Card = () => (<ul><Item>one</Item></ul>);\n");
+
+    app.click_tree("Page.svelte");
+    app.type_into_active_tab("<main>".len(), "{#if a}<Item>one</{/");
+    assert_eq!(app.active_tab_text(), "<main>{#if a}<Item>one</Item>{/if}</main>\n");
+}
+
 /// `this` in a companion object is the companion, not the class around it.
 #[test]
 fn this_in_a_kotlin_companion_object_offers_the_companions_members() {

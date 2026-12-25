@@ -56,6 +56,11 @@ fn identifiers_in_keeps_underscores_as_part_of_a_word() {
 }
 
 #[test]
+fn dashed_names_in_leaves_out_plain_words_and_loose_dashes() {
+    assert_eq!(dashed_names_in(".card-title a { --main-bg: b; } <!-- card-title c--"), vec!["card-title", "main-bg"]);
+}
+
+#[test]
 fn find_template_matches_by_exact_trigger() {
     assert_eq!(
         find_template(&language_table(), "sout"),

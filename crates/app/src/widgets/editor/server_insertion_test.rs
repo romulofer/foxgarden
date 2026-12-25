@@ -67,6 +67,7 @@ fn the_row_names_what_is_inserted_without_the_servers_decoration() {
     assert_eq!(plain("font-size: ;").row_label("font-size"), Some("font-size"));
     assert_eq!(plain("\"datetime-local\"").row_label("datetime-local"), Some("datetime-local"));
     assert_eq!(plain("List").row_label("List - java.util"), Some("List"));
+    assert_eq!(plain("aria-label").row_label("aria-label?"), Some("aria-label"));
     assert_eq!(plain("List").row_label("List<E> - java.util"), None);
 }
 

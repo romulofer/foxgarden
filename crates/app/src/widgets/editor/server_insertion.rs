@@ -43,12 +43,14 @@ impl ServerInsertion {
     }
 
     /// How much of the server's `raw` label names what is inserted: all of
-    /// it (`font-size`), or its first word (`List` of `List - java.util`).
+    /// it (`font-size`), its first word (`List` of `List - java.util`), or
+    /// that without the `?` of an optional attribute (`aria-label?`).
     /// `None` when neither is how the inserted text starts.
     pub(super) fn row_label<'a>(&self, raw: &'a str) -> Option<&'a str> {
         let text = self.text.trim_start_matches(['"', '\'']);
         let first_word = raw.split_whitespace().next().unwrap_or(raw);
-        [raw, first_word].into_iter().find(|label| !label.is_empty() && text.starts_with(label))
+        let required = first_word.strip_suffix('?').unwrap_or(first_word);
+        [raw, first_word, required].into_iter().find(|label| !label.is_empty() && text.starts_with(label))
     }
 
     /// The bytes of `text` this replaces: the server's range, which ended

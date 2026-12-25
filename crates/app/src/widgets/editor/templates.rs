@@ -57,6 +57,17 @@ pub fn identifiers_in(text: &str) -> Vec<String> {
     result
 }
 
+/// Every distinct name in `text` spelled with a `-` (`card-title`), for the
+/// places where one is a single word: a class, a CSS property.
+pub fn dashed_names_in(text: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    text.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .map(|name| name.trim_matches('-'))
+        .filter(|name| name.contains('-') && seen.insert(*name))
+        .map(str::to_string)
+        .collect()
+}
+
 /// Built-in templates that expand the same way regardless of the active
 /// file's language — checked *in addition to* a language's own snippets
 /// (see `find_expansion`'s call site in `widget::show`), not

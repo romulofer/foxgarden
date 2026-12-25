@@ -1,4 +1,4 @@
-//! Typing HTML: tags closing themselves, and (against a real server) the
+//! Typing HTML, JSX and Svelte: tags closing themselves, and (against a real server) the
 //! completion of tags, attributes and values. Driven through `typing_session`
 //! so the keystrokes also go through auto-pairing.
 
@@ -17,6 +17,8 @@ use crate::widgets::editor::references::FindReferencesState;
 use crate::widgets::editor::rename::RenameBox;
 
 const HTML: Language = Language::new("html");
+const TSX: Language = Language::new("typescriptreact");
+const SVELTE: Language = Language::new("svelte");
 
 /// Runs `frames` on `doc` with the caret at `caret`.
 fn run(
@@ -70,6 +72,40 @@ fn typing_an_end_tags_slash_names_it_and_moves_past_it() {
 }
 
 #[test]
+fn typing_a_component_closes_its_tags_and_leaves_types_alone() {
+    let component = |body: &str| format!("const A = () => (\n  {body}\n);\n");
+    let typed_in = |body: &str, text: &str| after("a.tsx", TSX, &component(body), typed(text));
+    assert_eq!(typed_in("|", "<Card title=\"a\"><p>x"), component("<Card title=\"a\"><p>x</p></Card>"));
+    assert_eq!(typed_in("|", "<>x</y"), component("<>x</>y"));
+    assert_eq!(typed_in("<ul>|</ul>", "{b.map((c) => <li>c</"), component("<ul>{b.map((c) => <li>c</li>)}</ul>"));
+    assert_eq!(after("a.tsx", TSX, "const a = useState|;", typed("<Order>(")), "const a = useState<Order>();");
+}
+
+#[test]
+fn typing_a_svelte_block_closes_its_tags_and_the_block() {
+    assert_eq!(after("A.svelte", SVELTE, "|", typed("{#if a}<Link>x</{/;")), "{#if a}<Link>x</Link>{/if};");
+}
+
+#[test]
+fn a_class_being_typed_lists_the_files_own_names() {
+    for (filename, language, marked) in [
+        ("A.svelte", SVELTE, "<p class=\"|\">x</p>\n<style>\n  .card-title { color: red; }\n</style>\n"),
+        ("a.tsx", TSX, "const A = () => <b className=\"card-title\"><p className=\"|\" /></b>;\n"),
+    ] {
+        let caret = marked.find('|').expect("a caret marker");
+        let source = marked.replacen('|', "", 1);
+        let (_dir, mut doc) = open_fixture(&source, filename);
+        let mut parser = parsed(language, &source);
+        let mut completion = None;
+        let mut lsp = crate::lsp_state::LspState::default();
+        run(&mut doc, &mut parser, &mut completion, &mut lsp, caret, typed("card-t"));
+        let text = doc.buffer.to_string();
+        let rows = completion.as_ref().map(|state| state.visible(&text, caret + 6)).unwrap_or_default();
+        assert!(rows.iter().any(|row| row.label == "card-title"), "{filename}: {rows:?}");
+    }
+}
+
+#[test]
 fn undo_takes_back_only_the_end_tag() {
     let mut undo = key_event(egui::Key::Z);
     if let Event::Key { modifiers, .. } = &mut undo {
@@ -99,9 +135,14 @@ struct Served {
 #[cfg(unix)]
 impl Served {
     fn open(source: &str) -> Self {
+        Self::open_as("index.html", HTML, source)
+    }
+
+    fn open_as(filename: &str, language: Language, source: &str) -> Self {
         let node_modules = std::env::var("FOXGARDEN_NODE_MODULES").expect("FOXGARDEN_NODE_MODULES names an npm install's node_modules");
-        let (dir, mut doc) = open_fixture(source, "index.html");
+        let (dir, mut doc) = open_fixture(source, filename);
         std::os::unix::fs::symlink(node_modules, dir.path().join("node_modules")).unwrap();
+        std::fs::write(dir.path().join("tsconfig.json"), r#"{"compilerOptions":{"jsx":"react-jsx"}}"#).unwrap();
         let settings = crate::lsp_settings::LspSettings { enabled: true, ..Default::default() };
         let wake: crate::lsp_client::Waker = Arc::new(|| {});
         let mut lsp = crate::lsp_state::LspState::default();
@@ -113,8 +154,26 @@ impl Served {
             assert!(std::time::Instant::now() < deadline, "the server never got ready");
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let parser = parsed(HTML, source);
+        let parser = parsed(language, source);
         Self { _dir: dir, doc, parser, completion: None, lsp }
+    }
+
+    /// Waits until the server lists `label` right after `context`: while
+    /// TypeScript 6 and older load the project, one that knows only the open
+    /// file answers.
+    fn wait_for(&mut self, context: &str, label: &str) {
+        let byte = self.text().find(context).expect("the context") + context.len();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let asked = self.lsp.request_completion(&mut self.doc, byte, crate::lsp_state::CompletionTrigger::Typing);
+            let answer = asked.expect("a running server").recv_timeout(std::time::Duration::from_secs(20));
+            let answer = answer.expect("an answer").unwrap_or_default();
+            if answer["items"].as_array().is_some_and(|items| items.iter().any(|item| item["label"] == label)) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "the server never listed `{label}`");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 
     /// Types `text` right after `context`, then waits for the server.
@@ -195,4 +254,45 @@ fn plain_text_in_a_page_opens_no_tag_list() {
     let mut page = Served::open("<p></p>");
     page.type_after("<p>", "d");
     assert!(page.completion.is_none());
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an npm install of the web language servers and @types/react; set FOXGARDEN_NODE_MODULES and run with --ignored"]
+fn jsx_is_completed_by_a_real_server_from_the_first_character() {
+    let mut page = Served::open_as(
+        "a.tsx",
+        TSX,
+        "const Card = (p: { kind: 'big' | 'small' }) => <p>{p.kind}</p>;\nconst A = () => ();\n",
+    );
+    page.wait_for("<p", "button");
+    page.type_after("A = () => (", "<Ca");
+    page.accept("A = () => (<Ca", "Card");
+    page.type_after("(<Card", " ki");
+    page.accept("(<Card ki", "kind");
+    page.type_after("(<Card kind", "=\"");
+    page.accept("(<Card kind=\"", "small");
+    page.type_after("(<Card kind=\"small\"", ">");
+    page.type_after("(<Card kind=\"small\">", "<b");
+    page.accept("(<Card kind=\"small\"><b", "button");
+    page.type_after("<button", " aria-la");
+    page.accept("<button aria-la", "aria-label");
+    assert!(page.text().ends_with("A = () => (<Card kind=\"small\"><button aria-label></Card>);\n"), "{}", page.text());
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an npm install of svelte-language-server and typescript; set FOXGARDEN_NODE_MODULES and run with --ignored"]
+fn svelte_is_completed_by_a_real_server_from_the_first_character() {
+    let mut page = Served::open_as("A.svelte", SVELTE, "<script>\n  let a = 1;\n</script>\n\n");
+    page.type_after("</script>\n\n", "<");
+    page.accept("</script>\n\n<", "input");
+    page.type_after("<input", " t");
+    page.accept("<input t", "type");
+    page.accept("<input type=\"", "checkbox");
+    page.type_after("<input type=\"checkbox\"", " bind:ch");
+    page.accept("bind:ch", "bind:checked");
+    page.type_after("</script>\n\n", "{#");
+    page.accept("</script>\n\n{#", "if");
+    assert!(page.text().ends_with("\n\n{#if}<input type=\"checkbox\" bind:checked={}>"), "{}", page.text());
 }

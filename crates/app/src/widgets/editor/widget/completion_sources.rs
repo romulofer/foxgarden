@@ -33,9 +33,11 @@ pub(super) fn language_template_tables(
 
 /// The popup for the word `current_run`, which starts at `anchor_byte`. Where
 /// it names something new, the names its type suggests come first and no
-/// template fits.
+/// template fits. `site` is what the language's extension says of the place,
+/// where names may be spelled with `-`.
 pub(super) fn word_popup(
     text: &str,
+    site: Option<fg_extension::CompletionSite>,
     anchor_byte: usize,
     current_run: &str,
     language: Option<Language>,
@@ -43,6 +45,17 @@ pub(super) fn word_popup(
     custom_templates: &UserTemplates,
 ) -> CompletionState {
     let mut candidates = word_completion_candidates(text, current_run, language, custom_templates);
+    let dashed_names = site.map(|_| templates::dashed_names_in(text)).unwrap_or_default();
+    candidates.extend(dashed_names.into_iter().filter(|name| name != current_run).map(|label| CompletionItem {
+        label,
+        kind: CompletionKind::Word,
+        detail: None,
+        has_params: false,
+        is_common: false,
+        lambda: None,
+        import: None,
+        written: None,
+    }));
     let tree = parser.as_ref().and_then(|parser| parser.tree());
     let new_names = tree.zip(language).and_then(|(tree, language)| syntax::declared_names(tree, text, language, anchor_byte));
     let Some(new_names) = new_names else { return CompletionState::open_for_a_word(anchor_byte, candidates) };

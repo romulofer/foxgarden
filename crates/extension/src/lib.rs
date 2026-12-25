@@ -38,6 +38,7 @@ mod json_comments;
 mod language_servers;
 mod languages;
 mod linters;
+mod markup;
 mod name_match;
 mod profilers;
 mod project_settings;
@@ -64,6 +65,7 @@ pub use imports::{DocStub, ImportCandidate, ImportEdit};
 pub use info::ExtensionInfo;
 pub use json_comments::strip_json_comments;
 pub use linters::{LintFinding, LintFix, Linter, LinterHandle};
+pub use markup::{TagBraces, TagKinds, TagPart, TagPartKind, end_typed, tag_part_at};
 pub use name_match::{NameMatch, match_name, may_skip_letters};
 pub use profilers::{ProfileEvent, ProfileRequest, ProfilerContribution, ProfilerHandle, ProfilerInstall};
 pub use project_settings::{

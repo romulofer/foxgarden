@@ -65,7 +65,7 @@ pub(super) fn open_completion_on_request(
             .or_else(|| {
                 let anchor_byte = completion_word_start(site, old_text, cursor_char);
                 let current_run = &old_text[anchor_byte..cursor_byte];
-                let mut state = word_popup(old_text, anchor_byte, current_run, doc.language, parser, custom_templates);
+                let mut state = word_popup(old_text, site, anchor_byte, current_run, doc.language, parser, custom_templates);
                 state.ask_server(doc, lsp, cursor_byte, crate::lsp_state::CompletionTrigger::Typing);
                 follow_names(&mut state, doc, parser, project, lsp, config_properties, old_text, cursor_byte);
                 Some(state)
@@ -437,7 +437,7 @@ pub(super) fn open_for_word(
             let anchor_byte = completion_word_start(site, old_text, cursor_char);
             let current_run = &old_text[anchor_byte..cursor_byte];
             if current_run.chars().count() >= 2 {
-                let mut state = word_popup(old_text, anchor_byte, current_run, doc.language, parser, custom_templates);
+                let mut state = word_popup(old_text, site, anchor_byte, current_run, doc.language, parser, custom_templates);
                 // The server knows what the buffer does not: types and
                 // members from other files and libraries, each with the
                 // `import` it needs. Without one, `follow_names` finds the
