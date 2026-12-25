@@ -2,22 +2,26 @@
 //! `'../'` of `import { Task } from '../'`. The extension that owns the
 //! language says where such a string is and how its paths are spelled
 //! (`syntax::module_path_site`); this lists the folder the typed part points
-//! to, relative to the file being edited.
+//! to, relative to the file being edited. A path relative to no file
+//! (`'@/models'`, `'react'`) goes on with what the extension names
+//! (`syntax::module_path_targets`): packages, and folders the project's
+//! configuration has a name for.
 //!
-//! Reads one folder, only on the keystroke that asks (a `/`, a character
+//! Reads one folder and the few files that name others, only on the keystroke that asks (a `/`, a character
 //! typed inside the string with no popup open, Ctrl+Space, or accepting a
 //! folder), never per frame.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use fg_core::Language;
-use fg_extension::ModulePathSite;
+use fg_extension::{ModulePathSite, ModulePathTargets};
 use syntax::Tree;
 
 use super::completion::{CompletionItem, CompletionKind, CompletionState, filter_and_rank};
 
 /// What the caret at `cursor_byte` is in. `None` outside any path string;
-/// `Some(None)` inside one with nothing to offer (a package name, a folder
+/// `Some(None)` inside one with nothing to offer (a folder
 /// that does not exist, or no entry matching what is typed).
 pub(super) fn popup_at(
     language: Language,
@@ -26,13 +30,19 @@ pub(super) fn popup_at(
     cursor_byte: usize,
     file: &Path,
 ) -> Option<Option<CompletionState>> {
-    let site = syntax::module_path_site(tree, text, language, cursor_byte)?;
-    Some(popup_for_site(&site, text, cursor_byte, file))
+    let (site, language) = syntax::module_path_site(tree, text, language, cursor_byte)?;
+    Some(popup_for_site(&site, language, text, cursor_byte, file))
 }
 
-fn popup_for_site(site: &ModulePathSite, text: &str, cursor_byte: usize, file: &Path) -> Option<CompletionState> {
+fn popup_for_site(
+    site: &ModulePathSite,
+    language: Language,
+    text: &str,
+    cursor_byte: usize,
+    file: &Path,
+) -> Option<CompletionState> {
     let typed = text.get(site.content.start..cursor_byte)?;
-    let (anchor_byte, candidates) = candidates(site, typed, file)?;
+    let (anchor_byte, candidates) = candidates(site, language, typed, file)?;
     let segment = &text[anchor_byte..cursor_byte];
     if filter_and_rank(&candidates, segment).is_empty() {
         return None;
@@ -40,18 +50,58 @@ fn popup_for_site(site: &ModulePathSite, text: &str, cursor_byte: usize, file: &
     Some(CompletionState::open(anchor_byte, candidates))
 }
 
-/// The entries of the folder `typed` points to, and the byte the popup is
-/// anchored at: right after the last `/`, so the segment being typed is
-/// the filter. `None` when `typed` is not a path relative to `file`.
-pub(super) fn candidates(site: &ModulePathSite, typed: &str, file: &Path) -> Option<(usize, Vec<CompletionItem>)> {
+/// The entries of the folder `typed` points to, or what else may come next,
+/// and the byte the popup is anchored at: right after the last `/`, so the
+/// segment being typed is the filter. `None` for an absolute path and for the
+/// dots a relative one starts with.
+pub(super) fn candidates(
+    site: &ModulePathSite,
+    language: Language,
+    typed: &str,
+    file: &Path,
+) -> Option<(usize, Vec<CompletionItem>)> {
     let relative = typed.starts_with("./") || typed.starts_with("../");
-    if typed.starts_with('/') || (site.bare_names_are_packages && !relative) {
+    if typed.starts_with('/') || (site.bare_names_are_packages && matches!(typed, "." | "..")) {
         return None;
     }
-    let (folder_part, segment) = typed.rsplit_once('/').unwrap_or(("", typed));
-    let anchor_byte = site.content.start + typed.len() - segment.len();
-    let folder = file.parent()?.join(folder_part);
-    Some((anchor_byte, folder_entries(&folder, file, &site.implied_extensions)))
+    let segment = typed.rsplit('/').next().unwrap_or(typed);
+    let folder_part = &typed[..typed.len() - segment.len()];
+    let anchor_byte = site.content.start + folder_part.len();
+    if relative || !site.bare_names_are_packages {
+        let folder = file.parent()?.join(folder_part);
+        return Some((anchor_byte, folder_entries(&folder, file, &site.implied_extensions)));
+    }
+    let targets = syntax::module_path_targets(language, file, folder_part);
+    Some((anchor_byte, target_items(targets, file, &site.implied_extensions)))
+}
+
+/// What `targets` name, one item per label: the names, then what is in the
+/// folders.
+fn target_items(targets: ModulePathTargets, current: &Path, implied_extensions: &[String]) -> Vec<CompletionItem> {
+    let named = targets.names.into_iter().map(|name| {
+        let kind = if name.text.ends_with('/') { CompletionKind::Folder } else { CompletionKind::File };
+        item(name.text, kind, name.detail)
+    });
+    let mut items: Vec<CompletionItem> = named.collect();
+    for folder in targets.folders {
+        let entries = match &folder.ending {
+            Some(ending) => {
+                let mut entries = folder_entries(&folder.path, current, std::slice::from_ref(ending));
+                // A file's full name is shown only where its ending was left out.
+                entries.retain(|entry| entry.kind == CompletionKind::Folder || entry.detail.is_some());
+                entries
+            }
+            None => folder_entries(&folder.path, current, implied_extensions),
+        };
+        items.extend(entries.into_iter().filter(|entry| entry.label != "node_modules/"));
+    }
+    let mut seen = HashSet::new();
+    items.retain(|item| seen.insert(item.label.clone()));
+    items
+}
+
+fn item(label: String, kind: CompletionKind, detail: Option<String>) -> CompletionItem {
+    CompletionItem { label, kind, detail, has_params: false, is_common: false, lambda: None, import: None, written: None }
 }
 
 /// Every entry of `folder` but hidden ones and `current` itself: a folder as
@@ -69,30 +119,12 @@ pub(super) fn folder_entries(folder: &Path, current: &Path, implied_extensions: 
                 return None;
             }
             if entry.path().is_dir() {
-                return Some(CompletionItem {
-                    label: format!("{name}/"),
-                    kind: CompletionKind::Folder,
-                    detail: None,
-                    has_params: false,
-                    is_common: false,
-                    lambda: None,
-                    import: None,
-                    written: None,
-                });
+                return Some(item(format!("{name}/"), CompletionKind::Folder, None));
             }
             let stem = implied_extensions
                 .iter()
                 .find_map(|extension| name.strip_suffix(extension.as_str()).filter(|stem| !stem.is_empty()));
-            Some(CompletionItem {
-                label: stem.unwrap_or(&name).to_string(),
-                kind: CompletionKind::File,
-                detail: stem.map(|_| name.clone()),
-                has_params: false,
-                is_common: false,
-                lambda: None,
-                import: None,
-                written: None,
-            })
+            Some(item(stem.unwrap_or(&name).to_string(), CompletionKind::File, stem.map(|_| name.clone())))
         })
         .collect();
     items.sort_by(|a, b| a.label.cmp(&b.label));

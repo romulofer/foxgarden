@@ -95,7 +95,7 @@ real language servers, and more can be added from disk. 🚀
 **Beyond the JVM**
 - **Svelte**: highlighting (with `<script>`, `<style>` and `{...}` highlighted as the languages they hold), folding, `svelte-language-server`
 - **Python**: highlighting, folding, Jedi language server, run a file from its `if __name__ == "__main__":` marker and pytest tests, or debug them with `debugpy`, with the project's `.venv` or another environment picked in Settings ▸ Project Settings…
-- **JavaScript / TypeScript / TSX / HTML / CSS / SCSS**: highlighting, folding, language servers (TypeScript 6 through `typescript-language-server`, TypeScript 7 through its own native `tsc --lsp`); completing a name exported by another file adds its `import`
+- **JavaScript / TypeScript / TSX / HTML / CSS / SCSS**: highlighting, folding, language servers (TypeScript 6 through `typescript-language-server`, TypeScript 7 through its own native `tsc --lsp`); completing a name exported by another file adds its `import`; the path of an `import` is completed with the project's folders, the names `tsconfig.json` gives them (`@/`, `$lib`) and its packages, in a Svelte or HTML `<script>` too
 - **Lua**: highlighting (LuaLS `---@` annotations as doc comments), folding, `lua-language-server`, run a script from the ▶ beside its first statement (with the `lua` on `PATH`; a module that ends in `return` gets none), its errors clickable in the run output; LÖVE (love2d), its own extension: run a game with `love` from the ▶ beside `love.load`, its output streamed and its errors clickable
 - Servers for these languages are not bundled: Settings ▸ Language Servers… shows where each was found, or that it was not
 
@@ -297,7 +297,7 @@ com realce e language servers de verdade, e outras podem ser carregadas do disco
 **Além da JVM**
 - **Svelte**: realce (com `<script>`, `<style>` e `{...}` realçados como a linguagem que contêm), dobramento, `svelte-language-server`
 - **Python**: realce, dobramento, language server Jedi, executar um arquivo pelo marcador de `if __name__ == "__main__":` e testes pytest, ou depurá-los com o `debugpy`, com o `.venv` do projeto ou outro ambiente escolhido em Configurações ▸ Configurações do Projeto…
-- **JavaScript / TypeScript / TSX / HTML / CSS / SCSS**: realce, dobramento, language servers (TypeScript 6 via `typescript-language-server`, TypeScript 7 pelo próprio `tsc --lsp` nativo); completar um nome exportado por outro arquivo adiciona o `import`
+- **JavaScript / TypeScript / TSX / HTML / CSS / SCSS**: realce, dobramento, language servers (TypeScript 6 via `typescript-language-server`, TypeScript 7 pelo próprio `tsc --lsp` nativo); completar um nome exportado por outro arquivo adiciona o `import`; o caminho de um `import` é completado com as pastas do projeto, os nomes que o `tsconfig.json` dá a elas (`@/`, `$lib`) e os pacotes, também no `<script>` de Svelte e HTML
 - **Lua**: realce (anotações `---@` do LuaLS como comentários de documentação), dobramento, `lua-language-server`, executar um script pelo ▶ ao lado da primeira instrução (com o `lua` do `PATH`; um módulo que termina em `return` não tem marcador), com os erros clicáveis na saída; LÖVE (love2d), uma extensão própria: executar um jogo com o `love` pelo ▶ ao lado de `love.load`, com a saída em tempo real e os erros clicáveis
 - Os servidores dessas linguagens não vêm embutidos: Configurações ▸ Language Servers… mostra onde cada um foi encontrado, ou que não foi
 

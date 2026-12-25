@@ -59,7 +59,7 @@ pub use code_model::{
     Visibility, split_name,
 };
 pub use debug_path::{DebugVariablePath, DebugVariableStep};
-pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
+pub use editing::{CompletionSite, ModulePathFolder, ModulePathName, ModulePathSite, ModulePathTargets, Snippet, TagClose};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
 pub use info::ExtensionInfo;
 pub use json_comments::strip_json_comments;

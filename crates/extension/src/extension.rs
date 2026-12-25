@@ -14,7 +14,7 @@ use crate::code_model::{
     TypeDeclaration, TypeFields, TypeInUse, TypeMember,
 };
 use crate::debug_path::DebugVariablePath;
-use crate::editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
+use crate::editing::{CompletionSite, ModulePathSite, ModulePathTargets, Snippet, TagClose};
 use crate::imports::{DocStub, ImportCandidate, ImportEdit};
 use crate::linters::{LintFinding, Linter};
 use crate::profilers::ProfileRequest;
@@ -933,6 +933,15 @@ pub trait Extension: Send + Sync {
         _byte: usize,
     ) -> Option<ModulePathSite> {
         None
+    }
+
+    /// What a module path in `file` that is not relative to it may go on with,
+    /// after `typed`: all of it up to its last `/`, that one included, and
+    /// empty before the first. Asked on a keystroke, so it reads only the few
+    /// configuration files that tell. Empty for languages this extension does
+    /// not own.
+    fn module_path_targets(&self, _language_id: &str, _file: &Path, _typed: &str) -> ModulePathTargets {
+        ModulePathTargets::default()
     }
 
     /// How completion works at `byte`. `None` where the plain word rule

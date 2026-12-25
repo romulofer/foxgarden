@@ -464,6 +464,11 @@ impl ExtensionHandle {
         self.extension.module_path_site(language_id, tree, source, byte)
     }
 
+    /// What a module path that is not relative to `file` may go on with.
+    pub fn module_path_targets(&self, language_id: &str, file: &Path, typed: &str) -> crate::ModulePathTargets {
+        self.extension.module_path_targets(language_id, file, typed)
+    }
+
     /// How completion works at `byte`, where the plain word rule does not fit.
     pub fn completion_site(
         &self,

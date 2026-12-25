@@ -175,6 +175,23 @@ fn an_import_path_lists_the_folder_it_points_to_and_a_folder_opens_onto_its_file
     assert_eq!(app.active_tab_text(), "import { Task } from './models/task'\n");
 }
 
+#[test]
+fn an_import_path_goes_through_a_name_the_project_gives_a_folder_in_a_svelte_script_too() {
+    let source = "<script lang=\"ts\">\n  import Card from ''\n</script>\n";
+    let config = r#"{"compilerOptions": {"paths": {"$lib": ["./src/lib"], "$lib/*": ["./src/lib/*"]}}}"#;
+    let mut app = E2e::launch(&[("Page.svelte", source), ("tsconfig.json", config), ("src/lib/Card.svelte", "")]);
+    app.click_tree("Page.svelte");
+
+    app.type_into_active_tab(source.find("''").unwrap() + 1, "$l");
+    assert!(app.completion_popup_rect().is_some(), "the names of folders are listed");
+    app.press(egui::Modifiers::NONE, egui::Key::ArrowDown);
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("from '$lib/'"), "{}", app.active_tab_text());
+
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("from '$lib/Card.svelte'"), "{}", app.active_tab_text());
+}
+
 /// The tag and attribute lists come from a language server, so they are
 /// covered by the widget's real-server tests (`markup_test.rs`).
 #[test]

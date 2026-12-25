@@ -34,9 +34,37 @@ pub struct ModulePathSite {
     /// offered as `task`). Longer ones first: `.d.ts` before `.ts`.
     pub implied_extensions: Vec<String>,
     /// Whether a path that starts with neither `./` nor `../` names a
-    /// package rather than a file (JavaScript's `'react'`), so only those
-    /// two are completed. A stylesheet's `"base.css"` is relative to it.
+    /// package rather than a file (JavaScript's `'react'`), so it is
+    /// `Extension::module_path_targets` that says what it may be. A
+    /// stylesheet's `"base.css"` is relative to it.
     pub bare_names_are_packages: bool,
+}
+
+/// What a module path that is not relative to its file may go on with, after
+/// the last `/` typed: the packages of the project, and what its
+/// configuration gives a name of its own (TypeScript's `"@/*": ["src/*"]`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModulePathTargets {
+    pub names: Vec<ModulePathName>,
+    /// Folders whose entries may come next.
+    pub folders: Vec<ModulePathFolder>,
+}
+
+/// A name known without looking in a folder: `react`, `@/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModulePathName {
+    /// Ends with a `/` where more has to follow.
+    pub text: String,
+    /// Shown beside it: a package's version, the folder a name stands for.
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModulePathFolder {
+    pub path: std::path::PathBuf,
+    /// What the names of its files have to end with, which the path then
+    /// leaves out. `None` where they are written as those of a relative path.
+    pub ending: Option<String>,
 }
 
 /// Where the caret is, for a language whose completion the plain word rule

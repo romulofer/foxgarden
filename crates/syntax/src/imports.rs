@@ -7,8 +7,10 @@
 //! the core only asks. Same dispatch rule as `code_model`: handing over the
 //! tree the caller already parsed, first extension that answers wins.
 
+use std::path::Path;
+
 use fg_core::Language;
-use fg_extension::{DocStub, ImportCandidate, ImportEdit, ModulePathSite};
+use fg_extension::{DocStub, ImportCandidate, ImportEdit, ModulePathSite, ModulePathTargets};
 use tree_sitter::Tree;
 
 use crate::providers::providers;
@@ -52,12 +54,33 @@ pub fn doc_stub(tree: &Tree, source: &str, language: Language, byte: usize) -> O
 }
 
 /// The file-naming path string (an import's specifier) the caret at `byte`
-/// is inside. `None` anywhere else.
-pub fn module_path_site(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<ModulePathSite> {
+/// is inside, with the language it is written in: the file's, or that of a
+/// script or style sheet embedded in it. `None` anywhere else.
+pub fn module_path_site(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<(ModulePathSite, Language)> {
+    let site = |tree: &Tree, language: Language| {
+        providers()
+            .extensions
+            .iter()
+            .find_map(|extension| extension.module_path_site(language.id(), tree, source, byte))
+            .map(|site| (site, language))
+    };
+    site(tree, language).or_else(|| {
+        // A caret at the end of an embedded text is still in it.
+        let around = byte.saturating_sub(1)..(byte + 1).min(source.len());
+        let embedded = crate::injection::embedded_trees(tree, source, language, around);
+        embedded.iter().find_map(|(tree, language)| site(tree, *language))
+    })
+}
+
+/// What a module path in `file` that is not relative to it may go on with after
+/// `typed`, which is empty or ends with a `/`.
+pub fn module_path_targets(language: Language, file: &Path, typed: &str) -> ModulePathTargets {
     providers()
         .extensions
         .iter()
-        .find_map(|extension| extension.module_path_site(language.id(), tree, source, byte))
+        .map(|extension| extension.module_path_targets(language.id(), file, typed))
+        .find(|targets| *targets != ModulePathTargets::default())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

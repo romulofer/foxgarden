@@ -40,10 +40,26 @@ fn module_path_site_comes_from_the_extension_that_owns_the_language() {
     let source = "import { Task } from '../models'\n";
     let tree = parsed(Language::new("typescript"), source);
     let caret = source.find("models").unwrap();
-    let site = module_path_site(&tree, source, Language::new("typescript"), caret).expect("a path site");
+    let (site, language) = module_path_site(&tree, source, Language::new("typescript"), caret).expect("a path site");
     assert_eq!(&source[site.content], "../models");
+    assert_eq!(language, Language::new("typescript"));
 
     let java = "import a.B;\n";
     let tree = parsed(Language::Java, java);
     assert!(module_path_site(&tree, java, Language::Java, 8).is_none());
+}
+
+#[test]
+fn a_path_in_an_embedded_script_or_style_sheet_is_told_by_its_own_language() {
+    let svelte = Language::new("svelte");
+    let source = "<script lang=\"ts\">\n  import Card from '$lib/'\n</script>\n<p title='./a'>x</p>\n<style>\n  @import './b';\n</style>\n";
+    let tree = parsed(svelte, source);
+    let at = |text: &str| {
+        let byte = source.find(text).unwrap() + text.len();
+        module_path_site(&tree, source, svelte, byte).map(|(site, language)| (source[site.content].to_string(), language))
+    };
+    assert_eq!(at("$lib/"), Some(("$lib/".to_string(), Language::new("typescript"))));
+    assert_eq!(at("./b"), Some(("./b".to_string(), Language::new("css"))));
+    assert_eq!(at("./a"), None);
+    assert_eq!(at("<script"), None);
 }

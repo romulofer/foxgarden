@@ -1,6 +1,8 @@
 use super::*;
 use test_support::{install_grammars, tempdir, write_file};
 
+const TYPESCRIPT: Language = Language::new("typescript");
+
 fn labels(items: &[CompletionItem]) -> Vec<&str> {
     items.iter().map(|item| item.label.as_str()).collect()
 }
@@ -49,18 +51,19 @@ fn the_typed_folder_is_read_relative_to_the_file_and_the_last_segment_filters() 
     let current = write_file(dir.path(), "src/pages/home.ts", "");
     write_file(dir.path(), "src/models/task.ts", "");
     // `import { Task } from '../models/ta'`, content starting at byte 22.
-    let (anchor, items) = candidates(&script_site(22..35), "../models/ta", &current).expect("a relative path");
+    let (anchor, items) = candidates(&script_site(22..35), TYPESCRIPT, "../models/ta", &current).expect("a relative path");
     assert_eq!(anchor, 22 + "../models/".len());
     assert_eq!(labels(&items), ["task"]);
 }
 
 #[test]
-fn package_names_and_absolute_paths_are_not_completed() {
+fn absolute_paths_and_the_dots_of_a_relative_one_are_not_completed() {
+    install_grammars();
     let dir = tempdir();
     let current = write_file(dir.path(), "main.ts", "");
-    assert!(candidates(&script_site(0..5), "react", &current).is_none());
-    assert!(candidates(&script_site(0..5), "/etc/", &current).is_none());
-    assert!(candidates(&script_site(0..1), ".", &current).is_none());
+    assert!(candidates(&script_site(0..5), TYPESCRIPT, "/etc/", &current).is_none());
+    assert!(candidates(&script_site(0..1), TYPESCRIPT, ".", &current).is_none());
+    assert!(candidates(&script_site(0..2), TYPESCRIPT, "..", &current).is_none());
 
     let stylesheet = ModulePathSite {
         content: 0..0,
@@ -68,9 +71,51 @@ fn package_names_and_absolute_paths_are_not_completed() {
         bare_names_are_packages: false,
     };
     write_file(dir.path(), "base.css", "");
-    let (anchor, items) = candidates(&stylesheet, "ba", &current).expect("relative without ./");
+    let (anchor, items) = candidates(&stylesheet, Language::new("css"), "ba", &current).expect("relative without ./");
     assert_eq!(anchor, 0);
     assert_eq!(labels(&items), ["base.css"]);
+}
+
+#[test]
+fn a_path_relative_to_no_file_lists_packages_and_the_folders_with_a_name() {
+    install_grammars();
+    let dir = tempdir();
+    let current = write_file(dir.path(), "src/pages/home.ts", "");
+    write_file(dir.path(), "src/models/task.ts", "");
+    write_file(dir.path(), "package.json", r#"{"dependencies": {"react": "^19.0.0"}}"#);
+    write_file(dir.path(), "tsconfig.json", r#"{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}"#);
+
+    let (anchor, items) = candidates(&script_site(5..7), TYPESCRIPT, "re", &current).expect("a name");
+    assert_eq!(anchor, 5);
+    assert_eq!(labels(&items), ["@/", "react"]);
+    assert_eq!(items[0].kind, CompletionKind::Folder);
+    assert_eq!(items[1].kind, CompletionKind::File);
+    assert_eq!(items[1].detail.as_deref(), Some("^19.0.0"));
+
+    let (anchor, items) = candidates(&script_site(5..16), TYPESCRIPT, "@/models/ta", &current).expect("a named folder");
+    assert_eq!(anchor, 5 + "@/models/".len());
+    assert_eq!(labels(&items), ["task"]);
+}
+
+#[test]
+fn a_named_folder_lists_the_files_with_its_ending_and_each_name_once() {
+    let dir = tempdir();
+    let current = write_file(dir.path(), "src/home.ts", "");
+    for file in ["en.js", "en.d.ts", "readme.md", "deep/a.js", "node_modules/a.js"] {
+        write_file(dir.path(), &format!("locale/{file}"), "");
+    }
+    let folder = |ending: Option<&str>| fg_extension::ModulePathFolder {
+        path: dir.path().join("locale"),
+        ending: ending.map(str::to_string),
+    };
+    let name = fg_extension::ModulePathName { text: "deep/".to_string(), detail: Some("named".to_string()) };
+    let targets = |ending| ModulePathTargets { names: vec![name.clone()], folders: vec![folder(ending)] };
+
+    let items = target_items(targets(Some(".js")), &current, &[".d.ts".into()]);
+    assert_eq!(labels(&items), ["deep/", "en"]);
+    assert_eq!(items[0].detail.as_deref(), Some("named"));
+    let items = target_items(targets(None), &current, &[".d.ts".into()]);
+    assert_eq!(labels(&items), ["deep/", "en", "en.js", "readme.md"]);
 }
 
 #[test]
