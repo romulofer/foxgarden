@@ -789,6 +789,15 @@ msg! {
 }
 
 msg! {
+    /// Run > Pause on Exceptions: opens the dialog that chooses the classes to
+    /// pause on, where there are `count` already.
+    exception_classes(count: usize) {
+        pt: "Só Algumas Classes… ({count})",
+        en: "Only Some Classes… ({count})",
+    }
+}
+
+msg! {
     /// Command palette: runs the run configuration `name`.
     run_configuration(name: &str) {
         pt: "Executar Configuração: {name}",

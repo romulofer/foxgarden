@@ -104,6 +104,9 @@ pub struct EditorState {
     /// The exceptions the debugger pauses on, by the id of its adapter; one that
     /// is not here pauses on those it does by default.
     pub exception_filters: BTreeMap<String, Vec<String>>,
+    /// The classes of exceptions it is to pause on alone, by project root. All
+    /// those of the kinds chosen where there are none.
+    pub exception_classes: BTreeMap<PathBuf, Vec<String>>,
     /// The name of the run configuration a plain Run or Debug takes, by project
     /// root (`chosen_run_config`).
     pub chosen_run_configs: BTreeMap<PathBuf, String>,

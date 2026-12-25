@@ -1011,13 +1011,17 @@ fn an_exception_outside_of_the_project_is_shown_where_it_was_thrown_and_a_breakp
     assert_eq!(state.exception(), None);
 }
 
+fn pausing_on(filters: &[&str]) -> ExceptionChoice {
+    ExceptionChoice { filters: filters.iter().map(|filter| filter.to_string()).collect(), classes: Vec::new() }
+}
+
 #[test]
 fn the_exceptions_to_pause_on_are_sent_before_the_program_goes_on_and_when_they_change() {
     let (port, asked) = agreeable_adapter(json!([{ "id": 1, "name": "f", "line": 4 }]));
     let mut state = awaiting_program(port);
     let mut lsp = LspState::default();
     let mut pause_on = |state: &mut DebugState, filters: &[&str]| {
-        state.pause_on(&mut lsp, test_support::languages(), filters.iter().map(|filter| filter.to_string()).collect());
+        state.pause_on(&mut lsp, test_support::languages(), pausing_on(filters));
     };
     pause_on(&mut state, &["uncaught"]);
     let _program = std::net::TcpStream::connect(("127.0.0.1", state.run.as_ref().unwrap().relay.port())).unwrap();
@@ -1041,17 +1045,17 @@ fn a_program_waits_until_the_server_knows_whose_exceptions_to_pass_over() {
     let (port, _asked) = agreeable_adapter(json!([]));
     let mut state = awaiting_program(port);
     let (tx, rx) = std::sync::mpsc::channel();
-    state.server_told = Some(ServerTold { exception_filters: vec!["caught".to_string()], rx: Some(rx) });
+    state.server_told = Some(ServerTold { exceptions: pausing_on(&["caught"]), rx: Some(rx) });
     let _program = std::net::TcpStream::connect(("127.0.0.1", state.run.as_ref().unwrap().relay.port())).unwrap();
     for _ in 0..5 {
         std::thread::sleep(std::time::Duration::from_millis(5));
-        state.pause_on(&mut LspState::default(), test_support::languages(), vec!["caught".to_string()]);
+        state.pause_on(&mut LspState::default(), test_support::languages(), pausing_on(&["caught"]));
         state.poll(test_support::languages(), std::iter::empty());
         assert!(matches!(state.phase, Phase::AwaitingProgram));
     }
 
     tx.send(Ok(Value::Null)).unwrap();
-    state.pause_on(&mut LspState::default(), test_support::languages(), vec!["caught".to_string()]);
+    state.pause_on(&mut LspState::default(), test_support::languages(), pausing_on(&["caught"]));
     poll_until(&mut state, "the program", |state| !matches!(state.phase, Phase::AwaitingProgram));
 }
 

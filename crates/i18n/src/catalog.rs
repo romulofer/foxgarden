@@ -183,6 +183,8 @@ pub struct Menu {
     pub debug_project: &'static str,
     /// A submenu: the kinds of exceptions the debugger pauses on.
     pub pause_on_exceptions: &'static str,
+    /// In it: opens the dialog that chooses the classes, while there are none.
+    pub exception_classes: &'static str,
     pub profile: &'static str,
 
     pub view: &'static str,
@@ -642,6 +644,11 @@ pub struct Common {
 pub struct Debug {
     /// The heading over the exception the program is paused at.
     pub exception: &'static str,
+    /// The dialog that chooses the classes to pause on: what it does, the hint
+    /// inside its field, and what it says of a name it does not know.
+    pub exception_classes_help: &'static str,
+    pub exception_class_hint: &'static str,
+    pub unknown_exception_class: &'static str,
     /// Shown while a session is running but not stopped at a breakpoint.
     pub not_paused: &'static str,
     pub call_stack: &'static str,
@@ -750,6 +757,7 @@ pub const PT_BR: Strings = Strings {
         docker_compose_up: "Docker Compose: Subir",
         debug_project: "Depurar Projeto",
         pause_on_exceptions: "Pausar em Exceções",
+        exception_classes: "Só Algumas Classes…",
         profile: "Analisar Processo em Execução",
 
         view: "Exibir",
@@ -1081,6 +1089,9 @@ pub const PT_BR: Strings = Strings {
     },
     debug: Debug {
         exception: "Exceção",
+        exception_classes_help: "Pausar só nas exceções destas classes, e das que as estendem, onde quer que sejam lançadas. Sem nenhuma aqui, em todas.",
+        exception_class_hint: "Classe da exceção (Enter adiciona)",
+        unknown_exception_class: "Classe desconhecida: escreva o nome completo, com o pacote.",
         not_paused: "Não pausado.",
         call_stack: "Pilha de Chamadas",
         variables: "Variáveis",
@@ -1236,6 +1247,7 @@ pub const EN_US: Strings = Strings {
         docker_compose_up: "Docker Compose: Up",
         debug_project: "Debug Project",
         pause_on_exceptions: "Pause on Exceptions",
+        exception_classes: "Only Some Classes…",
         profile: "Profile Running Process",
 
         view: "View",
@@ -1567,6 +1579,9 @@ pub const EN_US: Strings = Strings {
     },
     debug: Debug {
         exception: "Exception",
+        exception_classes_help: "Pause only on exceptions of these classes, and of those that extend them, wherever they are thrown. With none here, on all.",
+        exception_class_hint: "Class of the exception (Enter adds it)",
+        unknown_exception_class: "Unknown class: write its full name, package included.",
         not_paused: "Not paused.",
         call_stack: "Call Stack",
         variables: "Variables",

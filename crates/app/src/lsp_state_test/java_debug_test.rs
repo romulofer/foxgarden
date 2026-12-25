@@ -79,6 +79,8 @@ struct Session {
     watches: Vec<String>,
     /// The exceptions to pause on.
     exceptions: Vec<&'static str>,
+    /// Of those, the only classes to pause on.
+    exception_classes: Vec<&'static str>,
     settings: LspSettings,
     lsp: LspState,
     debug: DebugState,
@@ -128,6 +130,7 @@ impl Session {
             closed: None,
             watches: Vec::new(),
             exceptions: Vec::new(),
+            exception_classes: Vec::new(),
             settings,
             lsp,
             debug: DebugState::default(),
@@ -150,7 +153,9 @@ impl Session {
         let _ = self.lsp.sync(&self.settings, Some(self.dir.path()), docs, test_support::languages(), &noop_waker());
         self.build.poll();
         self.debug.reach_server(&mut self.lsp);
-        self.debug.pause_on(&mut self.lsp, test_support::languages(), self.exceptions.iter().map(|filter| filter.to_string()).collect());
+        let filters = self.exceptions.iter().map(|filter| filter.to_string()).collect();
+        let chosen = fg_extension::ExceptionChoice { filters, classes: self.exception_classes.iter().map(|class| class.to_string()).collect() };
+        self.debug.pause_on(&mut self.lsp, test_support::languages(), chosen);
         let closed = self.closed.iter().map(|(path, breakpoints)| (path.as_path(), breakpoints));
         let breakpoints = closed.chain([(self.doc.path.as_path(), &self.doc.breakpoints)]);
         self.debug.poll(test_support::languages(), breakpoints.clone());
@@ -1239,4 +1244,60 @@ fn java_debug_against_a_real_server_pauses_on_the_exceptions_chosen() {
     assert_eq!(session.debug.exception(), Some("java.lang.IllegalStateException: nothing \"there\""));
     session.continue_to_the_end();
     assert_eq!(session.build.output().matches("number 0").count(), 2, "{}", session.build.output());
+}
+
+/// Throws a JDK one in the JDK, two of its own, one of them only through the
+/// class it extends, and catches all.
+const THROWS_ITS_OWN: &str = r#"package com.example;
+
+public class Main {
+    static class Lost extends RuntimeException { }
+    static class LostLine extends Lost { }
+    static void run(Runnable step) {
+        try { step.run(); } catch (RuntimeException e) { System.out.println("caught " + e.getClass().getSimpleName()); }
+    }
+    static void read() {
+        try {
+            new java.io.FileInputStream("/nowhere/at-all");
+        } catch (java.io.IOException e) { System.out.println("no file"); }
+    }
+    public static void main(String[] args) {
+        run(() -> Integer.parseInt("x"));
+        run(() -> { throw new LostLine(); });
+        read();
+        run(() -> Integer.parseInt("y"));
+        run(() -> { throw new IllegalStateException(); });
+    }
+}
+"#;
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_pauses_on_the_classes_of_exceptions_chosen() {
+    let main = "src/main/java/com/example/Main.java";
+    let mut session = Session::open("maven", &[("pom.xml", POM), (main, THROWS_ITS_OWN)], main, 0);
+    session.doc.breakpoints.clear();
+    session.exceptions = vec!["caught", "uncaught"];
+    session.exception_classes = vec!["com.example.Main.Lost", "java.io.FileNotFoundException"];
+    let port = session.debug_port();
+    let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
+    session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
+
+    // One that extends a class chosen, which was not loaded when it was.
+    session.wait_for_pause_at(15);
+    session.wait("what it is", |s| s.debug.exception().is_some_and(|told| told.contains("LostLine")));
+    assert!(session.build.output().contains("caught NumberFormatException"), "passed over");
+
+    // Thrown by the JDK in one of its own classes.
+    session.debug.continue_();
+    session.wait_for_pause_at(10);
+    session.wait("what it is", |s| s.debug.exception().is_some_and(|told| told.contains("FileNotFoundException")));
+
+    session.exception_classes = vec!["java.lang.IllegalStateException"];
+    session.frame();
+    session.wait("the server's answer", |s| s.debug.knows_what_to_pause_on());
+    session.debug.continue_();
+    session.wait_for_pause_at(18);
+    session.continue_to_the_end();
+    assert_eq!(session.build.output().matches("caught NumberFormatException").count(), 2, "{}", session.build.output());
 }

@@ -507,6 +507,20 @@ pub struct DebugAdapterContribution {
     pub also_debugs: Vec<LanguageId>,
     /// The exceptions it can pause on, for the user to choose from.
     pub exception_filters: Vec<ExceptionFilter>,
+    /// Whether it can pause on the exceptions of chosen classes alone
+    /// ([`ExceptionChoice::classes`]). They are types of `language_id`.
+    pub pauses_by_class: bool,
+}
+
+/// The exceptions the user has a debug adapter pause on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ExceptionChoice {
+    /// The kinds ([`ExceptionFilter::id`]).
+    pub filters: Vec<String>,
+    /// Of those only these classes and the ones that extend them, each by its
+    /// name in full as the source writes it (`shop.Orders.Missing`). Empty for
+    /// all of them.
+    pub classes: Vec<String>,
 }
 
 /// A kind of exception a debug adapter can pause on where it is thrown.
@@ -645,10 +659,10 @@ pub trait Extension: Send + Sync {
     }
 
     /// What to tell the language server that runs debug adapter `adapter_id`
-    /// before the adapter is told to pause on the exceptions `filters` name
-    /// ([`ExceptionFilter::id`]), such as whose are to be passed over. `None`,
-    /// the default, when there is nothing to tell.
-    fn debug_exception_settings(&self, _adapter_id: &str, _filters: &[String]) -> Option<ServerCommand> {
+    /// before the adapter is told to pause on the exceptions `chosen`, such as
+    /// whose are to be passed over. `None`, the default, when there is nothing to
+    /// tell.
+    fn debug_exception_settings(&self, _adapter_id: &str, _chosen: &ExceptionChoice) -> Option<ServerCommand> {
         None
     }
 

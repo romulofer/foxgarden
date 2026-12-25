@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use fg_core::EditorState;
+use fg_extension::DebugAdapterContribution;
 use fg_i18n::{Lang, msg, t};
 use syntax::{IncrementalParser, Scope};
 
@@ -62,6 +63,9 @@ pub struct MenuBarOutcome {
     pub sort_lines_request: bool,
     pub unique_lines_request: bool,
     pub open_run_configs_request: bool,
+    /// Run > Pause on Exceptions > Classes…: opens `panels::exception_classes`
+    /// for this debugger.
+    pub open_exception_classes_request: Option<DebugAdapterContribution>,
     /// Settings > Project Settings… — opens `panels::project_settings`.
     pub open_project_settings_request: bool,
     pub fold_all_request: bool,
@@ -151,10 +155,11 @@ fn show_configuration_choice(ui: &mut egui::Ui, state: &mut EditorState) {
 }
 
 /// Which exceptions the debugger of the project's build tool pauses on.
-fn show_exception_filters(ui: &mut egui::Ui, state: &mut EditorState) {
+/// That debugger, if its classes of exceptions are to be chosen.
+fn show_exception_filters(ui: &mut egui::Ui, state: &mut EditorState) -> Option<DebugAdapterContribution> {
     let tool = state.project.as_ref().and_then(|project| state.languages.detect_build_tool(&project.root));
-    let Some(adapter) = tool.and_then(|tool| state.languages.debug_adapter_of(tool.id).cloned()) else { return };
-    exception_filters::show(ui, state, &adapter);
+    let adapter = tool.and_then(|tool| state.languages.debug_adapter_of(tool.id).cloned())?;
+    exception_filters::show(ui, state, &adapter).then_some(adapter)
 }
 
 /// One analyzer's Tools menu entry: what to call it and whether a scan of it
@@ -727,7 +732,7 @@ pub fn show(
                 outcome.debug_request = true;
                 ui.close();
             }
-            show_exception_filters(ui, state);
+            outcome.open_exception_classes_request = show_exception_filters(ui, state);
             // Profiling attaches to the already-launched `java` run, so —
             // unlike the mutually-exclusive Build/Run/Test entries above — it
             // is deliberately *not* gated by `any_running`: a Run being in

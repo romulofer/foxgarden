@@ -188,3 +188,33 @@ fn a_project_nothing_debugs_offers_no_exceptions() {
     app.click_containing(t().menu.run);
     assert!(!app.shows_containing(t().menu.pause_on_exceptions));
 }
+
+#[test]
+fn the_classes_of_exceptions_to_pause_on_are_named_in_a_dialog() {
+    let lost = "package shop;\n\npublic class OrderLost extends RuntimeException {\n}\n";
+    let mut app = E2e::launch(&[("App.java", APP), ("OrderLost.java", lost), ("pom.xml", POM)]);
+    app.read_free_members(fg_core::Language::Java);
+    let classes = |app: &E2e| app.app().state.exception_classes.values().next().cloned().unwrap_or_default();
+
+    app.menu(t().menu.run, t().menu.pause_on_exceptions);
+    app.click(t().menu.exception_classes);
+    app.type_text("orderl");
+    assert!(app.shows("shop.OrderLost"));
+    app.press(Modifiers::NONE, Key::Enter);
+    assert_eq!(classes(&app), ["shop.OrderLost"]);
+
+    // The field has the focus again. One nobody knows is taken by its full name.
+    app.type_text("Nowhere");
+    app.press(Modifiers::NONE, Key::Enter);
+    assert!(app.shows(t().debug.unknown_exception_class));
+    assert_eq!(classes(&app).len(), 1);
+    app.replace_focused_text("lib.Nowhere");
+    app.press(Modifiers::NONE, Key::Enter);
+    assert_eq!(classes(&app), ["shop.OrderLost", "lib.Nowhere"]);
+
+    app.press(Modifiers::NONE, Key::Escape);
+    assert!(!app.shows(t().debug.exception_classes_help));
+    app.menu(t().menu.run, t().menu.pause_on_exceptions);
+    app.click(&msg::exception_classes(2));
+    assert!(app.shows("lib.Nowhere"));
+}

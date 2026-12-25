@@ -9,6 +9,7 @@ pub mod counterparts;
 pub mod debug_panel;
 pub mod expression_field;
 pub mod debug_toolbar;
+pub mod exception_classes;
 pub mod exception_filters;
 pub mod extensions;
 pub mod file_history;

@@ -25,7 +25,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use fg_core::{Breakpoint, Breakpoints, Language, Project};
-use fg_extension::{BuildToolHandle, DebugAdapterContribution, DebugAdapterStart, DebugAttach, DebugVariablePath, Registry};
+use fg_extension::{BuildToolHandle, DebugAdapterContribution, DebugAdapterStart, DebugAttach, DebugVariablePath, ExceptionChoice, Registry};
 use serde_json::{Value, json};
 
 use crate::dap_client::{DapResult, DapSession};
@@ -729,7 +729,7 @@ struct Sent {
     /// sent again (`sync_breakpoints`).
     breakpoints: HashMap<PathBuf, Breakpoints>,
     /// The exceptions it pauses on, none until told.
-    exception_filters: Vec<String>,
+    exceptions: ExceptionChoice,
 }
 
 /// What an adapter answers beyond what all do.
@@ -742,7 +742,7 @@ struct Capabilities {
 /// What the language server that runs the adapter was told of the exceptions to
 /// pause on (`Extension::debug_exception_settings`).
 struct ServerTold {
-    exception_filters: Vec<String>,
+    exceptions: ExceptionChoice,
     /// Its answer, still to come.
     rx: Option<Receiver<Result<Value, ResponseError>>>,
 }
@@ -754,7 +754,7 @@ pub struct DebugState {
     sent: Sent,
     capabilities: Capabilities,
     /// The exceptions to pause on (`pause_on`).
-    exception_filters: Vec<String>,
+    exceptions: ExceptionChoice,
     server_told: Option<ServerTold>,
     /// What the adapter asked to tell the user, until `take_notices`.
     notices: Vec<String>,
@@ -776,7 +776,7 @@ impl Default for DebugState {
             run: None,
             sent: Sent::default(),
             capabilities: Capabilities::default(),
-            exception_filters: Vec::new(),
+            exceptions: ExceptionChoice::default(),
             server_told: None,
             notices: Vec::new(),
             output: Vec::new(),
@@ -863,7 +863,7 @@ impl DebugState {
     /// pauses on by now.
     #[cfg(test)]
     pub fn knows_what_to_pause_on(&self) -> bool {
-        self.sent.exception_filters == self.exception_filters
+        self.sent.exceptions == self.exceptions
     }
 
     /// The adapter of the session there is.
@@ -985,7 +985,7 @@ impl DebugState {
                 poll_awaiting_initialize(session, rx, attach_args, &mut self.capabilities, &self.run)
             }
             Phase::Attaching(attaching) => match &self.run {
-                Some(run) => poll_attaching(attaching, breakpoints, &self.exception_filters, &mut self.sent, run, registry),
+                Some(run) => poll_attaching(attaching, breakpoints, &self.exceptions, &mut self.sent, run, registry),
                 None => Phase::Idle,
             },
             Phase::AwaitingConfigurationDone { session, rx } => poll_awaiting_configuration_done(session, rx),
@@ -1377,18 +1377,17 @@ impl DebugState {
         }
     }
 
-    /// Has the program pause on the exceptions `filters` name
-    /// (`DebugAdapterContribution::exception_filters`), this one and those the
+    /// Has the program pause on the exceptions `chosen`, this one and those the
     /// run still starts. Called once a frame before `poll`, so a change in the
     /// middle of a session counts at once.
-    pub fn pause_on(&mut self, lsp: &mut LspState, registry: &Registry, filters: Vec<String>) {
+    pub fn pause_on(&mut self, lsp: &mut LspState, registry: &Registry, chosen: ExceptionChoice) {
         let Some(run) = &self.run else { return };
-        self.exception_filters = filters;
+        self.exceptions = chosen;
         // The server is ready from when it gave the adapter's port.
-        if run.adapter_port.is_some() && self.server_told.as_ref().is_none_or(|told| told.exception_filters != self.exception_filters) {
-            let settings = registry.debug_exception_settings(&run.adapter.adapter_id, &self.exception_filters);
+        if run.adapter_port.is_some() && self.server_told.as_ref().is_none_or(|told| told.exceptions != self.exceptions) {
+            let settings = registry.debug_exception_settings(&run.adapter.adapter_id, &self.exceptions);
             let rx = settings.and_then(|settings| lsp.request_command(&run.adapter.language_id, &settings));
-            self.server_told = Some(ServerTold { exception_filters: self.exception_filters.clone(), rx });
+            self.server_told = Some(ServerTold { exceptions: self.exceptions.clone(), rx });
         }
         if let Some(told) = &mut self.server_told
             && told.rx.as_ref().is_some_and(|rx| !matches!(rx.try_recv(), Err(TryRecvError::Empty)))
@@ -1398,7 +1397,7 @@ impl DebugState {
         if let Phase::Attached { session, .. } = &mut self.phase
             && self.server_told.as_ref().is_none_or(|told| told.rx.is_none())
         {
-            send_exception_filters(session, &self.exception_filters, &mut self.sent);
+            send_exceptions(session, &self.exceptions, &mut self.sent);
         }
     }
 }
@@ -1577,21 +1576,21 @@ fn attach(mut session: DapSession, attach_args: Value) -> Phase {
 }
 
 /// Tells the adapter which exceptions to pause on, unless it knows.
-fn send_exception_filters(session: &mut DapSession, filters: &[String], sent: &mut Sent) {
-    if sent.exception_filters != filters {
-        let _ = session.send_request("setExceptionBreakpoints", json!({ "filters": filters }));
-        sent.exception_filters = filters.to_vec();
+fn send_exceptions(session: &mut DapSession, chosen: &ExceptionChoice, sent: &mut Sent) {
+    if sent.exceptions != *chosen {
+        let _ = session.send_request("setExceptionBreakpoints", json!({ "filters": chosen.filters }));
+        sent.exceptions = chosen.clone();
     }
 }
 
-/// `breakpoints` and `exception_filters` are sent the instant `initialized`
+/// `breakpoints` and `exceptions` are sent the instant `initialized`
 /// arrives, deliberately *before* `configurationDone`: the adapter resumes the program as soon as that
 /// lands, so a breakpoint on an early line would otherwise race the program
 /// actually reaching it.
 fn poll_attaching<'a>(
     mut attaching: Attaching,
     breakpoints: impl Iterator<Item = (&'a Path, &'a Breakpoints)>,
-    exception_filters: &[String],
+    exceptions: &ExceptionChoice,
     sent: &mut Sent,
     run: &Run,
     registry: &Registry,
@@ -1622,7 +1621,7 @@ fn poll_attaching<'a>(
             adapter.send_breakpoints(&mut attaching.session, path, lines);
             sent.breakpoints.insert(path.to_path_buf(), lines.clone());
         }
-        send_exception_filters(&mut attaching.session, exception_filters, sent);
+        send_exceptions(&mut attaching.session, exceptions, sent);
     }
     match attaching.attach_rx.try_recv() {
         Ok(Ok(_)) => attaching.attach_done = true,

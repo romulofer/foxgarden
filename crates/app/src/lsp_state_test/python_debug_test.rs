@@ -104,7 +104,9 @@ impl Session {
     fn frame(&mut self) {
         self.build.poll();
         self.debug.reach_server(&mut self.lsp);
-        self.debug.pause_on(&mut self.lsp, test_support::languages(), self.exceptions.iter().map(|filter| filter.to_string()).collect());
+        let filters = self.exceptions.iter().map(|filter| filter.to_string()).collect();
+        let chosen = fg_extension::ExceptionChoice { filters, classes: Vec::new() };
+        self.debug.pause_on(&mut self.lsp, test_support::languages(), chosen);
         let breakpoints = [(self.doc.path.as_path(), &self.doc.breakpoints)].into_iter();
         self.debug.poll(test_support::languages(), breakpoints.clone());
         self.debug.sync_breakpoints(test_support::languages(), breakpoints);
