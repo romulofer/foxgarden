@@ -801,13 +801,14 @@ enum Launch {
 }
 
 impl Launch {
-    /// The tests `filter` names, which failed in this run: with its variables.
+    /// The tests `filter` names, which failed in this run: with its variables
+    /// and VM arguments.
     fn of_failed_tests(self, filter: String) -> Self {
-        let env = match self {
-            Launch::Config(config) => config.env,
-            Launch::Task(_) => Vec::new(),
+        let (env, vm_args) = match self {
+            Launch::Config(config) => (config.env, config.vm_args),
+            Launch::Task(_) => Default::default(),
         };
-        Launch::Config(fg_core::RunConfig { env, ..fg_core::RunConfig::of_tests("", filter) })
+        Launch::Config(fg_core::RunConfig { env, vm_args, ..fg_core::RunConfig::of_tests("", filter) })
     }
 }
 

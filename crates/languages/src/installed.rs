@@ -26,6 +26,7 @@
 //! matches itself (linear time, no process, no I/O).
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use fg_extension::{
     AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerRun, BuildProblem, BuildTask, BuildToolContribution, Capability, CommandSpec, CommentTokens, ProblemSeverity,
@@ -628,6 +629,16 @@ impl Extension for InstalledExtension {
         };
         let params = serde_json::json!({ "tool": tool_id, "project_root": project_root });
         let reply: Vec<TestCaseReply> = process.call("test_results", &params).ok().flatten().unwrap_or_default();
+        reply.into_iter().filter_map(TestCaseReply::into_case).collect()
+    }
+
+    fn task_tests(&self, tool_id: &str, dir: &Path, since: SystemTime) -> Vec<TestCase> {
+        let Some(process) = self.process_for_tool(tool_id) else {
+            return Vec::new();
+        };
+        let since_ms = since.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        let params = serde_json::json!({ "tool": tool_id, "dir": dir, "since_ms": since_ms });
+        let reply: Vec<TestCaseReply> = process.call("task_tests", &params).ok().flatten().unwrap_or_default();
         reply.into_iter().filter_map(TestCaseReply::into_case).collect()
     }
 

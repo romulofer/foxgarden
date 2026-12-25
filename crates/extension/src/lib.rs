@@ -26,6 +26,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use tree_sitter_language::LanguageFn;
 
@@ -688,6 +689,25 @@ pub trait Extension: Send + Sync {
     /// both ordinary, and neither is an error worth a separate arm.
     fn test_results(&self, _tool_id: &str, _project_root: &Path) -> Vec<TestCase> {
         Vec::new()
+    }
+
+    /// The tests that a command of [`Extension::task_command`], run in `dir`
+    /// from `since` on, reported. Empty — the default — when it ran none.
+    fn task_tests(&self, _tool_id: &str, _dir: &Path, _since: SystemTime) -> Vec<TestCase> {
+        Vec::new()
+    }
+
+    /// `command`, one of this extension's test runs, debugged or not, with
+    /// `arguments` for the runtime the tests run in (JVM options), added to
+    /// those the project gives it. `None` — the default — when the tool has no
+    /// way to hand them over.
+    fn with_test_runtime_arguments(
+        &self,
+        _tool_id: &str,
+        _command: CommandSpec,
+        _arguments: &[String],
+    ) -> Option<Result<CommandSpec, String>> {
+        None
     }
 
     /// Whether `case` is one a test run narrowed to `filter` (the string

@@ -42,6 +42,7 @@ pub struct RunConfig {
     /// What follows the build tool's name on its command line (`clean verify`).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub task: String,
+    /// Arguments for the runtime of the program or of the tests.
     pub vm_args: String,
     pub program_args: String,
     /// `(key, value)` pairs, in the order they were added.

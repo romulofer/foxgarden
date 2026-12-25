@@ -1139,7 +1139,8 @@ fn resolve_pending_navigation_clamps_a_byte_offset_stale_past_the_buffers_curren
 #[test]
 fn failed_tests_run_again_with_the_variables_of_the_run_they_failed_in() {
     let env = vec![("PROFILE".to_string(), "ci".to_string())];
-    let ran = fg_core::RunConfig { env: env.clone(), ..fg_core::RunConfig::of_tests("All tests", "") };
+    let vm_args = "-Xmx300m".to_string();
+    let ran = fg_core::RunConfig { env: env.clone(), vm_args: vm_args.clone(), ..fg_core::RunConfig::of_tests("All tests", "") };
     let Launch::Config(again) = Launch::Config(ran).of_failed_tests("a.B#c".to_string()) else { panic!("a configuration") };
-    assert_eq!(again, fg_core::RunConfig { env, ..fg_core::RunConfig::of_tests("", "a.B#c") });
+    assert_eq!(again, fg_core::RunConfig { env, vm_args, ..fg_core::RunConfig::of_tests("", "a.B#c") });
 }

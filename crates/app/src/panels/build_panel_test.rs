@@ -636,6 +636,67 @@ fn a_configuration_of_a_task_or_of_tests_reaches_the_build_tool_with_its_variabl
 
     let all = RunConfig { env: env.clone(), ..RunConfig::of_tests("", " ") };
     assert_eq!(output(all), format!("ci in {}: -B test\n", root.display()));
-    let one = output(RunConfig { env, ..RunConfig::of_tests("", "a.B#c") });
-    assert!(one.starts_with("ci in ") && one.contains("-Dtest=a.B#c"), "{one}");
+    let one = output(RunConfig { env, vm_args: "-Xmx300m".to_string(), ..RunConfig::of_tests("", "a.B#c") });
+    assert!(one.starts_with("ci in ") && one.contains("-Dtest=a.B#c") && one.contains("=-Xmx300m"), "{one}");
+}
+
+#[test]
+fn vm_arguments_are_refused_for_tests_of_a_tool_that_takes_none() {
+    let dir = test_support::tempdir();
+    test_support::write_file(dir.path(), "package.json", r#"{"scripts":{"test":"true"},"devDependencies":{"vitest":"1"}}"#);
+    let tool = fg_languages::builtin_registry().detect_build_tool(dir.path()).unwrap();
+    let config = RunConfig { vm_args: "-Xmx1g".to_string(), ..RunConfig::of_tests("", "/p/calc.test.js::adds") };
+    let error = BuildState::default().start_config(dir.path(), &tool, config, None).unwrap_err().to_string();
+    assert!(error.contains("takes no VM arguments for tests"), "{error}");
+}
+
+/// `mvnw` stands in for `mvn verify`: unit tests, then integration tests.
+#[cfg(unix)]
+#[test]
+fn a_task_that_ran_tests_ends_with_their_summary() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = test_support::tempdir();
+    let root = dir.path().to_path_buf();
+    test_support::write_file(&root, "pom.xml", "<project/>");
+    let source = test_support::write_file(&root, "src/it/java/a/CalcIT.java", "class CalcIT {}\n");
+    let script = r#"#!/bin/sh
+case "$*" in *package*) exit 0;; esac
+report() {
+  mkdir -p target/$1-reports
+  echo "<testsuite><testcase name='fine' classname='$2'/>$3</testsuite>" > target/$1-reports/TEST-$2.xml
+}
+failure() { echo "<testcase name='adds' classname='$1'><failure>at $1.adds(${1#a.}.java:7)</failure></testcase>"; }
+case "$*" in *-Punit*) report surefire a.CalcTest "$(failure a.CalcTest)"; exit 1;; esac
+report surefire a.CalcTest ''
+report failsafe a.CalcIT "$(failure a.CalcIT)"
+exit 1
+"#;
+    let maven = test_support::write_file(&root, "mvnw", script);
+    std::fs::set_permissions(&maven, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tool = fg_languages::builtin_registry().detect_build_tool(&root).unwrap();
+    let run = |task: &str| {
+        let mut state = BuildState::default();
+        let config = RunConfig { kind: RunConfigKind::Task, task: task.to_string(), ..RunConfig::default() };
+        // The reports of the run before are then older than this one, by the
+        // clock files go by too.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        state.start_config(&root, &tool, config, None).unwrap();
+        while state.running() {
+            state.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        state
+    };
+
+    let state = run("verify");
+    assert!(state.output().contains("Tests: 3 total, 2 passed, 1 failed"), "{}", state.output());
+    let failed = state.rows.iter().find(|row| row.text == "FAILED  a.CalcIT.adds").and_then(|row| row.problem.as_ref());
+    assert_eq!(failed.map(|problem| (problem.path.as_path(), problem.line)), Some((source.as_path(), 7)));
+    assert_eq!(state.failed_tests, None, "a test run has no integration tests to run again");
+
+    let state = run("verify -Punit");
+    assert_eq!(state.failed_tests, Some(("a.CalcTest#adds".to_string(), 1)));
+
+    assert_eq!(run("package").output(), "", "it ran no tests");
 }

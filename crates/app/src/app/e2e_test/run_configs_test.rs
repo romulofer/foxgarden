@@ -113,6 +113,7 @@ fn a_configuration_of_an_open_files_tests_is_made_in_the_dialog() {
     app.click(t().run_configs.choose_tests);
     // Indented below its file.
     app.click("    adds");
+    assert!(app.shows(t().run_configs.vm_args), "the JVM of the tests takes some too");
     app.click(t().common.close);
 
     let saved = fg_core::parse_run_configs(&app.on_disk(FILE)).unwrap();

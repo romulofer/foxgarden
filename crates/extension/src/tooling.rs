@@ -17,6 +17,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use crate::{CodeGeneration, Extension, LanguageId, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields, TypeMember};
 
@@ -1134,6 +1135,18 @@ impl BuildToolHandle {
     /// report exists — a test task that never ran is an ordinary state.
     pub fn test_results(&self, project_root: &Path) -> Vec<TestCase> {
         self.extension.test_results(self.id, project_root)
+    }
+
+    /// The tests a task run in `dir` from `since` on reported (see
+    /// [`Extension::task_tests`]).
+    pub fn task_tests(&self, dir: &Path, since: SystemTime) -> Vec<TestCase> {
+        self.extension.task_tests(self.id, dir, since)
+    }
+
+    /// `command`, a test run of this tool, with `arguments` for the tests'
+    /// runtime (see [`Extension::with_test_runtime_arguments`]).
+    pub fn with_test_runtime_arguments(&self, command: CommandSpec, arguments: &[String]) -> Option<Result<CommandSpec, String>> {
+        self.extension.with_test_runtime_arguments(self.id, command, arguments)
     }
 
     /// Whether `case` belongs to a run narrowed to `filter`.

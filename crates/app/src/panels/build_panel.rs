@@ -40,6 +40,7 @@ use std::process::Stdio;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::SystemTime;
 
 use fg_core::{BuildProblem, BuildToolHandle, EditorState, LineCoverage, ProblemSeverity, RunConfig, RunConfigKind};
 use fg_extension::{CommandSpec, DebugTarget, LocalizedText, ProjectFix, ProjectTaskHandle};
@@ -93,6 +94,15 @@ enum Stage {
         /// build tool's report directory can still hold the results of earlier
         /// runs of other classes, so the summary keeps only what matches.
         filter: Option<String>,
+    },
+    /// A run configuration's command line of the build tool. It may run tests or
+    /// not: a summary of those that ran follows it.
+    Task {
+        project_root: PathBuf,
+        tool: BuildToolHandle,
+        /// Where it runs.
+        dir: PathBuf,
+        started: SystemTime,
     },
     /// An extension's own task that runs tests (`ProjectTaskHandle`): on exit
     /// the extension reads the reports the task named, the way `Test` asks the
@@ -224,7 +234,7 @@ impl BuildState {
     /// Project each need their own "am I busy" answer to disable/relabel
     /// only themselves, not both, while the other's job runs).
     pub fn is_build_running(&self) -> bool {
-        self.running() && matches!(self.stage, Some(Stage::Build))
+        self.running() && matches!(self.stage, Some(Stage::Build | Stage::Task { .. }))
     }
 
     pub fn is_run_running(&self) -> bool {
@@ -333,10 +343,12 @@ impl BuildState {
         if let Some(dir) = config.working_dir_in(project_root) {
             spec.cwd = dir;
         }
+        let dir = spec.cwd.clone();
+        let started = SystemTime::now();
         self.output_tool = Some(tool.clone());
-        self.output_root = Some(spec.cwd.clone());
+        self.output_root = Some(dir.clone());
         self.spawn_process(with_env(spec, config).to_command())?;
-        self.stage = Some(Stage::Build);
+        self.stage = Some(Stage::Task { project_root: project_root.to_path_buf(), tool: tool.clone(), dir, started });
         Ok(())
     }
 
@@ -397,7 +409,7 @@ impl BuildState {
         self.reset();
         self.debugged = debug_port.is_some();
         let filter = Some(config.tests.trim()).filter(|tests| !tests.is_empty());
-        let spec = match (debug_port, filter) {
+        let mut spec = match (debug_port, filter) {
             (Some(port), _) => tool
                 .debug_command(project_root, filter.map_or(DebugTarget::AllTests, DebugTarget::Tests), port)
                 .unwrap_or_else(|| Err(cannot_debug(tool))),
@@ -409,6 +421,13 @@ impl BuildState {
                 .ok_or_else(|| does_not_support(tool)),
         }
         .map_err(std::io::Error::other)?;
+        let vm_args = fg_extension::split_arguments(&config.vm_args);
+        if !vm_args.is_empty() {
+            spec = tool
+                .with_test_runtime_arguments(spec, &vm_args)
+                .unwrap_or_else(|| Err(format!("{} takes no VM arguments for tests", tool.display_name)))
+                .map_err(std::io::Error::other)?;
+        }
         self.output_tool = Some(tool.clone());
         self.output_root = Some(project_root.to_path_buf());
         self.spawn_process(with_env(spec, config).to_command())?;
@@ -609,16 +628,40 @@ impl BuildState {
         if let Some(filter) = filter {
             cases.retain(|case| tool.test_case_matches(case, filter));
         }
+        self.append_cases(project_root, tool, &cases, filter, true);
+    }
+
+    /// The same for the tests a task ran, if it did. Those that failed are
+    /// offered to be run again only if the tool's own test run is where they
+    /// are from, which knows no integration tests.
+    fn append_task_summary(&mut self, project_root: &Path, tool: &BuildToolHandle, dir: &Path, started: SystemTime) {
+        let cases = tool.task_tests(dir, started);
+        let mut failed = cases.iter().filter(|case| has_failed(case)).peekable();
+        let can_run_again = failed.peek().is_some() && {
+            let of_a_test_run = tool.test_results(project_root);
+            failed.all(|case| of_a_test_run.contains(case))
+        };
+        self.append_cases(project_root, tool, &cases, None, can_run_again);
+    }
+
+    fn append_cases(
+        &mut self,
+        project_root: &Path,
+        tool: &BuildToolHandle,
+        cases: &[fg_core::TestCase],
+        filter: Option<&str>,
+        can_run_again: bool,
+    ) {
         // A run that left no report (pytest prints its own summary) has
         // nothing to add to its output.
         if cases.is_empty() {
             return;
         }
         let failed: Vec<&fg_core::TestCase> = cases.iter().filter(|case| has_failed(case)).collect();
-        if !failed.is_empty() {
+        if can_run_again && !failed.is_empty() {
             self.failed_tests = tool.failed_tests_filter(project_root, &failed, filter).map(|filter| (filter, failed.len()));
         }
-        self.push_test_rows(&cases, |case| {
+        self.push_test_rows(cases, |case| {
             tool.test_failure_location(project_root, case).map(|at| (at.path, at.line))
         });
     }
@@ -695,7 +738,7 @@ impl BuildState {
     fn look_for_fixes(&mut self) {
         let is_build = matches!(
             self.stage,
-            Some(Stage::Build | Stage::RunCompiling { .. } | Stage::Test { .. } | Stage::TaskTests { .. } | Stage::Coverage { .. })
+            Some(Stage::Build | Stage::Task { .. } | Stage::RunCompiling { .. } | Stage::Test { .. } | Stage::TaskTests { .. } | Stage::Coverage { .. })
         );
         if let (true, Some(tool), Some(root)) = (is_build, &self.output_tool, &self.output_root) {
             let problems: Vec<BuildProblem> = self.rows.iter().filter_map(|row| row.problem.clone()).collect();
@@ -764,6 +807,10 @@ impl BuildState {
                         Some(Stage::Test { project_root, tool, filter }) => {
                             self.last_success = Some(success);
                             self.append_test_summary(&project_root, &tool, filter.as_deref());
+                        }
+                        Some(Stage::Task { project_root, tool, dir, started }) => {
+                            self.last_success = Some(success);
+                            self.append_task_summary(&project_root, &tool, &dir, started);
                         }
                         Some(Stage::TaskTests { task }) => {
                             self.last_success = Some(success);

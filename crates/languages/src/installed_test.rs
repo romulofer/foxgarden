@@ -448,6 +448,7 @@ case "$line" in
   *'"arguments":["dist","-j2"]'*'"method":"task_command"'*) echo '{"result":{"program":"make","args":["dist","-j2"]}}' ;;
   *'"method":"run_command"'*) echo '{"error":"no target named main"}' ;;
   *'"method":"test_results"'*) echo '{"result":[{"classname":"a","name":"ok","outcome":"passed"},{"classname":"a","name":"bad","outcome":"failed","detail":"boom"},{"classname":"a","name":"odd","outcome":"flaky"}]}' ;;
+  *'"since_ms":5000'*'"method":"task_tests"'*|*'"method":"task_tests"'*'"since_ms":5000'*) echo '{"result":[{"classname":"it","name":"ran","outcome":"passed"}]}' ;;
   *'"method":"runtime_classpath"'*) echo '{"error":"no jar for lib"}' ;;
   *'"method":"analysis_classpath"'*) echo '{"result":["/a.jar","/b.jar"]}' ;;
   *'"method":"classes_dir"'*) echo '{"result":"build/out"}' ;;
@@ -500,6 +501,10 @@ esac
         );
         assert_eq!(extension.classes_dir("make", project), Some(PathBuf::from("/p/build/out")));
         assert!(extension.test_results("maven", project).is_empty());
+        let since = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(5);
+        let of_a_task: Vec<String> = extension.task_tests("make", project, since).into_iter().map(|case| case.name).collect();
+        assert_eq!(of_a_task, ["ran"]);
+        assert!(extension.task_tests("maven", project, since).is_empty());
         assert_eq!(extension.classes_dir("maven", project), None);
     }
 

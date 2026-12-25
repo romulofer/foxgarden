@@ -370,6 +370,12 @@ fn show_test_choices<'a>(ui: &mut egui::Ui, choices: &'a [TestChoice]) -> Option
     picked
 }
 
+fn show_vm_args(ui: &mut egui::Ui, config: &mut RunConfig) {
+    ui.label(t().run_configs.vm_args);
+    ui.add(egui::TextEdit::singleline(&mut config.vm_args).hint_text(t().run_configs.vm_args_hint));
+    ui.end_row();
+}
+
 fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &mut RunConfigsDialogState) {
     let mut picked = None;
     let Some(config) = state.configs.get_mut(state.selected) else {
@@ -389,10 +395,7 @@ fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &m
                     ui.add(egui::TextEdit::singleline(&mut config.main_class).hint_text(t().run_configs.main_class_hint));
                     ui.end_row();
 
-                    ui.label(t().run_configs.vm_args);
-                    ui.add(egui::TextEdit::singleline(&mut config.vm_args).hint_text(t().run_configs.vm_args_hint));
-                    ui.end_row();
-
+                    show_vm_args(ui, config);
                     ui.label(t().run_configs.program_args);
                     ui.add(egui::TextEdit::singleline(&mut config.program_args).hint_text(t().run_configs.program_args_hint));
                     ui.end_row();
@@ -404,6 +407,7 @@ fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &m
                         picked = show_test_choices(ui, &state.test_choices);
                     });
                     ui.end_row();
+                    show_vm_args(ui, config);
                     // The build tool runs them where the project is.
                     return;
                 }
