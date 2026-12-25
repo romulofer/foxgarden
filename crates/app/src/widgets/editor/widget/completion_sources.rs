@@ -46,30 +46,12 @@ pub(super) fn word_popup(
 ) -> CompletionState {
     let mut candidates = word_completion_candidates(text, current_run, language, custom_templates);
     let dashed_names = site.map(|_| templates::dashed_names_in(text)).unwrap_or_default();
-    candidates.extend(dashed_names.into_iter().filter(|name| name != current_run).map(|label| CompletionItem {
-        label,
-        kind: CompletionKind::Word,
-        detail: None,
-        has_params: false,
-        is_common: false,
-        lambda: None,
-        import: None,
-        written: None,
-    }));
+    candidates.extend(dashed_names.into_iter().filter(|name| name != current_run).map(|label| CompletionItem::named(label, CompletionKind::Word)));
     let tree = parser.as_ref().and_then(|parser| parser.tree());
     let new_names = tree.zip(language).and_then(|(tree, language)| syntax::declared_names(tree, text, language, anchor_byte));
     let Some(new_names) = new_names else { return CompletionState::open_for_a_word(anchor_byte, candidates) };
     candidates.retain(|item| item.kind != CompletionKind::Template && !new_names.contains(&item.label));
-    candidates.extend(new_names.into_iter().map(|label| CompletionItem {
-        label,
-        kind: CompletionKind::NewName,
-        detail: None,
-        has_params: false,
-        is_common: false,
-        lambda: None,
-        import: None,
-        written: None,
-    }));
+    candidates.extend(new_names.into_iter().map(|label| CompletionItem::named(label, CompletionKind::NewName)));
     CompletionState::open_for_a_new_name(anchor_byte, candidates)
 }
 
@@ -93,16 +75,7 @@ pub(super) fn word_completion_candidates(
     let mut candidates: Vec<CompletionItem> = templates::identifiers_in(text)
         .into_iter()
         .filter(|word| !known.contains(word.as_str()))
-        .map(|label| CompletionItem {
-            label,
-            kind: CompletionKind::Word,
-            detail: None,
-            has_params: false,
-            is_common: false,
-            lambda: None,
-            import: None,
-            written: None,
-        })
+        .map(|label| CompletionItem::named(label, CompletionKind::Word))
         .collect();
 
     let (language_templates, language_custom) = language_template_tables(language, custom_templates);
@@ -112,27 +85,9 @@ pub(super) fn word_completion_candidates(
         .chain(language_custom.iter().map(|t| t.trigger.clone()))
         .chain(templates::global_templates().into_iter().map(|t| t.trigger))
         .chain(custom_templates.global.iter().map(|t| t.trigger.clone()));
-    candidates.extend(template_labels.map(|label| CompletionItem {
-        label,
-        kind: CompletionKind::Template,
-        detail: None,
-        has_params: false,
-        is_common: false,
-        lambda: None,
-        import: None,
-        written: None,
-    }));
+    candidates.extend(template_labels.map(|label| CompletionItem::named(label, CompletionKind::Template)));
 
-    candidates.extend(keywords.into_iter().map(|label| CompletionItem {
-        label,
-        kind: CompletionKind::Keyword,
-        detail: None,
-        has_params: false,
-        is_common: false,
-        lambda: None,
-        import: None,
-        written: None,
-    }));
+    candidates.extend(keywords.into_iter().map(|label| CompletionItem::named(label, CompletionKind::Keyword)));
 
     candidates
 }
@@ -188,7 +143,7 @@ pub(super) fn completion_word_start(site: Option<fg_extension::CompletionSite>, 
 
 /// A popup holding only the language server's answer, empty until it lands.
 /// `None` when no server is running for the document.
-pub(super) fn server_popup(
+fn server_popup(
     doc: &mut Document,
     lsp: &mut crate::lsp_state::LspState,
     anchor_byte: usize,
@@ -197,6 +152,36 @@ pub(super) fn server_popup(
     let mut state = CompletionState::open(anchor_byte, Vec::new());
     state.ask_server(doc, lsp, cursor_byte, crate::lsp_state::CompletionTrigger::Typing);
     state.has_pending_lsp().then_some(state)
+}
+
+/// The popup of a tag, an attribute, its value or an entity: the server's
+/// answer, and the names that are known without one where it runs not or does
+/// not know them. `None` when there is neither.
+pub(super) fn markup_popup(
+    doc: &mut Document,
+    lsp: &mut crate::lsp_state::LspState,
+    parser: &Option<IncrementalParser>,
+    text: &str,
+    anchor_byte: usize,
+    cursor_byte: usize,
+) -> Option<CompletionState> {
+    let mut asked = server_popup(doc, lsp, anchor_byte, cursor_byte);
+    let tree = parser.as_ref().and_then(|parser| parser.tree());
+    let known = tree.zip(doc.language).and_then(|(tree, language)| syntax::markup_names(tree, text, language, cursor_byte));
+    let Some(known) = known.filter(|known| !known.names.is_empty() && (known.beside_server || asked.is_none())) else {
+        return asked;
+    };
+    let items = known.names.into_iter().map(|name| CompletionItem {
+        detail: name.detail,
+        // The value that is there already stays.
+        written: name.written.filter(|_| !text[cursor_byte..].starts_with('=')),
+        ..CompletionItem::named(name.label, CompletionKind::Markup)
+    });
+    match &mut asked {
+        Some(state) => state.add_known(items),
+        None => asked = Some(CompletionState::open(anchor_byte, items.collect())),
+    }
+    asked
 }
 
 /// `text` as it will be once the member after the `.` ending at `byte` has a

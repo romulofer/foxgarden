@@ -4,7 +4,8 @@
 //! answers wins.
 
 use fg_core::Language;
-use fg_extension::{CompletionSite, TagClose};
+use fg_extension::emmet::Abbreviation;
+use fg_extension::{AttributeQuotes, CompletionSite, MarkupNames, TagClose};
 use tree_sitter::Tree;
 
 use crate::providers::providers;
@@ -23,6 +24,30 @@ pub fn closing_tag(tree: &Tree, source: &str, language: Language, byte: usize) -
         .extensions
         .iter()
         .find_map(|extension| extension.closing_tag(language.id(), tree, source, byte))
+}
+
+/// The names that fit at a completion site of markup.
+pub fn markup_names(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<MarkupNames> {
+    providers()
+        .extensions
+        .iter()
+        .find_map(|extension| extension.markup_names(language.id(), tree, source, byte))
+}
+
+/// The Emmet abbreviation that ends at `byte`.
+pub fn abbreviation(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<Abbreviation> {
+    providers()
+        .extensions
+        .iter()
+        .find_map(|extension| extension.abbreviation(language.id(), tree, source, byte))
+}
+
+/// The quotes the attribute whose `=` was just typed before `byte` takes.
+pub fn attribute_quotes(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<AttributeQuotes> {
+    providers()
+        .extensions
+        .iter()
+        .find_map(|extension| extension.attribute_quotes(language.id(), tree, source, byte))
 }
 
 #[cfg(test)]

@@ -4,7 +4,9 @@
 
 use tree_sitter::{Node, Tree};
 
-use crate::{TagClose, Walk, walk_tree};
+use crate::emmet::{self, Abbreviation, MarkupStyle};
+use crate::html_names;
+use crate::{MarkupName, TagClose, Walk, walk_tree};
 
 /// What a grammar calls the parts of an element.
 #[derive(Debug, Clone, Copy)]
@@ -46,7 +48,7 @@ impl TagKinds {
     pub fn closing_tag(&self, tree: &Tree, source: &str, byte: usize) -> Option<TagClose> {
         let before = source.get(..byte)?;
         if before.ends_with("</") {
-            let name = self.innermost_open(tree, source, byte - 2)?;
+            let (name, _) = self.innermost_open(tree, source, byte - 2)?;
             return Some(end_typed(source, byte - 2..byte, &format!("</{name}>"), '>'));
         }
         if !before.ends_with('>') {
@@ -83,25 +85,26 @@ impl TagKinds {
         })
     }
 
-    /// The name of the last tag before `byte` still waiting for its end tag.
+    /// The name of the last tag before `byte` still waiting for its end tag, and
+    /// where that tag ends.
     /// Counted from the tags themselves rather than from the elements, since
     /// the `</` being typed leaves the parser's elements unreliable.
-    fn innermost_open<'s>(&self, tree: &Tree, source: &'s str, byte: usize) -> Option<&'s str> {
-        let mut open: Vec<&str> = Vec::new();
+    pub fn innermost_open<'s>(&self, tree: &Tree, source: &'s str, byte: usize) -> Option<(&'s str, usize)> {
+        let mut open: Vec<(&str, usize)> = Vec::new();
         walk_tree(tree.root_node(), |node, _| {
             if node.start_byte() >= byte {
                 return Walk::Stop;
             }
             if self.is_end(node) {
                 let name = self.name(node, source);
-                if let Some(at) = name.and_then(|name| open.iter().rposition(|other| self.same(other, name))) {
+                if let Some(at) = name.and_then(|name| open.iter().rposition(|(other, _)| self.same(other, name))) {
                     open.truncate(at);
                 }
                 return Walk::Skip;
             }
             // One the caret is in is not open yet.
             if node.kind() == self.start && node.end_byte() <= byte {
-                open.extend(self.name(node, source).filter(|name| !self.is_void(name)));
+                open.extend(self.name(node, source).filter(|name| !self.is_void(name)).map(|name| (name, node.end_byte())));
             }
             // A tag's attributes may hold elements of their own (JSX).
             Walk::Descend
@@ -139,6 +142,16 @@ pub struct TagPart {
     /// The byte it starts at, the text's end when nothing is typed of it yet.
     /// Of a quoted value it is the last word, or path segment, that counts.
     pub start: usize,
+    /// The byte the tag's name starts at.
+    pub tag: usize,
+    /// The byte the attribute starts at, of an attribute or its value.
+    pub attribute: usize,
+}
+
+/// The name that `text` begins with, of a tag or an attribute.
+fn leading_name(text: &str) -> &str {
+    let ends = |c: char| c.is_whitespace() || matches!(c, '<' | '>' | '/' | '{' | '=' | '"' | '\'');
+    &text[..text.find(ends).unwrap_or(text.len())]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +170,19 @@ const LONGEST_TAG: usize = 4096;
 /// of one and in the code of its attributes. `opens_tag` says whether the `<`
 /// at a byte opens a tag, where another character could stand for less-than.
 pub fn tag_part_at(before: &str, braces: TagBraces, opens_tag: impl Fn(usize) -> bool) -> Option<TagPart> {
+    match within(before, braces, opens_tag) {
+        Within::Tag(part) => part,
+        Within::Code | Within::Nothing => None,
+    }
+}
+
+/// Whether the end of `before` is in a start tag, be it in the code of an
+/// attribute: no place for another tag.
+pub fn is_in_tag(before: &str, braces: TagBraces, opens_tag: impl Fn(usize) -> bool) -> bool {
+    !matches!(within(before, braces, opens_tag), Within::Nothing)
+}
+
+fn within(before: &str, braces: TagBraces, opens_tag: impl Fn(usize) -> bool) -> Within {
     let mut from = before.len().saturating_sub(LONGEST_TAG);
     while !before.is_char_boundary(from) {
         from += 1;
@@ -169,12 +195,20 @@ pub fn tag_part_at(before: &str, braces: TagBraces, opens_tag: impl Fn(usize) ->
             continue;
         }
         match part_of(tag, braces) {
-            Within::Tag(None) | Within::Code => return None,
-            Within::Tag(Some(part)) => return Some(TagPart { start: open + 1 + part.start, ..part }),
+            Within::Tag(Some(part)) => {
+                let tag = open + 1;
+                return Within::Tag(Some(TagPart {
+                    kind: part.kind,
+                    start: tag + part.start,
+                    tag,
+                    attribute: tag + part.attribute,
+                }));
+            }
             Within::Nothing => {}
+            found => return found,
         }
     }
-    None
+    Within::Nothing
 }
 
 /// Where the end of a text that begins with a tag's name is.
@@ -188,9 +222,10 @@ enum Within {
 }
 
 fn part_of(tag: &str, braces: TagBraces) -> Within {
-    let part = |kind, start| Some(TagPart { kind, start });
+    let mut attribute = 0;
+    let part = |kind, start, attribute| Some(TagPart { kind, start, tag: 0, attribute });
     let mut quote: Option<char> = None;
-    let mut typed = part(TagPartKind::TagName, 0);
+    let mut typed = part(TagPartKind::TagName, 0, 0);
     let mut at = 0;
     while let Some(c) = tag[at..].chars().next() {
         let next = at + c.len_utf8();
@@ -205,27 +240,137 @@ fn part_of(tag: &str, braces: TagBraces) -> Within {
             typed = None;
             continue;
         }
+        // The type arguments of a component: `<List<Order>`.
+        if c == '<' && braces == TagBraces::Code && typed.is_some_and(|part| part.kind == TagPartKind::TagName) {
+            let Some(length) = type_arguments_length(&tag[at..]) else { return Within::Code };
+            at += length;
+            typed = None;
+            continue;
+        }
         match quote {
             Some(open) if c == open => {
                 quote = None;
                 typed = None;
             }
             // A class list, or a path: what is typed is its last part.
-            Some(_) if c.is_whitespace() || c == '/' => typed = part(TagPartKind::QuotedValue, next),
+            Some(_) if c.is_whitespace() || c == '/' => typed = part(TagPartKind::QuotedValue, next, attribute),
             Some(_) => {}
             None if c == '>' => return Within::Nothing,
             None if c == '"' || c == '\'' => {
                 quote = Some(c);
-                typed = part(TagPartKind::QuotedValue, next);
+                typed = part(TagPartKind::QuotedValue, next, attribute);
             }
-            None if c.is_whitespace() => typed = part(TagPartKind::Attribute, next),
-            None if c == '=' => typed = part(TagPartKind::BareValue, next),
+            None if c.is_whitespace() => {
+                attribute = next;
+                typed = part(TagPartKind::Attribute, next, attribute);
+            }
+            None if c == '=' => typed = part(TagPartKind::BareValue, next, attribute),
             None if c == '/' => typed = None,
             None => {}
         }
         at = next;
     }
     Within::Tag(typed)
+}
+
+/// The length of the `<...>` that `text` begins with, `None` when its end is not
+/// there yet. The `>` of an arrow is none of its own.
+fn type_arguments_length(text: &str) -> Option<usize> {
+    let mut depth = 0;
+    let mut before = ' ';
+    for (at, c) in text.char_indices() {
+        match c {
+            '<' => depth += 1,
+            '>' if before != '=' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return Some(at + 1);
+        }
+        before = c;
+    }
+    None
+}
+
+/// The names that fit the `part` of a tag being typed at the end of `before`,
+/// as `style` spells them. Of a component nothing is known.
+pub fn names_of_part(before: &str, part: TagPart, style: MarkupStyle) -> Vec<MarkupName> {
+    let plain = |label: String| MarkupName { label, detail: None, written: None };
+    let tag = leading_name(&before[part.tag..]);
+    match part.kind {
+        TagPartKind::TagName => html_names::TAGS.iter().chain(&["svg"]).map(|tag| plain((*tag).to_string())).collect(),
+        _ if style != MarkupStyle::Html && !html_names::is_tag(tag) => Vec::new(),
+        TagPartKind::Attribute => html_names::attributes_of(tag)
+            .map(|attribute| {
+                let label = if style == MarkupStyle::Jsx { html_names::in_jsx(attribute) } else { attribute.to_string() };
+                let takes_code = style == MarkupStyle::Jsx && attribute.starts_with("on");
+                let written = match (html_names::is_boolean(attribute), takes_code) {
+                    (true, _) => None,
+                    (false, true) => Some(format!("{label}={{${{cursor}}}}")),
+                    (false, false) => Some(format!("{label}=\"${{cursor}}\"")),
+                };
+                MarkupName { label, detail: None, written }
+            })
+            .collect(),
+        TagPartKind::BareValue | TagPartKind::QuotedValue => {
+            let attribute = leading_name(&before[part.attribute..]);
+            html_names::values_of(tag, attribute).iter().map(|value| plain((*value).to_string())).collect()
+        }
+    }
+}
+
+/// Where the entity being typed at the end of `before` starts: `&nb`. One
+/// letter at least, as an `&` may be meant as it is.
+pub fn entity_start(before: &str) -> Option<usize> {
+    let word = before.trim_end_matches(|c: char| c.is_ascii_alphanumeric());
+    let is_name = before[word.len()..].starts_with(|c: char| c.is_ascii_alphabetic());
+    (is_name && word.ends_with('&') && before.len() - word.len() < 10).then(|| word.len() - 1)
+}
+
+/// The entities HTML 4 has.
+pub fn entity_names() -> Vec<MarkupName> {
+    html_names::ENTITIES
+        .iter()
+        .map(|(name, stands_for)| MarkupName {
+            label: format!("&{name};"),
+            detail: (!stands_for.is_whitespace() && !stands_for.is_control()).then(|| stands_for.to_string()),
+            written: None,
+        })
+        .collect()
+}
+
+/// The Emmet abbreviation that ends at `byte`. `element_around` tells the name
+/// of the element that holds the byte it starts at, `Some(None)` for none, and
+/// `None` where no tag may be written. It is asked last: most words are no
+/// abbreviation.
+pub fn abbreviation_at<'s>(
+    source: &'s str,
+    byte: usize,
+    style: MarkupStyle,
+    element_around: impl FnOnce(usize) -> Option<Option<&'s str>>,
+) -> Option<Abbreviation> {
+    let (before, after) = (source.get(..byte)?, source.get(byte..)?);
+    if after.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_')) {
+        return None;
+    }
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    let start = line_start + emmet::abbreviation_start(&before[line_start..])?;
+    // A component is one the file names elsewhere: `X.com` is a site.
+    let is_component = |name: &str| {
+        let name = name.split('.').next().unwrap_or(name);
+        let is_whole = |text: &str, at: usize| {
+            let of_name = |c: char| c.is_alphanumeric() || c == '_';
+            !text[..at].ends_with(of_name) && !text[at + name.len()..].starts_with(of_name)
+        };
+        [&before[..start], after].into_iter().any(|text| text.match_indices(name).any(|(at, _)| is_whole(text, at)))
+    };
+    let (_, is_plain_name) = emmet::expand(&before[start..], style, None, &is_component)?;
+    let rest = after.lines().next().unwrap_or_default().trim();
+    if is_plain_name && !(rest.is_empty() || rest.starts_with("</")) {
+        return None;
+    }
+    let (text, _) = emmet::expand(&before[start..], style, element_around(start)?, &is_component)?;
+    Some(Abbreviation { start, text, is_plain_name })
 }
 
 /// The length of the `{...}` that `text` begins with, `None` when its end is

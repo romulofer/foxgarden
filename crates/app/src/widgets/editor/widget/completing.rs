@@ -6,14 +6,15 @@ use fg_core::{Document, Language, Project};
 use syntax::IncrementalParser;
 
 use crate::shortcut;
-use crate::widgets::editor::completion::{CompletionKind, CompletionState, insert_completion};
+use crate::style::indent::IndentSettings;
+use crate::widgets::editor::completion::{CompletionItem, CompletionKind, CompletionState, insert_completion};
 use crate::widgets::editor::templates::{UserTemplates, expand, find_expansion, word_before_cursor};
 use crate::widgets::editor::text_area::Caret;
 use crate::widgets::editor::text_offset::{byte_to_char, char_to_byte};
 use crate::widgets::editor::widget::buffer_edits::apply_edit;
 use crate::widgets::editor::widget::completion_sources::{
     completion_site_at, completion_word_start, dot_completion_candidates, ends_a_receiver, follow_names,
-    language_template_tables, server_popup, with_a_member_named, word_popup,
+    language_template_tables, markup_popup, with_a_member_named, word_popup,
 };
 use crate::widgets::editor::widget::events::take_event;
 use crate::widgets::editor::widget::type_lookup::{KnownTypes, address_of};
@@ -61,7 +62,7 @@ pub(super) fn open_completion_on_request(
         let site = completion_site_at(doc.language, parser, old_text, cursor_byte);
         *completion = site
             .filter(|site| site.server_only)
-            .and_then(|site| server_popup(doc, lsp, site.word_start, cursor_byte))
+            .and_then(|site| markup_popup(doc, lsp, parser, old_text, site.word_start, cursor_byte))
             .or_else(|| {
                 let anchor_byte = completion_word_start(site, old_text, cursor_char);
                 let current_run = &old_text[anchor_byte..cursor_byte];
@@ -219,12 +220,20 @@ pub(super) fn press_in_popup(
                             }
                             Some(state.accept(old_text, cursor_byte, &item))
                         };
-                        let asks_again = state.asks_again(&item);
+                        let takes_a_value =
+                            item.kind == CompletionKind::Markup && item.written.as_ref().is_some_and(|text| text.ends_with('"'));
+                        let asks_again = state.asks_again(&item) || takes_a_value;
                         // Enter on a word typed in full is a new line, unless
                         // the server may still send its import.
                         let changes_nothing = expansion.as_ref().is_some_and(|(text, caret)| *text == *old_text && *caret == cursor_char);
                         let may_import = item.kind != CompletionKind::Keyword && state.unresolved(&item).is_some();
-                        if key == Key::Tab || !changes_nothing || asks_again || may_import {
+                        // A tag's name alone may be a word of the text: Tab
+                        // makes it a tag, and Enter ends the line.
+                        let is_a_word = item.kind == CompletionKind::Abbreviation
+                            && key == Key::Enter
+                            && is_plain_name(&item);
+                        let expansion = expansion.filter(|_| !is_a_word);
+                        if !is_a_word && (key == Key::Tab || !changes_nothing || asks_again || may_import) {
                             take_event(
                                 ui,
                                 |e| matches!(e, Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && modifiers.is_none()),
@@ -258,7 +267,7 @@ pub(super) fn press_in_popup(
                                 let cursor_byte = char_to_byte(old_text, new_cursor_char);
                                 let word_start = completion_site_at(doc.language, parser, old_text, cursor_byte)
                                     .map_or(cursor_byte, |site| site.word_start);
-                                reopened = server_popup(doc, lsp, word_start, cursor_byte);
+                                reopened = markup_popup(doc, lsp, parser, old_text, word_start, cursor_byte);
                             }
                         }
                     }
@@ -401,6 +410,7 @@ pub(super) fn open_for_path(
 }
 
 /// Tags, attributes and the like, which the server alone completes.
+#[expect(clippy::too_many_arguments, reason = "each is the frame's own state, as for `CompletionState::paint`")]
 pub(super) fn open_for_server(
     ui: &egui::Ui,
     doc: &mut Document,
@@ -408,11 +418,13 @@ pub(super) fn open_for_server(
     completion: &mut Option<CompletionState>,
     old_text: &str,
     shell_out: &text_area::ShellOutput,
+    manual_caret: &Option<Caret>,
     lsp: &mut crate::lsp_state::LspState,
 ) {
     // A tag, an attribute or its value: the server alone knows what fits, and
     // one character is enough to ask. A `<`, `=`, quote or `/` starts another
     // name, replacing whatever popup was open. With no server running the
+    // names every HTML file may have are listed, and where there are none the
     // word trigger below takes over.
     let typed = ui.input(|i| {
         i.events.iter().find_map(|e| match e {
@@ -422,12 +434,77 @@ pub(super) fn open_for_server(
     });
     if let Some(typed) = typed
         && (is_free(completion, old_text, shell_out) || matches!(typed, '<' | '=' | '"' | '\'' | '/'))
-        && let Some(cursor_byte) = shell_out.caret.map(|c| char_to_byte(old_text, c.primary))
+        // An `=` has got its quotes, with the caret between them.
+        && let Some(cursor_byte) =
+            manual_caret.as_ref().or(shell_out.caret.as_ref()).map(|c| char_to_byte(old_text, c.primary))
         && let Some(site) = completion_site_at(doc.language, parser, old_text, cursor_byte)
         && site.server_only
-        && let Some(popup) = server_popup(doc, lsp, site.word_start, cursor_byte)
+        && let Some(popup) = markup_popup(doc, lsp, parser, old_text, site.word_start, cursor_byte)
     {
         *completion = Some(popup);
+    }
+}
+
+/// The Emmet abbreviation that ends at `cursor_byte`: where it starts, and its
+/// row in the popup.
+pub(super) fn abbreviation_at(
+    doc: &Document,
+    parser: &Option<IncrementalParser>,
+    text: &str,
+    cursor_byte: usize,
+    indent: IndentSettings,
+) -> Option<(usize, CompletionItem)> {
+    let found = syntax::abbreviation(parser.as_ref()?.tree()?, text, doc.language?, cursor_byte)?;
+    let line_start = text[..found.start].rfind('\n').map_or(0, |at| at + 1);
+    let line = &text[line_start..found.start];
+    let line_indent = &line[..line.len() - line.trim_start().len()];
+    let written = found.text.replace('\t', &indent.unit()).replace('\n', &format!("\n{line_indent}"));
+    let in_a_row: String = found.text.replace(templates::CURSOR_MARKER, "").split_whitespace().collect::<Vec<_>>().join(" ");
+    let shortened: String = in_a_row.replace("> <", "><").chars().take(LONGEST_PREVIEW).collect();
+    let item = CompletionItem {
+        detail: Some(if found.is_plain_name { format!("Tab: {shortened}") } else { shortened }),
+        written: Some(written),
+        ..CompletionItem::named(text[found.start..cursor_byte].to_string(), CompletionKind::Abbreviation)
+    };
+    Some((found.start, item))
+}
+
+/// Whether the abbreviation `item` is a tag's name and no more.
+fn is_plain_name(item: &CompletionItem) -> bool {
+    item.label.chars().all(|c| c.is_alphanumeric() || c == '-')
+}
+
+/// How much of an abbreviation's markup its row shows, in characters.
+const LONGEST_PREVIEW: usize = 48;
+
+/// What was typed as an Emmet abbreviation, after the popups of its words: one
+/// with operators takes their place.
+#[expect(clippy::too_many_arguments, reason = "the state `show` threads through, as `show` itself takes it")]
+pub(super) fn open_for_abbreviation(
+    ui: &egui::Ui,
+    doc: &Document,
+    parser: &Option<IncrementalParser>,
+    completion: &mut Option<CompletionState>,
+    old_text: &str,
+    shell_out: &text_area::ShellOutput,
+    manual_caret: &Option<Caret>,
+    indent: IndentSettings,
+) {
+    let typed = ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if !s.trim().is_empty())));
+    let caret = manual_caret.as_ref().or(shell_out.caret.as_ref()).map(|c| char_to_byte(old_text, c.primary));
+    let found = caret.filter(|_| typed).and_then(|byte| abbreviation_at(doc, parser, old_text, byte, indent));
+    let Some((start, item)) = found else { return };
+    let is_word = is_plain_name(&item);
+    match completion {
+        Some(state) if is_word && state.anchor_byte() == start => state.set_abbreviation(Some(item)),
+        // One letter is too little to speak up for; Tab takes it all the same.
+        Some(_) if is_word => {}
+        None if item.label.chars().count() < 2 => {}
+        _ => {
+            let mut state = CompletionState::open(start, Vec::new());
+            state.set_abbreviation(Some(item));
+            *completion = Some(state);
+        }
     }
 }
 

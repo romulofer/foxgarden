@@ -39,7 +39,7 @@ mod injection;
 pub use highlight::{Scope, highlight_spans, highlight_spans_in};
 pub use http_routes::http_routes;
 pub use imports::{annotation_candidates, annotation_meant, doc_stub, import_edit, module_path_site, module_path_targets};
-pub use markup::{closing_tag, completion_site};
+pub use markup::{abbreviation, attribute_quotes, closing_tag, completion_site, markup_names};
 pub use project_fixes::{apply_project_fix, project_fixes};
 pub use providers::install as install_extension_providers;
 pub use save_actions::apply_save_actions;

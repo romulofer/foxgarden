@@ -31,7 +31,9 @@ mod code_model;
 mod debug_path;
 mod debugging;
 mod editing;
+pub mod emmet;
 mod extension;
+pub mod html_names;
 mod imports;
 mod info;
 mod json_comments;
@@ -60,12 +62,12 @@ pub use code_model::{
     Visibility, split_name,
 };
 pub use debug_path::{DebugVariablePath, DebugVariableStep};
-pub use editing::{CompletionSite, ModulePathFolder, ModulePathName, ModulePathSite, ModulePathTargets, Snippet, TagClose};
+pub use editing::{AttributeQuotes, CompletionSite, MarkupName, MarkupNames, ModulePathFolder, ModulePathName, ModulePathSite, ModulePathTargets, Snippet, TagClose};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
 pub use info::ExtensionInfo;
 pub use json_comments::strip_json_comments;
 pub use linters::{LintFinding, LintFix, Linter, LinterHandle};
-pub use markup::{TagBraces, TagKinds, TagPart, TagPartKind, end_typed, tag_part_at};
+pub use markup::{TagBraces, TagKinds, TagPart, TagPartKind, abbreviation_at, end_typed, entity_names, entity_start, is_in_tag, names_of_part, tag_part_at};
 pub use name_match::{NameMatch, match_name, may_skip_letters};
 pub use profilers::{ProfileEvent, ProfileRequest, ProfilerContribution, ProfilerHandle, ProfilerInstall};
 pub use project_settings::{

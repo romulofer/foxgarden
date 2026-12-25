@@ -55,6 +55,10 @@ pub enum CompletionKind {
     /// A folder named in a path string, offered as `name/`. Accepting one
     /// lists what is inside it.
     Folder,
+    /// An Emmet abbreviation, its label what was typed. Its markup is `written`.
+    Abbreviation,
+    /// A tag, an attribute, a value or an entity known without a server.
+    Markup,
 }
 
 /// One candidate in the popup's list.
@@ -82,6 +86,11 @@ pub struct CompletionItem {
 }
 
 impl CompletionItem {
+    /// A row that says no more than its label.
+    pub(super) fn named(label: String, kind: CompletionKind) -> Self {
+        Self { label, kind, detail: None, has_params: false, is_common: false, lambda: None, import: None, written: None }
+    }
+
     /// `member` as a row of its own, with nothing to import.
     pub(super) fn of_member(member: TypeMember) -> Self {
         let (kind, has_params) = match member.kind {
@@ -125,6 +134,9 @@ pub struct CompletionState {
     /// The library `members` was looked up in, by its address, itself `None`
     /// when there was none; `None` before the first time.
     members_of: Option<Option<usize>>,
+    /// What the text before the caret stands for as an Emmet abbreviation: the
+    /// first row, whatever the others are filtered by.
+    abbreviation: Option<CompletionItem>,
     /// The words the text has as the name of a value, which a method of that
     /// name does not stand for.
     values: HashSet<String>,
@@ -174,6 +186,7 @@ impl CompletionState {
             names: Vec::new(),
             members: Vec::new(),
             members_of: None,
+            abbreviation: None,
             values: HashSet::new(),
             names_of: None,
             declares: false,
@@ -420,6 +433,17 @@ impl CompletionState {
         apply_additional_edits(completed, start, cursor, edits)
     }
 
+    /// Lists `items` beside what the server answers.
+    pub(super) fn add_known(&mut self, items: impl Iterator<Item = CompletionItem>) {
+        self.local.extend(items);
+        self.gather_candidates();
+    }
+
+    /// Shows `item`, an abbreviation that starts at the anchor, or none.
+    pub(super) fn set_abbreviation(&mut self, item: Option<CompletionItem>) {
+        self.abbreviation = item;
+    }
+
     pub(super) fn anchor_byte(&self) -> usize {
         self.anchor_byte
     }
@@ -438,6 +462,8 @@ impl CompletionState {
     pub(super) fn visible<'a>(&'a self, text: &str, cursor_byte: usize) -> Vec<&'a CompletionItem> {
         let prefix = text.get(self.anchor_byte..cursor_byte).unwrap_or_default();
         let mut visible = filter_and_rank(&self.candidates, prefix);
+        // One that was typed on since is another one, or none.
+        visible.splice(0..0, self.abbreviation.iter().filter(|item| item.label == prefix));
         if self.declares {
             // With nothing typed yet, all that is known is that it is no type.
             let is_typed_alike = |label: &str| if prefix.is_empty() { !label.starts_with(char::is_uppercase) } else { label.starts_with(prefix) };

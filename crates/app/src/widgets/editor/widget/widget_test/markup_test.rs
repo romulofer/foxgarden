@@ -122,6 +122,114 @@ fn a_pasted_tag_and_another_languages_angle_brackets_are_left_alone() {
     assert_eq!(after("A.java", Language::Java, "class A { List| }", typed("<B>")), "class A { List<B> }");
 }
 
+fn pressed(key: egui::Key) -> Vec<Event> {
+    vec![key_event(key)]
+}
+
+/// `text`, then `key`, then a character that shows where the caret is.
+fn typed_then(text: &str, key: egui::Key) -> Vec<Vec<Event>> {
+    let mut frames = typed(text);
+    frames.push(pressed(key));
+    frames.extend(typed("|"));
+    frames
+}
+
+#[test]
+fn an_abbreviation_is_accepted_with_the_lines_indentation() {
+    let list = "<div>\n  <ul>\n      <li class=\"a\">|</li>\n      <li class=\"a\"></li>\n  </ul>\n</div>";
+    for key in [egui::Key::Enter, egui::Key::Tab] {
+        assert_eq!(after("a.html", HTML, "<div>\n  |\n</div>", typed_then("ul>li.a*2", key)), list);
+    }
+    let component = |body: &str| format!("import {{ Card }} from './card';\nconst A = () => (\n  <main>\n    {body}\n  </main>\n);\n");
+    assert_eq!(
+        after("a.tsx", TSX, &component("|"), typed_then("Card.a>p{x}", egui::Key::Enter)),
+        component("<Card className=\"a\">\n        <p>x</p>\n    </Card>|"),
+    );
+    assert_eq!(
+        after("A.svelte", SVELTE, "{#if a}\n  |\n{/if}", typed_then("button.b", egui::Key::Tab)),
+        "{#if a}\n  <button class=\"b\">|</button>\n{/if}",
+    );
+}
+
+/// `title` may be a word of the text, so only Tab makes a tag of it.
+#[test]
+fn a_tags_name_alone_is_expanded_by_tab_and_not_by_enter() {
+    assert_eq!(after("a.html", HTML, "|", typed_then("title", egui::Key::Tab)), "<title>|</title>");
+    assert_eq!(after("a.html", HTML, "|", typed_then("title", egui::Key::Enter)), "title\n|");
+    assert_eq!(after("a.html", HTML, "|", typed_then("p", egui::Key::Tab)), "<p>|</p>");
+    assert_eq!(after("a.html", HTML, "|", typed_then("Word", egui::Key::Tab)), "Word    |");
+}
+
+#[test]
+fn an_abbreviation_in_code_is_left_alone() {
+    assert_eq!(after("a.tsx", TSX, "|\n", typed_then("form.input", egui::Key::Tab)), "form.input    |\n");
+    assert_eq!(after("a.css", Language::new("css"), "|\n", typed_then("ul>li", egui::Key::Tab)), "ul>li    |\n");
+}
+
+#[test]
+fn an_attributes_equals_sign_brings_its_quotes() {
+    assert_eq!(after("a.html", HTML, "<a|>", typed(" title=b c\"|")), "<a title=\"b c\"|>");
+    // The quote typed by habit is the one that is there.
+    assert_eq!(after("a.html", HTML, "<a|>", typed(" title=\"b\"|")), "<a title=\"b\"|>");
+    assert_eq!(after("a.html", HTML, "<a|>", typed(" title='b'|")), "<a title='b'|>");
+    let component = |tag: &str| format!("const A = () => {tag};\n");
+    assert_eq!(after("a.tsx", TSX, &component("<p| />"), typed(" id={b}|")), component("<p id={b}| />"));
+    assert_eq!(after("a.tsx", TSX, &component("<p| />"), typed(" id=\"b\"|")), component("<p id=\"b\"| />"));
+    assert_eq!(after("A.svelte", SVELTE, "<p| />", typed(" id={b}|")), "<p id={b}| />");
+    // In HTML a brace is text.
+    assert_eq!(after("a.html", HTML, "<a|>", typed(" title={|")), "<a title=\"{|}\">");
+    assert_eq!(after("a.tsx", TSX, "let a = 1;\na |", typed("= 2;")), "let a = 1;\na = 2;");
+    assert_eq!(after("a.html", HTML, "<a title|b>", typed("=")), "<a title=b>", "the value is there");
+}
+
+#[test]
+fn undo_takes_back_only_the_quotes() {
+    let mut undo = key_event(egui::Key::Z);
+    if let Event::Key { modifiers, .. } = &mut undo {
+        *modifiers = egui::Modifiers::COMMAND;
+    }
+    let mut frames = typed(" title=");
+    frames.push(vec![undo]);
+    assert_eq!(after("a.html", HTML, "<a|>", frames), "<a title=>");
+}
+
+/// The labels in the popup after typing `text` at the `|` of `marked`, with no
+/// server.
+fn listed(filename: &str, language: Language, marked: &str, text: &str) -> Vec<String> {
+    let caret = marked.find('|').expect("a caret marker");
+    let source = marked.replacen('|', "", 1);
+    let (_dir, mut doc) = open_fixture(&source, filename);
+    let mut parser = parsed(language, &source);
+    let mut completion = None;
+    run(&mut doc, &mut parser, &mut completion, &mut crate::lsp_state::LspState::default(), caret, typed(text));
+    let now = doc.buffer.to_string();
+    let rows = completion.as_ref().map(|state| state.visible(&now, caret + text.len())).unwrap_or_default();
+    rows.into_iter().map(|row| row.label.clone()).collect()
+}
+
+#[test]
+fn tags_attributes_values_and_entities_are_listed_without_a_server() {
+    assert_eq!(listed("a.html", HTML, "|", "<ta"), ["table"]);
+    assert_eq!(listed("a.html", HTML, "<a |>", "hre")[..1], ["href"]);
+    assert_eq!(listed("a.html", HTML, "<input type=\"|\">", "em"), ["email"]);
+    assert_eq!(listed("a.html", HTML, "<p>a |</p>", "&nbs"), ["&nbsp;"]);
+    assert_eq!(listed("a.tsx", TSX, "const A = () => <p>a |</p>;\n", "&nbs"), ["&nbsp;"]);
+    assert_eq!(listed("a.tsx", TSX, "const A = () => <p |/>;\n", "classN"), ["className"]);
+}
+
+#[test]
+fn an_accepted_attribute_goes_on_to_its_values() {
+    let frames = |text: &str, then: &str| {
+        let mut frames = typed(text);
+        frames.push(pressed(egui::Key::Enter));
+        frames.extend(typed(then));
+        frames.push(pressed(egui::Key::Enter));
+        frames
+    };
+    assert_eq!(after("a.html", HTML, "<button |>", frames("typ", "sub")), "<button type=\"submit\">");
+    assert_eq!(after("a.tsx", TSX, "const A = <p |/>;\n", frames("onCli", "b")), "const A = <p onClick={b\n}/>;\n");
+}
+
 /// A document whose language server is running, for the real-server tests.
 #[cfg(unix)]
 struct Served {

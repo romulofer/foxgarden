@@ -81,6 +81,34 @@ pub struct CompletionSite {
     pub server_only: bool,
 }
 
+/// A name that fits where markup is being typed, known without a language
+/// server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkupName {
+    pub label: String,
+    pub detail: Option<String>,
+    /// What goes in where that is not the label, `${cursor}` where the caret
+    /// goes: `class="${cursor}"`.
+    pub written: Option<String>,
+}
+
+/// The names that fit at a [`CompletionSite`] of markup.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MarkupNames {
+    pub names: Vec<MarkupName>,
+    /// Whether they are listed beside the language server's, which does not
+    /// know them. Otherwise only where no server runs.
+    pub beside_server: bool,
+}
+
+/// What an attribute gets once its `=` is typed: quotes around the caret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttributeQuotes {
+    /// Whether the value may be code instead, in the place of the quotes:
+    /// `onClick={...}`.
+    pub or_braces: bool,
+}
+
 /// What closes a tag once the character before the caret is typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TagClose {

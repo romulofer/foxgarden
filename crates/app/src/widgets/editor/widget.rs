@@ -59,7 +59,8 @@ pub(in crate::widgets::editor) use signatures::types_inherited;
 pub(in crate::widgets::editor) use type_lookup::{ParsedFile, read_and_parse};
 
 use completing::{
-    follow_popup, import_typed_annotation, open_completion_on_request, open_for_annotation, open_for_config_key,
+    follow_popup, import_typed_annotation, open_completion_on_request, open_for_abbreviation, open_for_annotation,
+    open_for_config_key,
     open_for_members, open_for_path, open_for_server, open_for_word, press_in_popup,
 };
 use decorations::{paint_blame, paint_over_text, pin_headers, show_diagnostics};
@@ -72,7 +73,9 @@ use popups::{offer_quick_fixes, paint_completion, show_hover, show_parameter_inf
 use selecting::{
     add_caret_at_click, end_multi_cursor, expand_or_shrink_selection, select_by_clicks, select_next_occurrence,
 };
-use typing::{edit_at_every_caret, press_home, press_tab, take_in_typed, type_around_selection};
+use typing::{
+    edit_at_every_caret, press_home, press_tab, take_in_typed, type_around_selection, type_into_written_quotes,
+};
 
 /// The one-shot "the user asked for this on the frame it was clicked"
 /// requests the Tools/Edit menus raise for the editor to act on.
@@ -342,6 +345,7 @@ pub fn show(
             custom_templates,
         );
         type_around_selection(ui, widget_id, doc, parser, &mut old_text, &mut manual_caret);
+        type_into_written_quotes(ui, widget_id, doc, parser, &mut old_text, &mut manual_caret);
         press_tab(
             ui,
             widget_id,
@@ -560,7 +564,7 @@ pub fn show(
     let in_module_path = may_complete
         && open_for_path(ui, doc, parser, completion, &old_text, &shell_out);
     if may_complete && !in_module_path {
-        open_for_server(ui, doc, parser, completion, &old_text, &shell_out, lsp);
+        open_for_server(ui, doc, parser, completion, &old_text, &shell_out, &manual_caret, lsp);
         if !is_config_file_language {
             open_for_word(
                 ui,
@@ -606,6 +610,9 @@ pub fn show(
             lsp,
             config_properties,
         );
+    }
+    if may_complete && !in_module_path && !is_config_file_language {
+        open_for_abbreviation(ui, doc, parser, completion, &old_text, &shell_out, &manual_caret, indent_settings);
     }
     if may_complete {
         open_for_annotation(ui, doc, parser, completion, &old_text, &shell_out, lsp);

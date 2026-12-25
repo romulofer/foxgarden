@@ -15,6 +15,7 @@ use crate::widgets::editor::templates::{UserTemplates, expand, find_expansion, w
 use crate::widgets::editor::text_area::Caret;
 use crate::widgets::editor::text_offset::{byte_to_char, char_to_byte};
 use crate::widgets::editor::widget::buffer_edits::{apply_edit, write_edit};
+use crate::widgets::editor::widget::completing::abbreviation_at;
 use crate::widgets::editor::widget::completion_sources::language_template_tables;
 use crate::widgets::editor::widget::events::{
     is_multi_edit_event, is_restoring_or_pasting_event, multi_edit_op_from_events, single_pairable_char, take_event,
@@ -241,8 +242,14 @@ pub(super) fn press_tab(
                     &old_text[word_start_byte..word_end_byte],
                 );
 
+                let cursor_byte = char_to_byte(old_text, range.start);
+                let abbreviation = if template_body.is_none() {
+                    abbreviation_at(doc, parser, old_text, cursor_byte, indent_settings)
+                } else {
+                    None
+                };
                 let into_lambda = if template_body.is_none() { out_of_arguments(old_text, range.start) } else { None };
-                if into_lambda.is_some() || template_body.is_some() || !indent_settings.use_tabs {
+                if into_lambda.is_some() || template_body.is_some() || abbreviation.is_some() || !indent_settings.use_tabs {
                     let removed = take_event(ui, |e| {
                         matches!(
                             e,
@@ -257,6 +264,9 @@ pub(super) fn press_tab(
                     if removed.is_some() {
                         let (new_full_text, new_cursor) = if let Some(body) = template_body {
                             expand(old_text, word_range, body)
+                        } else if let Some((start, item)) = abbreviation {
+                            let written = item.written.as_deref().unwrap_or_default();
+                            expand(old_text, byte_to_char(old_text, start)..range.start, written)
                         } else if let Some(into_lambda) = into_lambda {
                             into_lambda
                         } else {
@@ -338,6 +348,56 @@ pub(super) fn press_home(
     }
 }
 
+/// The quotes written for an attribute's `=`, until something else is typed.
+#[derive(Clone, Copy, Default)]
+struct WrittenQuotes {
+    revision: u64,
+    caret: usize,
+    or_braces: bool,
+}
+
+fn written_quotes_id(widget_id: egui::Id) -> egui::Id {
+    widget_id.with("written_quotes")
+}
+
+/// A quote typed by habit after an `=` that brought its quotes changes nothing,
+/// but for the other kind of quote; a `{` puts braces in their place, where the
+/// value may be code.
+pub(super) fn type_into_written_quotes(
+    ui: &egui::Ui,
+    widget_id: egui::Id,
+    doc: &mut Document,
+    parser: &mut Option<IncrementalParser>,
+    old_text: &mut String,
+    manual_caret: &mut Option<Caret>,
+) {
+    let typed = |e: &Event| matches!(e, Event::Text(s) if matches!(s.as_str(), "\"" | "'" | "{"));
+    if !ui.input(|i| i.events.iter().any(typed)) {
+        return;
+    }
+    let id = written_quotes_id(widget_id);
+    let Some(quotes) = ui.data_mut(|data| data.remove_temp::<WrittenQuotes>(id)) else { return };
+    let caret = text_area::peek_caret(ui.ctx(), widget_id);
+    let is_untouched = quotes.revision == doc.buffer.revision()
+        && caret.is_some_and(|caret| caret.range().is_empty() && caret.primary == quotes.caret);
+    if !is_untouched {
+        return;
+    }
+    let is_kept = |e: &Event| typed(e) && (quotes.or_braces || !matches!(e, Event::Text(s) if s == "{"));
+    let Some(Event::Text(open)) = take_event(ui, is_kept) else { return };
+    let pair = match open.as_str() {
+        "'" => "''",
+        "{" => "{}",
+        _ => return,
+    };
+    let byte = char_to_byte(old_text, quotes.caret);
+    let mut edited = old_text.clone();
+    edited.replace_range(byte - 1..byte + 1, pair);
+    apply_edit(ui.ctx(), widget_id, doc, parser, old_text, &edited);
+    *manual_caret = Some(Caret::at(quotes.caret));
+    *old_text = edited;
+}
+
 /// Takes in what the text area made of this frame's events, corrected:
 /// indentation, closing brackets and tags.
 #[expect(clippy::too_many_arguments, reason = "the state `show` threads through, as `show` itself takes it")]
@@ -405,5 +465,26 @@ pub(super) fn take_in_typed(
         apply_edit(ui.ctx(), widget_id, doc, parser, old_text, &closed);
         *manual_caret = Some(Caret::at(byte_to_char(&closed, close.caret)));
         *old_text = closed;
+    }
+
+    // An attribute's `=` brings the quotes of its value along.
+    if typed
+        && !multi_cursor_active_at_start
+        && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if s == "=")))
+        && let Some(cursor_char) = cursor_char
+        && let Some(language) = doc.language
+        && let Some(tree) = parser.as_ref().and_then(|p| p.tree())
+        && let byte = char_to_byte(old_text, cursor_char)
+        && old_text[byte..].chars().next().is_none_or(|next| next.is_whitespace() || matches!(next, '>' | '/'))
+        && let Some(quotes) = syntax::attribute_quotes(tree, old_text, language, byte)
+    {
+        let mut quoted = old_text.clone();
+        quoted.insert_str(byte, "\"\"");
+        apply_edit(ui.ctx(), widget_id, doc, parser, old_text, &quoted);
+        let caret = cursor_char + 1;
+        *manual_caret = Some(Caret::at(caret));
+        *old_text = quoted;
+        let written = WrittenQuotes { revision: doc.buffer.revision(), caret, or_braces: quotes.or_braces };
+        ui.data_mut(|data| data.insert_temp(written_quotes_id(widget_id), written));
     }
 }

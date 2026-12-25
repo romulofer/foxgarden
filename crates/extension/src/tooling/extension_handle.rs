@@ -480,6 +480,18 @@ impl ExtensionHandle {
         self.extension.completion_site(language_id, tree, source, byte)
     }
 
+    pub fn markup_names(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, byte: usize) -> Option<crate::MarkupNames> {
+        self.extension.markup_names(language_id, tree, source, byte)
+    }
+
+    pub fn abbreviation(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, byte: usize) -> Option<crate::emmet::Abbreviation> {
+        self.extension.abbreviation(language_id, tree, source, byte)
+    }
+
+    pub fn attribute_quotes(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, byte: usize) -> Option<crate::AttributeQuotes> {
+        self.extension.attribute_quotes(language_id, tree, source, byte)
+    }
+
     /// What closes the tag the caret at `byte` just left open.
     pub fn closing_tag(
         &self,

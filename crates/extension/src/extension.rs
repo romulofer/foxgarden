@@ -7,6 +7,8 @@ use std::time::SystemTime;
 use super::debugging::{DebugAttach, DebugTarget, ExceptionChoice, ServerCommand};
 use super::language_servers::{InstalledRuntime, ResolvedServerStart, ServerStartContext};
 use super::{Contributions, ExtensionManifest, LanguageId};
+use crate::emmet::Abbreviation;
+use crate::{AttributeQuotes, MarkupNames};
 use crate::analyzers::{AnalyzerFinding, AnalyzerRun};
 use crate::capability::Capability;
 use crate::code_model::{
@@ -1030,6 +1032,23 @@ pub trait Extension: Send + Sync {
         _source: &str,
         _byte: usize,
     ) -> Option<TagClose> {
+        None
+    }
+
+    /// The names that fit at a `completion_site` of markup, for a file without
+    /// a language server or beside what one knows.
+    fn markup_names(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Option<MarkupNames> {
+        None
+    }
+
+    /// The Emmet abbreviation that ends at `byte`, where markup may be written.
+    fn abbreviation(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Option<Abbreviation> {
+        None
+    }
+
+    /// Whether the `=` just typed before `byte` is that of a tag's attribute,
+    /// which takes a value in quotes.
+    fn attribute_quotes(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Option<AttributeQuotes> {
         None
     }
 
