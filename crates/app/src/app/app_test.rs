@@ -381,6 +381,7 @@ fn persisted_settings_round_trip() {
     let saved_view = ViewSettings {
         word_wrap: false,
         show_whitespace: true,
+        show_linter_problems: true,
         show_indent_guides: true,
         show_sticky_scroll: true,
         cursor_blink: false,

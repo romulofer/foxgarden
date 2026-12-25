@@ -54,6 +54,12 @@ pub struct Document {
     /// silently wiped out by the next keystroke's reparse (or by another
     /// analyzer's run) if they all shared one field.
     pub analyzer_diagnostics: BTreeMap<String, Vec<Diagnostic>>,
+    /// What the project's linter offers for the problems it found, which are
+    /// among `analyzer_diagnostics`. Moved along with the text; one whose text
+    /// is edited goes.
+    pub lint_fixes: Vec<OfferedFix>,
+    /// The project has a linter for this file, so there may be fixes.
+    pub is_linted: bool,
     /// Semantic diagnostics published by the opt-in language server. Kept
     /// separate from syntax and batch-tool findings because each source has
     /// its own replacement/staleness lifecycle.
@@ -187,6 +193,8 @@ impl Document {
             language,
             diagnostics: Vec::new(),
             analyzer_diagnostics: BTreeMap::new(),
+            lint_fixes: Vec::new(),
+            is_linted: false,
             lsp_diagnostics: Vec::new(),
             lsp_version: 0,
             lsp_sync_pending: false,
@@ -278,6 +286,17 @@ pub struct SaveOptions {
     /// that changed it. Off until asked for: it rewrites whole files.
     /// `Document::save` ignores it as well, since a formatter takes a while.
     pub format_on_save: bool,
+}
+
+/// A change that makes a linter's problem go away.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferedFix {
+    /// Where the problem is, in bytes, as the edits are.
+    pub at: Range<usize>,
+    pub title: String,
+    pub edits: Vec<fg_extension::SaveEdit>,
+    /// Whether fixing the whole file does it too (`fg_extension::LintFix`).
+    pub is_automatic: bool,
 }
 
 /// Why a file is to be formatted (`Document::format_request`).

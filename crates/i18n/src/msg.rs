@@ -200,9 +200,25 @@ msg! {
 }
 
 msg! {
-    formatter_timed_out(program: &str) {
+    program_timed_out(program: &str) {
         pt: "{program} não respondeu a tempo",
         en: "{program} did not answer in time",
+    }
+}
+
+msg! {
+    /// The project's linter could not check a file.
+    linter_failed(name: &str, err: &str) {
+        pt: "{name} não verificou o arquivo: {err}",
+        en: "{name} did not check the file: {err}",
+    }
+}
+
+msg! {
+    /// A linter's fix it has no words for, by the rule that is broken.
+    fix_lint_problem(rule: &str) {
+        pt: "Corrigir: {rule}",
+        en: "Fix: {rule}",
     }
 }
 

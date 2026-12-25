@@ -45,8 +45,8 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use fg_core::Document;
-use fg_i18n::msg;
+use fg_core::{Document, OfferedFix};
+use fg_i18n::{msg, t};
 use fg_extension::LocalizedText;
 use ropey::Rope;
 
@@ -75,7 +75,7 @@ impl Offer {
     fn imported_name(&self) -> Option<&str> {
         match &self.fix {
             QuickFix::Project { fix, .. } => fix.import.as_deref(),
-            QuickFix::Edit(_) => None,
+            QuickFix::Edit(_) | QuickFix::Text { .. } => None,
         }
     }
 
@@ -102,7 +102,7 @@ impl Offer {
     fn inserts(&self, test: impl Fn(&str) -> bool) -> bool {
         match &self.fix {
             QuickFix::Edit(edit) => crate::workspace_edit::inserted_texts(edit).iter().any(|text| test(text)),
-            QuickFix::Project { .. } => false,
+            QuickFix::Project { .. } | QuickFix::Text { .. } => false,
         }
     }
 }
@@ -111,6 +111,11 @@ impl Offer {
 #[derive(Clone)]
 pub enum QuickFix {
     Edit(lsp_types::WorkspaceEdit),
+    /// A linter's, to the text the file at `path` has now.
+    Text {
+        path: PathBuf,
+        edits: Vec<fg_extension::SaveEdit>,
+    },
     Project {
         fix: syntax::ProjectFix,
         /// The file with the problem, which `ProjectFix::import` is for.
@@ -123,6 +128,8 @@ struct Tracked {
     line: usize,
     version: i32,
     pending: Option<Receiver<Result<serde_json::Value, ResponseError>>>,
+    /// The linter's fixes the offers were made with.
+    lint_fixes: Vec<OfferedFix>,
     offers: Vec<Offer>,
     /// Project fixes that also import a name, not shown until the server's
     /// reply says whether it could import that name itself.
@@ -250,6 +257,7 @@ impl CodeActionGutter {
             line: caret_line,
             version: doc.lsp_version,
             pending: None,
+            lint_fixes: Vec::new(),
             offers: Vec::new(),
             held_back: Vec::new(),
             open: true,
@@ -286,27 +294,34 @@ impl CodeActionGutter {
     /// currently on. Fires a `textDocument/codeAction` request the instant
     /// that line's own active diagnostic (`doc.lsp_diagnostics` only — the
     /// Checkstyle/PMD/SpotBugs sources have no language server behind them
-    /// to ask) changes, and polls whatever's already in flight.
+    /// to ask) changes, and polls whatever's already in flight. The linter's
+    /// fixes for that line are there without asking, and come first.
     pub(crate) fn update(&mut self, doc: &mut Document, caret_line: usize, lsp: &mut LspState) {
         let is_here = |t: &Tracked| t.doc_path == doc.path && t.line == caret_line && t.version == doc.lsp_version;
         if self.tracked.as_ref().is_some_and(|t| t.name.is_some() && t.open && is_here(t)) {
             return;
         }
-        let Some(diagnostic) = diagnostic_on_line(doc, caret_line) else {
+        let diagnostic = diagnostic_on_line(doc, caret_line);
+        let lint_fixes = || crate::linting::fixes_on_line(doc, caret_line);
+        if diagnostic.is_none() && lint_fixes().next().is_none() {
             self.tracked = None;
             return;
-        };
-        let stays = self.tracked.as_ref().is_some_and(|t| t.name.is_none() && is_here(t));
+        }
+        let stays = self.tracked.as_ref().is_some_and(|t| t.name.is_none() && is_here(t) && t.lint_fixes.iter().eq(lint_fixes()));
         if !stays {
-            let pending = lsp.request_code_action(doc, &diagnostic);
-            let (held_back, offers) = project_offers(doc, &diagnostic)
-                .into_iter()
-                .partition(|offer| pending.is_some() && offer.imported_name().is_some());
+            let lint_fixes: Vec<OfferedFix> = lint_fixes().cloned().collect();
+            let mut offers = lint_offers(doc, &lint_fixes);
+            let pending = diagnostic.as_ref().and_then(|diagnostic| lsp.request_code_action(doc, diagnostic));
+            let of_project = diagnostic.map(|diagnostic| project_offers(doc, &diagnostic)).unwrap_or_default();
+            let (held_back, at_once): (Vec<Offer>, Vec<Offer>) =
+                of_project.into_iter().partition(|offer| pending.is_some() && offer.imported_name().is_some());
+            offers.extend(at_once);
             self.tracked = Some(Tracked {
                 doc_path: doc.path.clone(),
                 line: caret_line,
                 version: doc.lsp_version,
                 pending,
+                lint_fixes,
                 offers,
                 held_back,
                 open: false,
@@ -402,6 +417,19 @@ fn diagnostic_on_line(doc: &Document, line: usize) -> Option<fg_core::Diagnostic
         .iter()
         .find(|d| doc.buffer.byte_to_line(d.range.start.min(len)) == line)
         .cloned()
+}
+
+/// What the project's linter would do about the problems of a line, `fixes`, and
+/// about those of the whole file.
+fn lint_offers(doc: &Document, fixes: &[OfferedFix]) -> Vec<Offer> {
+    let offer = |title: String, edits| Offer { title, fix: QuickFix::Text { path: doc.path.clone(), edits } };
+    let mut offers: Vec<Offer> = fixes.iter().map(|fix| offer(fix.title.clone(), fix.edits.clone())).collect();
+    if !fixes.is_empty()
+        && let Some(edits) = crate::linting::all_fixes(doc)
+    {
+        offers.push(offer(t().menu.fix_all_linter_problems.to_string(), edits));
+    }
+    offers
 }
 
 /// What the installed extensions would change in the project's own files for

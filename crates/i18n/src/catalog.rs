@@ -146,6 +146,12 @@ pub struct Menu {
     pub insert_final_newline_hint: &'static str,
     pub format_on_save: &'static str,
     pub format_on_save_hint: &'static str,
+    pub show_linter_problems: &'static str,
+    pub show_linter_problems_hint: &'static str,
+    /// Offered with a linter's fix for one problem, where there are more.
+    pub fix_all_linter_problems: &'static str,
+    /// Why such a fix was not applied.
+    pub fix_no_longer_fits: &'static str,
     pub language: &'static str,
     /// Settings > Accessibility… — the low-vision settings dialog
     /// (`panels::menu_bar::show_accessibility_settings`).
@@ -732,6 +738,10 @@ pub const PT_BR: Strings = Strings {
         insert_final_newline_hint: "Ao salvar, termina o arquivo com uma quebra de linha se ele ainda não terminar com uma.",
         format_on_save: "Formatar ao Salvar",
         format_on_save_hint: "Formata cada arquivo que você salva com o formatador do projeto (Prettier, Ruff, Black) ou, sem um, com o language server. O salvamento automático não formata.",
+        show_linter_problems: "Mostrar Problemas do Linter do Projeto",
+        show_linter_problems_hint: "Verifica cada arquivo que você abre ou salva com o linter do projeto (ESLint, Ruff) e oferece as correções dele com Alt+Enter. Isso executa programas e a configuração do projeto.",
+        fix_all_linter_problems: "Corrigir tudo o que o linter corrige no arquivo",
+        fix_no_longer_fits: "o texto mudou desde que foi verificado",
         language: "Idioma",
         accessibility: "Acessibilidade…",
         language_servers: "Servidores de Linguagem…",
@@ -1228,6 +1238,10 @@ pub const EN_US: Strings = Strings {
         insert_final_newline_hint: "When saving, ends the file with a line break if it does not already end with one.",
         format_on_save: "Format on Save",
         format_on_save_hint: "Formats each file you save with the project's formatter (Prettier, Ruff, Black) or, without one, with the language server. Auto-save does not format.",
+        show_linter_problems: "Show Problems of the Project's Linter",
+        show_linter_problems_hint: "Checks each file you open or save with the project's linter (ESLint, Ruff) and offers its fixes on Alt+Enter. This runs the project's programs and configuration.",
+        fix_all_linter_problems: "Fix all the linter can fix in the file",
+        fix_no_longer_fits: "the text has changed since it was checked",
         language: "Language",
         accessibility: "Accessibility…",
         language_servers: "Language Servers…",

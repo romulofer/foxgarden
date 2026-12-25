@@ -1631,13 +1631,13 @@ pub fn show(
     } else {
         coverage_gutter::COVERAGE_GUTTER_WIDTH
     };
-    // Reserved whenever a language server serves this document, not only on
+    // Reserved whenever a language server or a linter serves this document, not only on
     // the caret line that has an offer: the lightbulb comes and goes as the
     // caret moves and as diagnostics resolve, and a column that came and went
     // with it shifted the whole text sideways each time. The cost is one blank
     // column in a file a server is attached to, the same trade the breakpoint
     // column makes.
-    let code_action_width = if lsp.serves(doc) { code_action::GUTTER_WIDTH } else { 0.0 };
+    let code_action_width = if lsp.serves(doc) || doc.is_linted { code_action::GUTTER_WIDTH } else { 0.0 };
     // Same "only reserve it when there's something to show" rule again: a
     // file with no `main` in it — the overwhelming majority of a project's
     // files — keeps exactly the gutter width it had before the run marker

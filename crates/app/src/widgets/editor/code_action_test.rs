@@ -59,6 +59,7 @@ fn tracked_with_offers(offers: Vec<Offer>) -> CodeActionGutter {
             line: 0,
             version: 0,
             pending: None,
+            lint_fixes: Vec::new(),
             offers,
             held_back: Vec::new(),
             open: false,
@@ -241,7 +242,7 @@ fn a_dependency_comes_after_the_servers_import_of_a_namesake() {
 fn picked_import(gutter: &mut CodeActionGutter) -> Option<String> {
     match gutter.take_confirmed()? {
         QuickFix::Project { fix, .. } => fix.import,
-        QuickFix::Edit(_) => None,
+        QuickFix::Edit(_) | QuickFix::Text { .. } => None,
     }
 }
 

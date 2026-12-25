@@ -147,10 +147,11 @@ fn paint_dot(
     }
 }
 
-/// Keeps `doc`'s breakpoints, and the marks of names without an import, on their
-/// code through `edit`, which made `old_text` into `new_text`.
+/// Keeps `doc`'s breakpoints, and the marks of the linter and of names without
+/// an import, on their code through `edit`, which made `old_text` into `new_text`.
 pub(crate) fn move_breakpoints(doc: &mut Document, old_text: &str, new_text: &str, edit: &InputEdit) {
     super::missing_imports::move_marks(doc, edit);
+    crate::linting::move_marks(doc, edit);
     if doc.breakpoints.is_empty() {
         return;
     }

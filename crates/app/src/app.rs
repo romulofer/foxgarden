@@ -93,6 +93,7 @@ const INDENT_WIDTH_KEY: &str = "indent_width";
 const INDENT_DETECT_KEY: &str = "indent_detect";
 const WORD_WRAP_KEY: &str = "word_wrap";
 const SHOW_WHITESPACE_KEY: &str = "show_whitespace";
+const SHOW_LINTER_PROBLEMS_KEY: &str = "show_linter_problems";
 const SHOW_INDENT_GUIDES_KEY: &str = "show_indent_guides";
 const SHOW_STICKY_SCROLL_KEY: &str = "show_sticky_scroll";
 const CURSOR_BLINK_KEY: &str = "cursor_blink";
@@ -264,6 +265,8 @@ pub struct FoxGardenApp {
     rename: RenameState,
     /// Format Document and Format on Save.
     formatting: crate::formatting::Formatting,
+    /// The project's linter, run on the files on screen.
+    linting: crate::linting::Linting,
     /// The gutter lightbulb + quick-fix picker for whichever tab is
     /// currently focused — `widgets::editor::code_action::
     /// CodeActionGutter` (`PLAN.md` Track 15 Phase 1). Owns its own
@@ -1228,6 +1231,9 @@ fn restore_settings(
     if let Some(show_whitespace) = storage.get_string(SHOW_WHITESPACE_KEY) {
         view_settings.show_whitespace = show_whitespace == "true";
     }
+    if let Some(show_linter_problems) = storage.get_string(SHOW_LINTER_PROBLEMS_KEY) {
+        view_settings.show_linter_problems = show_linter_problems == "true";
+    }
     if let Some(show_indent_guides) = storage.get_string(SHOW_INDENT_GUIDES_KEY) {
         view_settings.show_indent_guides = show_indent_guides == "true";
     }
@@ -1387,6 +1393,7 @@ fn persist_settings(
     storage.set_string(INDENT_DETECT_KEY, indent_settings.detect.to_string());
     storage.set_string(WORD_WRAP_KEY, view_settings.word_wrap.to_string());
     storage.set_string(SHOW_WHITESPACE_KEY, view_settings.show_whitespace.to_string());
+    storage.set_string(SHOW_LINTER_PROBLEMS_KEY, view_settings.show_linter_problems.to_string());
     storage.set_string(SHOW_INDENT_GUIDES_KEY, view_settings.show_indent_guides.to_string());
     storage.set_string(SHOW_STICKY_SCROLL_KEY, view_settings.show_sticky_scroll.to_string());
     storage.set_string(CURSOR_BLINK_KEY, view_settings.cursor_blink.to_string());
@@ -1596,6 +1603,7 @@ impl FoxGardenApp {
             rename_box: RenameBox::default(),
             rename: RenameState::default(),
             formatting: Default::default(),
+            linting: Default::default(),
             code_action_gutter: CodeActionGutter::default(),
             pending_editor_input: Vec::new(),
             cached_clipboard_text: None,
@@ -3694,6 +3702,11 @@ impl eframe::App for FoxGardenApp {
             Some(QuickFix::Edit(edit)) => {
                 crate::workspace_edit::apply(ui.ctx(), edit, &mut self.state, &mut self.parsers).map(|_| ())
             }
+            Some(QuickFix::Text { path, edits }) => {
+                let change = |text: &str| fg_extension::apply_save_edits(text, &edits).ok_or_else(|| t().menu.fix_no_longer_fits.to_string());
+                self.linting.check_again(&path);
+                crate::workspace_edit::rewrite_file(ui.ctx(), &path, &mut self.state, &mut self.parsers, change).map(|_| ())
+            }
             Some(QuickFix::Project { fix, source_file }) => {
                 self.apply_project_fix(ui.ctx(), &fix, &source_file).map(|_| ())
             }
@@ -3702,6 +3715,8 @@ impl eframe::App for FoxGardenApp {
         if let Err(err) = applied {
             crate::errors::report(&mut self.last_error, msg::failed_to_apply_code_action(&err));
         }
+
+        self.linting.update(ui.ctx(), &mut self.state, self.view_settings.show_linter_problems, &mut self.last_error);
 
         // Go to definition (`PLAN.md` Track 20 Phase 4): a Ctrl+Click inside
         // `tabs::show` just above (this frame, or an earlier one still

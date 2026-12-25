@@ -66,6 +66,8 @@ mod find_in_files_test;
 mod find_test;
 #[cfg(unix)]
 mod formatting_test;
+#[cfg(unix)]
+mod linting_test;
 mod menus_test;
 mod navigation_test;
 mod panels_test;

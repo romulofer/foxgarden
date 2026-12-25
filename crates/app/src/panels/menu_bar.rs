@@ -403,6 +403,13 @@ pub fn show(
             {
                 ui.close();
             }
+            if ui
+                .checkbox(&mut view_settings.show_linter_problems, t().menu.show_linter_problems)
+                .on_hover_text(t().menu.show_linter_problems_hint)
+                .changed()
+            {
+                ui.close();
+            }
             // One checkbox per extension save action, labeled in the
             // extension's own words.
             for action in save_actions {

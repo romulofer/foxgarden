@@ -1695,6 +1695,15 @@ impl Extension for Formatter {
     fn formatter(&self, language_id: &str, project_root: &Path, _file: &Path) -> Option<Result<crate::CommandSpec, String>> {
         (language_id == "elvish").then(|| Ok(crate::CommandSpec::new("quill", project_root)))
     }
+
+    fn linter(&self, language_id: &str, project_root: &Path, _file: &Path) -> Option<crate::Linter> {
+        let command = crate::CommandSpec::new("quill", project_root).arg("--check");
+        (language_id == "elvish").then(|| crate::Linter { name: "Quill".to_string(), command })
+    }
+
+    fn lint_findings(&self, linter: &crate::Linter, source: &str, stdout: &str, stderr: &str) -> Result<Vec<crate::LintFinding>, String> {
+        Err([linter.name.as_str(), source, stdout, stderr].join(" "))
+    }
 }
 
 #[test]
@@ -1709,6 +1718,21 @@ fn a_formatter_comes_from_an_extension_that_may_start_programs() {
     assert_eq!(formatter(may.clone(), "elvish"), Some("quill".into()));
     assert_eq!(formatter(may, "dwarvish"), None);
     assert_eq!(formatter(Vec::new(), "elvish"), None);
+}
+
+#[test]
+fn a_linter_is_read_by_the_extension_that_named_it() {
+    let linter = |capabilities: Vec<crate::Capability>, language: &str| {
+        let mut registry = Registry::new();
+        registry.register(Box::new(FakeExtension::new("rivendell", elvish))).unwrap();
+        registry.register(Box::new(Formatter(capabilities))).unwrap();
+        registry.linter(language, Path::new("/p"), Path::new("/p/a.elv"))
+    };
+    let may = vec![crate::Capability::ProcessExec];
+    let found = linter(may.clone(), "elvish").unwrap();
+    assert_eq!(found.findings("text", "out", "err"), Err("Quill text out err".to_string()));
+    assert!(linter(may, "dwarvish").is_none());
+    assert!(linter(Vec::new(), "elvish").is_none());
 }
 
 /// Finds something to choose for its own setting only.

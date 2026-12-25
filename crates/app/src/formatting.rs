@@ -3,9 +3,7 @@
 //! language server that serves it. Either works on the text it was given, off
 //! the UI thread; the answer is taken only while the file still says the same.
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
@@ -17,8 +15,8 @@ use syntax::IncrementalParser;
 use crate::lsp_client::ResponseError;
 use crate::lsp_state::LspState;
 use crate::panels::tabs;
+use crate::piped_program;
 use crate::style::indent::IndentSettings;
-use crate::tied_child::spawn_tied;
 
 /// How long a formatter may take before it is stopped. The first run of one in
 /// a large project reads its whole configuration.
@@ -165,13 +163,17 @@ fn file_name(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
 }
 
-/// The program the project of tab `index` formats it with. A file outside the
-/// open project goes by its own folder.
+/// The program the project of tab `index` formats it with.
 fn formatter_of(state: &EditorState, index: usize) -> Option<Result<CommandSpec, String>> {
     let Document { path, language, .. } = &state.open_tabs[index];
+    state.languages.formatter((*language)?.id(), project_of(state, path)?, path)
+}
+
+/// The folder of the project the file at `path` goes by: the open one, or its
+/// own folder where it is outside of that.
+pub fn project_of<'a>(state: &'a EditorState, path: &'a Path) -> Option<&'a Path> {
     let project = state.project.as_ref().map(|project| project.root.as_path());
-    let root = project.filter(|root| path.starts_with(root)).or_else(|| path.parent())?;
-    state.languages.formatter((*language)?.id(), root, path)
+    project.filter(|root| path.starts_with(root)).or_else(|| path.parent())
 }
 
 fn run_in_background(ctx: &egui::Context, command: CommandSpec, text: String) -> Receiver<Result<String, String>> {
@@ -188,45 +190,19 @@ fn run_in_background(ctx: &egui::Context, command: CommandSpec, text: String) ->
 /// says about what is wrong.
 fn run(command: &CommandSpec, text: String, time_limit: Duration) -> Result<String, String> {
     let program = file_name(&command.program);
-    let mut process = command.to_command();
-    process.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = spawn_tied(process).map_err(|err| format!("{program}: {err}"))?;
     let has_text = !text.trim().is_empty();
-
-    // Each pipe on a thread of its own: one that is full while nobody reads it
-    // would hold the program up.
-    if let Some(mut stdin) = child.stdin.take() {
-        std::thread::spawn(move || stdin.write_all(text.as_bytes()));
-    }
-    let output = child.stdout.take().map(read_in_background);
-    let errors = child.stderr.take().map(read_in_background);
-    let Some(output) = output.and_then(|rx| rx.recv_timeout(time_limit).ok()) else {
-        let _ = child.kill_tree();
-        let _ = child.wait();
-        return Err(msg::formatter_timed_out(&program));
-    };
-    let status = child.wait().map_err(|err| format!("{program}: {err}"))?;
+    let output = piped_program::run(command, text, time_limit)?;
+    let status = output.status;
     if !status.success() {
-        let errors = errors.and_then(|rx| rx.recv_timeout(Duration::from_secs(1)).ok()).unwrap_or_default();
-        let errors = String::from_utf8_lossy(&errors);
+        let errors = output.stderr_text();
         let said = errors.lines().map(|line| line.trim().trim_start_matches("[error] ").trim_start_matches("error: "));
         return Err(said.into_iter().find(|line| !line.is_empty()).map_or_else(|| format!("{program}: {status}"), str::to_string));
     }
-    let formatted = String::from_utf8(output).map_err(|err| format!("{program}: {err}"))?;
+    let formatted = String::from_utf8(output.stdout).map_err(|err| format!("{program}: {err}"))?;
     if has_text && formatted.trim().is_empty() {
         return Err(format!("{program}: {status}"));
     }
     Ok(formatted)
-}
-
-fn read_in_background(mut pipe: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
-    let (tx, rx) = channel();
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = pipe.read_to_end(&mut bytes);
-        let _ = tx.send(bytes);
-    });
-    rx
 }
 
 #[cfg(test)]

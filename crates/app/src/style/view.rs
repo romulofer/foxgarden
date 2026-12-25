@@ -30,6 +30,10 @@ pub struct ViewSettings {
     /// way (it's cheap, and shares the diff gutter's own background scan),
     /// this only gates whether the annotation is drawn.
     pub show_inline_blame: bool,
+    /// Whether the files on screen are checked with the project's linter
+    /// (`linting::Linting`). Off until asked for: it runs the project's
+    /// programs.
+    pub show_linter_problems: bool,
 }
 
 impl Default for ViewSettings {
@@ -42,6 +46,7 @@ impl Default for ViewSettings {
             cursor_blink: true,
             show_editor_outline: true,
             show_inline_blame: true,
+            show_linter_problems: false,
         }
     }
 }

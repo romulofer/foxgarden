@@ -836,6 +836,15 @@ impl Registry {
             .find_map(|extension| extension.formatter(language_id, project_root, file))
     }
 
+    /// What the project at `project_root` checks `file` with, from the first
+    /// extension that knows. One that may not start programs is not asked.
+    pub fn linter(&self, language_id: &str, project_root: &Path, file: &Path) -> Option<crate::LinterHandle> {
+        self.extensions
+            .iter()
+            .filter(|extension| extension.capabilities().contains(&crate::Capability::ProcessExec))
+            .find_map(|extension| Some(crate::LinterHandle::new(extension.linter(language_id, project_root, file)?, extension.clone())))
+    }
+
     /// Command names whose first argument is a `WorkspaceEdit` the client
     /// applies.
     pub fn workspace_edit_commands(&self) -> &[String] {

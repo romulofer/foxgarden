@@ -203,7 +203,7 @@ mod programs {
     #[test]
     fn one_that_never_answers_is_stopped() {
         let started = std::time::Instant::now();
-        assert_eq!(sh("sleep 60", "x", Duration::from_millis(100)), Err(msg::formatter_timed_out("sh")));
+        assert_eq!(sh("sleep 60", "x", Duration::from_millis(100)), Err(msg::program_timed_out("sh")));
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
