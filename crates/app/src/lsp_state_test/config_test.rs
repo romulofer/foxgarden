@@ -188,3 +188,13 @@ fn only_a_server_there_is_something_to_tell_is_told_to_ask() {
     assert_eq!(asks(serde_json::Value::Null), None);
     assert_eq!(asks(serde_json::json!({"Lua": {}})), Some(true));
 }
+
+/// A missing server is told of with what the user can do about it.
+#[test]
+fn a_missing_server_that_can_be_installed_is_told_to_be() {
+    let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+    let config = test_config(Path::new("/project"));
+    let message = |is_installable| slots::spawn_error_message("Jedi", &SessionConfig { is_installable, ..config.clone() }, &missing);
+    assert_eq!(message(true), fg_i18n::msg::language_server_not_installed("Jedi", "jdtls"));
+    assert_eq!(message(false), fg_i18n::msg::language_server_not_found("Jedi", "jdtls"));
+}

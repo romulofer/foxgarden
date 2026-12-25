@@ -78,10 +78,10 @@ fn a_path_to_a_file_is_found_only_when_the_file_exists() {
     assert_eq!(find_program_in(&dir.path().join("missing"), None), None);
 }
 
-/// A server with no installer that names a program is listed for the dialog;
-/// the installed ones (jdtls, Kotlin) are not, they have their own sections.
+/// A server that names a program is looked for by the dialog; one that is only
+/// ever installed (jdtls, Kotlin) is not.
 #[test]
-fn opening_lists_the_servers_that_are_found_rather_than_installed() {
+fn opening_looks_for_the_servers_that_name_a_program() {
     let mut state = LspServersState::default();
     state.open_settings(&LspSettings::default(), None, test_support::languages());
     let ids: Vec<&str> = state.provided.iter().map(|p| p.server.id.as_str()).collect();
@@ -111,4 +111,20 @@ fn a_server_in_the_projects_environment_is_what_the_dialog_reports() {
     let mut state = LspServersState::default();
     state.open_settings(&LspSettings::default(), Some(dir.path()), test_support::languages());
     assert_eq!(state.provided[0].default_binary, bin.join("jedi-language-server"));
+}
+
+/// The copy installed in the dialog is what the project starts from, unless the
+/// project has its own.
+#[cfg(unix)]
+#[test]
+fn the_dialog_knows_which_servers_are_the_projects_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("svelteserver"), "").unwrap();
+
+    let mut state = LspServersState::default();
+    state.open_settings(&LspSettings::default(), Some(dir.path()), test_support::languages());
+    let own: Vec<&str> = state.provided.iter().filter(|p| p.is_projects_own).map(|p| p.server.id.as_str()).collect();
+    assert_eq!(own, ["svelte-language-server"]);
 }

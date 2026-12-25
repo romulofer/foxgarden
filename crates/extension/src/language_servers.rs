@@ -27,8 +27,9 @@ pub struct LanguageServerContribution {
     pub args: Vec<String>,
     /// LSP `initializationOptions`, as unparsed JSON. `None` sends none.
     pub initialization_options: Option<String>,
-    /// How to install the server from bytes the extension carries. `None`
-    /// for a server the user provides themselves.
+    /// How FoxGarden installs the server. `None` for one the user has to
+    /// provide. A server that also names a `binary_name` is used where it is
+    /// found, too: see [`ServerStartContext::installed_launcher`].
     pub install: Option<ServerInstall>,
     /// Documents the server serves under a URI scheme of its own (a
     /// decompiled library class, say) rather than from a file on disk.
@@ -89,6 +90,11 @@ pub struct ServerStartContext {
     /// (jdt.ls cannot be found on `PATH` by a bare name); a server started
     /// as declared falls back to its `binary_name`, looked up on `PATH`.
     pub configured_binary: String,
+    /// The launcher of the copy FoxGarden installed, for a server that is also
+    /// found by its `binary_name`. The project's own copy goes before it, and
+    /// it goes before one on `PATH`: the user asked for it by a click. `None`
+    /// where there is none, or its file is gone.
+    pub installed_launcher: Option<PathBuf>,
     /// The home of the runtime the server runs on, from settings (empty =
     /// auto-detect). Only meaningful for servers that declare a
     /// `LanguageServerContribution::host_runtime`.

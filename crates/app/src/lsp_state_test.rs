@@ -27,6 +27,8 @@ mod web_servers_test;
 mod python_server_test;
 #[path = "lsp_state_test/lua_server_test.rs"]
 mod lua_server_test;
+#[path = "lsp_state_test/installed_servers_test.rs"]
+mod installed_servers_test;
 
 use fg_extension::{
     Contributions, Extension, ExtensionManifest, LanguageContribution, LanguageServerContribution,
@@ -69,6 +71,7 @@ fn test_config(root: &Path) -> SessionConfig {
         restart_key: String::new(),
         display_name: "TestServer".to_string(),
         language_ids: vec!["java".to_string()],
+        is_installable: false,
     }
 }
 

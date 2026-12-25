@@ -249,19 +249,19 @@ fn settings_language_servers_dialog_opens() {
     app.click(t().common.close);
 }
 
-/// A server the user installs themselves still gets a row: its name, and
-/// where it was found or that it was not.
+/// A server that is looked for by its name says where it was found, or that it
+/// was not, and can be installed there.
 #[test]
-fn settings_language_servers_dialog_lists_the_python_server_found_rather_than_installed() {
+fn settings_language_servers_dialog_tells_where_the_python_server_is_and_offers_to_install_it() {
     let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
 
     app.menu(t().menu.settings, t().menu.language_servers);
 
     assert!(app.shows("Jedi Language Server"));
-    assert!(
-        app.shows_containing("Found:") || app.shows_containing("Not found:") || app.shows_containing("Encontrado:") || app.shows_containing("Não encontrado:"),
-        "it says whether jedi-language-server was found"
-    );
+    let not_found = fg_i18n::msg::server_not_found_nor_installed("jedi-language-server");
+    let found = fg_i18n::msg::server_found_at("");
+    assert!(app.shows(&not_found) || app.shows_containing(&found), "it says whether jedi-language-server was found");
+    assert!(app.shows_containing("pip"), "and what Install does");
     app.click(t().common.close);
 }
 

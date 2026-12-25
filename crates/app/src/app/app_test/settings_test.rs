@@ -68,6 +68,7 @@ fn persisted_settings_round_trip() {
                 ServerSettings {
                     binary: "/usr/bin/jdtls".to_string(),
                     installed_version: "1.60.0".to_string(),
+                    installed_launcher: String::new(),
                     runtime_home: "/usr/lib/jvm/java-21".to_string(),
                 },
             ),
@@ -76,7 +77,16 @@ fn persisted_settings_round_trip() {
                 ServerSettings {
                     binary: "/usr/bin/kotlin-language-server".to_string(),
                     installed_version: "1.3.13".to_string(),
+                    installed_launcher: String::new(),
                     runtime_home: String::new(),
+                },
+            ),
+            (
+                "jedi".to_string(),
+                ServerSettings {
+                    installed_version: "0.47.0".to_string(),
+                    installed_launcher: "/cache/jedi-language-server".to_string(),
+                    ..ServerSettings::default()
                 },
             ),
         ]),

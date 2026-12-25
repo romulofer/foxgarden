@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use crate::lsp_manager::Installed;
 
@@ -25,6 +26,9 @@ pub struct LspSettings {
 pub struct ServerSettings {
     pub binary: String,
     pub installed_version: String,
+    /// The launcher of that copy, for a server that is also found by its name;
+    /// one that is not has it in `binary`. Empty for none.
+    pub installed_launcher: String,
     /// The home of the runtime the server runs on (`HostRuntime`),
     /// overriding the ambient lookup the extension would otherwise fall back
     /// to — for the common case where the machine's default runtime is too
@@ -38,10 +42,14 @@ impl LspSettings {
     /// binary field, overwriting whatever was there. An explicit
     /// Install/Update click is exactly the case where overwriting a
     /// hand-typed path is right: the user just asked this app to go fetch a
-    /// copy and use it.
+    /// copy and use it. For the same reason a server that is found by its name
+    /// loses such a path; its copy is kept apart, since a project's own goes
+    /// before it.
     pub fn apply_installed(&mut self, installed: &Installed) {
         let server = self.servers.entry(installed.server.clone()).or_default();
-        server.binary = installed.binary.display().to_string();
+        let launcher = installed.binary.display().to_string();
+        (server.binary, server.installed_launcher) =
+            if installed.is_found_by_name { (String::new(), launcher) } else { (launcher, String::new()) };
         server.installed_version = installed.version.clone();
     }
 
@@ -58,6 +66,13 @@ impl LspSettings {
     /// will reject an empty binary rather than guessing.
     pub fn binary_for(&self, server_id: &str) -> &str {
         self.servers.get(server_id).map_or("", |server| server.binary.as_str())
+    }
+
+    /// The launcher of the copy FoxGarden installed of a server that is also
+    /// found by its name, if it is still there.
+    pub fn installed_launcher(&self, server_id: &str) -> Option<PathBuf> {
+        let launcher = &self.servers.get(server_id)?.installed_launcher;
+        (!launcher.is_empty()).then(|| PathBuf::from(launcher)).filter(|launcher| launcher.is_file())
     }
 
     /// The runtime home override for a server that declares a `HostRuntime`.

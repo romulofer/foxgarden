@@ -124,7 +124,7 @@ fn installing_servers(servers: &LspServersState) -> impl Iterator<Item = (String
     servers
         .installers()
         .iter()
-        .filter(|server| servers.manager.installing(server.id()))
+        .filter(|server| servers.manager.was_asked_for(server.id()))
         .map(|server| {
             (
                 server.display_name().to_string(),

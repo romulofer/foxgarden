@@ -214,6 +214,11 @@ pub(super) fn restore_settings(
             let (binary, installed_version) = lsp_settings.fields_for(&server.id);
             *binary = path.unwrap_or_default();
             *installed_version = version.unwrap_or_default();
+            if let (Some(launcher), Some(server)) =
+                (storage.get_string(&keys.installed_launcher), lsp_settings.servers.get_mut(&server.id))
+            {
+                server.installed_launcher = launcher;
+            }
         }
         if server.host_runtime.is_some()
             && let Some(home) = storage.get_string(&keys.runtime_home)
@@ -316,6 +321,7 @@ pub(super) fn persist_settings(
         let configured = lsp_settings.servers.get(&server.id).cloned().unwrap_or_default();
         storage.set_string(&keys.binary, configured.binary);
         storage.set_string(&keys.installed_version, configured.installed_version);
+        storage.set_string(&keys.installed_launcher, configured.installed_launcher);
         if server.host_runtime.is_some() {
             storage.set_string(&keys.runtime_home, configured.runtime_home);
         }

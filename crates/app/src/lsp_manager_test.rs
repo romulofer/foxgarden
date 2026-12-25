@@ -29,7 +29,7 @@ fn launcher_paths_match_each_artifacts_real_layout() {
 #[test]
 fn install_sync_rejects_a_version_that_is_not_the_pinned_one() {
     let jdtls = server("jdtls");
-    let error = install_sync(&jdtls, "0.0.1", &|_| {}).expect_err("not pinned");
+    let error = install_sync(&jdtls, &[], "0.0.1", &|_| {}).expect_err("not pinned");
     assert!(error.contains(&jdtls.install.version), "{error}");
     assert!(error.contains("0.0.1"), "{error}");
 }
@@ -113,10 +113,11 @@ fn a_missing_companion_entry_names_what_was_missing() {
 #[test]
 fn every_installable_server_pins_its_download_and_companions() {
     for server in all_servers() {
-        let install = &server.install;
-        assert!(install.download_url.starts_with("https://"), "{}", server.id());
-        assert_eq!(install.sha256.len(), 64, "{}", server.id());
-        for companion in &install.companions {
+        // What packages pin is each extension's to test.
+        let InstallMethod::Archive { download_url, sha256, companions, .. } = &server.install.method else { continue };
+        assert!(download_url.starts_with("https://"), "{}", server.id());
+        assert_eq!(sha256.len(), 64, "{}", server.id());
+        for companion in companions {
             assert!(companion.download_url.starts_with("https://"), "{}", companion.file_name);
             assert_eq!(companion.sha256.len(), 64, "{}", companion.file_name);
         }
@@ -126,27 +127,19 @@ fn every_installable_server_pins_its_download_and_companions() {
 /// End-to-end against the real pinned downloads (network, ~140 MB, hence
 /// `#[ignore]`): each verifies against its pin, extracts with the launcher
 /// exactly where the contribution claims, and its companions land beside it.
-/// Goes through `install_pinned`'s parts rather than `install_sync`, which
+/// Goes through `install_archive` rather than `install_sync`, which
 /// would also need a JDK 21 for jdt.ls' prerequisite check.
 #[test]
 #[ignore = "downloads every pinned server"]
 fn pinned_downloads_verify_and_extract_with_the_launcher_at_its_documented_path() {
     for server in all_servers() {
         let dir = test_support::tempdir();
-        let install = &server.install;
-        let archive = fetch_verified(server.display_name(), &install.download_url, &install.sha256).expect("verifies");
-        match install.archive {
-            ArchiveKind::TarGz => extract_tar_gz(&archive, dir.path()),
-            ArchiveKind::Zip => extract_zip(&archive, dir.path()),
-        }
-        .expect("extracts");
+        let InstallMethod::Archive { download_url, sha256, kind, companions } = &server.install.method else { continue };
+        install_archive(&server, (download_url, sha256, *kind), companions, dir.path(), &|_| {}).expect("verifies and extracts");
 
-        let launcher = dir.path().join(install.launcher.iter().collect::<PathBuf>());
-        assert!(launcher.is_file(), "{}", launcher.display());
-        for companion in &install.companions {
-            let downloaded =
-                fetch_verified(&companion.file_name, &companion.download_url, &companion.sha256).expect("verifies");
-            let bytes = companion_bytes(companion, downloaded).expect("has the entry");
+        launcher_in(&server, dir.path()).expect("the launcher is there");
+        for companion in companions {
+            let bytes = std::fs::read(dir.path().join(&companion.file_name)).expect("beside it");
             assert!(bytes.starts_with(b"PK"), "{} must be a jar", companion.file_name);
         }
     }
@@ -177,10 +170,11 @@ fn install_ignores_a_second_click_while_one_is_already_running() {
         InstallJob {
             rx,
             status: "Building…".to_string(),
+            companions: Vec::new(),
         },
     );
 
-    state.install(server("jdtls"), "1.60.0".to_string());
+    state.install(server("jdtls"), Vec::new(), "1.60.0".to_string());
 
     assert_eq!(state.installs.len(), 1);
     assert_eq!(state.status("jdtls"), Some("Building…"));
@@ -196,6 +190,7 @@ fn poll_installs_reports_progress_in_place_and_only_removes_a_finished_job() {
         InstallJob {
             rx,
             status: "Starting…".to_string(),
+            companions: Vec::new(),
         },
     );
 
@@ -207,11 +202,69 @@ fn poll_installs_reports_progress_in_place_and_only_removes_a_finished_job() {
         server: "jdtls".to_string(),
         version: "1.60.0".to_string(),
         binary: PathBuf::from("/tmp/jdtls"),
+        is_found_by_name: false,
     };
     tx.send(InstallEvent::Progress("Building…".to_string())).unwrap();
-    tx.send(InstallEvent::Finished(Ok(installed.clone()))).unwrap();
+    tx.send(InstallEvent::Finished(Ok(vec![installed.clone()]))).unwrap();
 
-    assert_eq!(state.poll_installs(), vec![("jdtls".to_string(), Ok(installed))]);
+    assert_eq!(state.poll_installs(), vec![("jdtls".to_string(), Ok(vec![installed]))]);
     assert!(!state.installing("jdtls"));
     assert!(!state.busy());
+}
+
+#[test]
+fn latest_version_reads_what_npm_and_pypi_answer() {
+    let npm = serde_json::json!({ "name": "svelte-language-server", "version": "0.19.3" });
+    assert_eq!(latest_tag_from_response(&npm).as_deref(), Some("0.19.3"));
+    let pypi = serde_json::json!({ "info": { "version": "0.47.0" }, "releases": {} });
+    assert_eq!(latest_tag_from_response(&pypi).as_deref(), Some("0.47.0"));
+}
+
+#[test]
+fn a_packages_newest_version_is_asked_of_its_registry() {
+    assert_eq!(latest_version_api_url(&server("svelte-language-server")), "https://registry.npmjs.org/svelte-language-server/latest");
+    assert_eq!(latest_version_api_url(&server("jedi")), "https://pypi.org/pypi/jedi-language-server/json");
+    assert!(latest_version_api_url(&server("jdtls")).starts_with("https://api.github.com/"));
+}
+
+#[cfg(unix)]
+fn sh(script: &str, dir: &Path) -> CommandSpec {
+    CommandSpec::new("sh", dir).args(["-c", script])
+}
+
+#[cfg(unix)]
+#[test]
+fn packages_are_installed_by_the_commands_in_order_with_the_files_written_first() {
+    let dir = test_support::tempdir();
+    let files = [InstallFile { name: "packages.lock".to_string(), contents: "pinned".to_string() }];
+    let commands = [sh("cp packages.lock first", dir.path()), sh("cp first second", dir.path())];
+    install_packages(&files, &commands, dir.path()).expect("both succeed");
+    assert_eq!(std::fs::read_to_string(dir.path().join("second")).unwrap(), "pinned");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_package_managers_failure_is_told_in_its_words_and_ends_the_install() {
+    let dir = test_support::tempdir();
+    let commands = [sh("echo 'no such package' >&2; exit 3", dir.path()), sh("touch went-on", dir.path())];
+    let error = install_packages(&[], &commands, dir.path()).expect_err("the first fails");
+    assert!(error.contains("no such package"), "{error}");
+    assert!(!dir.path().join("went-on").exists());
+}
+
+/// The HTML and the CSS server are one package: while one is installed the
+/// other is too, and no second install starts over it.
+#[test]
+fn a_server_that_comes_with_another_is_being_installed_too() {
+    let mut state = LspManagerState::default();
+    let (_tx, rx) = channel::<InstallEvent>();
+    let job = InstallJob { rx, status: "Downloading…".to_string(), companions: vec!["vscode-css-language-server".to_string()] };
+    state.installs.insert("vscode-html-language-server".to_string(), job);
+
+    assert!(state.installing("vscode-css-language-server"));
+    assert_eq!(state.status("vscode-css-language-server"), Some("Downloading…"));
+    assert!(!state.installing("svelte-language-server"));
+    assert!(!state.was_asked_for("vscode-css-language-server"), "the status bar tells of one install, not of two");
+    state.install(server("vscode-css-language-server"), Vec::new(), "4.10.0".to_string());
+    assert_eq!(state.installs.len(), 1);
 }

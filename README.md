@@ -97,7 +97,7 @@ real language servers, and more can be added from disk. 🚀
 - **Python**: highlighting, folding, Jedi language server, run a file from its `if __name__ == "__main__":` marker and pytest tests, or debug them with `debugpy`, with the project's `.venv` or another environment picked in Settings ▸ Project Settings…
 - **JavaScript / TypeScript / TSX / HTML / CSS / SCSS**: highlighting, folding, language servers (TypeScript 6 through `typescript-language-server`, TypeScript 7 through its own native `tsc --lsp`); completing a name exported by another file adds its `import`; the path of an `import` is completed with the project's folders, the names `tsconfig.json` gives them (`@/`, `$lib`), its packages, and the modules of Node (`node:fs`) and SvelteKit (`$app/state`), in a Svelte or HTML `<script>` too
 - **Lua**: highlighting (LuaLS `---@` annotations as doc comments), folding, `lua-language-server`, run a script from the ▶ beside its first statement (with the `lua` on `PATH`; a module that ends in `return` gets none), its errors clickable in the run output; LÖVE (love2d), its own extension: run a game with `love` from the ▶ beside `love.load` or with Run Project, its output streamed and its errors clickable, `love.*` completed by `lua-language-server`, and a new-project template
-- Servers for these languages are not bundled: Settings ▸ Language Servers… shows where each was found, or that it was not
+- Servers for these languages are not bundled: Settings ▸ Language Servers… installs each with a click, and shows where it was found or that it was not
 
 </details>
 
@@ -172,9 +172,12 @@ need a **JDK 21+** for jdt.ls to run against (any JDK can be *targeted* per
 project). Build/run and static-analysis tools are auto-detected or installable
 from inside the app.
 
-**Language servers you install yourself.** The Python, web and Lua servers are not
-bundled; FoxGarden looks for each in the project (`.venv/bin`, `node_modules/.bin`)
-and then on `PATH`, and a path set in Settings ▸ Language Servers… wins:
+**Python, web and Lua language servers.** They are not bundled. Settings ▸ Language
+Servers… installs each into FoxGarden's own cache folder, every package checked
+against a pinned checksum: Jedi with pip (Python 3.10+), the web servers with npm
+(Node.js 18+, or 22.22.2+ for TypeScript's), Lua's from its release. A project's own server
+(`.venv/bin`, `node_modules/.bin`) goes before the installed one, which goes
+before one on `PATH`; a path set in that dialog wins over all. To install them yourself:
 
 ```bash
 pip install jedi-language-server                                   # Python
@@ -299,7 +302,7 @@ com realce e language servers de verdade, e outras podem ser carregadas do disco
 - **Python**: realce, dobramento, language server Jedi, executar um arquivo pelo marcador de `if __name__ == "__main__":` e testes pytest, ou depurá-los com o `debugpy`, com o `.venv` do projeto ou outro ambiente escolhido em Configurações ▸ Configurações do Projeto…
 - **JavaScript / TypeScript / TSX / HTML / CSS / SCSS**: realce, dobramento, language servers (TypeScript 6 via `typescript-language-server`, TypeScript 7 pelo próprio `tsc --lsp` nativo); completar um nome exportado por outro arquivo adiciona o `import`; o caminho de um `import` é completado com as pastas do projeto, os nomes que o `tsconfig.json` dá a elas (`@/`, `$lib`), os pacotes e os módulos do Node (`node:fs`) e do SvelteKit (`$app/state`), também no `<script>` de Svelte e HTML
 - **Lua**: realce (anotações `---@` do LuaLS como comentários de documentação), dobramento, `lua-language-server`, executar um script pelo ▶ ao lado da primeira instrução (com o `lua` do `PATH`; um módulo que termina em `return` não tem marcador), com os erros clicáveis na saída; LÖVE (love2d), uma extensão própria: executar um jogo com o `love` pelo ▶ ao lado de `love.load` ou por Executar Projeto, com a saída em tempo real e os erros clicáveis, `love.*` completado pelo `lua-language-server` e um modelo de novo projeto
-- Os servidores dessas linguagens não vêm embutidos: Configurações ▸ Language Servers… mostra onde cada um foi encontrado, ou que não foi
+- Os servidores dessas linguagens não vêm embutidos: Configurações ▸ Language Servers… instala cada um com um clique, e mostra onde ele foi encontrado ou que não foi
 
 </details>
 
@@ -376,10 +379,13 @@ um **JDK 21+** para o jdt.ls rodar (qualquer JDK pode ser *alvo* por projeto). A
 ferramentas de build/run e análise estática são detectadas automaticamente ou
 instaláveis de dentro do app.
 
-**Language servers que você instala.** Os servidores de Python, da web e de Lua não vêm
-embutidos; o FoxGarden procura cada um no projeto (`.venv/bin`,
-`node_modules/.bin`) e depois no `PATH`, e um caminho definido em Configurações ▸
-Language Servers… vale mais que os dois:
+**Language servers de Python, da web e de Lua.** Eles não vêm embutidos.
+Configurações ▸ Language Servers… instala cada um na pasta de cache do próprio
+FoxGarden, com cada pacote conferido por um checksum fixado: o Jedi com pip (Python
+3.10+), os da web com npm (Node.js 18+, ou 22.22.2+ para o do TypeScript), o de Lua a partir da
+release dele. O servidor do projeto (`.venv/bin`, `node_modules/.bin`) vem antes do
+instalado, que vem antes do que está no `PATH`; um caminho definido nesse diálogo
+vale mais que todos. Para instalar você mesmo:
 
 ```bash
 pip install jedi-language-server                                   # Python

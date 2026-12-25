@@ -91,6 +91,14 @@ pub trait Extension: Send + Sync {
         Ok(())
     }
 
+    /// The commands that install server `server_id` into `folder`, one after
+    /// the other, for a server whose install is [`InstallMethod::Packages`];
+    /// its files are in `folder` by then. `Err` is a message for the user.
+    /// Called off the UI thread.
+    fn server_install_commands(&self, _server_id: &str, _folder: &Path) -> Result<Vec<CommandSpec>, String> {
+        Ok(Vec::new())
+    }
+
     /// The process of debug adapter `adapter_id` for the project at
     /// `project_root` ([`DebugAdapterStart::Process`]). `None`, the default, for
     /// an adapter this extension does not own; `Err` is a message for the user.

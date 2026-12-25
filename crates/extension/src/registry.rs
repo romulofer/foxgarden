@@ -140,9 +140,13 @@ impl Registry {
         }
         let server = self.language_servers.iter().find(|s| s.id == server_id)?;
         let configured = context.configured_binary.trim();
-        let binary = if configured.is_empty() { server.binary_name.as_str() } else { configured };
+        let binary = match &context.installed_launcher {
+            _ if !configured.is_empty() => configured.into(),
+            Some(installed) => installed.clone(),
+            None => server.binary_name.clone().into(),
+        };
         Some(Ok(ResolvedServerStart {
-            binary: std::path::PathBuf::from(binary),
+            binary,
             args: server.args.clone(),
             initialization_options: server.initialization_options.clone(),
             restart_key: String::new(),

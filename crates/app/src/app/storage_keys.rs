@@ -132,6 +132,7 @@ pub(super) fn custom_templates_key(language_id: &str) -> String {
 pub(super) struct LspServerKeys {
     pub(super) binary: String,
     pub(super) installed_version: String,
+    pub(super) installed_launcher: String,
     pub(super) runtime_home: String,
 }
 
@@ -140,6 +141,7 @@ pub(super) fn lsp_server_keys(server_id: &str) -> LspServerKeys {
     LspServerKeys {
         binary: format!("{stem}_binary"),
         installed_version: format!("{stem}_installed_version"),
+        installed_launcher: format!("{stem}_installed_launcher"),
         // The key keeps the name it had when only a JVM server used it, so a
         // stored setting still reads.
         runtime_home: format!("{stem}_java_home"),

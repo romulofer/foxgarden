@@ -8,16 +8,26 @@
 //! machine needs to run them is the contributing extension's
 //! (`fg_extension::ServerInstall`). This module downloads, verifies and
 //! extracts that into the cache (`pinned_download`, shared with the analyzer
-//! and profiler installers) and runs the update check against GitHub.
+//! and profiler installers), or has a package manager install the packages a
+//! lock file of the extension's names (`InstallMethod::Packages`), and runs the
+//! update check.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
 
 use directories::ProjectDirs;
-use fg_extension::{ArchiveKind, CompanionFile, HostRuntime, LatestVersionSource, ServerInstallHandle};
+use fg_extension::{
+    ArchiveKind, CommandSpec, CompanionFile, HostRuntime, InstallFile, InstallMethod, LatestVersionSource, ServerInstallHandle,
+};
 
+use crate::piped_program;
 use crate::pinned_download::fetch_verified;
+
+/// How long one command of a package manager may take: a slow connection
+/// fetches tens of megabytes in it, one that hangs is given up.
+const COMMAND_TIME_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 /// Where a completed install landed. `binary` is exactly what the matching
 /// `LspSettings` binary field should be set to — a launcher script that
@@ -31,9 +41,14 @@ pub struct Installed {
     pub server: String,
     pub version: String,
     pub binary: PathBuf,
+    /// Whether the server is also found by its name (in the project, on
+    /// `PATH`): then this copy is one of those it may start from, and not the
+    /// path the settings name.
+    pub is_found_by_name: bool,
 }
 
-pub type InstallResult = Result<Installed, String>;
+/// Every server that came with the install, the one asked for among them.
+pub type InstallResult = Result<Vec<Installed>, String>;
 pub type LatestVersionResult = Result<String, String>;
 
 /// One step of a running install, or its outcome. A single channel rather
@@ -55,12 +70,13 @@ pub(crate) fn cache_dir() -> Result<PathBuf, String> {
         .ok_or_else(|| "couldn't determine a cache directory for this platform".to_string())
 }
 
-/// This server's own directory name — one per server *per version*, so
+/// The directory of servers that are installed together — one per
+/// `ServerInstallHandle::folder_name` *per version*, so
 /// installing an update never half-overwrites a working install: the new
 /// version extracts somewhere else entirely, and the settings' binary path
 /// only moves once it succeeds.
-fn install_dir(server_id: &str, version: &str) -> Result<PathBuf, String> {
-    Ok(cache_dir()?.join(format!("{server_id}-{version}")))
+fn install_dir(folder_name: &str, version: &str) -> Result<PathBuf, String> {
+    Ok(cache_dir()?.join(format!("{folder_name}-{version}")))
 }
 
 /// Marks `path` executable on Unix. Both launchers *should* already carry
@@ -130,34 +146,70 @@ fn detect_runtime_home(host: &HostRuntime, runtimes: &[fg_extension::RuntimeHand
         .map(|install| install.home)
 }
 
-/// Downloads the server's pinned archive, verifies and extracts it into
-/// `dir`, fetches its companion files beside it, and returns the launcher's
-/// path.
-fn install_pinned(server: &ServerInstallHandle, dir: &Path, report: &dyn Fn(String)) -> Result<PathBuf, String> {
-    report("Checking prerequisites…".to_string());
-    server.check_prerequisites()?;
+/// Writes `files` into `dir` and runs `commands` one after the other. The
+/// first that fails ends it, with what it wrote about that.
+fn install_packages(files: &[InstallFile], commands: &[CommandSpec], dir: &Path) -> Result<(), String> {
+    for file in files {
+        let path = dir.join(&file.name);
+        std::fs::write(&path, &file.contents).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
+    }
+    for command in commands {
+        let output = piped_program::run(command, String::new(), COMMAND_TIME_LIMIT)?;
+        if !output.status.success() {
+            let (stderr, stdout) = (output.stderr_text(), output.stdout_text());
+            let said = if stderr.trim().is_empty() { stdout } else { stderr };
+            return Err(format!("{} ({}):\n{}", command.program.display(), output.status, said.trim()));
+        }
+    }
+    Ok(())
+}
 
-    let install = &server.install;
-    report(format!("Downloading {} {}…", server.display_name(), install.version));
-    let archive = fetch_verified(server.display_name(), &install.download_url, &install.sha256)?;
+/// Downloads a pinned archive, verifies and extracts it into `dir`, and
+/// fetches its companion files beside it.
+fn install_archive(
+    server: &ServerInstallHandle,
+    (download_url, sha256, kind): (&str, &str, ArchiveKind),
+    companions: &[CompanionFile],
+    dir: &Path,
+    report: &dyn Fn(String),
+) -> Result<(), String> {
+    let archive = fetch_verified(server.display_name(), download_url, sha256)?;
     report(format!("Extracting {}…", server.display_name()));
-    match install.archive {
+    match kind {
         ArchiveKind::TarGz => extract_tar_gz(&archive, dir)?,
         ArchiveKind::Zip => extract_zip(&archive, dir)?,
     }
 
-    for companion in &install.companions {
+    for companion in companions {
         report(format!("Downloading {}…", companion.file_name));
         let downloaded = fetch_verified(&companion.file_name, &companion.download_url, &companion.sha256)?;
         let path = dir.join(&companion.file_name);
         std::fs::write(&path, companion_bytes(companion, downloaded)?)
             .map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
     }
+    Ok(())
+}
 
-    let launcher = dir.join(install.launcher.iter().collect::<PathBuf>());
+/// Installs the server into `dir` the way its extension says.
+fn install_pinned(server: &ServerInstallHandle, dir: &Path, report: &dyn Fn(String)) -> Result<(), String> {
+    report("Checking prerequisites…".to_string());
+    server.check_prerequisites()?;
+
+    report(format!("Downloading {} {}…", server.display_name(), server.install.version));
+    match &server.install.method {
+        InstallMethod::Archive { download_url, sha256, kind, companions } => {
+            install_archive(server, (download_url, sha256, *kind), companions, dir, report)
+        }
+        InstallMethod::Packages { files, .. } => install_packages(files, &server.install_commands(dir)?, dir),
+    }
+}
+
+/// The path of the server's launcher in `dir`, once it is installed there.
+fn launcher_in(server: &ServerInstallHandle, dir: &Path) -> Result<PathBuf, String> {
+    let launcher = dir.join(server.install.launcher.iter().collect::<PathBuf>());
     if !launcher.exists() {
         return Err(format!(
-            "{}'s archive didn't contain the expected launcher at {}",
+            "{}'s install didn't contain the expected launcher at {}",
             server.display_name(),
             launcher.display()
         ));
@@ -167,11 +219,16 @@ fn install_pinned(server: &ServerInstallHandle, dir: &Path, report: &dyn Fn(Stri
 }
 
 /// Installs one specific `version` of `server`, reporting each step through
-/// `report`. Runs entirely on a background thread (see
+/// `report`; `companions` are the servers that come with it. Runs entirely on a background thread (see
 /// `LspManagerState::install`) so the download never blocks the UI thread.
 /// Only the pinned version can be installed: it is the only one with a
 /// checksum to verify against.
-fn install_sync(server: &ServerInstallHandle, version: &str, report: &dyn Fn(String)) -> InstallResult {
+fn install_sync(
+    server: &ServerInstallHandle,
+    companions: &[ServerInstallHandle],
+    version: &str,
+    report: &dyn Fn(String),
+) -> InstallResult {
     if version != server.install.version {
         return Err(format!(
             "only the version this FoxGarden build pins ({}) can be installed — {version} has no checksum to verify",
@@ -179,32 +236,47 @@ fn install_sync(server: &ServerInstallHandle, version: &str, report: &dyn Fn(Str
         ));
     }
 
-    let dir = install_dir(server.id(), version)?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+    install_into(&install_dir(server.folder_name(), version)?, server, companions, report)
+}
 
-    let binary = install_pinned(server, &dir, report)?;
+/// `install_sync`, into the directory `dir`.
+pub(crate) fn install_into(
+    dir: &Path,
+    server: &ServerInstallHandle,
+    companions: &[ServerInstallHandle],
+    report: &dyn Fn(String),
+) -> InstallResult {
+    std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
+    install_pinned(server, dir, report)?;
 
-    Ok(Installed {
-        server: server.id().to_string(),
-        version: version.to_string(),
-        binary,
-    })
+    std::iter::once(server)
+        .chain(companions)
+        .map(|server| {
+            Ok(Installed {
+                server: server.id().to_string(),
+                version: server.install.version.clone(),
+                binary: launcher_in(server, dir)?,
+                is_found_by_name: !server.server.binary_name.is_empty(),
+            })
+        })
+        .collect()
 }
 
 /// Where `check_latest_sync` looks. A repository that cuts real GitHub
 /// releases answers with the latest one; one that only tags has its newest
-/// version come from the tag list.
+/// version come from the tag list; a package's registry names its newest.
 fn latest_version_api_url(server: &ServerInstallHandle) -> String {
     let repo = &server.install.github_repo;
-    match server.install.latest_version_source {
+    match &server.install.latest_version_source {
         LatestVersionSource::Tags => format!("https://api.github.com/repos/{repo}/tags?per_page=10"),
         LatestVersionSource::Releases => format!("https://api.github.com/repos/{repo}/releases/latest"),
+        LatestVersionSource::Npm(package) => format!("https://registry.npmjs.org/{package}/latest"),
+        LatestVersionSource::PyPi(package) => format!("https://pypi.org/pypi/{package}/json"),
     }
 }
 
-/// Reads the server's newest published version off the GitHub API. Two
-/// response shapes (see `latest_version_api_url`): a release object with a
-/// `tag_name`, or a tag array to take the first entry of. Either way the
+/// Reads the server's newest published version off GitHub or the registry of
+/// its package (see `latest_version_api_url`). Whatever the response's shape, the
 /// returned string is a bare version, directly comparable against
 /// `ServerInstall::version` and an `Installed::version`.
 fn check_latest_sync(server: &ServerInstallHandle) -> LatestVersionResult {
@@ -214,12 +286,13 @@ fn check_latest_sync(server: &ServerInstallHandle) -> LatestVersionResult {
         .map_err(|e| format!("update check failed: {e}"))?;
     let body = response.body_mut().read_to_string().map_err(|e| e.to_string())?;
     let json: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-    let tag = latest_tag_from_response(&json).ok_or_else(|| "GitHub's response had no usable tag".to_string())?;
+    let tag = latest_tag_from_response(&json).ok_or_else(|| "the response had no usable version".to_string())?;
     Ok(tag)
 }
 
-/// The pure decode half of `check_latest_sync`, split out so both response
-/// shapes are testable without a network call. A tag array is scanned (not
+/// The pure decode half of `check_latest_sync`, split out so the response
+/// shapes are testable without a network call: a release with a `tag_name`,
+/// npm's `version`, PyPI's `info.version`, or an array of tags. A tag array is scanned (not
 /// just indexed at 0) for the first entry that looks like a version, since
 /// a repo's tag list can legitimately lead with something else entirely.
 fn latest_tag_from_response(json: &serde_json::Value) -> Option<String> {
@@ -228,7 +301,7 @@ fn latest_tag_from_response(json: &serde_json::Value) -> Option<String> {
             .iter()
             .filter_map(|tag| tag.get("name").and_then(serde_json::Value::as_str))
             .find(|name| name.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit()))?,
-        _ => json.get("tag_name").and_then(serde_json::Value::as_str)?,
+        _ => json.get("tag_name").or_else(|| json.get("version")).or_else(|| json.pointer("/info/version"))?.as_str()?,
     };
     Some(raw.trim_start_matches('v').to_string())
 }
@@ -240,6 +313,8 @@ fn latest_tag_from_response(json: &serde_json::Value) -> Option<String> {
 struct InstallJob {
     rx: Receiver<InstallEvent>,
     status: String,
+    /// The ids of the other servers that come with it.
+    companions: Vec<String>,
 }
 
 /// Background install/update-check state — the same two-independent-slots-
@@ -248,6 +323,7 @@ struct InstallJob {
 /// by server id.
 #[derive(Default)]
 pub struct LspManagerState {
+    /// Keyed by the server the install was asked for.
     installs: HashMap<String, InstallJob>,
     checks: HashMap<String, Receiver<LatestVersionResult>>,
     /// Running scans for a server's host runtime (`detect_runtime_home`),
@@ -256,7 +332,20 @@ pub struct LspManagerState {
 }
 
 impl LspManagerState {
+    fn job(&self, server_id: &str) -> Option<&InstallJob> {
+        self.installs
+            .get(server_id)
+            .or_else(|| self.installs.values().find(|job| job.companions.iter().any(|id| id == server_id)))
+    }
+
+    /// Whether `server_id` is being installed, by itself or with another.
     pub fn installing(&self, server_id: &str) -> bool {
+        self.job(server_id).is_some()
+    }
+
+    /// Whether the running install was asked for on `server_id`, rather than on
+    /// one that comes with it: each install has one such server.
+    pub fn was_asked_for(&self, server_id: &str) -> bool {
         self.installs.contains_key(server_id)
     }
 
@@ -267,7 +356,7 @@ impl LspManagerState {
     /// The latest progress line for a running install, for the dialog to
     /// display — `None` when nothing is running for `server`.
     pub fn status(&self, server_id: &str) -> Option<&str> {
-        self.installs.get(server_id).map(|job| job.status.as_str())
+        self.job(server_id).map(|job| job.status.as_str())
     }
 
     /// Whether any install is still running — the app's own update loop
@@ -328,25 +417,27 @@ impl LspManagerState {
         finished
     }
 
-    /// Starts installing `version` of `server` on a background thread.
+    /// Starts installing `version` of `server`, and `companions` with it (those
+    /// of the same `folder_name`), on a background thread.
     /// A second click while one is already running is ignored rather than
     /// starting a competing job over the same directory.
-    pub fn install(&mut self, server: ServerInstallHandle, version: String) {
+    pub fn install(&mut self, server: ServerInstallHandle, companions: Vec<ServerInstallHandle>, version: String) {
         if self.installing(server.id()) {
             return;
         }
         let (tx, rx) = channel();
         let status = format!("Starting {} install…", server.display_name());
         let id = server.id().to_string();
+        let companion_ids = companions.iter().map(|server| server.id().to_string()).collect();
         std::thread::spawn(move || {
             let report_tx = tx.clone();
             let report = move |message: String| {
                 let _ = report_tx.send(InstallEvent::Progress(message));
             };
-            let result = install_sync(&server, &version, &report);
+            let result = install_sync(&server, &companions, &version, &report);
             let _ = tx.send(InstallEvent::Finished(result));
         });
-        self.installs.insert(id, InstallJob { rx, status });
+        self.installs.insert(id, InstallJob { rx, status, companions: companion_ids });
     }
 
     pub fn check_latest(&mut self, server: ServerInstallHandle) {

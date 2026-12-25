@@ -121,6 +121,7 @@ pub(super) fn desired_config(
         return None;
     }
     let root = root?;
+    let is_installable = server.install.is_some() && ctx.installed_launcher.is_none();
     let resolved = match registry.resolve_server_start(&server.id, &ctx)? {
         Ok(r) => r,
         Err(e) => {
@@ -138,6 +139,7 @@ pub(super) fn desired_config(
         restart_key: resolved.restart_key,
         display_name: server.display_name.clone(),
         language_ids: server.language_ids.clone(),
+        is_installable,
     })
 }
 
@@ -278,7 +280,7 @@ pub(super) fn start_session(
 ) -> Result<RunningSession, String> {
     let _ = server_id;
     let mut session = LspSession::spawn(&config.binary, &config.args, Some(&config.root), config.settings.clone(), Arc::clone(wake))
-        .map_err(|error| spawn_error_message(display_name, &config.binary, &error))?;
+        .map_err(|error| spawn_error_message(display_name, &config, &error))?;
     let params = initialize_params(display_name, &config)?;
     let initialize_rx = session
         .initialize(params)
@@ -291,13 +293,15 @@ pub(super) fn start_session(
 }
 
 /// What the user is told when a server's process could not be spawned. A
-/// missing program is the expected case for a server the user installs
-/// themselves (`install: None`), so it says what to do instead of showing
-/// the OS error.
-fn spawn_error_message(display_name: &str, binary: &Path, error: &std::io::Error) -> String {
-    if error.kind() == std::io::ErrorKind::NotFound {
-        fg_i18n::msg::language_server_not_found(display_name, &binary.display().to_string())
+/// missing program is the expected case for a server that is looked for by
+/// its name, so it says what to do instead of showing the OS error.
+pub(super) fn spawn_error_message(display_name: &str, config: &SessionConfig, error: &std::io::Error) -> String {
+    let binary = config.binary.display().to_string();
+    if error.kind() != std::io::ErrorKind::NotFound {
+        format!("failed to start {display_name} at {binary}: {error}")
+    } else if config.is_installable {
+        fg_i18n::msg::language_server_not_installed(display_name, &binary)
     } else {
-        format!("failed to start {} at {}: {error}", display_name, binary.display())
+        fg_i18n::msg::language_server_not_found(display_name, &binary)
     }
 }

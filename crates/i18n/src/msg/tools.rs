@@ -89,6 +89,23 @@ msg! {
 }
 
 msg! {
+    /// The same for a server that FoxGarden can install.
+    language_server_not_installed(server: &str, binary: &str) {
+        pt: "{server} não encontrado: instale-o em Configurações > Servidores de Linguagem…, ou instale `{binary}` no ambiente do projeto ou no PATH.",
+        en: "{server} not found: install it in Settings > Language Servers…, or install `{binary}` in the project's environment or on PATH.",
+    }
+}
+
+msg! {
+    /// Settings > Language Servers…, a server that can be installed there and was not found: `binary` is
+    /// the program looked for.
+    server_not_found_nor_installed(binary: &str) {
+        pt: "`{binary}` não encontrado no ambiente do projeto nem no PATH: clique em Instalar ou informe o caminho abaixo.",
+        en: "`{binary}` was not found in the project's environment or on PATH: click Install, or set its path below.",
+    }
+}
+
+msg! {
     installed_version(version: &str) {
         pt: "Instalado: {version}",
         en: "Installed: {version}",

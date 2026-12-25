@@ -236,7 +236,7 @@ impl FoxGardenApp {
         // own background replies do.
         for (server_id, result) in self.lsp_servers.manager.poll_installs() {
             match result {
-                Ok(installed) => self.lsp_settings.apply_installed(&installed),
+                Ok(installed) => installed.iter().for_each(|installed| self.lsp_settings.apply_installed(installed)),
                 Err(err) => {
                     let name = self
                         .lsp_servers

@@ -74,7 +74,7 @@ pub use project_settings::{
 pub use registry::{RegisterError, Registry};
 pub use runtimes::{RuntimeContribution, RuntimeHandle, RuntimeInstall};
 pub use save_actions::{SaveActionContribution, SaveEdit, apply_save_edits};
-pub use servers::{ArchiveKind, CompanionFile, LatestVersionSource, ServerInstall, ServerInstallHandle};
+pub use servers::{ArchiveKind, CompanionFile, InstallFile, InstallMethod, LatestVersionSource, ServerInstall, ServerInstallHandle};
 pub use tree_walk::{Walk, walk_tree};
 pub use type_library::TypeLibrary;
 pub use tooling::{

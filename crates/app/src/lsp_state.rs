@@ -76,6 +76,9 @@ struct SessionConfig {
     display_name: String,
     /// Language ids this server handles, for document filtering.
     language_ids: Vec<String>,
+    /// Whether FoxGarden can install the server and has not: what a user whose
+    /// machine lacks it is told.
+    is_installable: bool,
 }
 
 struct RunningSession {
@@ -293,6 +296,7 @@ impl LspState {
             let runtime_release = project_root.and_then(|root| self.runtime_release.release_for(root, registry));
             let ctx = ServerStartContext {
                 configured_binary: settings.binary_for(&server.id).to_string(),
+                installed_launcher: settings.installed_launcher(&server.id),
                 runtime_home: settings.runtime_home_for(&server.id).to_string(),
                 runtime_release,
                 installed_runtimes: installed_runtimes.clone(),

@@ -6,6 +6,7 @@ fn installed(server: &str, version: &str, binary: &str) -> Installed {
         server: server.to_string(),
         version: version.to_string(),
         binary: PathBuf::from(binary),
+        is_found_by_name: false,
     }
 }
 
@@ -48,4 +49,21 @@ fn runtime_home_is_per_server_and_survives_an_install() {
 
     settings.apply_installed(&installed("jdtls", "1.60.0", "/cache/jdtls/bin/jdtls"));
     assert_eq!(settings.runtime_home_for("jdtls"), "/jvm/21");
+}
+
+/// A server that a project may have itself keeps its copy apart from the path
+/// the user may type, which would go before the project's.
+#[test]
+fn the_copy_of_a_server_found_by_its_name_is_kept_apart_and_counts_while_it_is_there() {
+    let dir = test_support::tempdir();
+    let launcher = test_support::write_file(dir.path(), "cli.mjs", "");
+    let mut settings = LspSettings::default().with_binary("jedi", "/old/jedi");
+    settings.apply_installed(&Installed { is_found_by_name: true, ..installed("jedi", "0.47.0", launcher.to_str().unwrap()) });
+    assert_eq!(settings.binary_for("jedi"), "", "the user asked for the copy");
+    assert_eq!(settings.installed_launcher("jedi"), Some(launcher.clone()));
+    assert_eq!(settings.servers["jedi"].installed_version, "0.47.0");
+
+    std::fs::remove_file(launcher).unwrap();
+    assert_eq!(settings.installed_launcher("jedi"), None);
+    assert_eq!(settings.installed_launcher("jdtls"), None);
 }

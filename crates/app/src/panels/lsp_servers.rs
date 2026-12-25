@@ -18,14 +18,17 @@ use std::path::{Path, PathBuf};
 use fg_extension::{LanguageServerContribution, ServerInstallHandle, ServerStartContext};
 use fg_i18n::{msg, t};
 
-/// A server the user installs themselves: the dialog can only say where it is
-/// found, and take a path for when it is not.
+/// A server that is looked for by its name: the dialog says where it is found,
+/// and takes a path for when it is not.
 struct ProvidedServer {
     server: LanguageServerContribution,
     /// What it starts from when no path is configured, as the extension
     /// resolved it for the project open when the dialog opened: a path inside
     /// the project's environment, or the bare name to look up on `PATH`.
     default_binary: PathBuf,
+    /// Whether that is one the project has itself, which goes before the copy
+    /// FoxGarden installed.
+    is_projects_own: bool,
 }
 
 /// Dialog-open flag plus the background install/update-check machinery it
@@ -57,7 +60,7 @@ pub struct LspServersState {
     /// The registry's runtime inventories, kept from `open_settings` so the
     /// "Detect" button can scan on a background thread without the registry.
     runtimes: Vec<fg_extension::RuntimeHandle>,
-    /// Every server without an installer that declares a program to look for.
+    /// Every server that declares a program to look for, with an installer or not.
     provided: Vec<ProvidedServer>,
 }
 
@@ -83,13 +86,25 @@ impl LspServersState {
         self.provided = languages
             .language_servers()
             .iter()
-            .filter(|server| server.install.is_none() && !server.binary_name.is_empty())
-            .map(|server| ProvidedServer {
-                default_binary: languages
-                    .resolve_server_start(&server.id, &context)
-                    .and_then(Result::ok)
-                    .map_or_else(|| PathBuf::from(&server.binary_name), |started| started.binary),
-                server: server.clone(),
+            .filter(|server| !server.binary_name.is_empty())
+            .map(|server| {
+                let started = |context: &ServerStartContext| languages.resolve_server_start(&server.id, context)?.ok();
+                // Told an installed copy, an extension leaves it aside only for
+                // the project's own.
+                let installed = ServerStartContext {
+                    installed_launcher: Some(PathBuf::from("installed-copy")),
+                    ..context.clone()
+                };
+                let found = started(&context);
+                let is_projects_own = match (&found, started(&installed)) {
+                    (Some(found), Some(chosen)) => found.binary == chosen.binary && found.args == chosen.args,
+                    _ => false,
+                };
+                ProvidedServer {
+                    default_binary: found.map_or_else(|| PathBuf::from(&server.binary_name), |started| started.binary),
+                    is_projects_own,
+                    server: server.clone(),
+                }
             })
             .collect();
         for installer in &self.installers {
@@ -125,6 +140,17 @@ impl LspServersState {
         }
     }
 
+    /// Starts the install of `server`, with those that come in the same packages.
+    fn install(&mut self, server: &ServerInstallHandle) {
+        let companions = self
+            .installers
+            .iter()
+            .filter(|other| other.folder_name() == server.folder_name() && other.id() != server.id())
+            .cloned()
+            .collect();
+        self.manager.install(server.clone(), companions, server.install.version.clone());
+    }
+
     fn latest_version(&self, server_id: &str) -> Option<&LatestVersionResult> {
         self.latest_versions.get(server_id)
     }
@@ -153,7 +179,7 @@ pub fn show_settings(ui: &egui::Ui, state: &mut LspServersState, settings: &mut 
         for server in state.installers.clone() {
             show_server_section(ui, state, settings, &server);
         }
-        for provided in &state.provided {
+        for provided in state.provided.iter().filter(|provided| provided.server.install.is_none()) {
             show_provided_section(ui, settings, provided);
         }
 
@@ -203,7 +229,7 @@ fn show_server_section(ui: &mut egui::Ui, state: &mut LspServersState, settings:
             ))
             .clicked()
         {
-            state.manager.install(server.clone(), server.install.version.clone());
+            state.install(server);
         }
 
         let checking = state.manager.checking(server.id());
@@ -248,12 +274,17 @@ fn show_server_section(ui: &mut egui::Ui, state: &mut LspServersState, settings:
         });
     }
 
+    let provided = state.provided.iter().find(|provided| provided.server.id == server.id());
+    if let Some(provided) = provided.filter(|_| !state.manager.installing(server.id())) {
+        show_where_found(ui, settings, provided);
+    }
+
     ui.horizontal(|ui| {
         ui.label(t().lsp.binary);
         ui.add(
             egui::TextEdit::singleline(settings.fields_for(server.id()).0)
                 .id_salt(("lsp_binary_path", server.id()))
-                .hint_text(t().lsp.binary_hint)
+                .hint_text(provided.map_or(t().lsp.binary_hint, |provided| provided.server.binary_name.as_str()))
                 .desired_width(380.0),
         );
     });
@@ -315,12 +346,7 @@ fn show_server_section(ui: &mut egui::Ui, state: &mut LspServersState, settings:
 fn show_provided_section(ui: &mut egui::Ui, settings: &mut LspSettings, provided: &ProvidedServer) {
     ui.add_space(8.0);
     ui.strong(&provided.server.display_name);
-    let configured = settings.binary_for(&provided.server.id).trim().to_string();
-    let wanted = if configured.is_empty() { provided.default_binary.clone() } else { PathBuf::from(&configured) };
-    match find_program(&wanted) {
-        Some(found) => ui.label(msg::server_found_at(&found.display().to_string())),
-        None => ui.label(egui::RichText::new(msg::server_not_found(&provided.server.binary_name)).weak()),
-    };
+    show_where_found(ui, settings, provided);
     ui.horizontal(|ui| {
         ui.label(t().lsp.binary);
         ui.add(
@@ -330,6 +356,25 @@ fn show_provided_section(ui: &mut egui::Ui, settings: &mut LspSettings, provided
                 .desired_width(380.0),
         );
     });
+}
+
+/// The program `provided` starts from, or that there is none.
+fn show_where_found(ui: &mut egui::Ui, settings: &LspSettings, provided: &ProvidedServer) {
+    let server = &provided.server;
+    let configured = settings.binary_for(&server.id).trim();
+    let installed = settings.installed_launcher(&server.id).filter(|_| !provided.is_projects_own);
+    let wanted = match installed {
+        _ if !configured.is_empty() => PathBuf::from(configured),
+        Some(installed) => installed,
+        None => provided.default_binary.clone(),
+    };
+    match find_program(&wanted) {
+        Some(found) => ui.label(msg::server_found_at(&found.display().to_string())),
+        None if server.install.is_some() => {
+            ui.label(egui::RichText::new(msg::server_not_found_nor_installed(&server.binary_name)).weak())
+        }
+        None => ui.label(egui::RichText::new(msg::server_not_found(&server.binary_name)).weak()),
+    };
 }
 
 /// The file `program` names: itself when it is a path to one, else the first
