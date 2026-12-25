@@ -298,6 +298,7 @@ fn breakpoints_survive_a_restart_in_open_and_closed_files_and_watches_do_too() {
     let watches = vec!["a == \"b\"".to_string(), "é".to_string()];
     state.watches = [(dir.path().to_path_buf(), watches), (closed.clone(), Vec::new())].into();
     state.chosen_run_configs = [(dir.path().to_path_buf(), "dev".to_string())].into();
+    state.exception_filters = [("java".to_string(), vec!["caught".to_string()]), ("debugpy".to_string(), Vec::new())].into();
 
     let mut storage = FakeStorage::default();
     persist_session(&mut storage, &state, &[]);
@@ -311,6 +312,7 @@ fn breakpoints_survive_a_restart_in_open_and_closed_files_and_watches_do_too() {
     state.watches.retain(|_, watches| !watches.is_empty());
     assert_eq!(restored.watches, state.watches);
     assert_eq!(restored.chosen_run_configs, state.chosen_run_configs);
+    assert_eq!(restored.exception_filters, state.exception_filters);
 }
 
 #[test]

@@ -14,9 +14,14 @@ struct Panel {
 
 /// The panel of a program paused in `Inner.java`, called from `Outer.java`.
 fn panel() -> (Harness<'static, Panel>, std::net::TcpStream) {
+    panel_of_one_stopped(false)
+}
+
+/// `panel`, for an exception if one was `thrown`.
+fn panel_of_one_stopped(thrown: bool) -> (Harness<'static, Panel>, std::net::TcpStream) {
     let frame = |id: i64, name: &str| {
         let path = std::env::temp_dir().join(format!("{name}.java"));
-        json!({ "id": id, "name": name, "line": 4, "source": { "name": format!("{name}.java"), "path": path } })
+        json!({ "thrown": thrown, "id": id, "name": name, "line": 4, "source": { "name": format!("{name}.java"), "path": path } })
     };
     let (mut state, program) = paused_in(json!([frame(1, "Inner"), frame(2, "Outer")]));
     poll_until(&mut state, "the variables", |state| !state.variables().is_empty());
@@ -298,4 +303,14 @@ fn the_side_panel_keeps_its_width_whatever_it_shows() {
 fn a_long_value_is_cut_between_characters() {
     assert_eq!(cut("ação", 3), "açã…");
     assert_eq!(cut("ação", 4), "ação");
+}
+
+#[test]
+fn the_exception_a_program_is_paused_at_is_told() {
+    let (mut harness, _program) = panel_of_one_stopped(true);
+    wait_for(&mut harness, "a.Lost: no order");
+    harness.get_by_label(t().debug.exception);
+
+    let (harness, _program) = panel();
+    assert!(harness.query_by_label(t().debug.exception).is_none());
 }

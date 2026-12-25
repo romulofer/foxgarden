@@ -238,7 +238,8 @@ const LAZY: u64 = 1_000;
 /// `lazy`, whose value has to be asked for. An expression comes to itself and
 /// the frame it was evaluated in, `bad` to an error, and after `endless()`
 /// nothing is answered any more. `completions` may come next. A step over a
-/// line ends 100 lines further up.
+/// line ends 100 lines further up. It stops for an exception where the first of
+/// `frames` is `thrown`.
 fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -273,7 +274,8 @@ fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
                 if is_stuck {
                     continue;
                 }
-                let body = json!({ "supportsCompletionsRequest": true, "targets": completions(request["arguments"]["text"].as_str().unwrap_or_default()),
+                let body = json!({ "supportsCompletionsRequest": true, "supportsExceptionInfoRequest": true,
+                    "exceptionId": "a.Lost", "description": "\"a.Lost: no order\"", "targets": completions(request["arguments"]["text"].as_str().unwrap_or_default()),
                     "stackFrames": frames, "scopes": [scope], "variables": variables,
                     "result": format!("{expression} in {}", number("frameId")), "type": "int[]", "variablesReference": ELEMENTS, "indexedVariables": 250 });
                 send(json!({ "seq": 1, "type": "response", "request_seq": request["seq"], "success": expression != "bad",
@@ -281,7 +283,8 @@ fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
                 match command.as_str() {
                     "attach" => send(json!({ "seq": 2, "type": "event", "event": "initialized" })),
                     "configurationDone" if frames != json!([]) => {
-                        send(json!({ "seq": 3, "type": "event", "event": "stopped", "body": { "threadId": 7 } }))
+                        let reason = if frames[0]["thrown"] == true { "exception" } else { "breakpoint" };
+                        send(json!({ "seq": 3, "type": "event", "event": "stopped", "body": { "threadId": 7, "reason": reason } }))
                     }
                     "next" => {
                         for frame in frames.as_array_mut().unwrap() {
@@ -304,14 +307,8 @@ fn awaiting_program(adapter_port: u16) -> DebugState {
     let adapter = test_support::languages().debug_adapter_of("maven").unwrap().clone();
     DebugState {
         phase: Phase::AwaitingProgram,
-        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter, adapter_port: Some(adapter_port), stand_ins: StandIns::default(), making_stand_ins: None, wake: std::sync::Arc::new(|| ()) }),
-        last_sent_breakpoints: HashMap::new(),
-        completes: false,
-        notices: Vec::new(),
-        output: Vec::new(),
-        left_running: None,
-        stepping: None,
-        slow_watches: HashSet::new(),
+        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter, adapter_port: Some(adapter_port), stand_ins: StandIns::default(), making_stand_ins: None, wake: std::sync::Arc::new(|| ()), root: PathBuf::from("/p") }),
+        ..DebugState::default()
     }
 }
 
@@ -878,7 +875,7 @@ fn an_adapter_that_offers_no_completions_is_not_asked_for_any() {
     let (mut state, _program, asked) = paused_and_asked(json!([{ "id": 1, "name": "main" }]));
     settle(&mut state, &[]);
     asked.try_iter().for_each(drop);
-    state.completes = false;
+    state.capabilities.completions = false;
     state.complete("i", "");
     settle(&mut state, &[]);
     assert_eq!(asked.try_iter().count(), 0);
@@ -976,4 +973,94 @@ fn where_the_adapter_does_not_read_the_language_a_variables_value_is_not_evaluat
 
     state.sync_watches(&["lazy.field".to_string()]);
     assert_eq!(state.watched("lazy.field").unwrap().as_ref().unwrap().value, "1");
+}
+
+fn names_of(asked: &Receiver<(String, Value)>) -> Vec<String> {
+    asked.try_iter().map(|(command, _)| command).collect()
+}
+
+#[test]
+fn a_thrown_exception_is_told_and_shown_where_the_projects_code_met_it() {
+    let frame = |id: i64, path: &str| json!({ "id": id, "name": "f", "line": 4, "thrown": true, "source": { "path": path } });
+    let frames = json!([frame(1, "/usr/lib/a.py"), frame(2, "/p/.venv/lib/b.py"), frame(3, "/p/src/c.py"), frame(4, "/p/d.py")]);
+    let (mut state, _program, asked) = paused_and_asked(frames);
+    assert_eq!(state.exception(), Some(""), "not known yet");
+    settle(&mut state, &[]);
+
+    assert_eq!(state.exception(), Some("a.Lost: no order"));
+    assert_eq!(state.paused_location(), Some((Path::new("/p/src/c.py"), 3)));
+    assert_eq!(state.selected_frame(), 2);
+    assert_eq!(state.variables()[0].variables[0].name, "in_frame_3");
+    // java-debug runs the exception's `toString()`, after which it has to look
+    // at the frames anew.
+    let names = names_of(&asked);
+    let at = |name: &str| names.iter().position(|command| command == name).unwrap();
+    assert!(at("exceptionInfo") < at("scopes"), "{names:?}");
+
+    state.select_frame(0);
+    assert_eq!(state.paused_location(), Some((Path::new("/p/src/c.py"), 3)), "it is still paused there");
+}
+
+#[test]
+fn an_exception_outside_of_the_project_is_shown_where_it_was_thrown_and_a_breakpoint_tells_of_none() {
+    let thrown = json!([{ "id": 1, "name": "f", "line": 4, "thrown": true, "source": { "path": "/usr/lib/a.py" } }]);
+    let (state, _program) = paused_in(thrown);
+    assert_eq!(state.paused_location(), Some((Path::new("/usr/lib/a.py"), 3)));
+
+    let (state, _program) = paused_in(json!([{ "id": 1, "name": "f", "line": 4, "source": { "path": "/usr/lib/a.py" } }]));
+    assert_eq!(state.exception(), None);
+}
+
+#[test]
+fn the_exceptions_to_pause_on_are_sent_before_the_program_goes_on_and_when_they_change() {
+    let (port, asked) = agreeable_adapter(json!([{ "id": 1, "name": "f", "line": 4 }]));
+    let mut state = awaiting_program(port);
+    let mut lsp = LspState::default();
+    let mut pause_on = |state: &mut DebugState, filters: &[&str]| {
+        state.pause_on(&mut lsp, test_support::languages(), filters.iter().map(|filter| filter.to_string()).collect());
+    };
+    pause_on(&mut state, &["uncaught"]);
+    let _program = std::net::TcpStream::connect(("127.0.0.1", state.run.as_ref().unwrap().relay.port())).unwrap();
+    poll_until(&mut state, "the pause", DebugState::is_paused);
+    settle(&mut state, &[]);
+    let names = names_of(&asked);
+    assert_eq!(names[..4], ["initialize", "attach", "setExceptionBreakpoints", "configurationDone"]);
+
+    pause_on(&mut state, &["uncaught"]);
+    pause_on(&mut state, &[]);
+    pause_on(&mut state, &[]);
+    // Answered after everything sent before it.
+    state.evaluate("x".to_string());
+    settle(&mut state, &[]);
+    let sent: Vec<Value> = asked.try_iter().filter(|(command, _)| command == "setExceptionBreakpoints").map(|(_, args)| args).collect();
+    assert_eq!(sent, [json!({ "filters": [] })]);
+}
+
+#[test]
+fn a_program_waits_until_the_server_knows_whose_exceptions_to_pass_over() {
+    let (port, _asked) = agreeable_adapter(json!([]));
+    let mut state = awaiting_program(port);
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.server_told = Some(ServerTold { exception_filters: vec!["caught".to_string()], rx: Some(rx) });
+    let _program = std::net::TcpStream::connect(("127.0.0.1", state.run.as_ref().unwrap().relay.port())).unwrap();
+    for _ in 0..5 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        state.pause_on(&mut LspState::default(), test_support::languages(), vec!["caught".to_string()]);
+        state.poll(test_support::languages(), std::iter::empty());
+        assert!(matches!(state.phase, Phase::AwaitingProgram));
+    }
+
+    tx.send(Ok(Value::Null)).unwrap();
+    state.pause_on(&mut LspState::default(), test_support::languages(), vec!["caught".to_string()]);
+    poll_until(&mut state, "the program", |state| !matches!(state.phase, Phase::AwaitingProgram));
+}
+
+#[test]
+fn an_exception_is_told_by_its_class_and_message_each_once() {
+    let told = |id: &str, description: &str| parse_exception(&json!({ "exceptionId": id, "description": description }));
+    assert_eq!(told("a.Lost", "\"a.Lost: no \"b\"\"").as_deref(), Some("a.Lost: no \"b\""));
+    assert_eq!(told("ValueError", "bad").as_deref(), Some("ValueError: bad"));
+    assert_eq!(told("ValueError", "").as_deref(), Some("ValueError"));
+    assert_eq!(told("ValueError      (note: x)", "bad").as_deref(), Some("ValueError (note: x): bad"));
+    assert_eq!(parse_exception(&json!({})), None);
 }

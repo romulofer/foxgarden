@@ -635,7 +635,7 @@ fn a_configuration_of_a_task_or_of_tests_reaches_the_build_tool_with_its_variabl
     assert_eq!(output(task), format!("ci in {}: -B verify -Dgreeting=hi there\n", root.join("api").display()));
 
     let all = RunConfig { env: env.clone(), ..RunConfig::of_tests("", " ") };
-    assert_eq!(output(all), format!("ci in {}: -B test\n", root.display()));
+    assert_eq!(output(all), format!("ci in {}: -B --fail-at-end test\n", root.display()));
     let one = output(RunConfig { env, vm_args: "-Xmx300m".to_string(), ..RunConfig::of_tests("", "a.B#c") });
     assert!(one.starts_with("ci in ") && one.contains("-Dtest=a.B#c") && one.contains("=-Xmx300m"), "{one}");
 }

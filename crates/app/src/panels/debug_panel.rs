@@ -51,6 +51,13 @@ pub fn show(
         return None;
     }
 
+    if let Some(exception) = state.exception() {
+        ui.strong(t().debug.exception);
+        let text = cut(if exception.is_empty() { t().debug.loading } else { exception }, SHOWN_CHARS);
+        ui.colored_label(ui.visuals().error_fg_color, text.as_ref()).on_hover_text(cut(exception, TOOLTIP_CHARS).as_ref());
+        ui.separator();
+    }
+
     ui.strong(t().debug.call_stack);
     let mut clicked = None;
     egui::ScrollArea::vertical()

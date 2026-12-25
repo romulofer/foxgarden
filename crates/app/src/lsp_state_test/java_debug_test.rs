@@ -77,6 +77,8 @@ struct Session {
     /// Breakpoints of a file that has no tab.
     closed: Option<(std::path::PathBuf, fg_core::Breakpoints)>,
     watches: Vec<String>,
+    /// The exceptions to pause on.
+    exceptions: Vec<&'static str>,
     settings: LspSettings,
     lsp: LspState,
     debug: DebugState,
@@ -125,6 +127,7 @@ impl Session {
             doc,
             closed: None,
             watches: Vec::new(),
+            exceptions: Vec::new(),
             settings,
             lsp,
             debug: DebugState::default(),
@@ -147,6 +150,7 @@ impl Session {
         let _ = self.lsp.sync(&self.settings, Some(self.dir.path()), docs, test_support::languages(), &noop_waker());
         self.build.poll();
         self.debug.reach_server(&mut self.lsp);
+        self.debug.pause_on(&mut self.lsp, test_support::languages(), self.exceptions.iter().map(|filter| filter.to_string()).collect());
         let closed = self.closed.iter().map(|(path, breakpoints)| (path.as_path(), breakpoints));
         let breakpoints = closed.chain([(self.doc.path.as_path(), &self.doc.breakpoints)]);
         self.debug.poll(test_support::languages(), breakpoints.clone());
@@ -1183,4 +1187,56 @@ fn java_debug_against_a_real_server_finds_kotlins_captured_and_outer_variables()
     assert_eq!(session.point_at("$left").as_deref(), Some("left: 3"));
     assert_eq!(session.point_at("this@Shop.name").as_deref(), Some("name: \"tea\""));
     session.continue_to_the_end();
+}
+
+/// Throws one that it catches (line 6), one that is the JDK's own affair
+/// (line 11), and one that nothing catches (line 14), in a thread's end.
+const THROWS: &str = r#"package com.example;
+
+public class Main {
+    static int number(String text) {
+        try {
+            return Integer.parseInt(text);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+    public static void main(String[] args) throws Exception {
+        try { Class.forName("nowhere.Nothing"); } catch (ClassNotFoundException e) { System.out.println("no class"); }
+        System.out.println("number " + number("x"));
+        System.out.println("number " + number("y"));
+        java.util.Optional.empty().orElseThrow(() -> new IllegalStateException("nothing \"there\""));
+    }
+}
+"#;
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_pauses_on_the_exceptions_chosen() {
+    let main = "src/main/java/com/example/Main.java";
+    let mut session = Session::open("maven", &[("pom.xml", POM), (main, THROWS)], main, 0);
+    session.doc.breakpoints.clear();
+    session.exceptions = vec!["caught", "uncaught"];
+    let port = session.debug_port();
+    let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
+    session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
+
+    // Thrown in the JDK, shown where the project called it.
+    session.wait_for_pause_at(5);
+    session.wait_for_variable("text");
+    assert_eq!(session.debug.exception(), Some("java.lang.NumberFormatException: For input string: \"x\""));
+    assert!(session.debug.selected_frame() > 0 && session.debug.call_stack()[0].name.contains("Integer.parseInt"), "{}", session.debug.call_stack()[0].name);
+    assert_eq!(session.evaluate("text.length()").unwrap().value, "1");
+    assert!(session.build.output().contains("no class"), "passed over");
+
+    session.exceptions = vec!["uncaught"];
+    session.frame();
+    session.wait("the server's answer", |s| s.debug.knows_what_to_pause_on());
+    session.debug.continue_();
+    session.wait_for_pause_at(14);
+    assert_eq!(session.debug.exception().map(|told| told.is_empty()), Some(true), "still to be told");
+    session.wait("what it is", |s| s.debug.exception().is_some_and(|told| !told.is_empty()));
+    assert_eq!(session.debug.exception(), Some("java.lang.IllegalStateException: nothing \"there\""));
+    session.continue_to_the_end();
+    assert_eq!(session.build.output().matches("number 0").count(), 2, "{}", session.build.output());
 }

@@ -858,6 +858,14 @@ impl Registry {
         self.extensions[*owner].debug_attach_arguments(adapter_id, attach)
     }
 
+    /// What the language server that runs `adapter_id` is told before the
+    /// adapter is to pause on the exceptions `filters` name, according to the
+    /// extension that owns it.
+    pub fn debug_exception_settings(&self, adapter_id: &str, filters: &[String]) -> Option<crate::ServerCommand> {
+        let (_, owner) = self.debug_adapters.iter().find(|(adapter, _)| adapter.adapter_id == adapter_id)?;
+        self.extensions[*owner].debug_exception_settings(adapter_id, filters)
+    }
+
     /// A log point's `message` as `adapter_id` must be sent it, according to
     /// the extension that owns it.
     pub fn debug_log_message(&self, adapter_id: &str, message: &str) -> String {

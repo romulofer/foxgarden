@@ -97,10 +97,51 @@ enum Phase {
     Attached {
         session: DapSession,
         paused: Option<Box<PausedFrame>>,
-        stack_trace_rx: Option<(i64, Receiver<DapResult>)>,
+        stack_trace_rx: Option<Stopping>,
         var_fetch: VarFetch,
     },
     Failed(String),
+}
+
+/// A thread that has stopped, until the adapter has said where.
+struct Stopping {
+    thread_id: i64,
+    /// Where it is because an exception was thrown there.
+    thrown: Option<Thrown>,
+    rx: Receiver<DapResult>,
+}
+
+/// The exception a program is paused at.
+struct Thrown {
+    /// What it is and says, as far as that is known.
+    text: String,
+    /// The adapter knows more, and is still to be asked. java-debug runs the
+    /// exception's `toString()` for it.
+    wanted: bool,
+    rx: Option<Receiver<DapResult>>,
+}
+
+impl Thrown {
+    /// Told by a `stopped` event's `body`; `explained` when the adapter answers
+    /// `exceptionInfo`.
+    fn told_by(body: &Value, explained: bool) -> Option<Self> {
+        let text = |key: &str| body.get(key).and_then(Value::as_str);
+        (text("reason") == Some("exception")).then(|| Self {
+            text: text("text").or_else(|| text("description")).unwrap_or_default().to_string(),
+            wanted: explained,
+            rx: None,
+        })
+    }
+
+    fn poll(&mut self) {
+        let Some(rx) = &self.rx else { return };
+        match rx.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Ok(Ok(body)) => self.text = parse_exception(&body).unwrap_or(std::mem::take(&mut self.text)),
+            Ok(Err(_)) | Err(TryRecvError::Disconnected) => {}
+        }
+        self.rx = None;
+    }
 }
 
 /// `attach` has been sent; waiting for *both* its own response and the
@@ -127,7 +168,11 @@ struct Attaching {
 struct PausedFrame {
     thread_id: i64,
     stack: Vec<StackFrameSummary>,
-    /// The frame of `stack` whose variables are shown, the top one at first.
+    /// The frame of `stack` the pause is shown in: the top one, or for an
+    /// exception the first in the project's own code.
+    shown_in: usize,
+    thrown: Option<Thrown>,
+    /// The frame of `stack` whose variables are shown, `shown_in` at first.
     selected: usize,
     variables: Vec<VariableGroup>,
     /// What the variables the user expanded hold, by `VariableEntry::reference`.
@@ -156,10 +201,14 @@ struct PausedFrame {
 }
 
 impl PausedFrame {
-    fn new(thread_id: i64, stack: Vec<StackFrameSummary>) -> Self {
+    fn new(thread_id: i64, stack: Vec<StackFrameSummary>, thrown: Option<Thrown>, root: &Path) -> Self {
+        let is_projects = |frame: &StackFrameSummary| frame.location.as_ref().is_some_and(|location| location.is_in(root));
+        let shown_in = thrown.as_ref().and_then(|_| stack.iter().position(is_projects)).unwrap_or(0);
         Self {
             thread_id,
-            selected: 0,
+            shown_in,
+            thrown,
+            selected: shown_in,
             variables: Vec::new(),
             children: HashMap::new(),
             variables_fetched: stack.is_empty(),
@@ -182,6 +231,7 @@ impl PausedFrame {
     /// until all it was asked for before is over.
     fn is_asking(&self, var_fetch: &VarFetch) -> bool {
         self.evaluating.is_some()
+            || self.thrown.as_ref().is_some_and(|thrown| thrown.rx.is_some())
             || self.completing.is_some()
             || !matches!(var_fetch, VarFetch::Idle)
             || self.children.values().any(|children| children.rx.is_some())
@@ -192,6 +242,13 @@ impl PausedFrame {
     fn ask_next(&mut self, session: &mut DapSession, var_fetch: &mut VarFetch, watch: Option<&str>) {
         if self.is_asking(var_fetch) {
             return;
+        }
+        if let Some(thrown) = self.thrown.as_mut().filter(|thrown| thrown.wanted) {
+            thrown.wanted = false;
+            thrown.rx = session.send_request("exceptionInfo", json!({ "threadId": self.thread_id })).ok();
+            if thrown.rx.is_some() {
+                return;
+            }
         }
         let Some(frame) = self.stack.get(self.selected) else { return };
         // `variables_fetched` (not `var_fetch == Idle`, which is also true
@@ -386,7 +443,7 @@ impl PausedFrame {
     }
 
     fn location(&self) -> Option<&SourceLocation> {
-        self.stack.first()?.location.as_ref()
+        self.stack.get(self.shown_in)?.location.as_ref()
     }
 }
 
@@ -402,6 +459,15 @@ pub struct SourceLocation {
     /// The virtual document `path` holds, for a library class.
     pub virtual_uri: Option<String>,
     pub line: usize,
+}
+
+impl SourceLocation {
+    /// Whether it is in a file of the project at `root`, not in what is
+    /// installed there (`.venv`).
+    fn is_in(&self, root: &Path) -> bool {
+        self.virtual_uri.is_none()
+            && self.path.strip_prefix(root).is_ok_and(|inside| !inside.iter().any(|part| part.to_string_lossy().starts_with('.')))
+    }
 }
 
 /// One frame of a real `stackTrace` response, for the call-stack panel
@@ -652,21 +718,44 @@ struct Run {
     making_stand_ins: Option<Receiver<std::io::Result<StandIns>>>,
     /// Called when the adapter sends something, for `poll` to be.
     wake: Waker,
+    /// The project's folder.
+    root: PathBuf,
+}
+
+/// What the adapter of the program being debugged was told.
+#[derive(Default)]
+struct Sent {
+    /// Each file's last set, so that only a file whose set has changed since is
+    /// sent again (`sync_breakpoints`).
+    breakpoints: HashMap<PathBuf, Breakpoints>,
+    /// The exceptions it pauses on, none until told.
+    exception_filters: Vec<String>,
+}
+
+/// What an adapter answers beyond what all do.
+#[derive(Default)]
+struct Capabilities {
+    completions: bool,
+    exception_info: bool,
+}
+
+/// What the language server that runs the adapter was told of the exceptions to
+/// pause on (`Extension::debug_exception_settings`).
+struct ServerTold {
+    exception_filters: Vec<String>,
+    /// Its answer, still to come.
+    rx: Option<Receiver<Result<Value, ResponseError>>>,
 }
 
 pub struct DebugState {
     phase: Phase,
     /// `Some` from `start` until the session ends.
     run: Option<Run>,
-    /// The last `breakpoints` set actually sent to the adapter for each
-    /// file, keyed by path (`PLAN.md` Track 23 Phase 2) — lets
-    /// `sync_breakpoints` re-send only files whose set genuinely changed
-    /// since the last send, rather than the whole open-tabs list every
-    /// frame. Reset to empty on every `start` (a fresh session has told the
-    /// adapter nothing yet, even if the previous session had).
-    last_sent_breakpoints: HashMap<PathBuf, Breakpoints>,
-    /// Whether the adapter answers `completions`.
-    completes: bool,
+    sent: Sent,
+    capabilities: Capabilities,
+    /// The exceptions to pause on (`pause_on`).
+    exception_filters: Vec<String>,
+    server_told: Option<ServerTold>,
     /// What the adapter asked to tell the user, until `take_notices`.
     notices: Vec<String>,
     /// The lines log points printed, until `take_output`.
@@ -685,8 +774,10 @@ impl Default for DebugState {
         Self {
             phase: Phase::Idle,
             run: None,
-            last_sent_breakpoints: HashMap::new(),
-            completes: false,
+            sent: Sent::default(),
+            capabilities: Capabilities::default(),
+            exception_filters: Vec::new(),
+            server_told: None,
             notices: Vec::new(),
             output: Vec::new(),
             left_running: None,
@@ -768,6 +859,18 @@ impl DebugState {
         !matches!(self.phase, Phase::Idle | Phase::Failed(_))
     }
 
+    /// Whether the exceptions last given to `pause_on` are those the program
+    /// pauses on by now.
+    #[cfg(test)]
+    pub fn knows_what_to_pause_on(&self) -> bool {
+        self.sent.exception_filters == self.exception_filters
+    }
+
+    /// The adapter of the session there is.
+    pub fn adapter(&self) -> Option<&DebugAdapterContribution> {
+        self.run.as_ref().map(|run| &run.adapter)
+    }
+
     /// Kicks off a new debug session and returns the port the program to debug
     /// must connect to (`Extension::debug_command`), which the caller then has
     /// `tool` start. The language server that has the adapter is started for the
@@ -812,8 +915,9 @@ impl DebugState {
             rx
         });
         let port = relay.port();
-        self.last_sent_breakpoints.clear();
-        self.run = Some(Run { relay, adapter, adapter_port: None, stand_ins: StandIns::default(), making_stand_ins, wake });
+        self.sent = Sent::default();
+        self.server_told = None;
+        self.run = Some(Run { relay, adapter, adapter_port: None, stand_ins: StandIns::default(), making_stand_ins, wake, root: root.to_path_buf() });
         self.phase = phase;
         self.reach_server(lsp);
         Ok(port)
@@ -878,10 +982,10 @@ impl DebugState {
             Phase::RequestingPort { rx, command } => self.poll_requesting_port(rx, command),
             Phase::AwaitingProgram => self.poll_awaiting_program(registry),
             Phase::AwaitingInitializeResponse { session, rx, attach_args } => {
-                poll_awaiting_initialize(session, rx, attach_args, &mut self.completes, &self.run)
+                poll_awaiting_initialize(session, rx, attach_args, &mut self.capabilities, &self.run)
             }
             Phase::Attaching(attaching) => match &self.run {
-                Some(run) => poll_attaching(attaching, breakpoints, &mut self.last_sent_breakpoints, run, registry),
+                Some(run) => poll_attaching(attaching, breakpoints, &self.exception_filters, &mut self.sent, run, registry),
                 None => Phase::Idle,
             },
             Phase::AwaitingConfigurationDone { session, rx } => poll_awaiting_configuration_done(session, rx),
@@ -896,7 +1000,8 @@ impl DebugState {
                     output: &mut self.output,
                     left_running: &mut self.left_running,
                     stepping: &mut self.stepping,
-                    stand_ins: self.run.as_ref().map(|run| &run.stand_ins),
+                    run: self.run.as_ref(),
+                    explains_exceptions: self.capabilities.exception_info,
                 };
                 poll_attached(registry, session, paused, stack_trace_rx, var_fetch, told)
             }
@@ -965,9 +1070,13 @@ impl DebugState {
 
     /// Attaches to the next program that has connected to the relay, if any.
     fn poll_awaiting_program(&mut self, registry: &Registry) -> Phase {
-        let Some(Run { relay, adapter, adapter_port, stand_ins, making_stand_ins, wake }) = &mut self.run else {
+        let Some(Run { relay, adapter, adapter_port, stand_ins, making_stand_ins, wake, .. }) = &mut self.run else {
             return Phase::Idle;
         };
+        // Otherwise it could pause on what is to be passed over.
+        if self.server_told.as_ref().is_some_and(|told| told.rx.is_some()) {
+            return Phase::AwaitingProgram;
+        }
         // An adapter that is its own process has debugged its program: only the
         // end of the run is still to come.
         let Some(adapter_port) = adapter_port else { return Phase::AwaitingProgram };
@@ -986,7 +1095,7 @@ impl DebugState {
             Err(error) => return Phase::Failed(format!("lost the program to debug: {error}")),
         };
         // This program's adapter session has been told nothing yet.
-        self.last_sent_breakpoints.clear();
+        self.sent = Sent::default();
         let attach_args = match attach_arguments(registry, adapter, port, stand_ins.roots().to_vec()) {
             Ok(attach_args) => attach_args,
             Err(error) => return Phase::Failed(error),
@@ -1028,6 +1137,12 @@ impl DebugState {
             Phase::Attached { paused, .. } => paused.as_deref(),
             _ => None,
         }
+    }
+
+    /// What the exception the program is paused at is and says; empty while
+    /// that is not known.
+    pub fn exception(&self) -> Option<&str> {
+        self.paused_frame()?.thrown.as_ref().map(|thrown| thrown.text.as_str())
     }
 
     /// The full call stack of the frame the debuggee is currently paused
@@ -1084,7 +1199,7 @@ impl DebugState {
     /// `rest`, the two sides of the caret; `completions` has it once it is
     /// there. The last call wins.
     pub fn complete(&mut self, typed: &str, rest: &str) {
-        if self.completes
+        if self.capabilities.completions
             && let Phase::Attached { session, paused: Some(frame), var_fetch, .. } = &mut self.phase
         {
             frame.to_complete = Some((typed.to_string(), rest.to_string()));
@@ -1253,12 +1368,37 @@ impl DebugState {
         };
         let adapter = Adapter::of(registry, run);
         let current = current.filter(|(path, _)| adapter.debugs(path));
-        for (path, lines) in breakpoints_to_resend(&self.last_sent_breakpoints, current) {
-            if let Some(kept) = self.last_sent_breakpoints.get(&path).and_then(|sent| without_recounted(sent, &lines)) {
+        for (path, lines) in breakpoints_to_resend(&self.sent.breakpoints, current) {
+            if let Some(kept) = self.sent.breakpoints.get(&path).and_then(|sent| without_recounted(sent, &lines)) {
                 adapter.send_breakpoints(session, &path, &kept);
             }
             adapter.send_breakpoints(session, &path, &lines);
-            self.last_sent_breakpoints.insert(path, lines);
+            self.sent.breakpoints.insert(path, lines);
+        }
+    }
+
+    /// Has the program pause on the exceptions `filters` name
+    /// (`DebugAdapterContribution::exception_filters`), this one and those the
+    /// run still starts. Called once a frame before `poll`, so a change in the
+    /// middle of a session counts at once.
+    pub fn pause_on(&mut self, lsp: &mut LspState, registry: &Registry, filters: Vec<String>) {
+        let Some(run) = &self.run else { return };
+        self.exception_filters = filters;
+        // The server is ready from when it gave the adapter's port.
+        if run.adapter_port.is_some() && self.server_told.as_ref().is_none_or(|told| told.exception_filters != self.exception_filters) {
+            let settings = registry.debug_exception_settings(&run.adapter.adapter_id, &self.exception_filters);
+            let rx = settings.and_then(|settings| lsp.request_command(&run.adapter.language_id, &settings));
+            self.server_told = Some(ServerTold { exception_filters: self.exception_filters.clone(), rx });
+        }
+        if let Some(told) = &mut self.server_told
+            && told.rx.as_ref().is_some_and(|rx| !matches!(rx.try_recv(), Err(TryRecvError::Empty)))
+        {
+            told.rx = None;
+        }
+        if let Phase::Attached { session, .. } = &mut self.phase
+            && self.server_told.as_ref().is_none_or(|told| told.rx.is_none())
+        {
+            send_exception_filters(session, &self.exception_filters, &mut self.sent);
         }
     }
 }
@@ -1399,12 +1539,16 @@ fn poll_awaiting_initialize(
     session: DapSession,
     rx: Receiver<DapResult>,
     attach_args: Value,
-    completes: &mut bool,
+    capable_of: &mut Capabilities,
     run: &Option<Run>,
 ) -> Phase {
     match rx.try_recv() {
         Ok(Ok(capabilities)) => {
-            *completes = capabilities.get("supportsCompletionsRequest").and_then(Value::as_bool).unwrap_or(false);
+            let supports = |request: &str| capabilities.get(request).and_then(Value::as_bool).unwrap_or(false);
+            *capable_of = Capabilities {
+                completions: supports("supportsCompletionsRequest"),
+                exception_info: supports("supportsExceptionInfoRequest"),
+            };
             attach(session, attach_args)
         }
         Ok(Err(message)) => Phase::Failed(format!("DAP initialize failed: {message}")),
@@ -1432,14 +1576,23 @@ fn attach(mut session: DapSession, attach_args: Value) -> Phase {
     }
 }
 
-/// `breakpoints` are sent the instant `initialized` arrives, deliberately
-/// *before* `configurationDone`: the adapter resumes the program as soon as that
+/// Tells the adapter which exceptions to pause on, unless it knows.
+fn send_exception_filters(session: &mut DapSession, filters: &[String], sent: &mut Sent) {
+    if sent.exception_filters != filters {
+        let _ = session.send_request("setExceptionBreakpoints", json!({ "filters": filters }));
+        sent.exception_filters = filters.to_vec();
+    }
+}
+
+/// `breakpoints` and `exception_filters` are sent the instant `initialized`
+/// arrives, deliberately *before* `configurationDone`: the adapter resumes the program as soon as that
 /// lands, so a breakpoint on an early line would otherwise race the program
 /// actually reaching it.
 fn poll_attaching<'a>(
     mut attaching: Attaching,
     breakpoints: impl Iterator<Item = (&'a Path, &'a Breakpoints)>,
-    last_sent_breakpoints: &mut HashMap<PathBuf, Breakpoints>,
+    exception_filters: &[String],
+    sent: &mut Sent,
     run: &Run,
     registry: &Registry,
 ) -> Phase {
@@ -1467,8 +1620,9 @@ fn poll_attaching<'a>(
         let adapter = Adapter::of(registry, run);
         for (path, lines) in breakpoints.filter(|(path, lines)| !lines.is_empty() && adapter.debugs(path)) {
             adapter.send_breakpoints(&mut attaching.session, path, lines);
-            last_sent_breakpoints.insert(path.to_path_buf(), lines.clone());
+            sent.breakpoints.insert(path.to_path_buf(), lines.clone());
         }
+        send_exception_filters(&mut attaching.session, exception_filters, sent);
     }
     match attaching.attach_rx.try_recv() {
         Ok(Ok(_)) => attaching.attach_done = true,
@@ -1518,14 +1672,15 @@ struct Told<'a> {
     output: &'a mut Vec<String>,
     left_running: &'a mut Option<Evaluation>,
     stepping: &'a mut Option<Step>,
-    stand_ins: Option<&'a StandIns>,
+    run: Option<&'a Run>,
+    explains_exceptions: bool,
 }
 
 fn poll_attached(
     registry: &Registry,
     mut session: DapSession,
     mut paused: Option<Box<PausedFrame>>,
-    mut stack_trace_rx: Option<(i64, Receiver<DapResult>)>,
+    mut stack_trace_rx: Option<Stopping>,
     mut var_fetch: VarFetch,
     told: Told,
 ) -> Phase {
@@ -1544,7 +1699,7 @@ fn poll_attached(
                     // Phase 2 only ever asked for the top frame.
                     let args = json!({ "threadId": thread_id, "startFrame": 0 });
                     if let Ok(rx) = session.send_request("stackTrace", args) {
-                        stack_trace_rx = Some((thread_id, rx));
+                        stack_trace_rx = Some(Stopping { thread_id, thrown: Thrown::told_by(&body, told.explains_exceptions), rx });
                     }
                     var_fetch = VarFetch::Idle;
                 }
@@ -1569,12 +1724,12 @@ fn poll_attached(
             _ => {}
         }
     }
-    if let Some((thread_id, rx)) = &stack_trace_rx {
+    if let Some(Stopping { thread_id, thrown, rx }) = &mut stack_trace_rx {
         match rx.try_recv() {
             Ok(reply) => {
                 let mut stack = reply.map(|body| parse_call_stack(&body, registry)).unwrap_or_default();
-                if let Some(stand_ins) = told.stand_ins {
-                    stack.iter_mut().for_each(|frame| find_source(frame, stand_ins));
+                if let Some(run) = told.run {
+                    stack.iter_mut().for_each(|frame| find_source(frame, &run.stand_ins));
                 }
                 let step = told.stepping.filter(|step| step.since.elapsed() < STEP_TIME_LIMIT);
                 if let Some(step) = step.filter(|_| stack.first().is_some_and(|frame| frame.is_inlined)) {
@@ -1583,7 +1738,8 @@ fn poll_attached(
                     return Phase::Attached { session, paused: None, stack_trace_rx: None, var_fetch: VarFetch::Idle };
                 }
                 *told.stepping = None;
-                let last = paused.replace(Box::new(PausedFrame::new(*thread_id, stack)));
+                let root = told.run.map_or(Path::new(""), |run| &run.root);
+                let last = paused.replace(Box::new(PausedFrame::new(*thread_id, stack, thrown.take(), root)));
                 if let Some(evaluating) = last.and_then(|frame| frame.evaluating) {
                     *told.left_running = Some(evaluating);
                 }
@@ -1594,6 +1750,9 @@ fn poll_attached(
         }
     }
     if let Some(frame) = paused.as_mut() {
+        if let Some(thrown) = &mut frame.thrown {
+            thrown.poll();
+        }
         var_fetch = poll_var_fetch(&mut session, var_fetch, frame);
         for children in frame.children.values_mut() {
             poll_children(children);
@@ -1869,6 +2028,22 @@ fn parse_completions(body: &Value) -> Vec<CompletionTarget> {
             })
         })
         .collect()
+}
+
+/// What an `exceptionInfo` response says the exception is: its class and message.
+fn parse_exception(body: &Value) -> Option<String> {
+    let text = |key: &str| body.get(key).and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty());
+    // java-debug gives the `toString()`, as a literal: `"a.B: message"`.
+    let said = text("description").map(|said| said.strip_prefix('"').and_then(|said| said.strip_suffix('"')).unwrap_or(said));
+    // debugpy sets a note apart from the class with a run of spaces.
+    let id = text("exceptionId").map(|id| id.split_whitespace().collect::<Vec<_>>().join(" "));
+    Some(match (id, said) {
+        (Some(id), Some(said)) if said.starts_with(&id) => said.to_string(),
+        (Some(id), Some(said)) => format!("{id}: {said}"),
+        (Some(id), None) => id,
+        (None, Some(said)) => said.to_string(),
+        (None, None) => return None,
+    })
 }
 
 /// An `evaluate` response, as the variable to show for it.

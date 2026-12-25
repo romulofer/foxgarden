@@ -164,3 +164,27 @@ fn f9_sets_a_breakpoint_on_the_carets_line_and_takes_it_away() {
     app.press(Modifiers::NONE, Key::F9);
     assert!(app.app().state.open_tabs[0].breakpoints.is_empty());
 }
+
+#[test]
+fn the_run_menu_chooses_the_exceptions_to_pause_on() {
+    let mut app = E2e::launch(&[("App.java", APP), ("pom.xml", POM)]);
+    let filters = &test_support::languages().debug_adapter_of("maven").unwrap().exception_filters;
+    let label = |id: &str| {
+        let filter = filters.iter().find(|filter| filter.id == id).unwrap();
+        fg_extension::LocalizedText::pick(&filter.labels, fg_i18n::lang().tag()).unwrap()
+    };
+
+    app.menu(t().menu.run, t().menu.pause_on_exceptions);
+    app.click(label("caught"));
+    assert_eq!(app.app().state.exception_filters["java"], ["uncaught", "caught"]);
+    // The menu stays open: several may be wanted.
+    app.click(label("uncaught"));
+    assert_eq!(app.app().state.exception_filters["java"], ["caught"]);
+}
+
+#[test]
+fn a_project_nothing_debugs_offers_no_exceptions() {
+    let mut app = E2e::launch(&[("main.lua", "print(1)\n")]);
+    app.click_containing(t().menu.run);
+    assert!(!app.shows_containing(t().menu.pause_on_exceptions));
+}

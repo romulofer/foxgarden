@@ -49,6 +49,20 @@ def test_fails():
     assert add(Order(1, []), 1) == 2
 "#;
 
+const THROWS: &str = r#"import json
+
+
+def number(text):
+    try:
+        return int(text)
+    except ValueError:
+        return json.loads(text)
+
+
+number("{}")
+number("no")
+"#;
+
 struct Session {
     dir: tempfile::TempDir,
     doc: Document,
@@ -56,20 +70,22 @@ struct Session {
     debug: DebugState,
     build: BuildState,
     watches: Vec<String>,
+    /// The exceptions to pause on.
+    exceptions: Vec<&'static str>,
 }
 
 impl Session {
     fn open(open: &str, breakpoints: &[(usize, fg_core::Breakpoint)]) -> Self {
         test_support::install_grammars();
         let dir = test_support::tempdir();
-        for (name, content) in [("app.py", APP), ("test_app.py", TEST), ("pyproject.toml", "")] {
+        for (name, content) in [("app.py", APP), ("throws.py", THROWS), ("test_app.py", TEST), ("pyproject.toml", "")] {
             std::fs::write(dir.path().join(name), content).unwrap();
         }
         let environment = std::env::var("FOXGARDEN_PYTHON_VENV").expect("FOXGARDEN_PYTHON_VENV");
         std::os::unix::fs::symlink(environment, dir.path().join(".venv")).unwrap();
         let mut doc = Document::open(dir.path().join(open), test_support::languages()).unwrap();
         doc.breakpoints.extend(breakpoints.iter().cloned());
-        Self { dir, doc, lsp: LspState::default(), debug: DebugState::default(), build: BuildState::default(), watches: Vec::new() }
+        Self { dir, doc, lsp: LspState::default(), debug: DebugState::default(), build: BuildState::default(), watches: Vec::new(), exceptions: Vec::new() }
     }
 
     fn debug(&mut self, config: fg_core::RunConfig) {
@@ -88,6 +104,7 @@ impl Session {
     fn frame(&mut self) {
         self.build.poll();
         self.debug.reach_server(&mut self.lsp);
+        self.debug.pause_on(&mut self.lsp, test_support::languages(), self.exceptions.iter().map(|filter| filter.to_string()).collect());
         let breakpoints = [(self.doc.path.as_path(), &self.doc.breakpoints)].into_iter();
         self.debug.poll(test_support::languages(), breakpoints.clone());
         self.debug.sync_breakpoints(test_support::languages(), breakpoints);
@@ -243,4 +260,37 @@ fn python_debug_stopped_while_paused_leaves_no_process_behind() {
         assert!(Instant::now() < deadline, "something outlived Stop");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+#[ignore = "needs debugpy; set FOXGARDEN_PYTHON_VENV and run with --ignored"]
+fn python_debug_pauses_on_the_exceptions_chosen() {
+    let what = |session: &Session| session.debug.exception().map(str::to_string);
+    let mut session = Session::open("throws.py", &[]);
+    session.exceptions = vec!["uncaught"];
+    session.debug_app();
+    session.wait_for_pause_at(7);
+    let told = what(&session).unwrap();
+    assert!(told.contains("JSONDecodeError") && told.contains("Expecting value"), "{told}");
+    assert_eq!(session.evaluate("text"), Ok("'no'".to_string()));
+    let output = session.continue_to_the_end();
+    assert!(output.contains("Traceback"), "{output}");
+
+    let mut session = Session::open("throws.py", &[]);
+    session.exceptions = vec!["raised"];
+    session.debug_app();
+    session.wait_for_pause_at(5);
+    assert!(what(&session).unwrap().contains("ValueError: invalid literal"), "{:?}", what(&session));
+    session.exceptions.clear();
+    session.frame();
+    session.continue_to_the_end();
+
+    // pytest catches what a test throws.
+    let mut session = Session::open("test_app.py", &[]);
+    session.exceptions = vec!["userUnhandled"];
+    session.debug(fg_core::RunConfig::of_tests("", ""));
+    session.wait_for_pause_at(10);
+    assert!(what(&session).unwrap().contains("AssertionError"), "{:?}", what(&session));
+    let output = session.continue_to_the_end();
+    assert!(output.contains("Tests: 2 total, 1 passed, 1 failed"), "{output}");
 }

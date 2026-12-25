@@ -22,6 +22,7 @@ use crate::panels::bottom_dock::{self, BottomDock, BottomTab};
 use crate::panels::build_panel::{self, BuildPanelAction};
 use crate::panels::debug_panel;
 use crate::panels::debug_toolbar;
+use crate::panels::exception_filters;
 use crate::panels::git_diff::DiffState;
 use crate::panels::git_stage::{self, GitStageState};
 use crate::panels::go_to_file::{self, GoToFileState};
@@ -73,6 +74,8 @@ const BREAKPOINTS_KEY: &str = "breakpoints";
 const WATCHES_KEY: &str = "debug_watches";
 /// The run configuration chosen in each project, as a JSON object by its root.
 const CHOSEN_RUN_CONFIGS_KEY: &str = "chosen_run_configs";
+/// The exceptions the debugger pauses on, as a JSON object by adapter.
+const EXCEPTION_FILTERS_KEY: &str = "debug_exception_filters";
 
 const EDITOR_FONT_KEY: &str = "editor_font";
 const FONT_SIZE_KEY: &str = "font_size";
@@ -990,6 +993,9 @@ fn restore_session(
     if let Some(watches) = storage.get_string(WATCHES_KEY) {
         state.watches = serde_json::from_str(&watches).unwrap_or_default();
     }
+    if let Some(filters) = storage.get_string(EXCEPTION_FILTERS_KEY) {
+        state.exception_filters = serde_json::from_str(&filters).unwrap_or_default();
+    }
     if let Some(chosen) = storage.get_string(CHOSEN_RUN_CONFIGS_KEY) {
         state.chosen_run_configs = serde_json::from_str(&chosen).unwrap_or_default();
     }
@@ -1079,6 +1085,8 @@ fn persist_session(storage: &mut dyn eframe::Storage, state: &EditorState, recen
         .map(|(root, watches)| (root.to_string_lossy(), watches))
         .collect();
     storage.set_string(WATCHES_KEY, serde_json::to_string(&watches).unwrap_or_default());
+
+    storage.set_string(EXCEPTION_FILTERS_KEY, serde_json::to_string(&state.exception_filters).unwrap_or_default());
 
     let chosen: BTreeMap<_, _> =
         state.chosen_run_configs.iter().map(|(root, name)| (root.to_string_lossy(), name)).collect();
@@ -2772,7 +2780,12 @@ impl eframe::App for FoxGardenApp {
             // `self.debug_state` actually running.
             if self.debug_state.is_running() {
                 egui::Panel::top("debug_toolbar").show(ui, |ui| {
-                    debug_toolbar_outcome = debug_toolbar::show(ui, self.debug_state.is_paused());
+                    ui.horizontal(|ui| {
+                        debug_toolbar_outcome = debug_toolbar::show(ui, self.debug_state.is_paused());
+                        if let Some(adapter) = self.debug_state.adapter() {
+                            exception_filters::show(ui, &mut self.state, adapter);
+                        }
+                    });
                 });
             }
 
@@ -3332,6 +3345,10 @@ impl eframe::App for FoxGardenApp {
         self.config_properties.poll();
         self.build_state.poll();
         self.debug_state.reach_server(&mut self.lsp);
+        if let Some(adapter) = self.debug_state.adapter() {
+            let filters = exception_filters::chosen(&self.state, adapter);
+            self.debug_state.pause_on(&mut self.lsp, &self.state.languages, filters);
+        }
         self.debug_state.poll(&self.state.languages, self.state.breakpoints());
         if !self.build_state.is_debug_running() {
             self.debug_state.finish();

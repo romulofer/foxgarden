@@ -876,13 +876,23 @@ impl LspState {
         language_id: &str,
         command: &str,
     ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
+        self.request_command(language_id, &fg_extension::ServerCommand { command: command.to_string(), arguments: Vec::new() })
+    }
+
+    /// Has the server of `language_id` run `command`; `None` when it is not
+    /// ready.
+    pub fn request_command(
+        &mut self,
+        language_id: &str,
+        command: &fg_extension::ServerCommand,
+    ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
         let server_id = self.lang_to_server.get(language_id).cloned()?;
         let Slot::Ready { session, .. } = self.servers.get_mut(&server_id)? else {
             return None;
         };
         let params = lsp_types::ExecuteCommandParams {
-            command: command.to_string(),
-            arguments: Vec::new(),
+            command: command.command.clone(),
+            arguments: command.arguments.iter().filter_map(|json| serde_json::from_str(json).ok()).collect(),
             work_done_progress_params: Default::default(),
         };
         session

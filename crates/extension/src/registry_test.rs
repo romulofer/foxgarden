@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::{
     AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerRun, BuildTask, CommandSpec, FilenamePattern,
-    ArchiveKind, DebugAdapterContribution, DebugAdapterStart, DebugAttach, LatestVersionSource, RuntimeContribution, RuntimeInstall, ServerInstall,
+    ArchiveKind, ServerCommand, DebugAdapterContribution, DebugAdapterStart, DebugAttach, LatestVersionSource, RuntimeContribution, RuntimeInstall, ServerInstall,
     GrammarSource, InjectionContribution, LanguageContribution, NodeKinds, ProblemSeverity, ProfileEvent, ProfileRequest, ProfilerContribution,
 };
 
@@ -1188,6 +1188,7 @@ fn adapter(language_id: &str) -> DebugAdapterContribution {
         adapter_id: format!("{language_id}-dap"),
         start: DebugAdapterStart::LanguageServer { command: format!("{language_id}.startDebugging") },
         also_debugs: Vec::new(),
+        exception_filters: Vec::new(),
     }
 }
 
@@ -1220,6 +1221,10 @@ fn a_tools_programs_are_debugged_by_its_extensions_adapter_whose_owner_writes_th
         fn debug_attach_arguments(&self, adapter_id: &str, attach: &DebugAttach) -> Option<String> {
             (adapter_id == "elvish-dap").then(|| format!("{{\"port\":{}}}", attach.port))
         }
+        fn debug_exception_settings(&self, adapter_id: &str, filters: &[String]) -> Option<ServerCommand> {
+            let command = || ServerCommand { command: "elvish.passOver".to_string(), arguments: filters.to_vec() };
+            (adapter_id == "elvish-dap").then(command)
+        }
     }
     let mut registry = Registry::new();
     registry
@@ -1238,6 +1243,9 @@ fn a_tools_programs_are_debugged_by_its_extensions_adapter_whose_owner_writes_th
     assert_eq!(registry.debug_adapter_of("forge").unwrap().adapter_id, "elvish-dap");
     assert!(registry.debug_adapter_of("smash").is_none(), "no other extension's adapter knows what it runs");
     assert!(registry.debug_adapter_of("unknown").is_none());
+    let told = registry.debug_exception_settings("elvish-dap", &["thrown".to_string()]).unwrap();
+    assert_eq!((told.command.as_str(), told.arguments), ("elvish.passOver", vec!["thrown".to_string()]));
+    assert_eq!(registry.debug_exception_settings("dwarvish-dap", &[]), None);
     let command = registry.debug_adapter_command("elvish-dap", Path::new("/forge")).unwrap().unwrap();
     assert_eq!((command.program.as_path(), command.cwd.as_path()), (Path::new("elv-dap"), Path::new("/forge")));
     assert!(registry.debug_adapter_command("dwarvish-dap", Path::new("/forge")).is_none());

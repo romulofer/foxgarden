@@ -181,6 +181,8 @@ pub struct Menu {
     pub docker_build_and_run: &'static str,
     pub docker_compose_up: &'static str,
     pub debug_project: &'static str,
+    /// A submenu: the kinds of exceptions the debugger pauses on.
+    pub pause_on_exceptions: &'static str,
     pub profile: &'static str,
 
     pub view: &'static str,
@@ -638,6 +640,8 @@ pub struct Common {
 /// The debugger's variables/call-stack panel (`debug_panel`), shown only
 /// while a session is live.
 pub struct Debug {
+    /// The heading over the exception the program is paused at.
+    pub exception: &'static str,
     /// Shown while a session is running but not stopped at a breakpoint.
     pub not_paused: &'static str,
     pub call_stack: &'static str,
@@ -745,6 +749,7 @@ pub const PT_BR: Strings = Strings {
         docker_build_and_run: "Docker: Construir e Executar",
         docker_compose_up: "Docker Compose: Subir",
         debug_project: "Depurar Projeto",
+        pause_on_exceptions: "Pausar em Exceções",
         profile: "Analisar Processo em Execução",
 
         view: "Exibir",
@@ -1075,6 +1080,7 @@ pub const PT_BR: Strings = Strings {
         debug_step_out: "Sair De",
     },
     debug: Debug {
+        exception: "Exceção",
         not_paused: "Não pausado.",
         call_stack: "Pilha de Chamadas",
         variables: "Variáveis",
@@ -1229,6 +1235,7 @@ pub const EN_US: Strings = Strings {
         docker_build_and_run: "Docker: Build & Run",
         docker_compose_up: "Docker Compose: Up",
         debug_project: "Debug Project",
+        pause_on_exceptions: "Pause on Exceptions",
         profile: "Profile Running Process",
 
         view: "View",
@@ -1559,6 +1566,7 @@ pub const EN_US: Strings = Strings {
         debug_step_out: "Step Out",
     },
     debug: Debug {
+        exception: "Exception",
         not_paused: "Not paused.",
         call_stack: "Call Stack",
         variables: "Variables",

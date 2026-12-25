@@ -5,6 +5,7 @@ use fg_i18n::{Lang, msg, t};
 use syntax::{IncrementalParser, Scope};
 
 use super::bottom_dock::{BottomDock, BottomTab};
+use super::exception_filters;
 use super::run_configs;
 use super::side_panel::SidePanelState;
 use super::tabs;
@@ -147,6 +148,13 @@ fn show_configuration_choice(ui: &mut egui::Ui, state: &mut EditorState) {
             }
         }
     });
+}
+
+/// Which exceptions the debugger of the project's build tool pauses on.
+fn show_exception_filters(ui: &mut egui::Ui, state: &mut EditorState) {
+    let tool = state.project.as_ref().and_then(|project| state.languages.detect_build_tool(&project.root));
+    let Some(adapter) = tool.and_then(|tool| state.languages.debug_adapter_of(tool.id).cloned()) else { return };
+    exception_filters::show(ui, state, &adapter);
 }
 
 /// One analyzer's Tools menu entry: what to call it and whether a scan of it
@@ -719,6 +727,7 @@ pub fn show(
                 outcome.debug_request = true;
                 ui.close();
             }
+            show_exception_filters(ui, state);
             // Profiling attaches to the already-launched `java` run, so —
             // unlike the mutually-exclusive Build/Run/Test entries above — it
             // is deliberately *not* gated by `any_running`: a Run being in

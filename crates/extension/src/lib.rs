@@ -505,6 +505,27 @@ pub struct DebugAdapterContribution {
     /// with breakpoints, and evaluates no expression of theirs, so they have no
     /// conditions and no log points.
     pub also_debugs: Vec<LanguageId>,
+    /// The exceptions it can pause on, for the user to choose from.
+    pub exception_filters: Vec<ExceptionFilter>,
+}
+
+/// A kind of exception a debug adapter can pause on where it is thrown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExceptionFilter {
+    /// What the DAP request `setExceptionBreakpoints` calls it.
+    pub id: String,
+    /// What it is called in the menu, by language.
+    pub labels: Vec<LocalizedText>,
+    /// Whether it is chosen until the user says otherwise.
+    pub is_default: bool,
+}
+
+/// A command for a language server (`workspace/executeCommand`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerCommand {
+    pub command: String,
+    /// Its arguments, as unparsed JSON.
+    pub arguments: Vec<String>,
 }
 
 /// How a debug adapter is started, and which of the two, it or the program to
@@ -620,6 +641,14 @@ pub trait Extension: Send + Sync {
     /// their values, as debug adapter `adapter_id` must be sent it for the rest
     /// to be printed as typed. `None` — the default — sends it unchanged.
     fn debug_log_message(&self, _adapter_id: &str, _message: &str) -> Option<String> {
+        None
+    }
+
+    /// What to tell the language server that runs debug adapter `adapter_id`
+    /// before the adapter is told to pause on the exceptions `filters` name
+    /// ([`ExceptionFilter::id`]), such as whose are to be passed over. `None`,
+    /// the default, when there is nothing to tell.
+    fn debug_exception_settings(&self, _adapter_id: &str, _filters: &[String]) -> Option<ServerCommand> {
         None
     }
 
