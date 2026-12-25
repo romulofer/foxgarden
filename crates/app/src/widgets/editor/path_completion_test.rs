@@ -97,6 +97,25 @@ fn a_path_relative_to_no_file_lists_packages_and_the_folders_with_a_name() {
     assert_eq!(labels(&items), ["task"]);
 }
 
+/// Two extensions answer for one language, and a relative path has a name that
+/// is no file.
+#[test]
+fn the_modules_of_a_framework_are_listed_with_the_packages() {
+    install_grammars();
+    let dir = tempdir();
+    let current = write_file(dir.path(), "src/routes/+page.ts", "");
+    write_file(dir.path(), "src/routes/list.ts", "");
+    write_file(dir.path(), "package.json", r#"{"dependencies": {"@sveltejs/kit": "3"}}"#);
+    write_file(dir.path(), "node_modules/@sveltejs/kit/types/index.d.ts", "declare module '$app/state' {\n");
+
+    let (_, items) = candidates(&script_site(0..0), TYPESCRIPT, "", &current).expect("names");
+    assert_eq!(labels(&items), ["@sveltejs/kit", "$app/state"]);
+    let (anchor, items) = candidates(&script_site(0..7), TYPESCRIPT, "$app/st", &current).expect("the rest of a name");
+    assert_eq!((anchor, labels(&items)), (5, vec!["state"]));
+    let (_, items) = candidates(&script_site(0..2), TYPESCRIPT, "./", &current).expect("the folder");
+    assert_eq!(labels(&items), ["list", "$types"]);
+}
+
 #[test]
 fn a_named_folder_lists_the_files_with_its_ending_and_each_name_once() {
     let dir = tempdir();

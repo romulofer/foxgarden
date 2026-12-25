@@ -192,6 +192,18 @@ fn an_import_path_goes_through_a_name_the_project_gives_a_folder_in_a_svelte_scr
     assert!(app.active_tab_text().contains("from '$lib/Card.svelte'"), "{}", app.active_tab_text());
 }
 
+#[test]
+fn a_node_module_is_imported_by_its_node_name() {
+    let source = "import { join } from ''\n";
+    let mut app = E2e::launch(&[("app.js", source)]);
+    app.click_tree("app.js");
+
+    app.type_into_active_tab("import { join } from '".len(), "node:pa");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert_eq!(app.active_tab_text(), "import { join } from 'node:path'\n");
+}
+
 /// The tag and attribute lists come from a language server, so they are
 /// covered by the widget's real-server tests (`markup_test.rs`).
 #[test]

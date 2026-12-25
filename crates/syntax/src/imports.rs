@@ -72,15 +72,17 @@ pub fn module_path_site(tree: &Tree, source: &str, language: Language, byte: usi
     })
 }
 
-/// What a module path in `file` that is not relative to it may go on with after
-/// `typed`, which is empty or ends with a `/`.
+/// What a module path in `file` may go on with after `typed`, which is empty or
+/// ends with a `/`, besides the files a relative one points to. Every extension
+/// is asked: a framework has modules of its own in a language it does not own.
 pub fn module_path_targets(language: Language, file: &Path, typed: &str) -> ModulePathTargets {
-    providers()
-        .extensions
-        .iter()
-        .map(|extension| extension.module_path_targets(language.id(), file, typed))
-        .find(|targets| *targets != ModulePathTargets::default())
-        .unwrap_or_default()
+    let mut all = ModulePathTargets::default();
+    for extension in &providers().extensions {
+        let targets = extension.module_path_targets(language.id(), file, typed);
+        all.names.extend(targets.names);
+        all.folders.extend(targets.folders);
+    }
+    all
 }
 
 #[cfg(test)]

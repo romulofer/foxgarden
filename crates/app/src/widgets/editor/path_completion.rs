@@ -69,7 +69,12 @@ pub(super) fn candidates(
     let anchor_byte = site.content.start + folder_part.len();
     if relative || !site.bare_names_are_packages {
         let folder = file.parent()?.join(folder_part);
-        return Some((anchor_byte, folder_entries(&folder, file, &site.implied_extensions)));
+        let mut entries = folder_entries(&folder, file, &site.implied_extensions);
+        if relative {
+            let names = syntax::module_path_targets(language, file, folder_part).names;
+            entries.extend(target_items(ModulePathTargets { names, folders: Vec::new() }, file, &[]));
+        }
+        return Some((anchor_byte, entries));
     }
     let targets = syntax::module_path_targets(language, file, folder_part);
     Some((anchor_byte, target_items(targets, file, &site.implied_extensions)))

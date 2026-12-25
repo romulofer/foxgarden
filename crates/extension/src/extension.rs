@@ -935,11 +935,12 @@ pub trait Extension: Send + Sync {
         None
     }
 
-    /// What a module path in `file` that is not relative to it may go on with,
-    /// after `typed`: all of it up to its last `/`, that one included, and
-    /// empty before the first. Asked on a keystroke, so it reads only the few
-    /// configuration files that tell. Empty for languages this extension does
-    /// not own.
+    /// What a module path in `file` may go on with, after `typed`: all of it up
+    /// to its last `/`, that one included, and empty before the first. Of a
+    /// relative one only the names count that are no file there, such as
+    /// generated ones. Asked on a keystroke, so it reads only the few
+    /// configuration files that tell. Every extension's answer counts, so one
+    /// may add to the paths of a language it does not own.
     fn module_path_targets(&self, _language_id: &str, _file: &Path, _typed: &str) -> ModulePathTargets {
         ModulePathTargets::default()
     }
