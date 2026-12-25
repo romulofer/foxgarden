@@ -1,0 +1,280 @@
+//! Where the items of the completion popup come from without a language server.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use fg_core::{Document, Language, Project};
+use syntax::{IncrementalParser, MemberView, Tree};
+
+use super::type_lookup::{KnownTypes, ParsedFile, TypeLookup, address_of};
+use crate::widgets::editor::completion::{CompletionItem, CompletionKind, CompletionState};
+use crate::widgets::editor::name_completion::Names;
+use crate::widgets::editor::templates;
+use crate::widgets::editor::templates::{UserTemplates, word_before_cursor};
+use crate::widgets::editor::text_offset::char_to_byte;
+
+/// The active language's live templates (from its extension) and any
+/// user-defined overrides for it (`custom_templates.for_language`) — the
+/// pairing both the Tab-trigger interception and the completion popup's
+/// `Template` candidate sourcing/acceptance need, factored out once a second
+/// and third call site wanted it.
+pub(super) fn language_template_tables(
+    language: Option<Language>,
+    custom_templates: &UserTemplates,
+) -> (Vec<templates::Template>, &[templates::UserTemplate]) {
+    match language {
+        Some(language) => (
+            syntax::language_snippets(language),
+            custom_templates.for_language(language.id()),
+        ),
+        None => (Vec::new(), &[]),
+    }
+}
+
+/// The popup for the word `current_run`, which starts at `anchor_byte`. Where
+/// it names something new, the names its type suggests come first and no
+/// template fits.
+pub(super) fn word_popup(
+    text: &str,
+    anchor_byte: usize,
+    current_run: &str,
+    language: Option<Language>,
+    parser: &Option<IncrementalParser>,
+    custom_templates: &UserTemplates,
+) -> CompletionState {
+    let mut candidates = word_completion_candidates(text, current_run, language, custom_templates);
+    let tree = parser.as_ref().and_then(|parser| parser.tree());
+    let new_names = tree.zip(language).and_then(|(tree, language)| syntax::declared_names(tree, text, language, anchor_byte));
+    let Some(new_names) = new_names else { return CompletionState::open_for_a_word(anchor_byte, candidates) };
+    candidates.retain(|item| item.kind != CompletionKind::Template && !new_names.contains(&item.label));
+    candidates.extend(new_names.into_iter().map(|label| CompletionItem {
+        label,
+        kind: CompletionKind::NewName,
+        detail: None,
+        has_params: false,
+        is_common: false,
+        lambda: None,
+        import: None,
+        written: None,
+    }));
+    CompletionState::open_for_a_new_name(anchor_byte, candidates)
+}
+
+/// Word-completion's real candidate source, fed into
+/// `CompletionState::open` by both the `Ctrl+Space` and just-typed-character
+/// triggers above: every distinct identifier-shaped token already in `text`
+/// (`templates::identifiers_in`, excluding `current_run` — the word
+/// currently being typed itself), the active language's live-template
+/// triggers (built-in + user-defined, plus the always-on global group) as
+/// `Template` candidates, and — Java/Kotlin only — the language's own
+/// keyword list as `Keyword` candidates.
+pub(super) fn word_completion_candidates(
+    text: &str,
+    current_run: &str,
+    language: Option<Language>,
+    custom_templates: &UserTemplates,
+) -> Vec<CompletionItem> {
+    let keywords = language.map(syntax::language_keywords).unwrap_or_default();
+    // A keyword the text has is listed once, as one.
+    let known: HashSet<&str> = keywords.iter().map(String::as_str).chain([current_run]).collect();
+    let mut candidates: Vec<CompletionItem> = templates::identifiers_in(text)
+        .into_iter()
+        .filter(|word| !known.contains(word.as_str()))
+        .map(|label| CompletionItem {
+            label,
+            kind: CompletionKind::Word,
+            detail: None,
+            has_params: false,
+            is_common: false,
+            lambda: None,
+            import: None,
+            written: None,
+        })
+        .collect();
+
+    let (language_templates, language_custom) = language_template_tables(language, custom_templates);
+    let template_labels = language_templates
+        .into_iter()
+        .map(|t| t.trigger)
+        .chain(language_custom.iter().map(|t| t.trigger.clone()))
+        .chain(templates::global_templates().into_iter().map(|t| t.trigger))
+        .chain(custom_templates.global.iter().map(|t| t.trigger.clone()));
+    candidates.extend(template_labels.map(|label| CompletionItem {
+        label,
+        kind: CompletionKind::Template,
+        detail: None,
+        has_params: false,
+        is_common: false,
+        lambda: None,
+        import: None,
+        written: None,
+    }));
+
+    candidates.extend(keywords.into_iter().map(|label| CompletionItem {
+        label,
+        kind: CompletionKind::Keyword,
+        detail: None,
+        has_params: false,
+        is_common: false,
+        lambda: None,
+        import: None,
+        written: None,
+    }));
+
+    candidates
+}
+
+/// Has `state`, the popup of a word, show the members it may name and what
+/// other files declare that starts like it, unless a language server tells of
+/// them.
+#[expect(clippy::too_many_arguments, reason = "all of it is `show`'s own state, asked while a popup is open")]
+pub(super) fn follow_names(
+    state: &mut CompletionState,
+    doc: &Document,
+    parser: &Option<IncrementalParser>,
+    project: Option<&Project>,
+    lsp: &crate::lsp_state::LspState,
+    config_properties: &crate::panels::config_properties::ConfigPropertiesState,
+    text: &str,
+    cursor_byte: usize,
+) {
+    let Some(tree) = parser.as_ref().and_then(|parser| parser.tree()) else { return };
+    let Some(language) = doc.language.filter(|_| !lsp.completion_server(doc).knows_the_project()) else { return };
+    let library = config_properties.type_library.library();
+    state.follow_members(text, library.as_ref().map(address_of), |byte| {
+        let free_members = config_properties.free_members.found();
+        let known = KnownTypes { project, library: library.as_deref(), free_members: &free_members, path: &doc.path };
+        implicit_members(language, tree, text, byte, known)
+    });
+    state.follow_names(text, cursor_byte, |word, byte| {
+        let free_members = config_properties.free_members.found();
+        let names = Names { free_members: &free_members, library: library.as_deref(), path: &doc.path };
+        names.fitting(word, tree, text, language, byte)
+    });
+}
+
+/// How the language's extension wants completion to work at `byte`, if the
+/// plain word rule does not fit there.
+pub(super) fn completion_site_at(
+    language: Option<Language>,
+    parser: &Option<IncrementalParser>,
+    text: &str,
+    byte: usize,
+) -> Option<fg_extension::CompletionSite> {
+    syntax::completion_site(parser.as_ref()?.tree()?, text, language?, byte)
+}
+
+/// The byte the word being typed at `cursor_char` starts at: the extension's
+/// answer, else the run of identifier characters before it.
+pub(super) fn completion_word_start(site: Option<fg_extension::CompletionSite>, text: &str, cursor_char: usize) -> usize {
+    match site {
+        Some(site) => site.word_start,
+        None => char_to_byte(text, word_before_cursor(text, cursor_char).start),
+    }
+}
+
+/// A popup holding only the language server's answer, empty until it lands.
+/// `None` when no server is running for the document.
+pub(super) fn server_popup(
+    doc: &mut Document,
+    lsp: &mut crate::lsp_state::LspState,
+    anchor_byte: usize,
+    cursor_byte: usize,
+) -> Option<CompletionState> {
+    let mut state = CompletionState::open(anchor_byte, Vec::new());
+    state.ask_server(doc, lsp, cursor_byte, crate::lsp_state::CompletionTrigger::Typing);
+    state.has_pending_lsp().then_some(state)
+}
+
+/// `text` as it will be once the member after the `.` ending at `byte` has a
+/// name, and its tree. A `.` with nothing after it can break the parse of the
+/// whole class around it (`this.` right before the method's `}`), which would
+/// then have no members to offer. `text` must be what `parser` last parsed.
+pub(super) fn with_a_member_named(parser: &mut IncrementalParser, text: &str, byte: usize) -> (Tree, String) {
+    let mut completed = text.to_string();
+    if !text[byte..].starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+        completed.insert(byte, 'x');
+    }
+    let tree = parser.parse_aside(&completed, syntax::diff_edit(text, &completed));
+    (tree, completed)
+}
+
+/// Whether a `.` typed after `before` asks for the members of what is there: a
+/// name, a call, a string or an indexed value, or one of these followed by `?`
+/// or `!` (`foo?.`, `foo!!.`). It may be on a line of its own, below them.
+pub(super) fn ends_a_receiver(before: &str) -> bool {
+    let trimmed = before.trim_end();
+    let blanks = &before[trimmed.len()..];
+    (blanks.is_empty() || blanks.contains('\n'))
+        && trimmed.ends_with(|c: char| {
+            c.is_alphanumeric() || matches!(c, '_' | ')' | ']' | '}' | '"' | '\'' | '`' | '?' | '!')
+        })
+}
+
+/// Dot-completion's candidates — the one entry point the trigger above
+/// calls. What is written before the `.`, of which `receiver` is the last
+/// word, is resolved by whichever extension models `language`
+/// (`syntax::receiver_type`): the type the cursor sits in for `this`, its
+/// supertype for `super`, a variable's declared type, or a type named itself
+/// (its static members), then the type of each member that follows. The last
+/// type's members come from this file, from the project file named after the
+/// type (`codegen::find_type_source_of_any`), be it in another language that
+/// `language` reads, or from the library, plus, for a value, the
+/// inherited ones found the same way and the functions of the project and its
+/// libraries that extend one of those types (`syntax::FreeMember`). Anything
+/// unresolvable, or without members, is
+/// `None`: don't open the popup, not an error. A language no extension models
+/// never resolves at all.
+pub(super) fn dot_completion_candidates(
+    language: Language,
+    tree: &Tree,
+    source: &str,
+    cursor_byte: usize,
+    receiver: &str,
+    known: KnownTypes,
+) -> Option<Vec<CompletionItem>> {
+    let found = syntax::receiver_type(tree, source, language, cursor_byte, receiver)?;
+    let edited = Rc::new(ParsedFile {
+        language,
+        tree: tree.clone(),
+        source: source.to_string(),
+    });
+    let types = TypeLookup::new(language, known, edited.clone()).seen_from(cursor_byte);
+    Some(types.offered(found, &edited)?).filter(|items| !items.is_empty())
+}
+
+/// What the word that starts at `byte` may name without a receiver: the members
+/// of what `this` is there and around it (`syntax::implicit_receivers`). A
+/// nearer one hides those of its name, and what every value has is left out:
+/// nobody looks for `equals` there.
+pub(super) fn implicit_members(language: Language, tree: &Tree, source: &str, byte: usize, known: KnownTypes) -> Vec<CompletionItem> {
+    let receivers = syntax::implicit_receivers(tree, source, language, byte);
+    if receivers.is_empty() {
+        return Vec::new();
+    }
+    let edited = Rc::new(ParsedFile { language, tree: tree.clone(), source: source.to_string() });
+    let types = TypeLookup::new(language, known, edited.clone()).seen_from(byte);
+    let mut offered: Vec<CompletionItem> = Vec::new();
+    for receiver in receivers {
+        let nearer: HashSet<(String, bool)> =
+            offered.iter().map(|item| (item.label.clone(), item.kind == CompletionKind::Method)).collect();
+        let mut items = types.offered(receiver.clone(), &edited).unwrap_or_default();
+        // Without it there is no such `this`. One import at a time: its own is
+        // the one that is missed first.
+        if let Some(import) = types.import_of_this(&receiver) {
+            items.iter_mut().filter(|item| item.import.is_none()).for_each(|item| item.import = Some(import.clone()));
+        }
+        offered.extend(items.into_iter().filter(|item| !item.is_common && !nearer.contains(&(item.label.clone(), item.kind == CompletionKind::Method))));
+    }
+    offered
+}
+
+/// What a type seen as `view` has of those it extends.
+pub(super) fn inherited_view(view: MemberView) -> Option<MemberView> {
+    match view {
+        MemberView::Inside | MemberView::Inherited => Some(MemberView::Inherited),
+        MemberView::Outside => Some(MemberView::Outside),
+        MemberView::StaticWithInherited | MemberView::StaticInside | MemberView::InheritedStatic => Some(MemberView::InheritedStatic),
+        MemberView::Static | MemberView::Constructors | MemberView::Overridable => None,
+    }
+}

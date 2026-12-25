@@ -2,9 +2,19 @@
 //! completion of tags, attributes and values. Driven through `typing_session`
 //! so the keystrokes also go through auto-pairing.
 
-use super::super::*;
 use super::common_test::*;
 use fg_core::Language;
+
+use std::sync::Arc;
+
+use egui::Event;
+use fg_core::Document;
+use syntax::IncrementalParser;
+
+use crate::widgets::editor::code_action::CodeActionGutter;
+use crate::widgets::editor::completion::CompletionState;
+use crate::widgets::editor::references::FindReferencesState;
+use crate::widgets::editor::rename::RenameBox;
 
 const HTML: Language = Language::new("html");
 

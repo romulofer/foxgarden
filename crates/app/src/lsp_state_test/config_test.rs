@@ -1,0 +1,144 @@
+//! Which servers are wanted, and what they are told when they start.
+
+use std::path::Path;
+
+use fg_extension::{LanguageServerContribution, ServerStartContext};
+
+use super::{test_config, test_registry, test_server};
+use crate::lsp_settings::LspSettings;
+use crate::lsp_state::initialize::initialize_params;
+use crate::lsp_state::server_messages::{server_fields, with_server_fields};
+use crate::lsp_state::*;
+
+#[test]
+fn desired_config_requires_opt_in_root_language_and_binary() {
+    let registry = test_registry("jdtls", "java");
+    let settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("jdtls", "jdtls");
+    let root = Path::new(".");
+    let ctx = ServerStartContext {
+        configured_binary: "jdtls".to_string(),
+        ..Default::default()
+    };
+
+    let server = test_server("jdtls", "java");
+    assert!(desired_config(&server, &settings, Some(root), true, &registry, ctx.clone()).is_some());
+    assert!(desired_config(&server, &settings, Some(root), false, &registry, ctx.clone()).is_none());
+
+    // No root → None.
+    assert!(desired_config(&server, &settings, None, true, &registry, ctx.clone()).is_none());
+
+    // Empty binary → None.
+    let ctx_empty = ServerStartContext {
+        configured_binary: String::new(),
+        ..Default::default()
+    };
+    assert!(desired_config(&server, &settings, Some(root), true, &registry, ctx_empty.clone()).is_none());
+
+    // ...unless the server declares a binary of its own to look up on `PATH`.
+    let declared = LanguageServerContribution {
+        binary_name: "jdtls-on-path".to_string(),
+        ..server
+    };
+    assert!(desired_config(&declared, &settings, Some(root), true, &registry, ctx_empty).is_some());
+}
+
+/// The project's declared release travels through `restart_key`, so a
+/// session started before a `pom.xml` said "Java 8" is replaced by one that
+/// knows — `configs_equivalent` compares `restart_key`.
+#[test]
+fn desired_config_carries_the_projects_declared_java_release_in_restart_key() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("pom.xml"),
+        "<project><properties><maven.compiler.source>1.8</maven.compiler.source></properties></project>",
+    )
+    .unwrap();
+    let registry = test_registry("jdtls", "java");
+    let settings = LspSettings {
+        enabled: true,
+        ..Default::default()
+    }
+    .with_binary("jdtls", "jdtls");
+
+    let mut cache = RuntimeReleaseCache::default();
+    // The real registry, not this test's fake one: reading a release out of
+    // a `pom.xml` is the spring extension's own job now.
+    let runtime_release = cache.release_for(dir.path(), test_support::languages());
+    let ctx = ServerStartContext {
+        configured_binary: "jdtls".to_string(),
+        runtime_release,
+        ..Default::default()
+    };
+    let server = test_server("jdtls", "java");
+    let config = desired_config(&server, &settings, Some(dir.path()), true, &registry, ctx)
+        .expect("a Java session is wanted");
+
+    assert_eq!(config.restart_key, "8");
+}
+
+#[test]
+fn initialize_params_has_one_root_workspace() {
+    let params = initialize_params("TestServer", &test_config(Path::new("."))).unwrap();
+    assert_eq!(params.workspace_folders.as_ref().unwrap().len(), 1);
+}
+
+/// A server picks its hover content format from what the client says
+/// it prefers; with no `hover` capability declared at all, JDTLS
+/// defaults to Markdown and the tooltip paints raw `**`/``` ``` ```
+/// punctuation (`HoverState::paint` is a plain label, not a markdown
+/// renderer). PlainText must therefore be *first*, not merely present.
+#[test]
+fn initialize_params_prefers_plain_text_hover_content() {
+    let params = initialize_params("TestServer", &test_config(Path::new("."))).unwrap();
+    let hover = params.capabilities.text_document.unwrap().hover.unwrap();
+    assert_eq!(
+        hover.content_format,
+        Some(vec![lsp_types::MarkupKind::PlainText, lsp_types::MarkupKind::Markdown])
+    );
+}
+
+/// jdtls reads the kinds it may offer from the client's own
+/// `codeActionLiteralSupport`; a client that declares none gets an empty
+/// reply to every `textDocument/codeAction`, so quick fixes need it.
+#[test]
+fn initialize_params_declare_code_action_literal_support() {
+    let params = initialize_params("TestServer", &test_config(Path::new("."))).unwrap();
+    let code_action = params.capabilities.text_document.unwrap().code_action.unwrap();
+    let kinds = code_action.code_action_literal_support.unwrap().code_action_kind.value_set;
+    assert!(kinds.iter().any(|kind| kind == "quickfix"));
+}
+
+#[test]
+fn initialize_params_declare_the_unnecessary_diagnostic_tag() {
+    let params = initialize_params("TestServer", &test_config(Path::new("."))).unwrap();
+    let publish = params.capabilities.text_document.unwrap().publish_diagnostics.unwrap();
+    assert_eq!(
+        publish.tag_support.unwrap().value_set,
+        [lsp_types::DiagnosticTag::UNNECESSARY]
+    );
+}
+
+#[test]
+fn the_unnecessary_tag_is_kept_and_handed_back_to_the_server() {
+    let range = lsp_types::Range::default();
+    let tagged = lsp_types::Diagnostic {
+        tags: Some(vec![lsp_types::DiagnosticTag::UNNECESSARY]),
+        ..lsp_types::Diagnostic::new_simple(range, "The import java.util.List is never used".to_string())
+    };
+    let kept = server_fields(&tagged);
+    assert!(kept.unnecessary);
+    let returned = with_server_fields(lsp_types::Diagnostic::new_simple(range, String::new()), &kept);
+    assert_eq!(returned.tags, tagged.tags);
+
+    let untagged = lsp_types::Diagnostic::new_simple(range, "plain".to_string());
+    assert!(!server_fields(&untagged).unnecessary);
+    let deprecated = lsp_types::Diagnostic {
+        tags: Some(vec![lsp_types::DiagnosticTag::DEPRECATED]),
+        ..untagged
+    };
+    assert!(!server_fields(&deprecated).unnecessary, "only Unnecessary fades a range");
+}

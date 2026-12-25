@@ -5,6 +5,12 @@ use super::common_test::*;
 use fg_core::Language;
 use fg_i18n::{msg, t};
 
+use std::path::Path;
+
+use std::rc::Rc;
+
+use crate::widgets::editor::widget::type_lookup::{KnownTypes, TypeLookup};
+
 #[test]
 fn ctrl_shift_g_generates_getter_and_setter_at_the_cursor() {
     let (_dir, mut doc) = open_fixture("public class Foo {\n    private int x;\n}\n", "Foo.java");

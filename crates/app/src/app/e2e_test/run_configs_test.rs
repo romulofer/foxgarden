@@ -73,7 +73,7 @@ fn a_project_with_two_mains_and_no_configuration_asks_for_one() {
 #[cfg(unix)]
 #[test]
 fn the_last_run_starts_again_with_its_configuration_as_it_is_now() {
-    use crate::app::Launch;
+    use crate::app::running::Launch;
 
     let mut app = E2e::launch(&[("App.java", APP), (FILE, CONFIGS), ("pom.xml", POM), ("mvnw", "")]);
     let arguments = |app: &E2e| match app.app().last_launch.as_ref().map(|last| &last.what) {

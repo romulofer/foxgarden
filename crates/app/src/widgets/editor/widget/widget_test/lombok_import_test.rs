@@ -2,10 +2,16 @@
 
 use std::time::{Duration, Instant};
 
-use super::super::*;
 use super::common_test::*;
 use super::completion_test::visible_labels;
 use crate::lsp_state::lsp_state_test::lombok_project_test::LombokProject;
+
+use fg_core::{Document, Language};
+
+use crate::widgets::editor::code_action::CodeActionGutter;
+use crate::widgets::editor::completion::CompletionState;
+use crate::widgets::editor::references::FindReferencesState;
+use crate::widgets::editor::rename::RenameBox;
 
 const SOURCE: &str = "package com.example;\n\nimport |\n\npublic class Board {}\n";
 

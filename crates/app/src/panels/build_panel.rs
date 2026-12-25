@@ -34,19 +34,24 @@
 //! owning the child outright), so `stop()` can reach in and kill it from
 //! the UI thread at any time, mid-compile or mid-run alike.
 
-use std::io::{BufRead, BufReader, Read};
-use std::path::{Path, PathBuf};
+mod results;
+mod starting;
+
+use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 use std::time::SystemTime;
 
-use fg_core::{BuildProblem, BuildToolHandle, EditorState, LineCoverage, ProblemSeverity, RunConfig, RunConfigKind};
-use fg_extension::{CommandSpec, DebugTarget, LocalizedText, ProjectFix, ProjectTaskHandle};
+use fg_core::{BuildProblem, BuildToolHandle, ProblemSeverity, RunConfig};
+use fg_extension::{CommandSpec, LocalizedText, ProjectFix, ProjectTaskHandle};
 use fg_i18n::t;
 
 use crate::tied_child::TiedChild;
+
+use results::CoverageResult;
+pub use results::apply_coverage_results;
+use starting::program_command;
 
 /// One line of accumulated output, with the `BuildProblem` it parsed to (if
 /// any) already computed once, when the line arrived, rather than
@@ -166,13 +171,6 @@ impl DockerTeardown {
     }
 }
 
-/// One coverage run's own outcome: every source file JaCoCo reported data
-/// for, paired with its per-line marks — or the error reading/parsing
-/// `jacoco.xml` hit. Named alias purely to keep `BuildState`'s own field
-/// and `take_coverage_result`'s signature legible (`clippy::
-/// type_complexity` otherwise flags the inline nested-generic spelling).
-type CoverageResult = Result<Vec<(PathBuf, Vec<LineCoverage>)>, String>;
-
 #[derive(Default)]
 pub struct BuildState {
     rows: Vec<BuildRow>,
@@ -280,204 +278,6 @@ impl BuildState {
         self.running() && matches!(self.stage, Some(Stage::DockerCompose))
     }
 
-    /// Starts a plain Build: the project's own compile command, stopping
-    /// once it finishes either way.
-    pub fn start_build(&mut self, project_root: &Path, tool: &BuildToolHandle) -> std::io::Result<()> {
-        self.reset();
-        self.spawn_task(project_root, tool, fg_core::BuildTask::Compile)?;
-        self.stage = Some(Stage::Build);
-        Ok(())
-    }
-
-    /// Starts a Build that does not go by what the ones before it left, where
-    /// `tool` has one.
-    pub fn start_rebuild(&mut self, project_root: &Path, tool: &BuildToolHandle) -> std::io::Result<()> {
-        if tool.command(project_root, fg_core::BuildTask::Rebuild).is_none() {
-            return self.start_build(project_root, tool);
-        }
-        self.reset();
-        self.spawn_task(project_root, tool, fg_core::BuildTask::Rebuild)?;
-        self.stage = Some(Stage::Build);
-        Ok(())
-    }
-
-    /// Starts one of the project's extra tasks (`Registry::project_tasks`) as a
-    /// plain build: its output streams into the panel, read for problems by
-    /// `tool`, and nothing chains after it.
-    pub fn start_task(&mut self, tool: &BuildToolHandle, task: &ProjectTaskHandle) -> std::io::Result<()> {
-        self.reset();
-        self.output_tool = Some(tool.clone());
-        self.output_root = Some(task.task.command.cwd.clone());
-        self.spawn_process(task.task.command.to_command())?;
-        self.stage = Some(if task.task.report_dirs.is_empty() {
-            Stage::Build
-        } else {
-            Stage::TaskTests { task: task.clone() }
-        });
-        Ok(())
-    }
-
-    /// Starts what `config` runs: the program, the tests or the build tool's
-    /// task, waiting for a debugger on `debug_port` when there is one.
-    pub fn start_config(
-        &mut self,
-        project_root: &Path,
-        tool: &BuildToolHandle,
-        config: RunConfig,
-        debug_port: Option<u16>,
-    ) -> std::io::Result<()> {
-        match config.kind {
-            RunConfigKind::Program => self.start_program(project_root, tool, config, debug_port),
-            RunConfigKind::Tests => self.start_tests(project_root, tool, &config, debug_port),
-            RunConfigKind::Task => self.start_config_task(project_root, tool, &config),
-        }
-    }
-
-    /// The build tool with the configuration's own arguments. What it prints
-    /// is read like a build's, relative paths against where it runs.
-    fn start_config_task(&mut self, project_root: &Path, tool: &BuildToolHandle, config: &RunConfig) -> std::io::Result<()> {
-        self.reset();
-        let mut spec = tool
-            .task_command(project_root, &fg_extension::split_arguments(&config.task))
-            .ok_or_else(|| std::io::Error::other(format!("{} runs no tasks", tool.display_name)))?;
-        if let Some(dir) = config.working_dir_in(project_root) {
-            spec.cwd = dir;
-        }
-        let dir = spec.cwd.clone();
-        let started = SystemTime::now();
-        self.output_tool = Some(tool.clone());
-        self.output_root = Some(dir.clone());
-        self.spawn_process(with_env(spec, config).to_command())?;
-        self.stage = Some(Stage::Task { project_root: project_root.to_path_buf(), tool: tool.clone(), dir, started });
-        Ok(())
-    }
-
-    /// Starts a Run: the same compile command `start_build` uses, but
-    /// `poll`'s own `Finished` handling chains into launching `config` via
-    /// the tool's own launch command once (and only if) that compile succeeds —
-    /// matching every mainstream IDE's own "Run always builds first"
-    /// behavior, and matching Track 22's own inter-phase framing (Run
-    /// "reusing `RunConfig`" on top of the same Build this phase already
-    /// established).
-    ///
-    /// A tool with nothing to compile (an interpreter's) launches at once.
-    /// Relative paths in a launched program's output are read against its
-    /// working directory.
-    fn start_program(
-        &mut self,
-        project_root: &Path,
-        tool: &BuildToolHandle,
-        config: RunConfig,
-        debug_port: Option<u16>,
-    ) -> std::io::Result<()> {
-        self.reset();
-        self.debugged = debug_port.is_some();
-        if tool.command(project_root, fg_core::BuildTask::Compile).is_none() {
-            let spec = program_command(tool, project_root, &config, debug_port).map_err(std::io::Error::other)?;
-            self.output_tool = Some(tool.clone());
-            self.output_root = Some(spec.cwd.clone());
-            self.spawn_process(spec.to_command())?;
-            self.stage = Some(Stage::RunLaunched);
-            return Ok(());
-        }
-        self.spawn_task(project_root, tool, fg_core::BuildTask::Compile)?;
-        self.stage = Some(Stage::RunCompiling {
-            project_root: project_root.to_path_buf(),
-            tool: tool.clone(),
-            config,
-            debug_port,
-        });
-        Ok(())
-    }
-
-    /// Starts a Test: the tool's own test task (which already compiles
-    /// everything it needs, unlike Run — no chained second process here), or
-    /// where `config` names some tests its filtered one, which fails when the
-    /// tool cannot narrow a test run.
-    /// `poll`'s own `Finished` handling summarizes the tool's own test
-    /// report once this exits, regardless of exit status (a test
-    /// failure makes the process itself exit non-zero, but the report is
-    /// still written and is what actually answers "which tests failed",
-    /// not the exit code).
-    fn start_tests(
-        &mut self,
-        project_root: &Path,
-        tool: &BuildToolHandle,
-        config: &RunConfig,
-        debug_port: Option<u16>,
-    ) -> std::io::Result<()> {
-        self.reset();
-        self.debugged = debug_port.is_some();
-        let filter = Some(config.tests.trim()).filter(|tests| !tests.is_empty());
-        let mut spec = match (debug_port, filter) {
-            (Some(port), _) => tool
-                .debug_command(project_root, filter.map_or(DebugTarget::AllTests, DebugTarget::Tests), port)
-                .unwrap_or_else(|| Err(cannot_debug(tool))),
-            (None, Some(filter)) => tool
-                .test_command(project_root, filter)
-                .ok_or_else(|| format!("{} cannot run a single test", tool.display_name)),
-            (None, None) => tool
-                .command(project_root, fg_core::BuildTask::Test)
-                .ok_or_else(|| does_not_support(tool)),
-        }
-        .map_err(std::io::Error::other)?;
-        let vm_args = fg_extension::split_arguments(&config.vm_args);
-        if !vm_args.is_empty() {
-            spec = tool
-                .with_test_runtime_arguments(spec, &vm_args)
-                .unwrap_or_else(|| Err(format!("{} takes no VM arguments for tests", tool.display_name)))
-                .map_err(std::io::Error::other)?;
-        }
-        self.output_tool = Some(tool.clone());
-        self.output_root = Some(project_root.to_path_buf());
-        self.spawn_process(with_env(spec, config).to_command())?;
-        self.stage = Some(Stage::Test {
-            project_root: project_root.to_path_buf(),
-            tool: tool.clone(),
-            filter: filter.map(str::to_string),
-        });
-        Ok(())
-    }
-
-    /// Starts "Run with Coverage" (`PLAN.md` Track 13 Phase 1, Maven-only):
-    /// one process covering instrumentation, test run and report conversion
-    /// together — no chained second process, unlike Run's compile-then-launch.
-    /// Only tools that contribute a `Coverage` task can start this.
-    pub fn start_coverage(&mut self, project_root: &Path, tool: &BuildToolHandle) -> std::io::Result<()> {
-        self.reset();
-        self.spawn_task(project_root, tool, fg_core::BuildTask::Coverage)?;
-        self.stage = Some(Stage::Coverage {
-            project_root: project_root.to_path_buf(),
-            tool: tool.clone(),
-        });
-        Ok(())
-    }
-
-    /// Starts Docker "Build & Run" (`PLAN.md` Track 14 Phase 1):
-    /// `docker build`, chaining into `docker run --rm` of the built image
-    /// once that succeeds (`poll`'s own `Finished` handling).
-    pub fn start_docker_build_and_run(&mut self, project_root: &Path) -> std::io::Result<()> {
-        self.reset();
-        self.spawn_process(fg_core::docker_build_command(project_root))?;
-        self.stage = Some(Stage::DockerBuild {
-            project_root: project_root.to_path_buf(),
-        });
-        Ok(())
-    }
-
-    /// Starts Docker Compose "Up" (`PLAN.md` Track 14 Phase 1): one
-    /// `docker compose up --build` process, no chaining.
-    pub fn start_docker_compose_up(&mut self, compose_file: &Path) -> std::io::Result<()> {
-        self.reset();
-        self.spawn_process(fg_core::docker_compose_up_command(compose_file))?;
-        self.stage = Some(Stage::DockerCompose);
-        // The stack is now (being) brought up, so `stop`/`shutdown` owe it a
-        // `docker compose down` — set before returning, not on first output,
-        // so even an immediate Stop tears it down.
-        self.docker_teardown = Some(DockerTeardown::Compose(compose_file.to_path_buf()));
-        Ok(())
-    }
-
     /// Drains a completed coverage run's parsed result, if any finished
     /// since the last poll — called once a frame from `FoxGardenApp::ui`,
     /// right after `build_panel::show` (the only place `poll` actually
@@ -562,188 +362,6 @@ impl BuildState {
         self.output_root = None;
         self.fixes.clear();
         self.failed_tests = None;
-    }
-
-    /// Spawns `command` with both stdout and stderr piped, one reader
-    /// thread per stream (a real, found-not-assumed detail: Maven's own
-    /// `[ERROR]` lines land on **stdout**, Gradle's plain javac ones land
-    /// on **stderr** — verified against real `mvn`/`gradle` runs, so both
-    /// streams genuinely need reading, not just one merged into the other).
-    /// A third thread joins both readers (guaranteeing every already-
-    /// buffered line is drained before `Finished` is sent, not just that
-    /// the process itself exited) and then waits on the child, through the
-    /// shared `Arc<Mutex<..>>` `stop()` also reaches into, for the real
-    /// exit status.
-    /// Spawns `task` as `tool` describes it, remembering the tool so every
-    /// output line can be parsed by whoever produced it. A task the tool
-    /// doesn't support surfaces as an ordinary `io::Error`, the same way a
-    /// missing binary already does.
-    fn spawn_task(
-        &mut self,
-        project_root: &Path,
-        tool: &BuildToolHandle,
-        task: fg_core::BuildTask,
-    ) -> std::io::Result<()> {
-        let spec = tool.command(project_root, task).ok_or_else(|| std::io::Error::other(does_not_support(tool)))?;
-        self.output_tool = Some(tool.clone());
-        self.output_root = Some(project_root.to_path_buf());
-        self.spawn_process(spec.to_command())
-    }
-
-    fn spawn_process(&mut self, mut command: std::process::Command) -> std::io::Result<()> {
-        command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = crate::tied_child::spawn_tied(command)?;
-
-        let (tx, rx) = channel();
-        let stdout_thread = child.stdout.take().map(|s| spawn_line_reader(s, tx.clone()));
-        let stderr_thread = child.stderr.take().map(|s| spawn_line_reader(s, tx.clone()));
-
-        let child_slot = Arc::new(Mutex::new(Some(child)));
-        self.child = child_slot.clone();
-
-        std::thread::spawn(move || {
-            if let Some(t) = stdout_thread {
-                let _ = t.join();
-            }
-            if let Some(t) = stderr_thread {
-                let _ = t.join();
-            }
-            let success = wait_without_holding_the_lock(&child_slot);
-            let _ = tx.send(BuildEvent::Finished { success });
-        });
-
-        self.rx = Some(rx);
-        Ok(())
-    }
-
-    /// Asks `tool` for its last test run's results and appends a pass/fail
-    /// summary line plus one clickable row per
-    /// failing/errored test to the log — reusing `BuildRow`'s own
-    /// `BuildProblem` shape (`column: 1`, since a test failure's own
-    /// "where" is a line, the same as Gradle's own column-less compiler
-    /// errors already use) rather than growing a second, parallel
-    /// click-to-jump row type just for this.
-    fn append_test_summary(&mut self, project_root: &Path, tool: &BuildToolHandle, filter: Option<&str>) {
-        let mut cases = tool.test_results(project_root);
-        if let Some(filter) = filter {
-            cases.retain(|case| tool.test_case_matches(case, filter));
-        }
-        self.append_cases(project_root, tool, &cases, filter, true);
-    }
-
-    /// The same for the tests a task ran, if it did. Those that failed are
-    /// offered to be run again only if the tool's own test run is where they
-    /// are from, which knows no integration tests.
-    fn append_task_summary(&mut self, project_root: &Path, tool: &BuildToolHandle, dir: &Path, started: SystemTime) {
-        let cases = tool.task_tests(dir, started);
-        let mut failed = cases.iter().filter(|case| has_failed(case)).peekable();
-        let can_run_again = failed.peek().is_some() && {
-            let of_a_test_run = tool.test_results(project_root);
-            failed.all(|case| of_a_test_run.contains(case))
-        };
-        self.append_cases(project_root, tool, &cases, None, can_run_again);
-    }
-
-    fn append_cases(
-        &mut self,
-        project_root: &Path,
-        tool: &BuildToolHandle,
-        cases: &[fg_core::TestCase],
-        filter: Option<&str>,
-        can_run_again: bool,
-    ) {
-        // A run that left no report (pytest prints its own summary) has
-        // nothing to add to its output.
-        if cases.is_empty() {
-            return;
-        }
-        let failed: Vec<&fg_core::TestCase> = cases.iter().filter(|case| has_failed(case)).collect();
-        if can_run_again && !failed.is_empty() {
-            self.failed_tests = tool.failed_tests_filter(project_root, &failed, filter).map(|filter| (filter, failed.len()));
-        }
-        self.push_test_rows(cases, |case| {
-            tool.test_failure_location(project_root, case).map(|at| (at.path, at.line))
-        });
-    }
-
-    /// Appends the pass/fail summary line and one clickable row per failing
-    /// case. `locate` says where a case's failure lives, when it is known.
-    fn push_test_rows(
-        &mut self,
-        cases: &[fg_core::TestCase],
-        locate: impl Fn(&fg_core::TestCase) -> Option<(PathBuf, usize)>,
-    ) {
-        let summary = fg_core::summarize(cases);
-        self.rows.push(BuildRow {
-            text: String::new(),
-            problem: None,
-        });
-        self.rows.push(BuildRow {
-            text: format!(
-                "Tests: {} total, {} passed, {} failed, {} errored, {} skipped",
-                summary.total,
-                summary.passed(),
-                summary.failed,
-                summary.errored,
-                summary.skipped
-            ),
-            problem: None,
-        });
-        for case in cases.iter().filter(|case| has_failed(case)) {
-            let label = if case.classname.is_empty() { case.name.clone() } else { format!("{}.{}", case.classname, case.name) };
-            let problem = locate(case).map(|(path, line)| BuildProblem {
-                path,
-                line,
-                column: 1,
-                severity: ProblemSeverity::Error,
-                message: label.clone(),
-            });
-            self.rows.push(BuildRow {
-                text: format!("FAILED  {label}"),
-                problem,
-            });
-        }
-    }
-
-    /// Asks `tool` for the coverage its last run recorded, already resolved
-    /// to real files, and appends a one-line summary to the log either way — same "summarize the batch result into the log"
-    /// pattern `append_test_summary` already established for `Stage::
-    /// Test`.
-    fn finish_coverage(&mut self, project_root: &Path, tool: &BuildToolHandle) {
-        let result = tool
-            .coverage_results(project_root)
-            .unwrap_or_else(|| Err(format!("{} reports no coverage data", tool.display_name)));
-        self.rows.push(BuildRow {
-            text: String::new(),
-            problem: None,
-        });
-        match &result {
-            Ok(files) => self.rows.push(BuildRow {
-                text: format!("Coverage: {} source file(s) with data", files.len()),
-                problem: None,
-            }),
-            Err(err) => self.rows.push(BuildRow {
-                text: format!("Coverage report couldn't be read: {err}"),
-                problem: None,
-            }),
-        }
-        self.coverage_result = Some(result);
-    }
-
-    /// Takes in what the running task printed and starts what follows it (the
-    /// program after its compile). Called every frame, by the app as well as by
-    /// the panel: a run goes on while another tab of the dock is on screen.
-    /// Asks the build tool what would make the build that failed succeed. Not
-    /// for a program that ran and failed.
-    fn look_for_fixes(&mut self) {
-        let is_build = matches!(
-            self.stage,
-            Some(Stage::Build | Stage::Task { .. } | Stage::RunCompiling { .. } | Stage::Test { .. } | Stage::TaskTests { .. } | Stage::Coverage { .. })
-        );
-        if let (true, Some(tool), Some(root)) = (is_build, &self.output_tool, &self.output_root) {
-            let problems: Vec<BuildProblem> = self.rows.iter().filter_map(|row| row.problem.clone()).collect();
-            self.fixes = tool.failed_build_fixes(root, &problems);
-        }
     }
 
     pub fn poll(&mut self) {
@@ -880,82 +498,6 @@ fn has_failed(case: &fg_core::TestCase) -> bool {
     matches!(case.outcome, fg_core::TestOutcome::Failed | fg_core::TestOutcome::Errored)
 }
 
-/// The process launching `config`, waiting for a debugger on `debug_port` when
-/// there is one.
-fn program_command(
-    tool: &BuildToolHandle,
-    project_root: &Path,
-    config: &RunConfig,
-    debug_port: Option<u16>,
-) -> Result<CommandSpec, String> {
-    let run = config.to_run_spec(project_root);
-    match debug_port {
-        Some(port) => tool
-            .debug_command(project_root, DebugTarget::Program(&run), port)
-            .unwrap_or_else(|| Err(cannot_debug(tool))),
-        None => tool
-            .run_command(project_root, &run)
-            .unwrap_or_else(|| Err(format!("{} cannot launch a program", tool.display_name))),
-    }
-}
-
-/// `spec` with the configuration's environment variables, which win over the
-/// tool's own.
-fn with_env(mut spec: CommandSpec, config: &RunConfig) -> CommandSpec {
-    spec.env.extend(config.env.iter().cloned());
-    spec
-}
-
-fn does_not_support(tool: &BuildToolHandle) -> String {
-    format!("{} does not support this task", tool.display_name)
-}
-
-fn cannot_debug(tool: &BuildToolHandle) -> String {
-    format!("{} cannot debug this", tool.display_name)
-}
-
-/// Waits for the child in `slot` to exit and reports whether it succeeded.
-///
-/// Polls `try_wait`, taking the lock only for each check. A blocking `wait`
-/// inside the lock kept it for the child's whole remaining life, and
-/// `stop`, `shutdown` and the per-frame `run_pid` all lock the same slot on
-/// the UI thread — so a program that closed its output but kept running
-/// (a daemonizing server) froze the editor, and Stop could never kill it.
-fn wait_without_holding_the_lock(slot: &Mutex<Option<TiedChild>>) -> bool {
-    loop {
-        let status = match slot.lock() {
-            Ok(mut guard) => match guard.as_mut() {
-                Some(child) => child.try_wait(),
-                None => return false,
-            },
-            Err(_) => return false,
-        };
-        match status {
-            Ok(Some(status)) => return status.success(),
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
-            Err(_) => return false,
-        }
-    }
-}
-
-fn spawn_line_reader<R>(reader: R, tx: Sender<BuildEvent>) -> JoinHandle<()>
-where
-    R: Read + Send + 'static,
-{
-    std::thread::spawn(move || {
-        for line in BufReader::new(reader).lines() {
-            match line {
-                Ok(text) => {
-                    if tx.send(BuildEvent::Line(text)).is_err() {
-                        break;
-                    }
-                }
-                Err(_) => break,
-            }
-        }
-    })
-}
-
 /// Draws the panel and polls its background job for this frame. Returns what
 /// was clicked. For a problem row, `app.rs`'s own
 /// call site opens that path and converts through its now-live buffer
@@ -1023,23 +565,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuildState, can_run_again: bool) -> O
         }
     });
     clicked
-}
-
-/// Applies a completed "Run with Coverage" run's per-file results to every
-/// currently open tab, keyed by path — same wholesale-replace-including-
-/// to-empty shape `static_analysis::apply_results` already established for
-/// Checkstyle/PMD/SpotBugs. Only open tabs get results (the same
-/// "this is the squiggle-pipeline's own existing scope" rule those three
-/// already follow) — a file opened *after* this run simply has no marks
-/// until the next "Run with Coverage."
-pub fn apply_coverage_results(state: &mut EditorState, results: &[(PathBuf, Vec<LineCoverage>)]) {
-    for doc in &mut state.open_tabs {
-        doc.coverage_lines = results
-            .iter()
-            .find(|(path, _)| *path == doc.path)
-            .map(|(_, lines)| lines.clone())
-            .unwrap_or_default();
-    }
 }
 
 #[cfg(test)]

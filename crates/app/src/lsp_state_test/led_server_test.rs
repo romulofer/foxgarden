@@ -5,6 +5,11 @@ use std::sync::mpsc::Sender;
 
 use super::*;
 
+use std::path::{Path, PathBuf};
+
+use crate::lsp_client::{LspSession, ResponseError};
+use crate::lsp_state::slots::poll_slot;
+
 /// Answers each completion request with what the file `argv[1]` holds then, and
 /// notes where it was asked in the file `argv[2]`.
 const COMPLETING_SERVER: &str = r#"

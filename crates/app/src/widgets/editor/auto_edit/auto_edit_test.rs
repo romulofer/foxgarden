@@ -4,6 +4,10 @@
 
 use super::*;
 
+use std::borrow::Cow;
+
+use crate::style::indent::IndentSettings;
+
 #[test]
 fn enter_matches_previous_line_indentation() {
     let old = "    int x = 1;";

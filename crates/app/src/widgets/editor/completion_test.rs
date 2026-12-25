@@ -1,6 +1,10 @@
 
 use super::*;
 
+use crate::widgets::editor::completion::popup::list_max_height;
+use crate::widgets::editor::completion::server_items::bare_label_and_has_params;
+use crate::widgets::editor::text_offset::char_to_byte;
+
 fn rect(x: f32, y: f32, w: f32, h: f32) -> egui::Rect {
     egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h))
 }

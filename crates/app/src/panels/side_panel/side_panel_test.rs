@@ -5,6 +5,13 @@
 use super::*;
 use fg_core::Document;
 
+use crate::panels::side_panel::actions::action_targets;
+use crate::panels::side_panel::file_operations::{
+    copy_recursive, create_file_with_parents, delete_path, has_unsafe_path_component, is_invalid_paste_target,
+    paste_into,
+};
+use crate::panels::side_panel::tree::collapse_chain;
+
 #[test]
 fn create_file_with_parents_creates_missing_nested_directories() {
     let dir = tempfile::tempdir().unwrap();

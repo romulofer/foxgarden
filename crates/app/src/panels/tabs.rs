@@ -1,8 +1,10 @@
-use fg_i18n::{msg, t};
-use std::collections::HashSet;
+mod closing;
+mod saving;
+
+use fg_i18n::t;
 use std::path::PathBuf;
 
-use fg_core::{Document, EditorState, FormatRequest};
+use fg_core::{Document, EditorState};
 use ropey::Rope;
 use syntax::IncrementalParser;
 
@@ -17,7 +19,11 @@ use crate::widgets::editor::{
     self, AccessorKind, CompletionState, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, HoverState, ParameterInfoState,
     OverrideMethodDialog, PeekState, UserTemplates,
 };
-use crate::widgets::modal::show_modal;
+
+use closing::{close_all_after, close_all_except, show_close_confirm};
+pub use closing::{close_tabs_of_other_projects, reopen_last_closed_tab, request_close_tab};
+pub(crate) use saving::{format_saved, save_document};
+pub use saving::{save_active_tab, save_all_dirty_tabs, save_all_tabs};
 
 /// Fully reparses `doc`'s *current* buffer contents against `parser` and
 /// refreshes its diagnostics from the result. Only for a brand-new parser
@@ -54,77 +60,6 @@ pub(crate) fn open_parser_for(doc: &mut Document) -> Option<IncrementalParser> {
     };
     reparse_from_scratch(doc, &mut parser);
     Some(parser)
-}
-
-/// Saves `doc`, then reparses it against `parser` if it has one.
-/// `Document::save` may itself rewrite the buffer (trimming trailing
-/// whitespace) as a side effect of saving — without a reparse afterward,
-/// the existing parse tree silently drifts out of sync with what's actually
-/// in `doc.buffer`, which is what made highlighting (and squiggle
-/// positions) look subtly wrong immediately after a save that trimmed
-/// anything. Captures the buffer's text *before* saving specifically so it
-/// can reparse incrementally (`syntax::diff_edit` + `parser.reparse`, the
-/// same pattern every edit path in `widgets::editor::show` already uses)
-/// instead of discarding the tree and reparsing from scratch — a save only
-/// ever changes a handful of trailing-whitespace bytes, not the whole file,
-/// so there's no reason to pay for a full reparse just because the edit
-/// came from `Document::save` instead of a keystroke. Shared by `save_tab`
-/// (`Ctrl+S`/File > Save/the close-confirmation modal's "Save" button, all
-/// of which look the document up by tab index first) and the editor's
-/// right-click "Save" (which already has `doc`/`parser` in hand, with no
-/// tab index involved at all) — neither can reintroduce the "saved without
-/// reparsing at all" bug by skipping this.
-pub(crate) fn save_document(
-    ctx: &egui::Context,
-    doc: &mut Document,
-    parser: &mut Option<IncrementalParser>,
-    last_error: &mut Option<String>,
-    save_options: &fg_core::SaveOptions,
-) {
-    let old_text = doc.buffer.to_string();
-    // The extensions' save actions (`fg_extension::SaveActionContribution`)
-    // go first, so the file written is the one they produce.
-    if let Some(language) = parser.as_ref().map(IncrementalParser::language)
-        && let Some(edited) = syntax::apply_save_actions(language, &save_options.save_actions, &old_text)
-    {
-        doc.buffer.replace(Rope::from_str(&edited));
-        doc.lsp_version += 1;
-        doc.lsp_sync_pending = true;
-    }
-    if let Err(err) = doc.save(save_options) {
-        crate::errors::report(last_error, msg::failed_to_save(&err.to_string()));
-    }
-    let new_text = doc.buffer.to_string();
-    if new_text == old_text {
-        return;
-    }
-    crate::widgets::editor::follow_save(ctx, &doc.path, &old_text, &new_text);
-    if let Some(parser) = parser.as_mut() {
-        let edit = syntax::diff_edit(&old_text, &new_text);
-        crate::widgets::editor::move_breakpoints(doc, &old_text, &new_text, &edit);
-        parser.reparse(&new_text, edit);
-        doc.diagnostics = syntax::syntax_errors(parser.tree().expect("just reparsed"));
-    }
-}
-
-/// Saves `index`'s document by tab index — the lookup `Ctrl+S`/File > Save/
-/// the close-confirmation modal all need before they can call
-/// `save_document`.
-fn save_tab(
-    ctx: &egui::Context,
-    state: &mut EditorState,
-    parsers: &mut [Option<IncrementalParser>],
-    index: usize,
-    last_error: &mut Option<String>,
-    save_options: &fg_core::SaveOptions,
-) {
-    let Some(doc) = state.open_tabs.get_mut(index) else {
-        return;
-    };
-    let Some(parser) = parsers.get_mut(index) else {
-        return;
-    };
-    save_document(ctx, doc, parser, last_error, save_options);
 }
 
 /// Renders the tab bar and the active document's editor. `parsers` is kept
@@ -577,138 +512,6 @@ pub fn show(
     }
 }
 
-/// Saves the active tab's document, if any. Shared by `Ctrl+S` here and the
-/// menu bar's File > Save.
-pub fn save_active_tab(
-    ctx: &egui::Context,
-    state: &mut EditorState,
-    parsers: &mut [Option<IncrementalParser>],
-    last_error: &mut Option<String>,
-    save_options: &fg_core::SaveOptions,
-) {
-    if let Some(active) = state.active_tab {
-        save_tab(ctx, state, parsers, active, last_error, save_options);
-        format_saved(&mut state.open_tabs[active], save_options);
-    }
-}
-
-/// Has `doc`, which the user just saved, formatted if they want that. Not for
-/// the saves the editor makes by itself (auto-save, before a run): those would
-/// change the text while the user is somewhere else.
-pub(crate) fn format_saved(doc: &mut Document, save_options: &fg_core::SaveOptions) {
-    if save_options.format_on_save && !doc.is_dirty() {
-        doc.format_request = Some(FormatRequest::Saved);
-    }
-}
-
-/// File > Save All: every tab with unsaved changes. No conflict set, since the
-/// user just asked for everything to be saved, unlike auto-save, which skips a
-/// tab whose file changed on disk rather than silently picking a winner.
-pub fn save_all_tabs(
-    ctx: &egui::Context,
-    state: &mut EditorState,
-    parsers: &mut [Option<IncrementalParser>],
-    last_error: &mut Option<String>,
-    save_options: &fg_core::SaveOptions,
-) {
-    let dirty: Vec<usize> = (0..state.open_tabs.len()).filter(|index| state.open_tabs[*index].is_dirty()).collect();
-    save_all_dirty_tabs(ctx, state, parsers, last_error, &HashSet::new(), save_options);
-    for index in dirty {
-        format_saved(&mut state.open_tabs[index], save_options);
-    }
-}
-
-/// Saves every dirty open tab, in tab order, except one currently showing
-/// the "changed on disk" conflict banner (`external_conflicts`) — auto-
-/// saving over an unresolved conflict would silently pick "my version
-/// wins" for the user instead of leaving that choice to the banner's own
-/// Reload/Keep Mine (`PLAN.md` Track 6 Phase 2). Unlike `save_active_tab`,
-/// not scoped to just the focused tab — auto-save's focus-loss/idle
-/// triggers fire at the app level, not the tab level, so any unsaved
-/// change anywhere (other than a conflicted one) should be caught.
-pub fn save_all_dirty_tabs(
-    ctx: &egui::Context,
-    state: &mut EditorState,
-    parsers: &mut [Option<IncrementalParser>],
-    last_error: &mut Option<String>,
-    external_conflicts: &HashSet<PathBuf>,
-    save_options: &fg_core::SaveOptions,
-) {
-    for index in 0..state.open_tabs.len() {
-        if state.open_tabs[index].is_dirty() && !external_conflicts.contains(state.open_tabs[index].path()) {
-            save_tab(ctx, state, parsers, index, last_error, save_options);
-        }
-    }
-}
-
-/// Closes `index`, prompting first if it's dirty. Shared by each tab's
-/// close button and the menu bar's File > Close Tab.
-///
-/// A dirty tab joins `pending_close`, a *queue* rather than a single slot,
-/// because "Close Others" can hit several unsaved files at once and each
-/// one still deserves its own save/discard decision — asked one at a time,
-/// in tab order. Queued by path, not index: closing the tabs ahead of it
-/// renumbers everything after, and a stale index would confirm-and-close
-/// the wrong file.
-pub fn request_close_tab(
-    state: &mut EditorState,
-    parsers: &mut Vec<Option<IncrementalParser>>,
-    pending_close: &mut Vec<PathBuf>,
-    index: usize,
-) {
-    if state.open_tabs[index].is_dirty() {
-        let path = state.open_tabs[index].path().to_path_buf();
-        if !pending_close.contains(&path) {
-            pending_close.push(path);
-        }
-    } else {
-        state.close_tab(index);
-        parsers.remove(index);
-    }
-}
-
-/// Closes every tab except `keep`, and every tab after it — the tab bar's
-/// own "Close Others"/"Close to the Right". Both walk backwards so each
-/// close can't renumber a tab this loop hasn't reached yet.
-fn close_all_except(
-    state: &mut EditorState,
-    parsers: &mut Vec<Option<IncrementalParser>>,
-    pending_close: &mut Vec<PathBuf>,
-    keep: usize,
-) {
-    let keep_path = state.open_tabs[keep].path().to_path_buf();
-    for index in (0..state.open_tabs.len()).rev() {
-        if state.open_tabs[index].path() != keep_path {
-            request_close_tab(state, parsers, pending_close, index);
-        }
-    }
-}
-
-fn close_all_after(
-    state: &mut EditorState,
-    parsers: &mut Vec<Option<IncrementalParser>>,
-    pending_close: &mut Vec<PathBuf>,
-    after: usize,
-) {
-    for index in ((after + 1)..state.open_tabs.len()).rev() {
-        request_close_tab(state, parsers, pending_close, index);
-    }
-}
-
-/// Closes the tabs of the project that was open before this one. An unsaved
-/// one is asked about, and stays if the answer is Cancel.
-pub fn close_tabs_of_other_projects(
-    state: &mut EditorState,
-    parsers: &mut Vec<Option<IncrementalParser>>,
-    pending_close: &mut Vec<PathBuf>,
-) {
-    for index in (0..state.open_tabs.len()).rev() {
-        if state.is_tab_of_another_project(index) {
-            request_close_tab(state, parsers, pending_close, index);
-        }
-    }
-}
-
 /// Whether the active tab should be scrolled into view this frame: true
 /// exactly on the frame the active tab changed, so the bar follows a tab
 /// switch (including one made from the quick switcher, with the tab bar
@@ -724,116 +527,13 @@ fn scroll_active_tab_into_view(ui: &egui::Ui, active: Option<usize>) -> bool {
     true
 }
 
-/// Restores the most recently closed tab (`Ctrl+Shift+T`), giving it a
-/// fresh parser if it wasn't already open elsewhere — mirrors how a newly
-/// opened file gets its parser in `app.rs`. A no-op if there's nothing left
-/// to reopen, or if that tab is already open (in which case `EditorState`
-/// just focuses it, so `parsers` needs no change).
-pub fn reopen_last_closed_tab(state: &mut EditorState, parsers: &mut Vec<Option<IncrementalParser>>) {
-    let Some(index) = state.reopen_last_closed_tab() else {
-        return;
-    };
-    if index == parsers.len() {
-        let parser = open_parser_for(&mut state.open_tabs[index]);
-        parsers.push(parser);
-    }
-}
-
-fn show_close_confirm(
-    ui: &mut egui::Ui,
-    state: &mut EditorState,
-    pending_close: &mut Vec<PathBuf>,
-    parsers: &mut Vec<Option<IncrementalParser>>,
-    last_error: &mut Option<String>,
-    save_options: &fg_core::SaveOptions,
-) {
-    // The queue front is whichever unsaved tab is being asked about right
-    // now; anything in it whose tab is gone (closed by another path, or
-    // reloaded clean) is dropped rather than asked about.
-    let index = loop {
-        let Some(path) = pending_close.first() else {
-            return;
-        };
-        match state.find_tab(path) {
-            Some(index) if state.open_tabs[index].is_dirty() => break index,
-            _ => {
-                pending_close.remove(0);
-            }
-        }
-    };
-
-    let name = state.open_tabs[index]
-        .path()
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let remaining = pending_close.len();
-
-    let outcome = show_modal(ui, "close_confirm", Some(index), |ui, &index| {
-        ui.label(msg::save_changes_before_closing(&name));
-        ui.horizontal(|ui| {
-            // A save that failed (read-only file, full disk, deleted
-            // directory) has already been reported and leaves the tab
-            // dirty; closing it anyway would throw the edits away. It stays
-            // open and at the front of the queue, so the question is asked
-            // again and Discard/Cancel remain the user's call.
-            if ui.button(t().common.save).clicked() {
-                save_tab(ui.ctx(), state, parsers, index, last_error, save_options);
-                if !state.open_tabs[index].is_dirty() {
-                    state.close_tab(index);
-                    parsers.remove(index);
-                    pending_close.remove(0);
-                }
-            }
-            // Only worth offering when this isn't the last one being asked
-            // about: a batch close ("Close Others" over several unsaved
-            // files) otherwise means answering the same question once per
-            // file.
-            if remaining > 1 && ui.button(t().tabs.save_all).clicked() {
-                for path in std::mem::take(pending_close) {
-                    if let Some(index) = state.find_tab(&path) {
-                        save_tab(ui.ctx(), state, parsers, index, last_error, save_options);
-                        if state.open_tabs[index].is_dirty() {
-                            pending_close.push(path);
-                        } else {
-                            state.close_tab(index);
-                            parsers.remove(index);
-                        }
-                    }
-                }
-            }
-            if ui.button(t().tabs.discard).clicked() {
-                // Or its draft would be offered back the next time its
-                // project is opened.
-                let doc = &state.open_tabs[index];
-                if let Some(root) = &doc.project_root {
-                    let _ = fg_core::discard_draft(root, doc.path());
-                }
-                state.close_tab(index);
-                parsers.remove(index);
-                pending_close.remove(0);
-            }
-            if ui.button(t().common.cancel).clicked() {
-                // Cancel abandons the whole batch, not just this one file:
-                // answering "cancel" to "close these 7 tabs?" and then
-                // being asked about the other six is not what anyone means.
-                pending_close.clear();
-            }
-        });
-    });
-    // Escape means "stop asking," the same as Cancel.
-    if let Some((_, true)) = outcome {
-        pending_close.clear();
-    }
-}
-
-#[cfg(test)]
-#[path = "tabs_test.rs"]
-mod tabs_test;
-
 /// The tab bar's scroll bar: a solid one, which egui gives a row of its own
 /// below the tabs (only while they overflow), instead of the app's floating
 /// style, which painted it over the tabs' lower part.
 pub(crate) fn tab_bar_scroll_style() -> egui::style::ScrollStyle {
     egui::style::ScrollStyle::solid()
 }
+
+#[cfg(test)]
+#[path = "tabs_test.rs"]
+mod tabs_test;

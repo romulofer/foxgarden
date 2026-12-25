@@ -3,6 +3,11 @@
 use super::super::*;
 use super::common_test::parsed;
 
+use crate::free_members::FreeMembers;
+use crate::widgets::editor::widget::signatures::called_members;
+
+use crate::widgets::editor::widget::type_lookup::KnownTypes;
+
 /// `find(Long id)` for each way to make the call before the `|` in `marked`.
 fn told(language: Language, marked: &str, files: &[(&str, &str)]) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();

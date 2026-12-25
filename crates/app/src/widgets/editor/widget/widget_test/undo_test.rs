@@ -3,6 +3,8 @@
 use super::super::*;
 use super::common_test::*;
 
+use ropey::Rope;
+
 fn frame(ctx: &egui::Context, doc: &mut Document, parser: &mut Option<IncrementalParser>, events: Vec<egui::Event>) {
     let id = editor_id(&doc.path, 0);
     let modifiers = events

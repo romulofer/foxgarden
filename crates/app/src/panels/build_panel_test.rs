@@ -3,6 +3,11 @@ use fg_core::CoverageStatus;
 
 use super::*;
 
+use std::path::{Path, PathBuf};
+
+use fg_core::{EditorState, LineCoverage, RunConfig, RunConfigKind};
+use fg_extension::DebugTarget;
+
 fn line(n: usize, status: CoverageStatus) -> LineCoverage {
     LineCoverage { line: n, status }
 }

@@ -1,5 +1,6 @@
+use fg_core::Diagnostic;
 
-use super::*;
+use crate::widgets::editor::widget::navigation::neighbouring_diagnostic;
 
 fn diagnostic_at(start: usize) -> Diagnostic {
     Diagnostic {

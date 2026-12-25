@@ -8,6 +8,13 @@ use super::common_test::{open_fixture, parsed};
 use fg_core::Language;
 use std::time::{Duration, Instant};
 
+use ropey::Rope;
+
+use crate::widgets::editor::widget::completion_sources::word_completion_candidates;
+
+use crate::widgets::editor::auto_edit::{apply_auto_indent, apply_auto_pair, apply_auto_pair_delete};
+use crate::widgets::editor::text_offset::byte_to_char;
+
 const SAMPLES: usize = 40;
 
 /// A Java class of about `lines` lines, shaped like ordinary service code.

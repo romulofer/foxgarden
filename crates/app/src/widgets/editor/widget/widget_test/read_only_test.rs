@@ -4,6 +4,8 @@ use super::super::*;
 use super::common_test::*;
 use fg_core::Language;
 
+use crate::widgets::editor::widget::events::is_mutating_event;
+
 #[test]
 fn read_only_doc_ignores_typed_text() {
     let (_dir, mut doc) = open_fixture("foo", "notes.txt");

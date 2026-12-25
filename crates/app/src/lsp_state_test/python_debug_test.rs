@@ -8,6 +8,10 @@ use super::*;
 use crate::debug_state::{DebugState, DebugStatus, Found, VariableEntry, Wanted};
 use crate::panels::build_panel::BuildState;
 
+use std::time::{Duration, Instant};
+
+use fg_core::Document;
+
 /// The body of `add` is on 0-indexed lines 13 to 15.
 const APP: &str = r#"import sys
 

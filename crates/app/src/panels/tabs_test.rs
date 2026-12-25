@@ -2,6 +2,8 @@
 use super::*;
 use fg_core::Language;
 
+use crate::panels::tabs::saving::save_tab;
+
 #[test]
 fn save_tab_reparses_so_trimmed_content_is_not_highlighted_against_a_stale_tree() {
     let dir = tempfile::tempdir().unwrap();

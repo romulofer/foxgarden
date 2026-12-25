@@ -4,6 +4,17 @@ use super::super::*;
 use super::common_test::*;
 use fg_core::Language;
 
+use std::sync::Arc;
+
+use ropey::Rope;
+
+use crate::widgets::editor::widget::highlighting::CachedHighlightSpans;
+use crate::widgets::editor::widget::line_caches::{CachedFolds, CachedOccurrenceHighlights};
+
+use fg_core::Diagnostic;
+
+use crate::widgets::editor::widget::decorations::sticky_headers_to_pin;
+
 #[test]
 fn sticky_headers_keeps_only_scopes_above_the_top_line_outermost_first() {
     // Scopes at lines 2 (class) and 8 (method), top visible line 15: both
