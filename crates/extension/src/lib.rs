@@ -510,6 +510,10 @@ pub struct DebugAdapterContribution {
     /// Whether it can pause on the exceptions of chosen classes alone
     /// ([`ExceptionChoice::classes`]). They are types of `language_id`.
     pub pauses_by_class: bool,
+    /// The classes of exceptions to offer by name besides the project's
+    /// ([`Extension::declared_types`]) and those of its libraries
+    /// ([`Extension::type_library`]).
+    pub known_exceptions: Vec<String>,
 }
 
 /// The exceptions the user has a debug adapter pause on.
@@ -663,6 +667,14 @@ pub trait Extension: Send + Sync {
     /// whose are to be passed over. `None`, the default, when there is nothing to
     /// tell.
     fn debug_exception_settings(&self, _adapter_id: &str, _chosen: &ExceptionChoice) -> Option<ServerCommand> {
+        None
+    }
+
+    /// The arguments of the DAP request `setExceptionBreakpoints`, as unparsed
+    /// JSON, that have debug adapter `adapter_id` pause on the exceptions
+    /// `chosen`. `None`, the default, names the kinds alone, for an adapter that
+    /// knows of the classes from elsewhere or not at all.
+    fn debug_exception_arguments(&self, _adapter_id: &str, _chosen: &ExceptionChoice) -> Option<String> {
         None
     }
 
@@ -1142,7 +1154,8 @@ pub trait Extension: Send + Sync {
     /// Called for every file of the languages in
     /// `Contributions::declared_type_languages`, off the UI thread, and without
     /// a tree: a project has thousands of files, and parsing one takes far
-    /// longer than finding these.
+    /// longer than finding these. Those of any other language are read only
+    /// where the user names the classes of exceptions to pause on.
     fn declared_types(&self, _language_id: &str, _path: &Path, _source: &str) -> Vec<FreeMember> {
         Vec::new()
     }

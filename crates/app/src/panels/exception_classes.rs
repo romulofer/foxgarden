@@ -1,6 +1,7 @@
 //! The dialog that names the only classes of exceptions the debugger pauses on
-//! in this project. Names are completed from the project's types and those of its
-//! libraries, which are read while it is open.
+//! in this project. Names are completed from the project's types, those of its
+//! libraries, which are read while it is open, and those the debugger's extension
+//! knows.
 
 use std::sync::Arc;
 
@@ -44,6 +45,7 @@ impl ExceptionClassesDialog {
 
     /// Looks up what fits what is typed, unless that is known.
     fn look_up(&mut self, language: Language, known: &ConfigPropertiesState) {
+        let of_language = self.adapter.as_ref().map_or(&[][..], |adapter| &adapter.known_exceptions);
         let of_project = known.free_members.found();
         let library = known.type_library.library();
         let is_same = |offered: &Offered| {
@@ -57,15 +59,15 @@ impl ExceptionClassesDialog {
             return;
         }
         let typed = self.typed.trim().to_string();
-        let names = names_for(&typed, language, &of_project, library.as_deref());
+        let names = names_for(&typed, language, &of_project, of_language, library.as_deref());
         self.offered = Some(Offered { typed, of_project, library, names });
         self.selected = 0;
     }
 }
 
-/// The types whose names fit `typed`, in full, the project's first. `typed` may
-/// have the package before the name.
-fn names_for(typed: &str, language: Language, of_project: &FreeMembers, library: Option<&dyn TypeLibrary>) -> Vec<String> {
+/// The types whose names fit `typed`, in full: one of just that name, then the
+/// project's, those `of_language` and the library's. `typed` may have the package before the name.
+fn names_for(typed: &str, language: Language, of_project: &FreeMembers, of_language: &[String], library: Option<&dyn TypeLibrary>) -> Vec<String> {
     let (package, name) = typed.split_at(typed.rfind('.').map_or(0, |dot| dot + 1));
     // A type's name starts with a capital, and a library is only asked for names
     // that start as typed.
@@ -74,9 +76,15 @@ fn names_for(typed: &str, language: Language, of_project: &FreeMembers, library:
     let name: String = first.to_uppercase().chain(letters).collect();
 
     let types = of_project.types_seen_from(language).map(|(.., free)| free);
-    let mut fitting: Vec<_> = types.filter_map(|free| Some((match_name(&free.member.name, &name)?, &free.member.name, &free.qualified_name))).collect();
-    fitting.sort_by_key(|(fit, name, qualified)| (*fit, name.len(), *qualified));
-    let mut names: Vec<String> = fitting.into_iter().map(|(.., qualified)| qualified.clone()).collect();
+    let of_project = types.map(|free| (0, free.member.name.as_str(), &free.qualified_name));
+    let of_language = of_language.iter().map(|full| (1, full.rsplit('.').next().unwrap_or(full), full));
+    let fitting = of_project.chain(of_language).filter_map(|(from, simple, full)| {
+        let fit = match_name(simple, &name)?;
+        Some((simple != name, from, fit, simple.len(), full))
+    });
+    let mut fitting: Vec<_> = fitting.collect();
+    fitting.sort();
+    let mut names: Vec<String> = fitting.into_iter().map(|(.., full)| full.clone()).collect();
     let of_library = library.map(|library| library.names(language.id(), &name, OFFERED)).unwrap_or_default();
     names.extend(of_library.into_iter().filter(|free| free.member.kind == MemberKind::Type).map(|free| free.qualified_name));
 
@@ -109,7 +117,7 @@ pub fn show(ui: &egui::Ui, state: &mut EditorState, dialog: &mut ExceptionClasse
         return;
     };
     let root = project.root.clone();
-    known.free_members.refresh(language, project, true);
+    known.free_members.refresh_types(language, project);
     known.type_library.ensure_opened(language, true);
     let is_reading = known.free_members.reading() || known.type_library.loading();
     if is_reading {
@@ -122,7 +130,7 @@ pub fn show(ui: &egui::Ui, state: &mut EditorState, dialog: &mut ExceptionClasse
         ui.separator();
         ui.label(t().debug.exception_classes_help);
 
-        let classes = state.exception_classes.entry(root).or_default();
+        let classes = state.exception_classes.entry(adapter.adapter_id.clone()).or_default().entry(root).or_default();
         let mut removed = None;
         for (index, class) in classes.iter().enumerate() {
             ui.horizontal(|ui| {

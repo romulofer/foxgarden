@@ -184,6 +184,18 @@ impl FreeMembersState {
     /// language server tells of the project's types yet: then those in the
     /// languages it reads too.
     pub fn refresh(&mut self, language: Language, project: &Project, with_types: bool) {
+        self.read(language, project, with_types, |language| {
+            syntax::has_free_members(language) || (with_types && syntax::has_declared_types(language))
+        });
+    }
+
+    /// The same for the types of a language whose files are not read for them
+    /// at an edit, as nothing completes them there.
+    pub fn refresh_types(&mut self, language: Language, project: &Project) {
+        self.read(language, project, true, |_| true);
+    }
+
+    fn read(&mut self, language: Language, project: &Project, with_types: bool, is_wanted: impl Fn(Language) -> bool) {
         self.poll();
         if self.reading.is_some() {
             return;
@@ -192,10 +204,7 @@ impl FreeMembersState {
         if with_types {
             languages.extend(syntax::languages_read_by(language));
         }
-        languages.retain(|language| {
-            let is_wanted = syntax::has_free_members(*language) || (with_types && syntax::has_declared_types(*language));
-            is_wanted && self.read.insert(*language)
-        });
+        languages.retain(|language| is_wanted(*language) && self.read.insert(*language));
         if languages.is_empty() {
             return;
         }

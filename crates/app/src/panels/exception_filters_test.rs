@@ -19,14 +19,16 @@ fn an_adapter_pauses_on_its_defaults_until_the_user_chooses_even_none() {
 }
 
 #[test]
-fn only_an_adapter_that_can_is_given_the_projects_classes() {
+fn an_adapter_is_given_the_classes_chosen_for_it_in_the_project() {
     let dir = test_support::tempdir();
     let mut state = test_support::editor_state();
     let classes = vec!["java.io.IOException".to_string()];
-    state.exception_classes = [(dir.path().to_path_buf(), classes.clone())].into();
+    state.exception_classes = [("java".to_string(), [(dir.path().to_path_buf(), classes.clone())].into())].into();
     assert!(chosen(&state, adapter("maven")).classes.is_empty(), "another project's");
 
     state.open_project(dir.path().to_path_buf()).unwrap();
     assert_eq!(chosen(&state, adapter("maven")).classes, classes);
-    assert!(chosen(&state, adapter("python")).classes.is_empty());
+    assert!(chosen(&state, adapter("python")).classes.is_empty(), "those are Java's");
+    let cannot = DebugAdapterContribution { pauses_by_class: false, ..adapter("maven").clone() };
+    assert!(chosen(&state, &cannot).classes.is_empty());
 }

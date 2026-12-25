@@ -1397,7 +1397,7 @@ impl DebugState {
         if let Phase::Attached { session, .. } = &mut self.phase
             && self.server_told.as_ref().is_none_or(|told| told.rx.is_none())
         {
-            send_exceptions(session, &self.exceptions, &mut self.sent);
+            send_exceptions(session, registry, &run.adapter, &self.exceptions, &mut self.sent);
         }
     }
 }
@@ -1576,9 +1576,10 @@ fn attach(mut session: DapSession, attach_args: Value) -> Phase {
 }
 
 /// Tells the adapter which exceptions to pause on, unless it knows.
-fn send_exceptions(session: &mut DapSession, chosen: &ExceptionChoice, sent: &mut Sent) {
+fn send_exceptions(session: &mut DapSession, registry: &Registry, adapter: &DebugAdapterContribution, chosen: &ExceptionChoice, sent: &mut Sent) {
     if sent.exceptions != *chosen {
-        let _ = session.send_request("setExceptionBreakpoints", json!({ "filters": chosen.filters }));
+        let own = registry.debug_exception_arguments(&adapter.adapter_id, chosen).and_then(|json| serde_json::from_str(&json).ok());
+        let _ = session.send_request("setExceptionBreakpoints", own.unwrap_or_else(|| json!({ "filters": chosen.filters })));
         sent.exceptions = chosen.clone();
     }
 }
@@ -1621,7 +1622,7 @@ fn poll_attaching<'a>(
             adapter.send_breakpoints(&mut attaching.session, path, lines);
             sent.breakpoints.insert(path.to_path_buf(), lines.clone());
         }
-        send_exceptions(&mut attaching.session, exceptions, sent);
+        send_exceptions(&mut attaching.session, registry, &run.adapter, exceptions, sent);
     }
     match attaching.attach_rx.try_recv() {
         Ok(Ok(_)) => attaching.attach_done = true,

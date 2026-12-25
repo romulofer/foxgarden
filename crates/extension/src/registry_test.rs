@@ -1190,6 +1190,7 @@ fn adapter(language_id: &str) -> DebugAdapterContribution {
         also_debugs: Vec::new(),
         exception_filters: Vec::new(),
         pauses_by_class: false,
+        known_exceptions: Vec::new(),
     }
 }
 
@@ -1226,6 +1227,9 @@ fn a_tools_programs_are_debugged_by_its_extensions_adapter_whose_owner_writes_th
             let command = || ServerCommand { command: "elvish.passOver".to_string(), arguments: chosen.classes.clone() };
             (adapter_id == "elvish-dap").then(command)
         }
+        fn debug_exception_arguments(&self, adapter_id: &str, chosen: &ExceptionChoice) -> Option<String> {
+            (adapter_id == "elvish-dap").then(|| chosen.classes.join(","))
+        }
     }
     let mut registry = Registry::new();
     registry
@@ -1247,6 +1251,9 @@ fn a_tools_programs_are_debugged_by_its_extensions_adapter_whose_owner_writes_th
     let told = registry.debug_exception_settings("elvish-dap", &ExceptionChoice { filters: Vec::new(), classes: vec!["thrown".to_string()] }).unwrap();
     assert_eq!((told.command.as_str(), told.arguments), ("elvish.passOver", vec!["thrown".to_string()]));
     assert_eq!(registry.debug_exception_settings("dwarvish-dap", &ExceptionChoice::default()), None);
+    let lost = ExceptionChoice { filters: Vec::new(), classes: vec!["lost".to_string()] };
+    assert_eq!(registry.debug_exception_arguments("elvish-dap", &lost).as_deref(), Some("lost"));
+    assert_eq!(registry.debug_exception_arguments("dwarvish-dap", &lost), None);
     let command = registry.debug_adapter_command("elvish-dap", Path::new("/forge")).unwrap().unwrap();
     assert_eq!((command.program.as_path(), command.cwd.as_path()), (Path::new("elv-dap"), Path::new("/forge")));
     assert!(registry.debug_adapter_command("dwarvish-dap", Path::new("/forge")).is_none());

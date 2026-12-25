@@ -8,7 +8,8 @@ use fg_i18n::{msg, t};
 
 /// The exceptions `adapter` is to pause on.
 pub fn chosen(state: &EditorState, adapter: &DebugAdapterContribution) -> ExceptionChoice {
-    let classes = state.project.as_ref().filter(|_| adapter.pauses_by_class).and_then(|project| state.exception_classes.get(&project.root));
+    let project = state.project.as_ref().filter(|_| adapter.pauses_by_class);
+    let classes = project.and_then(|project| state.exception_classes.get(&adapter.adapter_id)?.get(&project.root));
     ExceptionChoice { filters: chosen_filters(state, adapter), classes: classes.cloned().unwrap_or_default() }
 }
 

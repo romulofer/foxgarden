@@ -1089,7 +1089,7 @@ pub const PT_BR: Strings = Strings {
     },
     debug: Debug {
         exception: "Exceção",
-        exception_classes_help: "Pausar só nas exceções destas classes, e das que as estendem, onde quer que sejam lançadas. Sem nenhuma aqui, em todas.",
+        exception_classes_help: "Pausar só nas exceções destas classes, e das que as estendem, mesmo as lançadas por uma biblioteca. Sem nenhuma aqui, em todas.",
         exception_class_hint: "Classe da exceção (Enter adiciona)",
         unknown_exception_class: "Classe desconhecida: escreva o nome completo, com o pacote.",
         not_paused: "Não pausado.",
@@ -1579,7 +1579,7 @@ pub const EN_US: Strings = Strings {
     },
     debug: Debug {
         exception: "Exception",
-        exception_classes_help: "Pause only on exceptions of these classes, and of those that extend them, wherever they are thrown. With none here, on all.",
+        exception_classes_help: "Pause only on exceptions of these classes, and of those that extend them, even when a library throws them. With none here, on all.",
         exception_class_hint: "Class of the exception (Enter adds it)",
         unknown_exception_class: "Unknown class: write its full name, package included.",
         not_paused: "Not paused.",

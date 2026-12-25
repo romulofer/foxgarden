@@ -63,6 +63,26 @@ number("{}")
 number("no")
 "#;
 
+/// Throws, on 0-indexed line 10, one of each class told of, and catches it.
+const THROWS_EACH: &str = r#"from shop import orders
+
+
+class Own(Exception):
+    pass
+
+
+def throws(thrown):
+    print("throws", type(thrown).__name__)
+    try:
+        raise thrown
+    except Exception:
+        pass
+
+
+for thrown in [ValueError(1), KeyError(2), orders.Missing(3), orders.Late(4), Own(5)]:
+    throws(thrown)
+"#;
+
 struct Session {
     dir: tempfile::TempDir,
     doc: Document,
@@ -72,20 +92,21 @@ struct Session {
     watches: Vec<String>,
     /// The exceptions to pause on.
     exceptions: Vec<&'static str>,
+    exception_classes: Vec<&'static str>,
 }
 
 impl Session {
     fn open(open: &str, breakpoints: &[(usize, fg_core::Breakpoint)]) -> Self {
         test_support::install_grammars();
         let dir = test_support::tempdir();
-        for (name, content) in [("app.py", APP), ("throws.py", THROWS), ("test_app.py", TEST), ("pyproject.toml", "")] {
+        for (name, content) in [("app.py", APP), ("throws.py", THROWS), ("throws_each.py", THROWS_EACH), ("test_app.py", TEST), ("pyproject.toml", "")] {
             std::fs::write(dir.path().join(name), content).unwrap();
         }
         let environment = std::env::var("FOXGARDEN_PYTHON_VENV").expect("FOXGARDEN_PYTHON_VENV");
         std::os::unix::fs::symlink(environment, dir.path().join(".venv")).unwrap();
         let mut doc = Document::open(dir.path().join(open), test_support::languages()).unwrap();
         doc.breakpoints.extend(breakpoints.iter().cloned());
-        Self { dir, doc, lsp: LspState::default(), debug: DebugState::default(), build: BuildState::default(), watches: Vec::new(), exceptions: Vec::new() }
+        Self { dir, doc, lsp: LspState::default(), debug: DebugState::default(), build: BuildState::default(), watches: Vec::new(), exceptions: Vec::new(), exception_classes: Vec::new() }
     }
 
     fn debug(&mut self, config: fg_core::RunConfig) {
@@ -105,7 +126,7 @@ impl Session {
         self.build.poll();
         self.debug.reach_server(&mut self.lsp);
         let filters = self.exceptions.iter().map(|filter| filter.to_string()).collect();
-        let chosen = fg_extension::ExceptionChoice { filters, classes: Vec::new() };
+        let chosen = fg_extension::ExceptionChoice { filters, classes: self.exception_classes.iter().map(|class| class.to_string()).collect() };
         self.debug.pause_on(&mut self.lsp, test_support::languages(), chosen);
         let breakpoints = [(self.doc.path.as_path(), &self.doc.breakpoints)].into_iter();
         self.debug.poll(test_support::languages(), breakpoints.clone());
@@ -189,7 +210,9 @@ fn python_debug_of_a_file_pauses_shows_its_variables_and_steps() {
     assert_eq!(session.point_at("+ extra").as_deref(), Some("extra: 0"));
     assert_eq!(session.point_at("def __init__(self"), None, "another function's");
     assert_eq!(session.evaluate("order.customer['name'] + '!'"), Ok("'Ann!'".to_string()));
-    assert_eq!(session.evaluate("nope"), Err("NameError: name 'nope' is not defined".to_string()));
+    // Python 3.13 adds what may have been meant.
+    let unknown = session.evaluate("nope").unwrap_err();
+    assert!(unknown.starts_with("NameError: name 'nope' is not defined"), "{unknown}");
     assert_eq!(session.evaluate("extra = 10"), Ok(String::new()));
 
     session.debug.complete("order.it", "");
@@ -295,4 +318,55 @@ fn python_debug_pauses_on_the_exceptions_chosen() {
     assert!(what(&session).unwrap().contains("AssertionError"), "{:?}", what(&session));
     let output = session.continue_to_the_end();
     assert!(output.contains("Tests: 2 total, 1 passed, 1 failed"), "{output}");
+}
+
+#[test]
+#[ignore = "needs debugpy; set FOXGARDEN_PYTHON_VENV and run with --ignored"]
+fn python_debug_pauses_on_the_classes_of_exceptions_chosen() {
+    let mut session = Session::open("throws_each.py", &[]);
+    let shop = session.dir.path().join("shop");
+    std::fs::create_dir(&shop).unwrap();
+    std::fs::write(shop.join("orders.py"), "print('orders is read')\n\n\nclass Missing(Exception): ...\n\n\nclass Late(Missing): ...\n").unwrap();
+    let what = |session: &Session| session.debug.exception().unwrap().to_string();
+    session.exceptions = vec!["raised"];
+    session.exception_classes = vec!["shop.orders.Missing", "KeyError"];
+    session.debug_app();
+    session.wait_for_pause_at(10);
+    assert!(what(&session).contains("KeyError"), "{}", what(&session));
+    session.debug.continue_();
+    session.wait_for_pause_at(10);
+    assert!(what(&session).contains("Missing"), "{}", what(&session));
+    // Chosen while it runs: the class of the file itself, no longer the others.
+    session.exception_classes = vec!["throws_each.Own"];
+    session.frame();
+    session.debug.continue_();
+    session.wait_for_pause_at(10);
+    assert!(what(&session).contains("Own"), "{}", what(&session));
+    let output = session.continue_to_the_end();
+    assert_eq!(output.matches("orders is read").count(), 1, "{output}");
+
+    // Thrown by a library, seen where the project's code called it, and not caught.
+    let mut session = Session::open("throws.py", &[]);
+    session.exceptions = vec!["uncaught"];
+    session.exception_classes = vec!["json.JSONDecodeError"];
+    session.debug_app();
+    session.wait_for_pause_at(7);
+    session.continue_to_the_end();
+    let mut session = Session::open("throws.py", &[]);
+    session.exceptions = vec!["uncaught"];
+    session.exception_classes = vec!["KeyError"];
+    session.debug_app();
+    session.wait("the end", |s| !s.build.running());
+    assert!(session.build.output().contains("Traceback"));
+
+    // Thrown by a library, and caught or not.
+    let mut session = Session::open("throws.py", &[]);
+    session.exceptions = vec!["raised"];
+    session.exception_classes = vec!["json.JSONDecodeError"];
+    session.debug_app();
+    session.wait_for_pause_at(7);
+    // It pauses again in what called that function.
+    session.exceptions.clear();
+    session.frame();
+    session.continue_to_the_end();
 }

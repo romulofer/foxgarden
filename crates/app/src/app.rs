@@ -77,6 +77,7 @@ const WATCHES_KEY: &str = "debug_watches";
 const CHOSEN_RUN_CONFIGS_KEY: &str = "chosen_run_configs";
 /// The exceptions the debugger pauses on, as a JSON object by adapter.
 const EXCEPTION_FILTERS_KEY: &str = "debug_exception_filters";
+/// The only classes of them, as a JSON object by adapter, then by project.
 const EXCEPTION_CLASSES_KEY: &str = "debug_exception_classes";
 
 const EDITOR_FONT_KEY: &str = "editor_font";
@@ -1086,13 +1087,13 @@ fn persist_session(storage: &mut dyn eframe::Storage, state: &EditorState, recen
 
     let by_project = |lists: &BTreeMap<PathBuf, Vec<String>>| {
         let lists = lists.iter().filter(|(_, list)| !list.is_empty());
-        let lists: BTreeMap<_, _> = lists.map(|(root, list)| (root.to_string_lossy(), list)).collect();
-        serde_json::to_string(&lists).unwrap_or_default()
+        lists.map(|(root, list)| (root.to_string_lossy().into_owned(), list.clone())).collect::<BTreeMap<_, _>>()
     };
-    storage.set_string(WATCHES_KEY, by_project(&state.watches));
+    storage.set_string(WATCHES_KEY, serde_json::to_string(&by_project(&state.watches)).unwrap_or_default());
 
     storage.set_string(EXCEPTION_FILTERS_KEY, serde_json::to_string(&state.exception_filters).unwrap_or_default());
-    storage.set_string(EXCEPTION_CLASSES_KEY, by_project(&state.exception_classes));
+    let classes: BTreeMap<_, _> = state.exception_classes.iter().map(|(adapter, classes)| (adapter, by_project(classes))).collect();
+    storage.set_string(EXCEPTION_CLASSES_KEY, serde_json::to_string(&classes).unwrap_or_default());
 
     let chosen: BTreeMap<_, _> =
         state.chosen_run_configs.iter().map(|(root, name)| (root.to_string_lossy(), name)).collect();

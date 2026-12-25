@@ -866,6 +866,14 @@ impl Registry {
         self.extensions[*owner].debug_exception_settings(adapter_id, chosen)
     }
 
+    /// The arguments of `setExceptionBreakpoints` that have `adapter_id` pause
+    /// on the exceptions `chosen`, when the extension that owns it has any of its
+    /// own to give.
+    pub fn debug_exception_arguments(&self, adapter_id: &str, chosen: &crate::ExceptionChoice) -> Option<String> {
+        let (_, owner) = self.debug_adapters.iter().find(|(adapter, _)| adapter.adapter_id == adapter_id)?;
+        self.extensions[*owner].debug_exception_arguments(adapter_id, chosen)
+    }
+
     /// A log point's `message` as `adapter_id` must be sent it, according to
     /// the extension that owns it.
     pub fn debug_log_message(&self, adapter_id: &str, message: &str) -> String {

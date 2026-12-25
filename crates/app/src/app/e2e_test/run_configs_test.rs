@@ -189,12 +189,28 @@ fn a_project_nothing_debugs_offers_no_exceptions() {
     assert!(!app.shows_containing(t().menu.pause_on_exceptions));
 }
 
+fn chosen_classes(app: &E2e, adapter: &str) -> Vec<String> {
+    let by_project = app.app().state.exception_classes.get(adapter);
+    by_project.and_then(|by_project| by_project.values().next()).cloned().unwrap_or_default()
+}
+
+#[test]
+fn the_classes_of_pythons_own_exceptions_are_offered_by_name() {
+    let mut app = E2e::launch(&[("main.py", "print(1)\n")]);
+    app.menu(t().menu.run, t().menu.pause_on_exceptions);
+    app.click(t().menu.exception_classes);
+    app.type_text("keye");
+    assert!(app.shows("KeyError"));
+    app.press(Modifiers::NONE, Key::Enter);
+    assert_eq!(chosen_classes(&app, "debugpy"), ["KeyError"]);
+}
+
 #[test]
 fn the_classes_of_exceptions_to_pause_on_are_named_in_a_dialog() {
     let lost = "package shop;\n\npublic class OrderLost extends RuntimeException {\n}\n";
     let mut app = E2e::launch(&[("App.java", APP), ("OrderLost.java", lost), ("pom.xml", POM)]);
     app.read_free_members(fg_core::Language::Java);
-    let classes = |app: &E2e| app.app().state.exception_classes.values().next().cloned().unwrap_or_default();
+    let classes = |app: &E2e| chosen_classes(app, "java");
 
     app.menu(t().menu.run, t().menu.pause_on_exceptions);
     app.click(t().menu.exception_classes);
