@@ -16,7 +16,7 @@ use crate::widgets::editor::widget::completion_sources::{
     language_template_tables, server_popup, with_a_member_named, word_popup,
 };
 use crate::widgets::editor::widget::events::take_event;
-use crate::widgets::editor::widget::type_lookup::KnownTypes;
+use crate::widgets::editor::widget::type_lookup::{KnownTypes, address_of};
 use crate::widgets::editor::{config_completion, import_completion, path_completion, templates, text_area};
 
 /// Ctrl+Space.
@@ -313,11 +313,46 @@ pub(super) fn follow_popup(
         let has_a_use = !state.visible(old_text, cursor_byte).is_empty()
             || (!ends_the_word && state.may_still_fill(old_text, cursor_byte, lsp.completion_server(doc)));
         if !has_a_use {
+            let anchor_byte = state.anchor_byte();
+            let word = old_text.get(anchor_byte..cursor_byte).filter(|word| state.is_of_a_word() && word.chars().count() >= 2);
+            if let Some(word) = word {
+                let known = known_elsewhere(doc, lsp, config_properties);
+                let missed = MissedWord { anchor_byte, word: word.to_string(), known };
+                ui.data_mut(|data| data.insert_temp(missed_id(&doc.path), missed));
+            }
             *completion = None;
         } else if !multi_cursor_active_at_start && !doc.read_only {
             state.follow_server(doc, lsp, cursor_byte);
         }
     }
+}
+
+/// A word nothing is known to start like: its popup closed, and opening it for
+/// each further letter, which gathers all there is, would only close it again.
+#[derive(Clone)]
+struct MissedWord {
+    anchor_byte: usize,
+    word: String,
+    /// `known_elsewhere` at that time.
+    known: KnownElsewhere,
+}
+
+fn missed_id(path: &std::path::Path) -> egui::Id {
+    egui::Id::new(("missed_word", path))
+}
+
+/// What tells what is known besides the file, by the libraries, the project's
+/// other files and the server, from what is known later.
+type KnownElsewhere = (Option<usize>, usize, crate::lsp_state::CompletionServer);
+
+fn known_elsewhere(
+    doc: &Document,
+    lsp: &crate::lsp_state::LspState,
+    config_properties: &crate::panels::config_properties::ConfigPropertiesState,
+) -> KnownElsewhere {
+    let library = config_properties.type_library.library();
+    let free_members = std::sync::Arc::as_ptr(&config_properties.free_members.found()).addr();
+    (library.as_ref().map(address_of), free_members, lsp.completion_server(doc))
 }
 
 /// Whether a trigger may open its popup: none is open, or one that only waits
@@ -436,7 +471,16 @@ pub(super) fn open_for_word(
             let site = completion_site_at(doc.language, parser, old_text, cursor_byte);
             let anchor_byte = completion_word_start(site, old_text, cursor_char);
             let current_run = &old_text[anchor_byte..cursor_byte];
-            if current_run.chars().count() >= 2 {
+            let missed = missed_id(&doc.path);
+            if current_run.chars().count() < 2 {
+                ui.data_mut(|data| data.remove::<MissedWord>(missed));
+            }
+            // What nothing fits, nothing fits either with more typed after it.
+            let known = known_elsewhere(doc, lsp, config_properties);
+            let is_missed = ui.data(|data| data.get_temp::<MissedWord>(missed)).is_some_and(|missed| {
+                missed.anchor_byte == anchor_byte && missed.known == known && current_run.starts_with(&missed.word)
+            });
+            if current_run.chars().count() >= 2 && !is_missed {
                 let mut state = word_popup(old_text, site, anchor_byte, current_run, doc.language, parser, custom_templates);
                 // The server knows what the buffer does not: types and
                 // members from other files and libraries, each with the

@@ -29,7 +29,7 @@ pub use counterparts::{counterpart_lines, counterparts, definitions, file_diagno
 pub use server_diagnostics::is_spurious_server_diagnostic;
 pub use diagnostics::syntax_errors;
 pub use document_parser::{IncrementalParser, byte_to_point, diff_edit};
-pub use folding::{FoldRange, foldable_ranges};
+pub use folding::{FoldRange, foldable_ranges, foldable_ranges_in};
 pub use fg_extension::{
     CallTarget, CodeGeneration, Counterpart, DocStub, FileDiagnostic, FreeMember, GivenValue, LambdaParameter, ProblemSeverity, HttpRoute, ImportCandidate, ImportEdit, MemberKind, MemberStep, MemberView, NameSite, ProjectFix, ReceiverType, RunKind, RunTarget, StepKind, Snippet, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember, Visibility,
     split_name,

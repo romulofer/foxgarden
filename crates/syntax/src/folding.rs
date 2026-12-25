@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use fg_core::Language;
 use fg_extension::{Walk, walk_tree};
 use tree_sitter::{Node, Tree};
@@ -39,8 +41,21 @@ pub struct FoldRange {
 /// collapse to a single range — the outermost — since one marker line can only
 /// carry one fold.
 pub fn foldable_ranges(tree: &Tree, source: &str, language: Language) -> Vec<FoldRange> {
+    foldable_ranges_in(tree, source, language, 0..usize::MAX, 0..source.len())
+}
+
+/// `foldable_ranges` of which the marker is on one of `lines`, whose text is at
+/// `bytes`: what a screen of a large file needs, without a walk of all of it.
+pub fn foldable_ranges_in(
+    tree: &Tree,
+    source: &str,
+    language: Language,
+    lines: Range<usize>,
+    bytes: Range<usize>,
+) -> Vec<FoldRange> {
     let mut ranges = Vec::new();
-    collect_ranges(tree, source, language, 0, &mut ranges);
+    collect_ranges(tree, source, language, 0, &lines, &bytes, &mut ranges);
+    ranges.retain(|range| lines.contains(&range.marker_line));
 
     // Stable sort: for two ranges already pushed in outer-first order and
     // sharing a marker line (the pre-order DFS `collect` guarantees this for
@@ -54,26 +69,39 @@ pub fn foldable_ranges(tree: &Tree, source: &str, language: Language) -> Vec<Fol
 
 /// `tree`'s own folds, then those of the languages it embeds (a Svelte
 /// `<script>`'s function bodies), to the same nesting cap highlighting uses.
-fn collect_ranges(tree: &Tree, source: &str, language: Language, depth: usize, ranges: &mut Vec<FoldRange>) {
+fn collect_ranges(
+    tree: &Tree,
+    source: &str,
+    language: Language,
+    depth: usize,
+    lines: &Range<usize>,
+    bytes: &Range<usize>,
+    ranges: &mut Vec<FoldRange>,
+) {
     let kinds = foldable_kinds(language);
     if !kinds.is_empty() {
-        collect(tree.root_node(), source, kinds, ranges);
+        collect(tree.root_node(), source, kinds, lines, ranges);
     }
     if let Some(import_kind) = import_kind(language) {
-        collect_import_blocks(tree.root_node(), source, import_kind, ranges);
+        collect_import_blocks(tree.root_node(), source, import_kind, lines, ranges);
     }
     if depth < crate::injection::MAX_DEPTH {
-        for (embedded_tree, embedded) in crate::injection::embedded_trees(tree, source, language, 0..source.len()) {
-            collect_ranges(&embedded_tree, source, embedded, depth + 1, ranges);
+        for (embedded_tree, embedded) in crate::injection::embedded_trees(tree, source, language, bytes.clone()) {
+            collect_ranges(&embedded_tree, source, embedded, depth + 1, lines, bytes, ranges);
         }
     }
 }
 
-fn collect(root: Node, source: &str, kinds: &[&str], out: &mut Vec<FoldRange>) {
+fn collect(root: Node, source: &str, kinds: &[&str], lines: &Range<usize>, out: &mut Vec<FoldRange>) {
     walk_tree(root, |node, _| {
+        let (first, last) = (node.start_position().row, node.end_position().row);
+        // Every node still to come starts further down.
+        if first >= lines.end {
+            return Walk::Stop;
+        }
         // Nothing inside a one-line node can span several lines. Most of a
         // tree is such nodes, and this runs on every edit.
-        if node.start_position().row == node.end_position().row {
+        if first == last || last < lines.start {
             return Walk::Skip;
         }
         if kinds.contains(&node.kind())
@@ -143,11 +171,14 @@ fn flush_import_run(run: &[Node], source: &str, out: &mut Vec<FoldRange>) {
 /// not a full recursive walk like `collect` above. A blank line between two
 /// imports, or any other intervening node (a comment, a declaration), ends
 /// the current run.
-fn collect_import_blocks<'a>(root: Node<'a>, source: &str, import_kind: &str, out: &mut Vec<FoldRange>) {
+fn collect_import_blocks<'a>(root: Node<'a>, source: &str, import_kind: &str, lines: &Range<usize>, out: &mut Vec<FoldRange>) {
     let mut cursor = root.walk();
     let mut run: Vec<Node<'a>> = Vec::new();
 
     for child in root.named_children(&mut cursor) {
+        if run.is_empty() && child.start_position().row >= lines.end {
+            break;
+        }
         let is_import = child.kind() == import_kind;
         let breaks_run = !is_import || run.last().is_some_and(|&prev| blank_line_between(prev, child, source));
 

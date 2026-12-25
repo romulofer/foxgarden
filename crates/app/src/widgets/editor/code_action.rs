@@ -391,7 +391,7 @@ impl CodeActionGutter {
             let format = egui::TextFormat::simple(egui::FontId::default(), ui.visuals().text_color());
             egui::text::LayoutJob::single_section(offer.title.clone(), format)
         };
-        let picked = show_list(ui, id, rect, pane_rect, tracked.offers.iter().map(text), tracked.selected);
+        let picked = show_list(ui, id, rect, pane_rect, tracked.offers.len(), |row| text(&tracked.offers[row]), tracked.selected);
         if let Some(index) = picked {
             self.confirmed = Some(tracked.offers[index].fix.clone());
             tracked.open = false;

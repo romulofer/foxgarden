@@ -395,7 +395,14 @@ pub fn show(
     // needs no separate reconciliation pass, see `Document::folded_lines`'s
     // doc comment — then narrowed to just the currently-collapsed ones as
     // the line-space hidden-range list `text_area`'s `FoldMap` skips.
-    let folds = foldable_ranges_for(ui, widget_id, parser.as_ref(), doc.buffer.revision(), &old_text);
+    // Those on screen, unless some are collapsed: what is on screen follows
+    // from which ones, wherever in the file they are.
+    let font_id = FontId::new(font_size, editor_font.family());
+    let needs_all_folds = fold_all_request || !doc.folded_lines.is_empty();
+    let unfolded_window = (!needs_all_folds)
+        .then(|| highlight_window(ui, widget_id, doc, &font_id, view_settings.word_wrap, &[], &old_text));
+    let (folds, has_folds) =
+        foldable_ranges_for(ui, widget_id, parser.as_ref(), doc.buffer.revision(), &old_text, unfolded_window.as_ref());
     if fold_all_request {
         folding::fold_all(&folds, &mut doc.folded_lines);
     }
@@ -404,7 +411,7 @@ pub fn show(
     }
     let hidden = folding::hidden_ranges(&doc.buffer, &folds, &doc.folded_lines);
 
-    let gutters = Gutters::measure(ui, widget_id, doc, parser, &old_text, lsp, folds, editor_font, font_size);
+    let gutters = Gutters::measure(ui, widget_id, doc, parser, &old_text, lsp, folds, has_folds, editor_font, font_size);
     let gutter_width = gutters.gutter_width;
 
     // `text_area` shapes with real per-token colors (`HighlightSpan`) instead
@@ -414,20 +421,14 @@ pub fn show(
     // that any of this frame's own edits land in too) rather than inside
     // `text_area`, which stays decoupled from `syntax`/`theme` on purpose.
     let dark_mode = ui.visuals().dark_mode;
-    let font_id = FontId::new(font_size, editor_font.family());
     // Only the visible window is highlighted (see `highlight_window`) —
     // the query is the expensive part of a keystroke on a large file, and
     // the rows outside the viewport are never shaped, so their colors
     // aren't needed.
-    let highlight_range = highlight_window(
-        ui,
-        widget_id,
-        doc,
-        &font_id,
-        view_settings.word_wrap,
-        &hidden,
-        &old_text,
-    );
+    let (_, highlight_range) = match unfolded_window {
+        Some(window) if hidden.is_empty() => window,
+        _ => highlight_window(ui, widget_id, doc, &font_id, view_settings.word_wrap, &hidden, &old_text),
+    };
     let spans = highlight_spans_for(
         ui,
         widget_id,

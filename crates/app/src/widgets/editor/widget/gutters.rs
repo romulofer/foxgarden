@@ -34,7 +34,8 @@ pub(super) struct Gutters {
 }
 
 impl Gutters {
-    /// `folds` are those of the text as it is now.
+    /// `folds` are those of the text as it is now that may be on screen, and
+    /// `has_folds` whether it has any at all.
     #[expect(clippy::too_many_arguments, reason = "the state `show` threads through, as `show` itself takes it")]
     pub(super) fn measure(
         ui: &egui::Ui,
@@ -44,6 +45,7 @@ impl Gutters {
         old_text: &str,
         lsp: &crate::lsp_state::LspState,
         folds: std::sync::Arc<Vec<syntax::FoldRange>>,
+        has_folds: bool,
         editor_font: EditorFont,
         font_size: f32,
     ) -> Self {
@@ -68,7 +70,7 @@ impl Gutters {
         } else {
             0.0
         };
-        let fold_gutter_width = if folds.is_empty() {
+        let fold_gutter_width = if !has_folds {
             0.0
         } else {
             folding::FOLD_GUTTER_WIDTH

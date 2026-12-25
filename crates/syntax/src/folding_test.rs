@@ -323,3 +323,42 @@ class Foo { int a; void one() { step(); } void two() {
     let ranges = foldable_ranges(&parsed(source), source, Language::Java);
     assert_eq!(ranges.iter().map(|r| r.marker_line).collect::<Vec<_>>(), vec![0, 4]);
 }
+
+/// Whatever lines are asked for, the answer is what the whole file's folds say
+/// of them.
+#[test]
+fn the_folds_of_some_lines_are_those_of_the_file_that_open_there() {
+    let source = "\
+import a.B;
+import a.C;
+
+import a.D;
+import a.E;
+
+/**
+ * Doc.
+ */
+class Foo {
+    void a() {
+        if (x) {
+            step();
+        }
+    }
+    void b() { one(); }
+    void c() {
+        step();
+    }
+}
+";
+    let tree = parsed(source);
+    let all = foldable_ranges(&tree, source, Language::Java);
+    let starts: Vec<usize> = std::iter::once(0).chain(source.match_indices('\n').map(|(at, _)| at + 1)).collect();
+    assert_eq!(all.len(), 7, "{all:?}");
+    for first in 0..starts.len() {
+        for end in first + 1..=starts.len() {
+            let bytes = starts[first]..starts.get(end).copied().unwrap_or(source.len());
+            let expected: Vec<_> = all.iter().filter(|fold| (first..end).contains(&fold.marker_line)).cloned().collect();
+            assert_eq!(foldable_ranges_in(&tree, source, Language::Java, first..end, bytes), expected, "{first}..{end}");
+        }
+    }
+}

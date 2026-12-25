@@ -48,9 +48,10 @@ fn timed<T>(mut work: impl FnMut() -> T) -> Duration {
     )
 }
 
-/// The median idle frame and the median frame of typing one character, with
+/// The median idle frame, that of typing one character and that of the letter
+/// that opens a word's popup, which looks up what it may name, with
 /// the caret in the middle of the file and a window of ordinary size.
-fn frame_costs(source: &str) -> (Duration, Duration) {
+fn frame_costs(source: &str) -> (Duration, Duration, Duration) {
     let (_dir, mut doc) = open_fixture(source, "Service.java");
     let mut parser = parsed(Language::Java, source);
     let id = egui::Id::new(doc.path.to_string_lossy().into_owned());
@@ -121,6 +122,17 @@ fn frame_costs(source: &str) -> (Duration, Duration) {
         run_frame(Vec::new());
     }
     let idle = median((0..SAMPLES).map(|_| run_frame(Vec::new())).collect());
+    // `ha;ha;ha;`: each starts a statement, which the methods of the class fit.
+    let opening = median(
+        (0..SAMPLES)
+            .map(|_| {
+                run_frame(vec![egui::Event::Text("h".to_string())]);
+                let cost = run_frame(vec![egui::Event::Text("a".to_string())]);
+                run_frame(vec![egui::Event::Text(";".to_string())]);
+                cost
+            })
+            .collect(),
+    );
     // Digits after a letter: a word is being typed, without the completion
     // popup (its candidates are measured on their own).
     let typing = median(
@@ -128,7 +140,7 @@ fn frame_costs(source: &str) -> (Duration, Duration) {
             .map(|i| run_frame(vec![egui::Event::Text(char::from(b'0' + (i % 10) as u8).to_string())]))
             .collect(),
     );
-    (idle, typing)
+    (idle, typing, opening)
 }
 
 #[test]
@@ -137,7 +149,7 @@ fn frame_cost_by_file_size() {
     test_support::install_grammars();
     for lines in [1_000, 10_000, 50_000] {
         let source = java_class(lines);
-        let (idle, typing) = frame_costs(&source);
+        let (idle, typing, opening) = frame_costs(&source);
 
         let middle = source[..source.len() / 2].rfind("int total").expect("a statement");
         let mut edited = source.clone();
@@ -151,6 +163,7 @@ fn frame_cost_by_file_size() {
         eprintln!("\n{lines} lines, {} KB", source.len() / 1024);
         eprintln!("  frame, idle           {idle:?}");
         eprintln!("  frame, typing         {typing:?}");
+        eprintln!("  frame, popup opens    {opening:?}");
         eprintln!("  rope to_string        {:?}", timed(|| rope.to_string()));
         eprintln!("  Rope::from_str        {:?}", timed(|| Rope::from_str(&source)));
         eprintln!(

@@ -665,6 +665,10 @@ fn a_function_body_inside_a_svelte_script_folds() {
     let fold = folds.iter().find(|fold| fold.marker_line == 1).unwrap_or_else(|| panic!("{folds:?}"));
     let hidden = &SVELTE_WITH_FUNCTION[fold.start_byte..fold.end_byte];
     assert!(hidden.contains("count += step;") && hidden.contains("log(count);"), "{hidden:?}");
+    // Of its line alone, it is as long.
+    let start = SVELTE_WITH_FUNCTION.find("  function").unwrap();
+    let of_line = syntax::foldable_ranges_in(tree, SVELTE_WITH_FUNCTION, svelte, 1..2, start..start + 1);
+    assert_eq!(of_line, std::slice::from_ref(fold));
 }
 
 #[test]

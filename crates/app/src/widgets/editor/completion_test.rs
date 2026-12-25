@@ -1,7 +1,7 @@
 
 use super::*;
 
-use crate::widgets::editor::completion::popup::list_max_height;
+use crate::widgets::editor::completion::popup::{list_max_height, show_list};
 use crate::widgets::editor::completion::server_items::bare_label_and_has_params;
 use crate::widgets::editor::text_offset::char_to_byte;
 
@@ -699,4 +699,51 @@ fn a_servers_function_goes_in_with_the_lambda_it_takes() {
     assert_eq!(accepted("filter"), ("filter {  }".to_string(), 9));
     assert_eq!(accepted("take"), ("take()".to_string(), 5));
     assert_eq!(accepted("none"), ("none()".to_string(), 6));
+}
+
+/// The rows `show_list` lays out of `count`, `selected` chosen, once it has
+/// settled, and how wide the popup is.
+fn rows_laid_out(ctx: &egui::Context, count: usize, selected: usize) -> (Vec<usize>, f32) {
+    let id = egui::Id::new("list");
+    let laid_out = std::cell::RefCell::new(Vec::new());
+    for _ in 0..30 {
+        laid_out.borrow_mut().clear();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            predicted_dt: 0.1,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| {
+            let word = egui::Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(8.0, 16.0));
+            let text = |row: usize| {
+                laid_out.borrow_mut().push(row);
+                egui::text::LayoutJob::single_section(format!("handleOrder{row}"), egui::TextFormat::default())
+            };
+            show_list(ui, id, word, ui.max_rect(), count, text, selected);
+        });
+    }
+    let width = ctx.memory(|mem| mem.area_rect(id)).expect("shown").width();
+    let mut rows = laid_out.into_inner();
+    rows.sort_unstable();
+    rows.dedup();
+    (rows, width)
+}
+
+#[test]
+fn a_long_list_lays_out_only_the_rows_in_sight() {
+    let ctx = egui::Context::default();
+    let (top, _) = rows_laid_out(&ctx, 5_000, 0);
+    assert!(top.contains(&0) && (5..30).contains(&top.len()), "{top:?}");
+
+    // One chosen from out of sight is scrolled to, and the popup does not
+    // narrow on the way back.
+    let (bottom, wide) = rows_laid_out(&ctx, 5_000, 4_999);
+    assert!(bottom.contains(&4_999) && bottom.len() < 30, "{bottom:?}");
+    let (back, width) = rows_laid_out(&ctx, 5_000, 0);
+    assert!(back.contains(&0) && width == wide, "{back:?} {width} {wide}");
+}
+
+#[test]
+fn a_list_shorter_than_the_popup_lays_out_all_its_rows() {
+    assert_eq!(rows_laid_out(&egui::Context::default(), 3, 2).0, [0, 1, 2]);
 }

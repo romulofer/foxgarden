@@ -89,8 +89,8 @@ impl ExpressionField {
         ui.memory_mut(|memory| memory.set_focus_lock_filter(id, keys));
         let word = split_word(split_at_char(&self.text, caret).0).0.chars().count();
         let word = output.galley.pos_from_cursor(CCursor::new(word)).translate(output.galley_pos.to_vec2());
-        let rows = self.offered.iter().enumerate().map(|(row, target)| row_text(target, row == self.selected, ui));
-        let clicked = show_completion_list(ui, id.with("completions"), word, ui.ctx().content_rect(), rows, self.selected);
+        let text = |row: usize| row_text(&self.offered[row], row == self.selected, ui);
+        let clicked = show_completion_list(ui, id.with("completions"), word, ui.ctx().content_rect(), self.offered.len(), text, self.selected);
         if let Some(row) = clicked {
             self.accept(row, caret, ui.ctx(), id);
             response.request_focus();

@@ -77,18 +77,21 @@ impl CompletionState {
         let selected = self.selected.min(visible.len().saturating_sub(1));
         // Click-to-accept lands with the rest of §0's mouse handling; for now
         // the row just renders highlighted.
-        show_list(ui, id, char_rect, pane_rect, visible.iter().map(|item| row_text(item, ui)), selected);
+        show_list(ui, id, char_rect, pane_rect, visible.len(), |row| row_text(visible[row], ui), selected);
     }
 }
 
-/// The popup itself: `rows` in a list next to `char_rect`'s row, inside
+/// The popup itself: a list of `count` rows next to `char_rect`'s row, inside
 /// `bounds`, the `selected` one highlighted. Returns the row clicked, if any.
+/// Only the rows in sight are asked of `row_text` and laid out: a large class
+/// has thousands that fit two letters, and a server offers as many.
 pub(crate) fn show_list(
     ui: &egui::Ui,
     id: egui::Id,
     char_rect: egui::Rect,
     bounds: egui::Rect,
-    rows: impl Iterator<Item = egui::text::LayoutJob>,
+    count: usize,
+    row_text: impl Fn(usize) -> egui::text::LayoutJob,
     selected: usize,
 ) -> Option<usize> {
     let popup_size = ui
@@ -97,7 +100,9 @@ pub(crate) fn show_list(
         .map_or(egui::Vec2::ZERO, |r| r.size());
     let pos = popup_position(char_rect, popup_size, bounds);
     let spacing = &ui.style().spacing;
-    let row_height = spacing.interact_size.y + spacing.item_spacing.y;
+    let text_height = ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::default()));
+    let row_size = spacing.interact_size.y.max(text_height + 2.0 * spacing.button_padding.y);
+    let row_height = row_size + spacing.item_spacing.y;
     let frame_height = spacing.menu_margin.sum().y + 2.0 * ui.style().visuals.window_stroke.width;
     let max_height = list_max_height(char_rect, bounds, row_height, frame_height);
     // Scroll the selected row into view only when the selection moves,
@@ -105,6 +110,11 @@ pub(crate) fn show_list(
     let scrolled_to_id = id.with("scrolled_to");
     let scroll_to_selected = ui.ctx().data(|d| d.get_temp::<usize>(scrolled_to_id)) != Some(selected);
     ui.ctx().data_mut(|d| d.insert_temp(scrolled_to_id, selected));
+
+    // As wide as the widest row seen so far, or it would change its width as
+    // it scrolls.
+    let widest_id = id.with("widest");
+    let widest = ui.ctx().data(|d| d.get_temp::<(usize, f32)>(widest_id)).filter(|(of, _)| *of == count).map_or(0.0, |(_, width)| width);
 
     let mut clicked = None;
     egui::Area::new(id)
@@ -129,16 +139,21 @@ pub(crate) fn show_list(
                 // row perhaps; without a minimum the list could not grow past
                 // egui's 64 points. It still shrinks to fewer rows.
                 let list = egui::ScrollArea::vertical().max_height(max_height).min_scrolled_height(max_height);
-                list.show(ui, |ui| {
-                    for (i, row) in rows.enumerate() {
-                        let response = ui.selectable_label(i == selected, row);
-                        if i == selected && scroll_to_selected {
-                            response.scroll_to_me(None);
-                        }
-                        if response.clicked() {
+                list.show_rows(ui, row_size, count, |ui, in_sight| {
+                    ui.set_min_width(widest);
+                    if scroll_to_selected {
+                        // It may be out of sight, so not laid out.
+                        let top = ui.max_rect().top() + (selected as f32 - in_sight.start as f32) * row_height;
+                        let place = egui::pos2(ui.max_rect().left(), top);
+                        ui.scroll_to_rect(egui::Rect::from_min_size(place, egui::vec2(0.0, row_size)), None);
+                    }
+                    for i in in_sight {
+                        let row = egui::Button::selectable(i == selected, row_text(i)).min_size(egui::vec2(0.0, row_size));
+                        if ui.add(row).clicked() {
                             clicked = Some(i);
                         }
                     }
+                    ui.ctx().data_mut(|d| d.insert_temp(widest_id, (count, ui.min_rect().width())));
                 });
             });
         });

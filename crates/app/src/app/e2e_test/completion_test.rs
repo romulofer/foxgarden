@@ -67,11 +67,11 @@ fn ctrl_space_opens_the_popup_with_no_prefix_typed() {
 
     app.type_into_active_tab(body_offset(), "    ");
     app.press(egui::Modifiers::COMMAND, egui::Key::Space);
+    assert!(app.completion_popup_rect().is_some(), "Ctrl+Space must open the popup with nothing typed yet");
 
-    assert!(
-        app.shows_containing("inventoryCount"),
-        "Ctrl+Space must offer the file's identifiers with nothing typed yet"
-    );
+    // One letter opens none by itself, and brings the word among the rows in sight.
+    app.type_text("i");
+    assert!(app.shows_containing("inventoryCount"), "it must offer the file's identifiers");
 }
 
 #[test]

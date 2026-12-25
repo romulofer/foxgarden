@@ -100,17 +100,17 @@ fn compute_highlight_spans(
 /// How many lines of already-highlighted text to keep on each side of the
 /// viewport, so a small scroll doesn't immediately land on un-highlighted
 /// text while the next query runs.
-const HIGHLIGHT_MARGIN_LINES: usize = 200;
+const HIGHLIGHT_MARGIN_LINES: usize = 100;
 
 /// Line granularity the highlight window snaps to. Without it, every pixel
 /// of scrolling would produce a slightly different range — a different
 /// cache key, and so a fresh query per frame while dragging the scrollbar.
 /// Snapping means scrolling within a block is free, and crossing one costs
-/// a single query over a bounded slice.
-const HIGHLIGHT_BLOCK_LINES: usize = 500;
+/// a single query over a bounded slice. Small, since every edit costs one too.
+const HIGHLIGHT_BLOCK_LINES: usize = 100;
 
-/// The byte range `highlight_spans_for` should highlight this frame: the
-/// visible lines, widened by `HIGHLIGHT_MARGIN_LINES` and snapped outward
+/// The lines that `highlight_spans_for` should highlight this frame, and the
+/// bytes they are at: the visible lines, widened by `HIGHLIGHT_MARGIN_LINES` and snapped outward
 /// to `HIGHLIGHT_BLOCK_LINES` boundaries. Falls back to the whole document
 /// when the viewport can't be estimated (see `text_area::
 /// visible_line_window`), which is exactly the old behavior.
@@ -122,10 +122,10 @@ pub(super) fn highlight_window(
     word_wrap: bool,
     hidden: &[Range<usize>],
     source: &str,
-) -> Range<usize> {
+) -> (Range<usize>, Range<usize>) {
     let total_lines = doc.buffer.len_lines().max(1);
     let Some(lines) = text_area::visible_line_window(ui, widget_id, font_id, word_wrap, hidden, total_lines) else {
-        return 0..source.len();
+        return (0..total_lines, 0..source.len());
     };
 
     let first = lines.start.saturating_sub(HIGHLIGHT_MARGIN_LINES) / HIGHLIGHT_BLOCK_LINES * HIGHLIGHT_BLOCK_LINES;
@@ -140,5 +140,5 @@ pub(super) fn highlight_window(
     } else {
         doc.buffer.line_to_byte(last)
     };
-    start..end.max(start)
+    (first..last, start..end.max(start))
 }

@@ -330,3 +330,41 @@ fn a_dot_opens_its_popup_over_one_still_waiting_for_the_server() {
     let state = completion.expect("the member popup is open");
     assert!(visible_labels(&state, &text, caret + 1).iter().any(|label| label == "count"));
 }
+
+/// Opening the popup gathers all there is, so it is not done again for each
+/// letter of a word that already had nothing to offer.
+#[test]
+fn a_word_nothing_starts_like_opens_no_popup_until_another_is_typed() {
+    let source = "class Foo {\n    int name;\n    // counter\n    void go() {\n        |\n    }\n}\n";
+    assert!(type_in_foo_java(source, "zqxnam", &[], None).1.is_none());
+
+    // The same place, another word.
+    let caret = source.find('|').unwrap();
+    let text = source.replace('|', "");
+    let (_dir, mut doc) = open_fixture(&text, "Foo.java");
+    let mut parser = parsed(Language::Java, &text);
+    let mut completion = None;
+    let mut frames = typed_frames("zqxn");
+    frames.extend((0..4).map(|_| vec![key_event(egui::Key::Backspace)]));
+    frames.extend(typed_frames("nam"));
+    typing_session(
+        &mut doc,
+        &mut parser,
+        None,
+        &mut completion,
+        &mut crate::panels::config_properties::ConfigPropertiesState::default(),
+        &mut crate::lsp_state::LspState::default(),
+        &mut FindReferencesState::default(),
+        &mut RenameBox::default(),
+        &mut CodeActionGutter::default(),
+        caret,
+        frames,
+    );
+    let text = doc.buffer.to_string();
+    assert_eq!(visible_labels(&completion.expect("`name` starts like it"), &text, caret + 3), ["name"]);
+
+    // Members that do not fit say nothing of the words of the file.
+    let (text, completion) = type_in_foo_java(source, "this.coun", &[], None);
+    let labels = visible_labels(&completion.expect("`counter` is in the file"), &text, caret + "this.coun".len());
+    assert!(labels.iter().any(|label| label == "counter"), "{labels:?}");
+}

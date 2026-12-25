@@ -188,6 +188,11 @@ impl CompletionState {
         }
     }
 
+    /// Whether it was opened for a word, not after a `.` or for a path.
+    pub(super) fn is_of_a_word(&self) -> bool {
+        self.names_of.is_some()
+    }
+
     /// `open` for a word, which may also name what another file declares.
     pub(super) fn open_for_a_word(anchor_byte: usize, candidates: Vec<CompletionItem>) -> Self {
         Self { names_of: Some(String::new()), ..Self::open(anchor_byte, candidates) }
