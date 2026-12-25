@@ -62,6 +62,8 @@ pub struct LspServersState {
     runtimes: Vec<fg_extension::RuntimeHandle>,
     /// Every server that declares a program to look for, with an installer or not.
     provided: Vec<ProvidedServer>,
+    /// The id of the server the uninstall confirmation asks about.
+    confirm_uninstall: Option<String>,
 }
 
 impl LspServersState {
@@ -142,13 +144,39 @@ impl LspServersState {
 
     /// Starts the install of `server`, with those that come in the same packages.
     fn install(&mut self, server: &ServerInstallHandle) {
-        let companions = self
-            .installers
+        let companions = self.companions(server);
+        self.manager.install(server.clone(), companions, server.install.version.clone());
+    }
+
+    /// The servers installed in the same packages as `server`.
+    fn companions(&self, server: &ServerInstallHandle) -> Vec<ServerInstallHandle> {
+        self.installers
             .iter()
             .filter(|other| other.folder_name() == server.folder_name() && other.id() != server.id())
             .cloned()
-            .collect();
-        self.manager.install(server.clone(), companions, server.install.version.clone());
+            .collect()
+    }
+
+    /// Has the installed copy of `server`, every version of it, deleted once it no
+    /// longer runs, and returns the ids of those that go with it, its own among them.
+    fn uninstall(&mut self, server: &ServerInstallHandle, settings: &mut LspSettings) -> Vec<String> {
+        let folders = self.manager.installed_folders(server);
+        let ids: Vec<String> =
+            std::iter::once(server).chain(&self.companions(server)).map(|server| server.id().to_string()).collect();
+        settings.forget_installed(&ids, &folders);
+        self.manager.remove(server, folders);
+        ids
+    }
+
+    /// Has the versions of a server that was just installed anew deleted, other
+    /// than those a server is still set to start from.
+    pub fn remove_old_versions(&mut self, server_id: &str, settings: &LspSettings) {
+        let Some(server) = self.installers.iter().find(|server| server.id() == server_id).cloned() else {
+            return;
+        };
+        let mut folders = self.manager.old_folders(&server);
+        folders.retain(|folder| !settings.starts_from(folder));
+        self.manager.remove(&server, folders);
     }
 
     fn latest_version(&self, server_id: &str) -> Option<&LatestVersionResult> {
@@ -158,8 +186,9 @@ impl LspServersState {
 
 /// Settings > Language Servers… — the master switch, then one section per
 /// server: install/update controls, live install progress, and the binary
-/// path the running server is launched from.
-pub fn show_settings(ui: &egui::Ui, state: &mut LspServersState, settings: &mut LspSettings) {
+/// path the running server is launched from. Returns the ids of the servers
+/// that were uninstalled in it.
+pub fn show_settings(ui: &mut egui::Ui, state: &mut LspServersState, settings: &mut LspSettings) -> Vec<String> {
     let outcome = show_modal(ui, "lsp_servers_dialog", state.settings_open.then_some(()), |ui, ()| {
         ui.set_min_width(560.0);
         ui.heading(t().lsp.heading);
@@ -188,9 +217,42 @@ pub fn show_settings(ui: &egui::Ui, state: &mut LspServersState, settings: &mut 
     });
     if let Some((close_clicked, escape_pressed)) = outcome
         && (close_clicked || escape_pressed)
+        && state.confirm_uninstall.is_none()
     {
         state.settings_open = false;
     }
+    show_uninstall_confirm(ui, state, settings)
+}
+
+/// Asks whether to uninstall the server its button was clicked on, and does so.
+/// Returns the ids of those that went.
+fn show_uninstall_confirm(ui: &mut egui::Ui, state: &mut LspServersState, settings: &mut LspSettings) -> Vec<String> {
+    let server = state
+        .confirm_uninstall
+        .as_ref()
+        .and_then(|id| state.installers.iter().find(|server| server.id() == id))
+        .cloned();
+    let outcome = show_modal(ui, "lsp_server_uninstall_confirm", server.as_ref(), |ui, server| {
+        ui.heading(msg::uninstall_extension(server.display_name()));
+        ui.label(t().lsp.uninstall_body);
+        let others: Vec<String> = state.companions(server).iter().map(|other| other.display_name().to_string()).collect();
+        if !others.is_empty() {
+            ui.label(msg::also_uninstalls(&others.join(", ")));
+        }
+        ui.horizontal(|ui| {
+            let confirmed = ui.button(t().extensions.uninstall.trim_end_matches('…')).clicked();
+            let cancelled = ui.button(t().common.cancel).clicked();
+            (confirmed, cancelled)
+        })
+        .inner
+    });
+    let (Some(server), Some(((confirmed, cancelled), escape_pressed))) = (server, outcome) else {
+        return Vec::new();
+    };
+    if confirmed || cancelled || escape_pressed {
+        state.confirm_uninstall = None;
+    }
+    if confirmed { state.uninstall(&server, settings) } else { Vec::new() }
 }
 
 /// One server's whole section. Kept as a single function rather than split
@@ -215,13 +277,14 @@ fn show_server_section(ui: &mut egui::Ui, state: &mut LspServersState, settings:
         }
 
         let installing = state.manager.installing(server.id());
+        let removing = state.manager.removing(server);
         let install_label = if installed_version.is_empty() {
             t().install.install
         } else {
             t().install.reinstall
         };
         if ui
-            .add_enabled(!installing, egui::Button::new(install_label))
+            .add_enabled(!installing && !removing, egui::Button::new(install_label))
             .on_hover_text(msg::installs_from(
                 server.display_name(),
                 &server.install.version,
@@ -230,6 +293,13 @@ fn show_server_section(ui: &mut egui::Ui, state: &mut LspServersState, settings:
             .clicked()
         {
             state.install(server);
+        }
+        if !installed_version.is_empty()
+            && ui
+                .add_enabled(!installing && !removing, egui::Button::new(t().extensions.uninstall))
+                .clicked()
+        {
+            state.confirm_uninstall = Some(server.id().to_string());
         }
 
         let checking = state.manager.checking(server.id());
@@ -261,6 +331,10 @@ fn show_server_section(ui: &mut egui::Ui, state: &mut LspServersState, settings:
                 ui.label(egui::RichText::new(msg::update_check_failed(&error.to_string())).weak());
             }
             None => {}
+        }
+        if removing {
+            ui.spinner();
+            ui.label(t().lsp.removing);
         }
     });
 

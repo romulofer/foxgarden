@@ -72,6 +72,7 @@ fn test_config(root: &Path) -> SessionConfig {
         display_name: "TestServer".to_string(),
         language_ids: vec!["java".to_string()],
         is_installable: false,
+        was_uninstalled: false,
     }
 }
 
@@ -237,6 +238,7 @@ sys.stdin.buffer.read()
         problems: ProjectProblems::default(),
         debugging: None,
         startable: HashSet::new(),
+        uninstalled: HashSet::new(),
     };
 
     let rx = state
@@ -515,7 +517,7 @@ fn a_server_whose_program_is_missing_says_how_to_get_it_instead_of_the_os_error(
     let mut config = test_config(dir.path());
     config.binary = PathBuf::from("foxgarden-no-such-language-server");
 
-    let Err(message) = start_session("test", "Jedi Language Server", config, &noop_waker()) else {
+    let Err(Some(message)) = start_session("test", "Jedi Language Server", config, &noop_waker()) else {
         panic!("a missing program cannot start");
     };
 

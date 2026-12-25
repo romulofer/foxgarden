@@ -4,7 +4,7 @@ use std::path::Path;
 
 use fg_extension::{LanguageServerContribution, ServerStartContext};
 
-use super::{test_config, test_registry, test_server};
+use super::{fake_server_sending, noop_waker, test_config, test_registry, test_server};
 use crate::lsp_settings::LspSettings;
 use crate::lsp_state::initialize::initialize_params;
 use crate::lsp_state::server_messages::{server_fields, with_server_fields};
@@ -197,4 +197,45 @@ fn a_missing_server_that_can_be_installed_is_told_to_be() {
     let message = |is_installable| slots::spawn_error_message("Jedi", &SessionConfig { is_installable, ..config.clone() }, &missing);
     assert_eq!(message(true), fg_i18n::msg::language_server_not_installed("Jedi", "jdtls"));
     assert_eq!(message(false), fg_i18n::msg::language_server_not_found("Jedi", "jdtls"));
+}
+
+/// A server the user has just uninstalled is missing by their own doing.
+#[test]
+fn an_uninstalled_server_that_is_missing_is_not_told_of() {
+    let missing = SessionConfig {
+        binary: PathBuf::from("foxgarden-no-such-language-server"),
+        was_uninstalled: true,
+        ..test_config(Path::new("/"))
+    };
+    let told = |config: SessionConfig| slots::start_session("test", "Jedi", config, &noop_waker()).err().expect("cannot start");
+    assert_eq!(told(missing.clone()), None);
+    assert!(told(SessionConfig { was_uninstalled: false, ..missing.clone() }).is_some());
+    // One that is there and does not start is news all the same.
+    let folder = test_support::tempdir();
+    let unusable = test_support::write_file(folder.path(), "server", "not a program");
+    assert!(told(SessionConfig { binary: unusable, ..missing }).is_some());
+}
+
+/// The program of a server, or the script an interpreter is given.
+#[test]
+fn a_folder_is_in_use_while_a_server_runs_from_it() {
+    let retiring = |binary: &str, args: &[&str]| {
+        let config = SessionConfig {
+            binary: PathBuf::from(binary),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            ..test_config(Path::new("/project"))
+        };
+        let session = fake_server_sending("{}");
+        let (_tx, shutdown_rx) = std::sync::mpsc::channel();
+        RetiringSession { config, session, shutdown_rx, started: std::time::Instant::now() }
+    };
+    let failed = SessionConfig { binary: PathBuf::from("/cache/lua-3.0/lua"), ..test_config(Path::new("/project")) };
+    let mut state = LspState::default();
+    state.retiring.push(retiring("/cache/jdtls-1.0/bin/jdtls", &[]));
+    state.retiring.push(retiring("node", &["/cache/web-2.0/cli.mjs", "--stdio"]));
+    state.servers.insert("lua".to_string(), Slot::Failed { config: failed });
+    assert!(state.runs_from(Path::new("/cache/jdtls-1.0")));
+    assert!(state.runs_from(Path::new("/cache/web-2.0")));
+    assert!(!state.runs_from(Path::new("/cache/jdtls-1")), "another folder");
+    assert!(!state.runs_from(Path::new("/cache/lua-3.0")), "one that did not start does not run");
 }

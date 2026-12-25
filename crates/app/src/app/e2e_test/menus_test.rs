@@ -265,6 +265,36 @@ fn settings_language_servers_dialog_tells_where_the_python_server_is_and_offers_
     app.click(t().common.close);
 }
 
+/// Uninstall… is there for an installed server alone, asks first, and deletes
+/// the copy.
+#[test]
+fn settings_language_servers_dialog_uninstalls_a_server() {
+    let servers = test_support::tempdir();
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.menu(t().menu.settings, t().menu.language_servers);
+    assert!(!app.shows(t().extensions.uninstall), "nothing is installed");
+
+    app.set_installed_server(servers.path(), "jedi");
+    app.settle();
+    app.click(t().extensions.uninstall);
+    assert!(app.shows(&fg_i18n::msg::uninstall_extension("Jedi Language Server")));
+    app.press(egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(!app.shows(t().lsp.uninstall_body));
+    assert!(app.shows(t().lsp.heading), "Escape closes the question alone");
+    assert_eq!(std::fs::read_dir(servers.path()).unwrap().count(), 1);
+
+    app.click(t().extensions.uninstall);
+    app.click(t().extensions.uninstall.trim_end_matches('…'));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::fs::read_dir(servers.path()).unwrap().count() > 0 {
+        assert!(std::time::Instant::now() < deadline, "the copy is never deleted");
+        app.settle();
+    }
+    assert!(!app.shows(t().extensions.uninstall));
+    assert_eq!(app.app().lsp_settings.servers["jedi"], Default::default());
+    app.click(t().common.close);
+}
+
 #[test]
 fn view_zen_mode_hides_the_menu_bar_and_f11_brings_it_back() {
     let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);

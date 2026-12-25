@@ -236,7 +236,10 @@ impl FoxGardenApp {
         // own background replies do.
         for (server_id, result) in self.lsp_servers.manager.poll_installs() {
             match result {
-                Ok(installed) => installed.iter().for_each(|installed| self.lsp_settings.apply_installed(installed)),
+                Ok(installed) => {
+                    installed.iter().for_each(|installed| self.lsp_settings.apply_installed(installed));
+                    self.lsp_servers.remove_old_versions(&server_id, &self.lsp_settings);
+                }
                 Err(err) => {
                     let name = self
                         .lsp_servers
@@ -250,6 +253,9 @@ impl FoxGardenApp {
                     );
                 }
             }
+        }
+        for (name, err) in self.lsp_servers.manager.poll_removals(|folder| self.lsp.runs_from(folder)) {
+            crate::errors::report(&mut self.last_error, msg::language_server_removal_failed(&name, &err));
         }
         for (server, result) in self.lsp_servers.manager.poll_checks() {
             self.lsp_servers.record_latest_version(server, result);

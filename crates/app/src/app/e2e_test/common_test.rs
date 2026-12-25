@@ -122,6 +122,22 @@ impl E2e {
         state.config_properties.free_members.read_now(language, project);
     }
 
+    /// Has the language servers be installed in `dir`, with `server_id` there
+    /// already: installing one takes the network.
+    pub(super) fn set_installed_server(&mut self, dir: &std::path::Path, server_id: &str) {
+        let app = self.harness.state_mut();
+        let installers = app.state.languages.server_installs();
+        let server = installers.iter().find(|server| server.id() == server_id).expect("can be installed");
+        let folder = format!("{}-{}", server.folder_name(), server.install.version);
+        app.lsp_servers.manager.servers_dir = Some(dir.to_path_buf());
+        app.lsp_settings.apply_installed(&crate::lsp_manager::Installed {
+            server: server_id.to_string(),
+            version: server.install.version.clone(),
+            binary: test_support::write_file(dir, &format!("{folder}/launcher"), ""),
+            is_found_by_name: true,
+        });
+    }
+
     pub(super) fn set_type_library(&mut self, library: std::sync::Arc<dyn fg_extension::TypeLibrary>) {
         self.harness.state_mut().config_properties.type_library.set_library(library);
     }

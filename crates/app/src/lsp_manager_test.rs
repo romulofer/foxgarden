@@ -268,3 +268,23 @@ fn a_server_that_comes_with_another_is_being_installed_too() {
     state.install(server("vscode-css-language-server"), Vec::new(), "4.10.0".to_string());
     assert_eq!(state.installs.len(), 1);
 }
+
+/// A failed install leaves no folder behind, but an earlier copy that may still
+/// work stays.
+#[test]
+fn a_failed_install_deletes_only_a_folder_it_made() {
+    let mut unreachable = server("jdtls");
+    let InstallMethod::Archive { download_url, .. } = &mut unreachable.install.method else {
+        panic!("jdt.ls is an archive");
+    };
+    *download_url = "http://127.0.0.1:1/jdtls.tar.gz".to_string();
+    let dir = test_support::tempdir();
+
+    let new = dir.path().join("new");
+    install_into(&new, &unreachable, &[], &|_| {}).expect_err("nothing answers there");
+    assert!(!new.exists());
+
+    let launcher = test_support::write_file(dir.path(), "earlier/bin/jdtls", "");
+    install_into(&dir.path().join("earlier"), &unreachable, &[], &|_| {}).expect_err("nothing answers there");
+    assert!(launcher.exists());
+}

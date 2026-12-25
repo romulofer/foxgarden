@@ -370,6 +370,10 @@ pub struct Lsp {
     /// Placeholder in the empty binary-path field — points at what to do
     /// when nothing is configured yet.
     pub binary_hint: &'static str,
+    /// The body of the uninstall confirmation; its heading names the server.
+    pub uninstall_body: &'static str,
+    /// Beside a server whose installed copy is being deleted.
+    pub removing: &'static str,
     /// Hover on the runtime home label — why it exists and what blank means.
     pub detect: &'static str,
     pub detect_hint: &'static str,

@@ -177,7 +177,9 @@ Servers… installs each into FoxGarden's own cache folder, every package checke
 against a pinned checksum: Jedi with pip (Python 3.10+), the web servers with npm
 (Node.js 18+, or 22.22.2+ for TypeScript's), Lua's from its release. A project's own server
 (`.venv/bin`, `node_modules/.bin`) goes before the installed one, which goes
-before one on `PATH`; a path set in that dialog wins over all. To install them yourself:
+before one on `PATH`; a path set in that dialog wins over all.
+*Uninstall…* there deletes the installed copy, and an update deletes the version before it.
+To install them yourself:
 
 ```bash
 pip install jedi-language-server                                   # Python
@@ -385,7 +387,8 @@ FoxGarden, com cada pacote conferido por um checksum fixado: o Jedi com pip (Pyt
 3.10+), os da web com npm (Node.js 18+, ou 22.22.2+ para o do TypeScript), o de Lua a partir da
 release dele. O servidor do projeto (`.venv/bin`, `node_modules/.bin`) vem antes do
 instalado, que vem antes do que está no `PATH`; um caminho definido nesse diálogo
-vale mais que todos. Para instalar você mesmo:
+vale mais que todos. *Desinstalar…*, ali mesmo, apaga a cópia instalada, e uma atualização
+apaga a versão anterior. Para instalar você mesmo:
 
 ```bash
 pip install jedi-language-server                                   # Python

@@ -64,6 +64,22 @@ msg! {
 }
 
 msg! {
+    language_server_removal_failed(server: &str, err: &str) {
+        pt: "não foi possível apagar a cópia instalada de {server}: {err}",
+        en: "The installed copy of {server} could not be deleted: {err}",
+    }
+}
+
+msg! {
+    /// The confirmation to uninstall a language server: `others` are those
+    /// installed in the same packages.
+    also_uninstalls(others: &str) {
+        pt: "Vem nos mesmos pacotes e também sai: {others}.",
+        en: "In the same packages, and goes too: {others}.",
+    }
+}
+
+msg! {
     /// Settings > Language Servers…, a server the user installs themselves: where it was found.
     server_found_at(path: &str) {
         pt: "Encontrado: {path}",

@@ -159,3 +159,28 @@ fn only_error_and_warning_show_messages_are_reported() {
     assert_eq!(report(r#"{"type":1,"message":"  "}"#), None);
     assert_eq!(report(r#"{"message":"no type"}"#), None);
 }
+
+/// Marks nobody updates would stay over a text that has long changed.
+#[test]
+fn what_a_server_said_of_an_open_file_goes_with_the_server() {
+    let marked = |file: &str| {
+        let (dir, mut doc) = test_support::temp_document(file, "class Foo {}");
+        doc.lsp_diagnostics.push(fg_core::Diagnostic {
+            range: 0..5,
+            severity: fg_core::Severity::Error,
+            message: "gone".to_string(),
+            server: None,
+        });
+        (dir, doc)
+    };
+    let ((java_dir, java), (_kotlin_dir, kotlin)) = (marked("Foo.java"), marked("Foo.kt"));
+    let mut documents = [java, kotlin];
+    let registry = super::test_registry("jdtls", "java");
+    let off = crate::lsp_settings::LspSettings::default();
+
+    let mut state = LspState::default();
+    state.servers.insert("jdtls".to_string(), ready_slot_around(fake_server_sending("{}")));
+    state.sync(&off, Some(java_dir.path()), &mut documents, &registry, &super::noop_waker());
+    assert!(documents[0].lsp_diagnostics.is_empty());
+    assert_eq!(documents[1].lsp_diagnostics.len(), 1, "another server's");
+}

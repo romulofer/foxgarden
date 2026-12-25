@@ -140,6 +140,7 @@ pub(super) fn desired_config(
         display_name: server.display_name.clone(),
         language_ids: server.language_ids.clone(),
         is_installable,
+        was_uninstalled: false,
     })
 }
 
@@ -163,7 +164,7 @@ pub(super) fn reconcile_slot(
     match start_session(server_id, display_name, config.clone(), wake) {
         Ok(starting) => *slot = Slot::Starting(starting),
         Err(message) => {
-            errors.push(message.clone());
+            errors.extend(message);
             *slot = Slot::Failed { config };
         }
     }
@@ -259,9 +260,10 @@ pub(super) fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
 
 pub(super) fn retire_slot(slot: Slot, retiring: &mut Vec<RetiringSession>) {
     match slot {
-        Slot::Ready { mut session, .. } => {
+        Slot::Ready { config, mut session, .. } => {
             if let Ok(shutdown_rx) = session.shutdown() {
                 retiring.push(RetiringSession {
+                    config,
                     session,
                     shutdown_rx,
                     started: Instant::now(),
@@ -272,19 +274,24 @@ pub(super) fn retire_slot(slot: Slot, retiring: &mut Vec<RetiringSession>) {
     }
 }
 
+/// Starts a server's process and its handshake. An error of `None` is one the
+/// user is not told of: the program of a server they uninstalled is missing.
 pub(super) fn start_session(
     server_id: &str,
     display_name: &str,
     config: SessionConfig,
     wake: &Waker,
-) -> Result<RunningSession, String> {
+) -> Result<RunningSession, Option<String>> {
     let _ = server_id;
     let mut session = LspSession::spawn(&config.binary, &config.args, Some(&config.root), config.settings.clone(), Arc::clone(wake))
-        .map_err(|error| spawn_error_message(display_name, &config, &error))?;
+        .map_err(|error| {
+            let is_told = !(config.was_uninstalled && error.kind() == std::io::ErrorKind::NotFound);
+            is_told.then(|| spawn_error_message(display_name, &config, &error))
+        })?;
     let params = initialize_params(display_name, &config)?;
     let initialize_rx = session
         .initialize(params)
-        .map_err(|error| format!("failed to initialize {display_name}: {error}"))?;
+        .map_err(|error| Some(format!("failed to initialize {display_name}: {error}")))?;
     Ok(RunningSession {
         config,
         session,

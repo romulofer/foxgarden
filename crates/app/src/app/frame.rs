@@ -512,7 +512,8 @@ impl FoxGardenApp {
             &mut self.external_tool_paths,
             &self.state.languages.analyzers(),
         );
-        lsp_servers::show_settings(ui, &mut self.lsp_servers, &mut self.lsp_settings);
+        let uninstalled = lsp_servers::show_settings(ui, &mut self.lsp_servers, &mut self.lsp_settings);
+        self.lsp.note_uninstalled(uninstalled);
         runtimes_ui::show_settings(ui, &mut self.runtimes_ui, &self.state.languages.runtimes(), &mut self.runtimes);
         extensions_ui::show(ui, &mut self.extensions_ui);
         new_project::show(ui, &mut self.new_project_wizard, &mut self.state);

@@ -79,6 +79,8 @@ struct SessionConfig {
     /// Whether FoxGarden can install the server and has not: what a user whose
     /// machine lacks it is told.
     is_installable: bool,
+    /// Whether the user has just removed it: that it is missing is no news.
+    was_uninstalled: bool,
 }
 
 struct RunningSession {
@@ -88,6 +90,7 @@ struct RunningSession {
 }
 
 struct RetiringSession {
+    config: SessionConfig,
     session: LspSession,
     shutdown_rx: Receiver<Result<serde_json::Value, ResponseError>>,
     started: Instant,
@@ -187,6 +190,8 @@ pub struct LspState {
     /// The servers that are turned on and have a program to run, needed or not,
     /// as of the last `sync`.
     startable: HashSet<String>,
+    /// The servers the user uninstalled since the launch.
+    uninstalled: HashSet<String>,
 }
 
 /// How far the server of a debug adapter is on its way
@@ -309,6 +314,7 @@ impl LspState {
                 .map(|config| SessionConfig {
                     canonical_root: root.map_or_else(|| config.root.clone(), |(_, canonical)| canonical.clone()),
                     settings: self.server_settings.settings_for(&server.id, &config.root, registry),
+                    was_uninstalled: self.uninstalled.contains(&server.id),
                     ..config
                 });
             let slot = self.servers.entry(server.id.clone()).or_default();
@@ -318,6 +324,12 @@ impl LspState {
             apply_server_messages(slot, server.display_name.as_str(), project_root, documents, &mut errors, &mut published);
             if !matches!(slot, Slot::Ready { .. }) {
                 self.problems.forget_server(&server.id);
+                // What it said of the open files goes too: nobody corrects it as
+                // the text changes.
+                documents
+                    .iter_mut()
+                    .filter(|doc| doc.language.is_some_and(|lang| server.language_ids.iter().any(|id| id == lang.id())))
+                    .for_each(|doc| doc.lsp_diagnostics.clear());
             }
             for (path, problems) in published {
                 self.problems.set(&server.id, path, problems);
@@ -442,6 +454,25 @@ impl LspState {
             matches!(slot, Slot::Starting(_))
         }
         self.servers.values().any(slot_pending) || !self.retiring.is_empty()
+    }
+
+    /// The user uninstalled `servers`: one of them that is found nowhere else is
+    /// not told of as missing.
+    pub fn note_uninstalled(&mut self, servers: Vec<String>) {
+        self.uninstalled.extend(servers);
+    }
+
+    /// Whether a server runs from a file in `folder`, one that is being shut
+    /// down included.
+    pub fn runs_from(&self, folder: &Path) -> bool {
+        let running = self.servers.values().filter_map(|slot| match slot {
+            Slot::Starting(running) => Some(&running.config),
+            Slot::Ready { config, .. } => Some(config),
+            Slot::Empty | Slot::Failed { .. } => None,
+        });
+        running
+            .chain(self.retiring.iter().map(|retiring| &retiring.config))
+            .any(|config| config.binary.starts_with(folder) || config.args.iter().any(|arg| Path::new(arg).starts_with(folder)))
     }
 
     fn poll_retiring(&mut self) -> Vec<String> {

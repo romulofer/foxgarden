@@ -236,6 +236,8 @@ pub const EN_US: Strings = Strings {
         up_to_date: "Up to date",
         binary: "Binary",
         binary_hint: "path to the executable, or use Install",
+        uninstall_body: "The copy FoxGarden installed is deleted. It can be installed here again.",
+        removing: "Removing…",
         detect: "Detect",
         detect_hint: "Scans this machine for an install the server can run on.",
         project_release: "Project release",

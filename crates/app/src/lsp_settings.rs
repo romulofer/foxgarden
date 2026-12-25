@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::lsp_manager::Installed;
 
@@ -51,6 +51,28 @@ impl LspSettings {
         (server.binary, server.installed_launcher) =
             if installed.is_found_by_name { (String::new(), launcher) } else { (launcher, String::new()) };
         server.installed_version = installed.version.clone();
+    }
+
+    /// Forgets the installed copies of `servers`, whose `folders` are to be
+    /// deleted. A path that leads into one of these goes with it, whichever
+    /// server it was given to; one the user typed stays.
+    pub fn forget_installed(&mut self, servers: &[String], folders: &[PathBuf]) {
+        for (id, server) in &mut self.servers {
+            if servers.contains(id) {
+                server.installed_version.clear();
+                server.installed_launcher.clear();
+            }
+            if folders.iter().any(|folder| Path::new(&server.binary).starts_with(folder)) {
+                server.binary.clear();
+            }
+        }
+    }
+
+    /// Whether a server is set to start from a file in `folder`.
+    pub fn starts_from(&self, folder: &Path) -> bool {
+        self.servers
+            .values()
+            .any(|server| [&server.binary, &server.installed_launcher].into_iter().any(|path| Path::new(path).starts_with(folder)))
     }
 
     /// This server's configured binary path and last-installed version, as

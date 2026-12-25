@@ -10,7 +10,7 @@
 //! extracts that into the cache (`pinned_download`, shared with the analyzer
 //! and profiler installers), or has a package manager install the packages a
 //! lock file of the extension's names (`InstallMethod::Packages`), and runs the
-//! update check.
+//! update check. Deleting what was installed is `removal.rs`'s.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -24,6 +24,10 @@ use fg_extension::{
 
 use crate::piped_program;
 use crate::pinned_download::fetch_verified;
+
+mod removal;
+
+use removal::Removal;
 
 /// How long one command of a package manager may take: a slow connection
 /// fetches tens of megabytes in it, one that hangs is given up.
@@ -246,20 +250,27 @@ pub(crate) fn install_into(
     companions: &[ServerInstallHandle],
     report: &dyn Fn(String),
 ) -> InstallResult {
+    let is_new = !dir.exists();
     std::fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
-    install_pinned(server, dir, report)?;
-
-    std::iter::once(server)
-        .chain(companions)
-        .map(|server| {
-            Ok(Installed {
-                server: server.id().to_string(),
-                version: server.install.version.clone(),
-                binary: launcher_in(server, dir)?,
-                is_found_by_name: !server.server.binary_name.is_empty(),
+    let result = install_pinned(server, dir, report).and_then(|()| {
+        std::iter::once(server)
+            .chain(companions)
+            .map(|server| {
+                Ok(Installed {
+                    server: server.id().to_string(),
+                    version: server.install.version.clone(),
+                    binary: launcher_in(server, dir)?,
+                    is_found_by_name: !server.server.binary_name.is_empty(),
+                })
             })
-        })
-        .collect()
+            .collect()
+    });
+    // Half an install is of no use, and nothing would offer to remove it. One
+    // that was there before may still work, so it stays.
+    if result.is_err() && is_new {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    result
 }
 
 /// Where `check_latest_sync` looks. A repository that cuts real GitHub
@@ -329,6 +340,11 @@ pub struct LspManagerState {
     /// Running scans for a server's host runtime (`detect_runtime_home`),
     /// keyed by server id — at most one per server.
     runtime_detections: HashMap<String, Receiver<Option<PathBuf>>>,
+    /// The folders of servers that are being deleted, or are to be.
+    removals: Vec<Removal>,
+    /// The folder the servers to delete are looked for in, in place of the
+    /// user's own (`cache_dir`): for tests.
+    pub servers_dir: Option<PathBuf>,
 }
 
 impl LspManagerState {
@@ -359,11 +375,11 @@ impl LspManagerState {
         self.job(server_id).map(|job| job.status.as_str())
     }
 
-    /// Whether any install is still running — the app's own update loop
+    /// Whether any job is still running — the app's own update loop
     /// uses this to keep requesting repaints, since progress lands on a
     /// background thread with no input event to piggyback on.
     pub fn busy(&self) -> bool {
-        !self.installs.is_empty() || !self.checks.is_empty() || !self.runtime_detections.is_empty()
+        !self.installs.is_empty() || !self.checks.is_empty() || !self.runtime_detections.is_empty() || !self.removals.is_empty()
     }
 
     /// Starts scanning this machine for an install `server` can run on, on a
@@ -422,7 +438,7 @@ impl LspManagerState {
     /// A second click while one is already running is ignored rather than
     /// starting a competing job over the same directory.
     pub fn install(&mut self, server: ServerInstallHandle, companions: Vec<ServerInstallHandle>, version: String) {
-        if self.installing(server.id()) {
+        if self.installing(server.id()) || self.removing(&server) {
             return;
         }
         let (tx, rx) = channel();

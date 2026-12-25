@@ -236,6 +236,8 @@ pub const PT_BR: Strings = Strings {
         up_to_date: "Atualizado",
         binary: "Binário",
         binary_hint: "caminho do executável, ou use Instalar",
+        uninstall_body: "A cópia que o FoxGarden instalou é apagada. Ela pode ser instalada de novo aqui.",
+        removing: "Removendo…",
         detect: "Detectar",
         detect_hint: "Procura nesta máquina uma instalação em que o servidor consiga rodar.",
         project_release: "Release do Projeto",
