@@ -159,6 +159,12 @@ impl Registry {
         self.extensions.iter().filter_map(|extension| extension.server_settings(server_id, project_root)).collect()
     }
 
+    /// Whether the files of server `server_id` do well without it
+    /// ([`Extension::is_server_optional`]).
+    pub fn is_server_optional(&self, server_id: &str) -> bool {
+        self.server_extension.get(server_id).is_some_and(|owner| self.extensions[*owner].is_server_optional(server_id))
+    }
+
     pub fn language(&self, id: &str) -> Option<&RegisteredLanguage> {
         self.languages.get(id)
     }
@@ -190,7 +196,14 @@ impl Registry {
     /// but `notes.dockerfile.bak` should be whatever `bak` says it is,
     /// rather than being second-guessed into a Dockerfile by a name
     /// pattern. Checking extensions first is what keeps both true.
+    ///
+    /// Only a pattern that names an extension itself goes before that
+    /// (`FilenamePattern::goes_before_the_extension`): `tsconfig.json` is not
+    /// plain JSON.
     pub fn language_for_path(&self, path: &std::path::Path) -> Option<&RegisteredLanguage> {
+        if let Some(id) = self.index.despite_its_extension(path) {
+            return self.languages.get(id);
+        }
         path.extension()
             .and_then(|ext| ext.to_str())
             .and_then(|ext| self.language_for_extension(ext))

@@ -10,7 +10,7 @@ use super::common_test::*;
 use super::completion_test::{type_in_foo_java, visible_labels};
 use crate::lsp_state::lsp_state_test::led_server_test::LedServer;
 
-/// The editor on `Foo.java`, beside a server the test leads.
+/// The editor on a file, beside a server the test leads.
 struct Editor {
     _dir: tempfile::TempDir,
     doc: Document,
@@ -22,14 +22,18 @@ struct Editor {
 }
 
 impl Editor {
-    /// Opens `source` with the caret at its `|`. The server has started and
-    /// is not ready; `reply` is its answer to a completion request.
+    /// Opens `source` as `Foo.java` with the caret at its `|`. The server has
+    /// started and is not ready; `reply` is its answer to a completion request.
     fn open(source: &str, reply: Value) -> Self {
+        Self::open_file("Foo.java", Language::Java, source, reply)
+    }
+
+    fn open_file(name: &str, language: Language, source: &str, reply: Value) -> Self {
         let caret = source.find('|').expect("the source marks the caret");
         let source = source.replace('|', "");
-        let (dir, doc) = open_fixture(&source, "Foo.java");
+        let (dir, doc) = open_fixture(&source, name);
         let server = LedServer::starting(dir.path(), reply);
-        Self { _dir: dir, doc, parser: parsed(Language::Java, &source), completion: None, server, caret }
+        Self { _dir: dir, doc, parser: parsed(language, &source), completion: None, server, caret }
     }
 
     fn frames(&mut self, frames: Vec<Vec<egui::Event>>) {
@@ -244,4 +248,43 @@ fn a_popup_waiting_for_the_server_takes_no_keys() {
     editor.type_text("Arra");
     editor.frames(vec![vec![key_event(egui::Key::Escape)]]);
     assert!(editor.completion.is_none());
+}
+
+fn json_keys() -> Value {
+    let key = |name: &str, end: u32| {
+        json!({
+            "label": name,
+            "kind": 10,
+            "insertTextFormat": 2,
+            "filterText": format!("\"{name}\""),
+            "textEdit": {
+                "range": {"start": {"line": 0, "character": 2}, "end": {"line": 0, "character": end}},
+                "newText": format!("\"{name}\": {{$1}}"),
+            },
+        })
+    };
+    list(false, json!([key("scripts", 5), key("exports", 5)]))
+}
+
+/// The server names a key without its quotes and writes it with them.
+#[test]
+fn a_json_key_is_listed_from_its_first_letter_and_takes_the_quotes_along() {
+    let mut editor = Editor::open_file("package.json", Language::new("json"), "{ \"|\" }", json_keys());
+    editor.server.initialized();
+    editor.type_text("s");
+    editor.settle();
+    assert_eq!(editor.labels(), ["scripts"]);
+    editor.frames(vec![vec![key_event(egui::Key::Enter)]]);
+    assert_eq!(editor.text(), "{ \"scripts\": {} }");
+}
+
+/// A `.` in a string asks for no members: what comes after it is still the
+/// string's.
+#[test]
+fn a_dot_in_a_json_string_lists_nothing_of_its_own() {
+    let mut editor = Editor::open_file("package.json", Language::new("json"), "{ \"1|\" }", json_keys());
+    editor.type_text(".");
+    editor.server.initialized();
+    editor.settle();
+    assert!(editor.labels().is_empty(), "{:?}", editor.labels());
 }

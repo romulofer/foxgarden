@@ -420,11 +420,17 @@ impl LspSession {
     /// The `initialized` notification — sent once, right after the
     /// `initialize` response arrives, completing the handshake (`PLAN.md`
     /// Phase 1's own scope). No other request/notification is safe to send
-    /// before this one, per the LSP spec itself.
-    pub fn initialized(&mut self) -> std::io::Result<()> {
+    /// before this one, per the LSP spec itself. Followed by `settings`, if
+    /// there are any: some servers never ask for them (VS Code's JSON server).
+    pub fn initialized(&mut self, settings: &Value) -> std::io::Result<()> {
         let params =
             serde_json::to_value(lsp_types::InitializedParams {}).expect("InitializedParams always serializes");
-        self.send_notification(lsp_types::notification::Initialized::METHOD, params)
+        self.send_notification(lsp_types::notification::Initialized::METHOD, params)?;
+        if settings.is_null() {
+            return Ok(());
+        }
+        let params = serde_json::json!({ "settings": settings });
+        self.send_notification(lsp_types::notification::DidChangeConfiguration::METHOD, params)
     }
 
     /// Begins LSP's orderly shutdown sequence. The caller owns the returned

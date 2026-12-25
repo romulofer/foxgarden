@@ -81,6 +81,9 @@ struct SessionConfig {
     is_installable: bool,
     /// Whether the user has just removed it: that it is missing is no news.
     was_uninstalled: bool,
+    /// Whether its files do well without it: that it is missing is not told
+    /// either.
+    is_optional: bool,
 }
 
 struct RunningSession {
@@ -315,6 +318,7 @@ impl LspState {
                     canonical_root: root.map_or_else(|| config.root.clone(), |(_, canonical)| canonical.clone()),
                     settings: self.server_settings.settings_for(&server.id, &config.root, registry),
                     was_uninstalled: self.uninstalled.contains(&server.id),
+                    is_optional: registry.is_server_optional(&server.id),
                     ..config
                 });
             let slot = self.servers.entry(server.id.clone()).or_default();

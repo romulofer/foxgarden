@@ -37,6 +37,26 @@ fn stem_with_affix_does_not_match_a_mere_substring() {
 }
 
 #[test]
+fn a_named_pattern_matches_the_name_with_anything_before_its_extension() {
+    let p = FilenamePattern::Named { stem: "tsconfig".to_string(), extension: "json".to_string() };
+    for name in ["tsconfig.json", "tsconfig.app.json", "TSCONFIG.JSON", "web/tsconfig.json"] {
+        assert!(p.matches(name), "{name}");
+    }
+    for name in ["tsconfig", "tsconfig.yaml", "tsconfigs.json", "my.tsconfig.json"] {
+        assert!(!p.matches(name), "{name}");
+    }
+}
+
+#[test]
+fn a_folder_pattern_matches_the_files_right_inside_it() {
+    let p = FilenamePattern::InFolder { folder: ".vscode".to_string(), extension: "json".to_string() };
+    assert!(p.matches("app/.vscode/launch.json"));
+    for path in ["launch.json", ".vscode/launch.txt", ".vscode/more/launch.json"] {
+        assert!(!p.matches(path), "{path}");
+    }
+}
+
+#[test]
 fn index_resolves_extensions_case_insensitively() {
     let mut index = LanguageIndex::default();
     index.insert(&LanguageContribution {

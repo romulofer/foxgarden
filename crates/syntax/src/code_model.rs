@@ -405,7 +405,8 @@ pub fn is_workspace_edit_command(command: &str) -> bool {
 
 /// The icon glyph an extension gave the language of `path`: the extension
 /// match first, then the bare-file-name patterns, the order
-/// `Registry::language_for_path` uses.
+/// `Registry::language_for_path` uses. The languages of names that go before
+/// their extension there (`tsconfig.json`) have that extension's icon.
 pub fn file_icon(path: &std::path::Path) -> Option<char> {
     let providers = providers();
     let by_extension = path

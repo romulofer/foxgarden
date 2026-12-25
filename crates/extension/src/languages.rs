@@ -2,7 +2,7 @@
 //! grammar.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tree_sitter_language::LanguageFn;
 
@@ -70,11 +70,28 @@ pub enum FilenamePattern {
     /// `stem`, or `stem.<anything>`, or `<anything>.stem` — the three
     /// spellings real Dockerfiles appear as.
     StemWithAffix { stem: String },
+    /// `stem.extension`, or `stem.<anything>.extension`: `tsconfig.json` and
+    /// `tsconfig.app.json`, which hold another language than the other files of
+    /// that extension.
+    Named { stem: String, extension: String },
+    /// Every file with this extension right inside a folder of this name:
+    /// `.vscode/launch.json`.
+    InFolder { folder: String, extension: String },
 }
 
 impl FilenamePattern {
-    /// Whether `filename` (a bare file name, not a path) matches.
-    pub fn matches(&self, filename: &str) -> bool {
+    /// Whether the pattern says what a file is although its extension already
+    /// says it is something else. The others are for names whose extension says
+    /// nothing.
+    pub fn goes_before_the_extension(&self) -> bool {
+        matches!(self, Self::Named { .. } | Self::InFolder { .. })
+    }
+
+    /// Whether the file at `path` matches: by its name alone, but for
+    /// [`Self::InFolder`].
+    pub fn matches(&self, path: impl AsRef<Path>) -> bool {
+        let path = path.as_ref();
+        let Some(filename) = path.file_name().and_then(|name| name.to_str()) else { return false };
         let lower = filename.to_lowercase();
         match self {
             Self::Exact { stem } => lower == stem.to_lowercase(),
@@ -83,6 +100,14 @@ impl FilenamePattern {
                 lower == stem
                     || lower.starts_with(&format!("{stem}."))
                     || lower.ends_with(&format!(".{stem}"))
+            }
+            Self::Named { stem, extension } => {
+                let Some(name) = lower.strip_suffix(&format!(".{extension}")) else { return false };
+                name.strip_prefix(stem.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+            }
+            Self::InFolder { folder, extension } => {
+                lower.ends_with(&format!(".{extension}"))
+                    && path.parent().and_then(Path::file_name).is_some_and(|parent| parent == folder.as_str())
             }
         }
     }
@@ -242,6 +267,14 @@ impl LanguageIndex {
         self.by_pattern
             .iter()
             .find(|(pattern, _)| pattern.matches(filename))
+            .map(|(_, id)| id)
+    }
+
+    /// The language of a file whose extension is another one's.
+    pub(crate) fn despite_its_extension(&self, path: &Path) -> Option<&LanguageId> {
+        self.by_pattern
+            .iter()
+            .find(|(pattern, _)| pattern.goes_before_the_extension() && pattern.matches(path))
             .map(|(_, id)| id)
     }
 }

@@ -5,7 +5,7 @@ use std::path::Path;
 fn every_shipped_extension_registers_without_conflicting() {
     let registry = builtin_registry();
     let ids: Vec<&str> = registry.extensions().iter().map(|e| e.id.as_str()).collect();
-    assert_eq!(ids, vec!["spring", "kmp", "python", "ts", "svelte", "lua", "love2d", "file-types"]);
+    assert_eq!(ids, vec!["spring", "kmp", "python", "ts", "svelte", "lua", "love2d", "file-types", "json"]);
     assert_eq!(registry.languages().count(), 19);
 }
 
@@ -129,7 +129,7 @@ fn jvm_languages_and_file_types_come_from_different_extensions() {
 #[test]
 fn shipped_extensions_are_listed_in_registration_order() {
     let ids: Vec<String> = shipped_extensions().into_iter().map(|e| e.manifest.id).collect();
-    assert_eq!(ids, vec!["spring", "kmp", "python", "ts", "svelte", "lua", "love2d", "file-types"]);
+    assert_eq!(ids, vec!["spring", "kmp", "python", "ts", "svelte", "lua", "love2d", "file-types", "json"]);
 }
 
 #[test]
@@ -137,16 +137,16 @@ fn a_disabled_extension_contributes_nothing_but_stays_listed() {
     let disabled = vec!["spring".to_string()];
     let registry = builtin_registry_without(&disabled);
     let ids: Vec<&str> = registry.extensions().iter().map(|e| e.id.as_str()).collect();
-    assert_eq!(ids, vec!["kmp", "python", "ts", "svelte", "lua", "love2d", "file-types"]);
+    assert_eq!(ids, vec!["kmp", "python", "ts", "svelte", "lua", "love2d", "file-types", "json"]);
     assert!(registry.language_for_extension("java").is_none());
     assert!(registry.language_for_extension("yaml").is_some());
-    assert_eq!(shipped_extensions().len(), 8);
+    assert_eq!(shipped_extensions().len(), 9);
 }
 
 #[test]
 fn an_unknown_disabled_id_is_ignored() {
     let registry = builtin_registry_without(&["nope".to_string()]);
-    assert_eq!(registry.extensions().len(), 8);
+    assert_eq!(registry.extensions().len(), 9);
 }
 
 #[test]
@@ -243,4 +243,40 @@ fn only_python_and_yaml_tell_blocks_by_their_indentation() {
         .collect();
     ids.sort_unstable();
     assert_eq!(ids, ["python", "yaml"]);
+}
+
+/// The JSON server serves languages of the common file types, so it goes when
+/// they do, and the web's extension does not go with it.
+#[test]
+fn the_json_server_goes_with_the_common_file_types() {
+    let has_server = |disabled: &[&str]| {
+        let disabled: Vec<String> = disabled.iter().map(|id| id.to_string()).collect();
+        let registry = builtin_registry_without(&disabled);
+        registry.language_servers().iter().any(|server| server.id == "vscode-json-language-server")
+    };
+    assert!(has_server(&[]));
+    assert!(has_server(&["ts"]));
+    assert!(!has_server(&["file-types"]));
+    assert!(!has_server(&["json"]));
+}
+
+#[test]
+fn only_the_json_server_is_not_missed() {
+    let registry = builtin_registry();
+    let optional: Vec<&str> =
+        registry.language_servers().iter().map(|server| server.id.as_str()).filter(|id| registry.is_server_optional(id)).collect();
+    assert_eq!(optional, ["vscode-json-language-server"]);
+}
+
+#[test]
+fn json_files_their_programs_read_with_comments_are_json_with_comments() {
+    let registry = builtin_registry();
+    let language = |path: &str| registry.language_for_path(Path::new(path)).map(|l| l.language.id.clone()).unwrap_or_default();
+    for path in ["web/tsconfig.json", "tsconfig.app.json", "TSConfig.json", "jsconfig.json", ".eslintrc.json", "babel.config.json", "app/.vscode/launch.json"] {
+        assert_eq!(language(path), "jsonc", "{path}");
+    }
+    for path in ["package.json", "my-tsconfig.json", "tsconfigs.json", "launch.json", ".vscode/deep/launch.json"] {
+        assert_eq!(language(path), "json", "{path}");
+    }
+    assert_eq!(language(".vscode/notes.yml"), "yaml");
 }

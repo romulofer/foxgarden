@@ -73,8 +73,16 @@ pub trait Extension: Send + Sync {
         None
     }
 
-    /// The settings to answer server `server_id`'s `workspace/configuration`
-    /// with for the project at `project_root`, as a JSON object by section
+    /// Whether the user is not told that server `server_id` is missing: its
+    /// files are common in projects of every kind, and most who open one do not
+    /// miss it. Settings > Language Servers… offers it all the same.
+    fn is_server_optional(&self, _server_id: &str) -> bool {
+        false
+    }
+
+    /// The settings of server `server_id` for the project at `project_root`,
+    /// sent to it once it has started (`workspace/didChangeConfiguration`) and
+    /// whenever it asks (`workspace/configuration`), as a JSON object by section
     /// (`{"Lua": {"runtime": {"version": "LuaJIT"}}}`). Asked of every
     /// extension, not only of the one that has the server, and the answers are
     /// joined: a framework's extension tells its language's server what the

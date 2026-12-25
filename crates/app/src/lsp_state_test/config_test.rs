@@ -216,6 +216,17 @@ fn an_uninstalled_server_that_is_missing_is_not_told_of() {
     assert!(told(SessionConfig { binary: unusable, ..missing }).is_some());
 }
 
+/// Nobody who opens some JSON has to be told that JSON has a server.
+#[test]
+fn an_optional_server_that_is_missing_is_not_told_of() {
+    let missing = SessionConfig {
+        binary: PathBuf::from("foxgarden-no-such-language-server"),
+        is_optional: true,
+        ..test_config(Path::new("/"))
+    };
+    assert_eq!(slots::start_session("test", "JSON", missing, &noop_waker()).err(), Some(None));
+}
+
 /// The program of a server, or the script an interpreter is given.
 #[test]
 fn a_folder_is_in_use_while_a_server_runs_from_it() {

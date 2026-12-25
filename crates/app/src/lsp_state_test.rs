@@ -73,6 +73,7 @@ fn test_config(root: &Path) -> SessionConfig {
         language_ids: vec!["java".to_string()],
         is_installable: false,
         was_uninstalled: false,
+        is_optional: false,
     }
 }
 

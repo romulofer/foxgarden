@@ -93,7 +93,8 @@ fn opening_looks_for_the_servers_that_name_a_program() {
             "vscode-html-language-server",
             "vscode-css-language-server",
             "svelte-language-server",
-            "lua-language-server"
+            "lua-language-server",
+            "vscode-json-language-server"
         ]
     );
     assert_eq!(state.provided[0].default_binary, PathBuf::from("jedi-language-server"));
@@ -169,7 +170,7 @@ fn uninstalling_takes_every_version_and_the_servers_of_the_same_packages() {
 
     let mut gone = state.uninstall(&html, &mut settings);
     gone.sort();
-    assert_eq!(gone, ["vscode-css-language-server", "vscode-html-language-server"]);
+    assert_eq!(gone, ["vscode-css-language-server", "vscode-html-language-server", "vscode-json-language-server"]);
     for id in &gone {
         assert_eq!(settings.servers[id], Default::default());
     }

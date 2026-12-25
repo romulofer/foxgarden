@@ -78,3 +78,9 @@ fn an_installed_jedi_completes_in_a_project_without_one() {
 fn an_installed_lua_server_completes_in_a_project_without_one() {
     assert_offers("lua-language-server", "main.lua", "local t = { width = 1 }\nprint(t.", "width");
 }
+
+#[test]
+#[ignore = "installs a server from npm"]
+fn an_installed_json_server_completes_in_a_project_without_one() {
+    assert_offers("vscode-json-language-server", "package.json", "{ \"depend", "dependencies");
+}

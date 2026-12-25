@@ -29,7 +29,7 @@ pub use foxgarden_love2d::Love2dExtension;
 pub use foxgarden_lua::LuaExtension;
 pub use foxgarden_python::PythonExtension;
 pub use foxgarden_svelte::SvelteExtension;
-pub use foxgarden_ts::TsExtension;
+pub use foxgarden_ts::{JsonExtension, TsExtension};
 pub use foxgarden_spring::SpringExtension;
 
 mod installed;
@@ -105,6 +105,10 @@ const SHELL_FOLDABLE: &[&str] = &[
     "heredoc_body",
 ];
 
+/// The `.json` files that may hold comments, by what their names start with.
+const JSON_WITH_COMMENTS: &[&str] =
+    &["tsconfig", "jsconfig", ".eslintrc", ".babelrc", "babel.config", "devcontainer", ".devcontainer", "typedoc"];
+
 const XML_SCOPES: &[&str] = &["element"];
 const XML_FOLDABLE: &[&str] = &["element", "Comment", "CDSect"];
 
@@ -134,10 +138,18 @@ impl Extension for FileTypesExtension {
                 // Maven poms, Android layouts and Spring contexts are XML
                 // under their own extensions.
                 language("xml", "XML", &["xml", "xsd", "xsl", "xslt", "svg", "pom"], CommentTokens::block("<!--", "-->")),
-                // Plain JSON has no comments, so Ctrl+/ leaves it alone;
-                // `.jsonc` (VS Code settings, some `tsconfig`s) gets `//`.
+                // Plain JSON has no comments, so Ctrl+/ leaves it alone; the
+                // files whose own programs read them with comments get `//`,
+                // whatever their extension.
                 language("json", "JSON", &["json", "webmanifest"], CommentTokens::default()),
-                language("jsonc", "JSON with Comments", &["jsonc"], CommentTokens::c_style()),
+                LanguageContribution {
+                    filename_patterns: JSON_WITH_COMMENTS
+                        .iter()
+                        .map(|stem| FilenamePattern::Named { stem: stem.to_string(), extension: "json".to_string() })
+                        .chain([FilenamePattern::InFolder { folder: ".vscode".to_string(), extension: "json".to_string() }])
+                        .collect(),
+                    ..language("jsonc", "JSON with Comments", &["jsonc"], CommentTokens::c_style())
+                },
                 // `Cargo.lock` and `poetry.lock` are TOML too, but `.lock`
                 // is not always TOML (`yarn.lock`), so they stay unrecognized.
                 language("toml", "TOML", &["toml"], CommentTokens::line("#")),
@@ -243,7 +255,7 @@ fn shipped(disabled: &[String]) -> Vec<Box<dyn Extension>> {
     let is_disabled = |extension: &str| disabled.iter().any(|id| id == extension);
     let kmp = if is_disabled("spring") { KmpExtension::without_scaffold() } else { KmpExtension::new() };
     let love2d = if is_disabled("lua") { Love2dExtension::without_scaffold() } else { Love2dExtension::new() };
-    vec![
+    let extensions: Vec<Box<dyn Extension>> = vec![
         Box::new(SpringExtension),
         Box::new(kmp),
         Box::new(PythonExtension),
@@ -252,7 +264,12 @@ fn shipped(disabled: &[String]) -> Vec<Box<dyn Extension>> {
         Box::new(LuaExtension),
         Box::new(love2d),
         Box::new(FileTypesExtension),
-    ]
+    ];
+    extensions
+        .into_iter()
+        // Its languages are the ones registered just before it.
+        .chain((!is_disabled("file-types")).then(|| Box::new(JsonExtension) as Box<dyn Extension>))
+        .collect()
 }
 
 /// What each shipped extension brings, whether or not it is enabled: the

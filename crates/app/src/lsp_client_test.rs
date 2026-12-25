@@ -468,3 +468,34 @@ fn a_request_within_its_deadline_is_left_waiting() {
 
     assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
 }
+
+/// VS Code's JSON server reads its settings from nowhere else.
+#[test]
+fn a_server_is_sent_the_settings_there_are_for_it_once_initialized() {
+    let sent_with = |settings: serde_json::Value| {
+        let dir = test_support::tempdir();
+        let log = dir.path().join("sent");
+        let script = format!("cat > '{}'", log.display());
+        let mut session =
+            LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, Arc::new(|| {}))
+                .expect("sh is always available");
+        session.initialized(&settings).unwrap();
+        session.send_notification("last", serde_json::Value::Null).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let bytes = std::fs::read(&log).unwrap_or_default();
+            let mut reader = std::io::BufReader::new(bytes.as_slice());
+            let messages: Vec<serde_json::Value> = std::iter::from_fn(|| read_message(&mut reader).ok().flatten()).collect();
+            if messages.last().is_some_and(|message| message["method"] == "last") {
+                break messages[..messages.len() - 1].to_vec();
+            }
+            assert!(std::time::Instant::now() < deadline, "the messages never arrive: {messages:?}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let settings = serde_json::json!({ "json": { "validate": { "enable": true } } });
+    let sent = sent_with(settings.clone());
+    assert_eq!(sent.iter().map(|message| &message["method"]).collect::<Vec<_>>(), ["initialized", "workspace/didChangeConfiguration"]);
+    assert_eq!(sent[1]["params"]["settings"], settings);
+    assert_eq!(sent_with(serde_json::Value::Null).len(), 1);
+}

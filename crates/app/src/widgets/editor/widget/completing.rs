@@ -563,6 +563,9 @@ pub(super) fn open_for_members(
         let typed_dot = ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if s == ".")));
         if typed_dot
             && let Some(cursor_char) = shell_out.caret.map(|c| c.primary)
+            // Where the server alone completes, a `.` is part of the name.
+            && completion_site_at(doc.language, parser, old_text, char_to_byte(old_text, cursor_char))
+                .is_none_or(|site| !site.server_only)
             && let Some(language) = doc.language
             && let Some(parser) = parser.as_mut()
         {

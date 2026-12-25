@@ -289,9 +289,66 @@ fn the_web_servers_format_with_the_indentation_they_are_given() {
         ("a.ts", "function a(){\nreturn  1\n}\n", "typescript-language-server", "function a() {\n   return 1\n}\n"),
         ("a.html", "<ul><li>a</li></ul>\n", "vscode-html-language-server", "<ul>\n   <li>a</li>\n</ul>\n"),
         ("a.css", "a{color:red}\n", "vscode-css-language-server", "a {\n   color: red\n}\n"),
+        ("a.json", "{\"a\":[1]}\n", "vscode-json-language-server", "{\n   \"a\": [\n      1\n   ]\n}\n"),
         ("A.svelte", "<ul><li   id='a'>a</li></ul>\n", "svelte-language-server", "<ul><li id=\"a\">a</li></ul>\n"),
     ] {
         let dir = project_with_node_modules();
         assert_eq!(formatted_by(dir.path(), file, source, server_id), expected, "{file}");
     }
+}
+
+/// What the JSON server marks in `source`, as severity and marked text, once it
+/// marks something.
+#[cfg(unix)]
+fn json_problems(dir: &Path, file: &str, source: &str) -> Vec<(Severity, String)> {
+    let path = test_support::write_file(dir, file, source);
+    let mut doc = Document::open(path, test_support::languages()).expect("open the fixture");
+    let settings = LspSettings { enabled: true, ..Default::default() };
+    let mut state = LspState::default();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while doc.lsp_diagnostics.is_empty() {
+        let errors = state.sync(&settings, Some(dir), std::slice::from_mut(&mut doc), test_support::languages(), &noop_waker());
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(Instant::now() < deadline, "{file} is never marked");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    doc.lsp_diagnostics.iter().map(|d| (d.severity, source[d.range.clone()].to_string())).collect()
+}
+
+const SCHEMA: &str = r#"{ "properties": { "port": { "type": "number" }, "mode": { "enum": ["fast", "safe"] } } }"#;
+
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an npm install of the web language servers; set FOXGARDEN_NODE_MODULES and run with --ignored"]
+fn a_json_file_is_checked_by_a_real_server_against_the_schema_it_names() {
+    let dir = project_with_node_modules();
+    test_support::write_file(dir.path(), "schema.json", SCHEMA);
+    let problems = json_problems(dir.path(), "app.json", "{\n  \"$schema\": \"./schema.json\",\n  \"port\": \"80\"\n}\n");
+    assert_eq!(problems, [(Severity::Warning, "\"80\"".to_string())]);
+}
+
+/// A comment is an error in JSON alone.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an npm install of the web language servers; set FOXGARDEN_NODE_MODULES and run with --ignored"]
+fn a_real_json_server_takes_comments_where_the_file_may_have_them() {
+    let dir = project_with_node_modules();
+    test_support::write_file(dir.path(), "schema.json", SCHEMA);
+    let source = "{\n  // why\n  \"$schema\": \"./schema.json\",\n  \"mode\": \"slow\"\n}\n";
+    assert_eq!(json_problems(dir.path(), "app.json", source).len(), 2);
+    assert_eq!(json_problems(dir.path(), ".vscode/app.json", &source.replace("./", "../")), [(Severity::Warning, "\"slow\"".to_string())]);
+}
+
+/// The schemas come from schemastore.org.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs the network and an npm install of the web language servers; set FOXGARDEN_NODE_MODULES and run with --ignored"]
+fn a_real_json_server_knows_the_schemas_of_the_files_the_extension_names() {
+    let dir = project_with_node_modules();
+    for (file, wanted) in [("package.json", "dependencies"), ("tsconfig.app.json", "compilerOptions"), (".prettierrc.json", "tabWidth")] {
+        let labels = completions_after_typing(dir.path(), file, "{ \"", "vscode-json-language-server");
+        assert!(labels.iter().any(|label| label == wanted), "{file}: no `{wanted}` among {labels:?}");
+    }
+    let problems = json_problems(dir.path(), "package.json", "{ \"name\": 1 }");
+    assert_eq!(problems, [(Severity::Warning, "1".to_string())]);
 }

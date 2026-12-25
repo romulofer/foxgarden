@@ -141,6 +141,7 @@ pub(super) fn desired_config(
         language_ids: server.language_ids.clone(),
         is_installable,
         was_uninstalled: false,
+        is_optional: false,
     })
 }
 
@@ -199,7 +200,7 @@ pub(super) fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
                 let offers_signature_help = offers(&result, "signatureHelpProvider");
                 let offers_formatting = offers(&result, "documentFormattingProvider");
                 let pull_diagnostics = PullDiagnostics::offered_by(&result).map(Box::new);
-                if let Err(error) = running.session.initialized() {
+                if let Err(error) = running.session.initialized(&running.config.settings) {
                     let config = running.config.clone();
                     let message = format!("failed to finish {} initialization: {error}", config.display_name);
                     errors.push(message.clone());
@@ -275,7 +276,8 @@ pub(super) fn retire_slot(slot: Slot, retiring: &mut Vec<RetiringSession>) {
 }
 
 /// Starts a server's process and its handshake. An error of `None` is one the
-/// user is not told of: the program of a server they uninstalled is missing.
+/// user is not told of: the program of a server they uninstalled, or of an
+/// optional one, is missing.
 pub(super) fn start_session(
     server_id: &str,
     display_name: &str,
@@ -285,7 +287,8 @@ pub(super) fn start_session(
     let _ = server_id;
     let mut session = LspSession::spawn(&config.binary, &config.args, Some(&config.root), config.settings.clone(), Arc::clone(wake))
         .map_err(|error| {
-            let is_told = !(config.was_uninstalled && error.kind() == std::io::ErrorKind::NotFound);
+            let is_no_news = config.was_uninstalled || config.is_optional;
+            let is_told = !(is_no_news && error.kind() == std::io::ErrorKind::NotFound);
             is_told.then(|| spawn_error_message(display_name, &config, &error))
         })?;
     let params = initialize_params(display_name, &config)?;

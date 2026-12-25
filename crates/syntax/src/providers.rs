@@ -82,7 +82,7 @@ impl Providers {
                 for ext in &registered.language.file_extensions {
                     self.icons_by_extension.entry(ext.to_lowercase()).or_insert(glyph);
                 }
-                for pattern in &registered.language.filename_patterns {
+                for pattern in registered.language.filename_patterns.iter().filter(|p| !p.goes_before_the_extension()) {
                     self.icons_by_filename.push((pattern.clone(), glyph));
                 }
             }

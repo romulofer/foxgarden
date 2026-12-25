@@ -66,7 +66,9 @@ impl LedServer {
     /// `initialize`. `reply` is its answer to a completion request.
     pub(crate) fn starting(root: &Path, reply: serde_json::Value) -> Self {
         let mut lsp = LspState::default();
-        lsp.lang_to_server.insert("java".to_string(), SERVER.to_string());
+        for language in ["java", "json"] {
+            lsp.lang_to_server.insert(language.to_string(), SERVER.to_string());
+        }
         let mut server = Self {
             lsp,
             root: root.to_path_buf(),
