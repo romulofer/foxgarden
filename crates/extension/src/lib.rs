@@ -79,7 +79,7 @@ pub use tree_walk::{Walk, walk_tree};
 pub use type_library::TypeLibrary;
 pub use tooling::{
     AnalyzerHandle, BuildProblem, BuildTask, BuildToolContribution, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty,
-    CoverageReport, Counterpart, ExtensionHandle, FileDiagnostic, HttpRoute, ProjectFix, ProjectTask, ProjectTaskHandle, TaskTestResult, ProjectRelease, LocalizedText, RunKind, RunTarget, ScaffoldContribution, ScaffoldSpec,
+    CoverageReport, Counterpart, ExtensionHandle, FileDiagnostic, HttpRoute, ProjectFix, ProjectTask, ProjectTaskHandle, RunTask, TaskTestResult, ProjectRelease, LocalizedText, RunKind, RunTarget, ScaffoldContribution, ScaffoldSpec,
     CoverageStatus, LineCoverage, ProblemSeverity, RunSpec, TestCase, TestFailureLocation, TestOutcome, TestSummary,
     summarize,
 };

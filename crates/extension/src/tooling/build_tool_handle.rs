@@ -6,7 +6,7 @@ use std::time::SystemTime;
 
 use super::command::{BuildProblem, CommandSpec, RunSpec};
 use super::tests::{CoverageReport, TestCase, TestFailureLocation};
-use super::{BuildTask, ProjectFix};
+use super::{BuildTask, ProjectFix, RunTask};
 use crate::Extension;
 
 /// A detected build tool, bundled with the extension that owns it.
@@ -69,6 +69,12 @@ impl BuildToolHandle {
     /// verify`). `None` when the tool runs no tasks.
     pub fn task_command(&self, project_root: &Path, arguments: &[String]) -> Option<CommandSpec> {
         self.extension.task_command(self.id, project_root, arguments)
+    }
+
+    /// The command lines of the tool that run the project, as it declares them
+    /// itself: see [`Extension::run_tasks`].
+    pub fn run_tasks(&self, project_root: &Path) -> Vec<RunTask> {
+        self.extension.run_tasks(self.id, project_root)
     }
 
     /// The process that launches the project's own program. `None` when the

@@ -177,6 +177,19 @@ pub struct ProjectTask {
     pub report_dirs: Vec<PathBuf>,
 }
 
+/// A command line of a build tool that runs the project, as the project's own
+/// files declare it: `run dev` for a `package.json` with a `dev` script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunTask {
+    /// What a run configuration of it is called.
+    pub label: String,
+    /// What follows the tool's name, as [`crate::Extension::task_command`]
+    /// takes it once split.
+    pub task: String,
+    /// Where it runs, relative to the project; `None` at its root.
+    pub dir: Option<PathBuf>,
+}
+
 /// A [`ProjectTask`] together with the extension that listed it, which is
 /// the one that can read its reports. Owns an `Arc` to the extension so the
 /// build panel can keep it for as long as the task runs.

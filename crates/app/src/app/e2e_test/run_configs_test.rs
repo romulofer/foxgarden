@@ -317,3 +317,46 @@ fn a_file_that_is_no_program_says_so_and_its_tab_does_not_offer_to_run_it() {
     assert!(app.shows(t().tabs.run_file));
     assert!(!app.shows(t().tabs.debug_file), "nothing debugs it");
 }
+
+/// The task, and where it runs, of the last run. `npm` may be there or not: a
+/// run that could not start is the last one too.
+fn task_run(app: &E2e) -> Option<(String, Option<std::path::PathBuf>)> {
+    match &app.app().last_launch.as_ref()?.what {
+        Launch::Config(config) => Some((config.task.clone(), config.working_dir.clone())),
+        Launch::Task(_) => None,
+    }
+}
+
+#[test]
+fn a_plain_run_of_a_node_project_runs_the_script_that_starts_it() {
+    let package = r#"{ "scripts": { "dev": "echo up", "build": "echo built" } }"#;
+    let guarded = "if (require.main === module) {\n  console.log('hi');\n}\n";
+    let mut app = E2e::launch(&[("seed.js", guarded), ("package.json", package)]);
+    app.click_tree("seed.js");
+    app.press(Modifiers::COMMAND, Key::F5);
+    assert_eq!((tool_run(&app), task_run(&app)), (Some("node"), Some(("run dev".to_string(), None))));
+
+    app.press(Modifiers::NONE, Key::F5);
+    assert_eq!(program_run(&app).as_deref(), Some("seed.js"), "a task is not debugged");
+}
+
+#[test]
+fn a_workspace_that_runs_two_programs_asks_for_a_configuration_and_the_dialog_offers_them() {
+    let web = r#"{ "name": "web", "scripts": { "dev": "echo web" } }"#;
+    let api = r#"{ "name": "api", "scripts": { "start": "echo api" } }"#;
+    let mut app = E2e::launch(&[
+        ("apps/api/package.json", api),
+        ("apps/web/package.json", web),
+        ("package.json", r#"{ "workspaces": ["apps/*"] }"#),
+    ]);
+    app.press(Modifiers::COMMAND, Key::F5);
+    assert_eq!(task_run(&app), None);
+    assert!(app.shows_containing(t().errors.no_run_config));
+    app.dismiss_toasts();
+
+    app.menu(t().menu.run, t().menu.edit_configurations);
+    app.menu(t().run_configs.new, t().run_configs.task);
+    app.click(t().common.close);
+    app.press(Modifiers::COMMAND, Key::F5);
+    assert_eq!(task_run(&app), Some(("run start".to_string(), Some("apps/api".into()))));
+}

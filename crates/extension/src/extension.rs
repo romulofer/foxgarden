@@ -23,7 +23,7 @@ use crate::runtimes::RuntimeInstall;
 use crate::save_actions::SaveEdit;
 use crate::tooling::{
     BuildProblem, BuildTask, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty, Counterpart, CoverageReport, FileDiagnostic,
-    HttpRoute, ProjectFix, ProjectRelease, ProjectTask, RunSpec, RunTarget, ScaffoldSpec, TaskTestResult, TestCase,
+    HttpRoute, ProjectFix, ProjectRelease, ProjectTask, RunSpec, RunTarget, RunTask, ScaffoldSpec, TaskTestResult, TestCase,
     TestFailureLocation,
 };
 use crate::type_library::TypeLibrary;
@@ -152,6 +152,15 @@ pub trait Extension: Send + Sync {
     /// own that tool, or it runs no tasks.
     fn task_command(&self, _tool_id: &str, _project_root: &Path, _arguments: &[String]) -> Option<CommandSpec> {
         None
+    }
+
+    /// The command lines of build tool `tool_id` that run the project at
+    /// `project_root`, as its own files declare them. More than one where it is
+    /// made of several programs, which a plain run does not choose between.
+    /// Empty, the default, where what runs is found otherwise. Reads the file
+    /// system, so ask on a command.
+    fn run_tasks(&self, _tool_id: &str, _project_root: &Path) -> Vec<RunTask> {
+        Vec::new()
     }
 
     /// The process that launches the project's own program for `run`.

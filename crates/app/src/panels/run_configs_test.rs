@@ -1,7 +1,7 @@
 use fg_core::{RunConfig, RunConfigKind};
 use fg_i18n::t;
 
-use super::{EntryPoint, TestChoice, choose_tests, name_the_unnamed, new_config, title};
+use super::{EntryPoint, TestChoice, choose_tests, name_the_unnamed, new_config, new_task_config, title};
 
 fn entry(label: &str, main_class: &str) -> EntryPoint {
     EntryPoint {
@@ -71,4 +71,20 @@ fn a_configuration_without_a_name_gets_one_of_what_it_runs() {
     let names: Vec<&str> = configs.iter().map(|config| config.name.as_str()).collect();
     assert_eq!(names, ["verify", "verify (2)", t().run_configs.all_tests, ""]);
     assert_eq!(title(&configs[3]), t().run_configs.unnamed);
+}
+
+#[test]
+fn a_new_task_is_one_that_runs_the_project_and_that_no_configuration_runs_yet() {
+    let task = |name: &str, dir: &str| RunConfig {
+        name: name.to_string(),
+        kind: RunConfigKind::Task,
+        task: "run dev".to_string(),
+        working_dir: Some(dir.into()),
+        ..RunConfig::default()
+    };
+    let tasks = [task("api", "apps/api"), task("web", "apps/web")];
+    assert_eq!(new_task_config(&[], &tasks), tasks[0]);
+    assert_eq!(new_task_config(&tasks[..1], &tasks), tasks[1], "the same task in another directory");
+    assert_eq!(new_task_config(&tasks, &tasks).name, "api (2)");
+    assert_eq!(new_task_config(&[], &[]), RunConfig { kind: RunConfigKind::Task, ..RunConfig::default() });
 }

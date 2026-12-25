@@ -80,6 +80,8 @@ pub struct RunConfigsDialogState {
     /// What "New" fills a configuration in from, found when the dialog
     /// opened.
     entry_points: Vec<EntryPoint>,
+    /// The build tool's tasks that run the project, for a new task.
+    run_tasks: Vec<RunConfig>,
     /// The tests of the open files, when the dialog opened.
     test_choices: Vec<TestChoice>,
 }
@@ -93,11 +95,13 @@ impl RunConfigsDialogState {
         &mut self,
         project_root: &Path,
         entry_points: Vec<EntryPoint>,
+        run_tasks: Vec<RunConfig>,
         test_choices: Vec<TestChoice>,
         chosen: Option<&str>,
     ) -> Result<(), String> {
         self.configs = fg_core::load_run_configs(project_root)?;
         self.entry_points = entry_points;
+        self.run_tasks = run_tasks;
         self.test_choices = test_choices;
         self.selected = fg_core::chosen_run_config(&self.configs, chosen).unwrap_or(0);
         self.new_env_key.clear();
@@ -220,14 +224,48 @@ pub fn entry_points(state: &EditorState, parsers: &[Option<IncrementalParser>]) 
     if found.is_empty() { by_reading_files(state) } else { found }
 }
 
-/// What a plain Run starts where no configuration says: the only entry point of
-/// the open files, else the only one that the project is known to run, else the
-/// only one in its files.
-pub fn only_entry_point(state: &EditorState, parsers: &[Option<IncrementalParser>]) -> Option<EntryPoint> {
+/// The program a plain Run starts: the only entry point of the open files, else
+/// the only one that the project is known to run, else the only one in its files.
+fn only_entry_point(state: &EditorState, parsers: &[Option<IncrementalParser>]) -> Option<EntryPoint> {
     let only = |mut found: Vec<EntryPoint>| (found.len() == 1).then(|| found.remove(0));
     let open = of_open_files(state, parsers);
     let is_any_open = !open.is_empty();
     only(open).or_else(|| only(of_the_project(state))).or_else(|| if is_any_open { None } else { only(by_reading_files(state)) })
+}
+
+/// The tasks of the project's build tool that run the project, by what the
+/// project itself declares.
+pub fn run_tasks(state: &EditorState) -> Vec<RunConfig> {
+    let Some(root) = state.project.as_ref().map(|project| &project.root) else { return Vec::new() };
+    let tasks = state.languages.detect_build_tool(root).map(|tool| tool.run_tasks(root)).unwrap_or_default();
+    tasks
+        .into_iter()
+        .map(|task| RunConfig {
+            name: task.label,
+            kind: RunConfigKind::Task,
+            task: task.task,
+            working_dir: task.dir,
+            ..RunConfig::default()
+        })
+        .collect()
+}
+
+/// What a plain Run starts where no configuration says: the only task the
+/// project declares to run it, else its only program ([`only_entry_point`]).
+/// Under the debugger the program goes first, as a task is not debugged.
+pub fn only_run(state: &EditorState, parsers: &[Option<IncrementalParser>], debug: bool) -> Option<OnlyRun> {
+    let task = || {
+        let mut tasks = run_tasks(state);
+        (tasks.len() == 1).then(|| OnlyRun::Task(tasks.remove(0)))
+    };
+    let program = || only_entry_point(state, parsers).map(OnlyRun::Program);
+    if debug { program().or_else(task) } else { task().or_else(program) }
+}
+
+/// What [`only_run`] found.
+pub enum OnlyRun {
+    Program(EntryPoint),
+    Task(RunConfig),
 }
 
 /// The open file at `index` as a program: by its own entry point, the first
@@ -342,6 +380,19 @@ fn new_config(existing: &[RunConfig], entry_points: &[EntryPoint]) -> RunConfig 
     }
 }
 
+/// A configuration for "New" of a task: the first of `run_tasks` that no
+/// configuration runs yet, else the first at all, else one without a task.
+fn new_task_config(existing: &[RunConfig], run_tasks: &[RunConfig]) -> RunConfig {
+    let runs = |config: &RunConfig, task: &RunConfig| {
+        config.kind == task.kind && config.task == task.task && config.working_dir == task.working_dir
+    };
+    let unused = run_tasks.iter().find(|task| !existing.iter().any(|config| runs(config, task)));
+    match unused.or(run_tasks.first()) {
+        Some(task) => RunConfig { name: unique_name(existing, &task.name), ..task.clone() },
+        None => RunConfig { kind: RunConfigKind::Task, ..RunConfig::default() },
+    }
+}
+
 /// `base`, or `base (2)`, `base (3)`, … when a configuration already has it.
 fn unique_name(existing: &[RunConfig], base: &str) -> String {
     let taken = |name: &str| existing.iter().any(|config| config.name == name);
@@ -372,7 +423,7 @@ fn show_config_list(ui: &mut egui::Ui, state: &mut RunConfigsDialogState) {
                 } else if ui.button(t().run_configs.tests).clicked() {
                     RunConfig::of_tests(unique_name(&state.configs, t().run_configs.all_tests), "")
                 } else if ui.button(t().run_configs.task).clicked() {
-                    RunConfig { kind: RunConfigKind::Task, ..RunConfig::default() }
+                    new_task_config(&state.configs, &state.run_tasks)
                 } else {
                     return;
                 };

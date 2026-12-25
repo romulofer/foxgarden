@@ -248,6 +248,7 @@ impl FoxGardenApp {
                 .open(
                     &root,
                     run_configs::entry_points(&self.state, &self.parsers),
+                    run_configs::run_tasks(&self.state),
                     run_configs::test_choices(&self.state, &self.parsers),
                     self.state.chosen_run_configs.get(&root).map(String::as_str),
                 )

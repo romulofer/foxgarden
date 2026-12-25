@@ -8,6 +8,7 @@ use fg_i18n::{msg, t};
 
 use super::FoxGardenApp;
 use crate::panels::bottom_dock::BottomTab;
+use crate::panels::run_configs::OnlyRun;
 use crate::panels::{run_configs, tabs};
 use crate::shortcut;
 
@@ -116,7 +117,8 @@ impl FoxGardenApp {
 
     /// Runs the project, under the debugger when `debug`: by the run
     /// configuration `name`, which is the chosen one from then on, else by the
-    /// one chosen before. A project without any runs its only entry point. An
+    /// one chosen before. A project without any runs what it declares itself
+    /// (`Extension::run_tasks`), else its only entry point. An
     /// extension may run it with a tool other than the project's
     /// (`Registry::tool_to_run`).
     pub(super) fn run_project(&mut self, ctx: &egui::Context, name: Option<String>, debug: bool) {
@@ -137,10 +139,14 @@ impl FoxGardenApp {
             Some(config) if config.kind == RunConfigKind::Program => languages.tool_to_run(&root, &config.main_class, None),
             Some(config) if config.kind == RunConfigKind::Tests => languages.tool_to_test(&root, &config.tests, None),
             Some(_) => languages.detect_build_tool(&root),
-            None => match run_configs::only_entry_point(&self.state, &self.parsers).or_else(|| self.active_script(&root)) {
-                Some(only) => {
+            None => match run_configs::only_run(&self.state, &self.parsers, debug).or_else(|| self.active_script(&root).map(OnlyRun::Program)) {
+                Some(OnlyRun::Program(only)) => {
                     config = Some(only.to_config());
                     languages.tool_to_run(&root, &only.main_class, Some(&only.extension_id))
+                }
+                Some(OnlyRun::Task(task)) => {
+                    config = Some(task);
+                    languages.detect_build_tool(&root)
                 }
                 None => languages.detect_build_tool(&root),
             },
