@@ -54,11 +54,15 @@ pub enum ProjectSettingKind {
     Runtime { runtime_id: String },
     /// The value of one of `options`.
     Choice { options: Vec<ProjectSettingOption> },
+    /// A file or folder, absolute or relative to the project root: typed, or
+    /// one of those the extension finds for the project
+    /// ([`crate::Extension::project_setting_options`]).
+    Path,
     /// Free text.
     Text,
 }
 
-/// One answer to a [`ProjectSettingKind::Choice`].
+/// One answer to a [`ProjectSettingKind::Choice`] or a [`ProjectSettingKind::Path`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSettingOption {
     pub value: String,

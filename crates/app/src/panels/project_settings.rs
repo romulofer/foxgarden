@@ -7,13 +7,15 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use fg_extension::{ProjectSettingContribution, ProjectSettingKind, Registry, RuntimeHandle};
+use fg_extension::{ProjectSettingContribution, ProjectSettingKind, ProjectSettingOption, Registry, RuntimeHandle};
 use fg_i18n::{msg, t};
 
 use crate::runtime_inventory::RuntimeInventories;
 use crate::widgets::modal::show_modal;
 
 const FIELD_WIDTH: f32 = 340.0;
+/// How tall the menu of the paths found grows before it scrolls.
+const FOUND_HEIGHT: f32 = 300.0;
 
 /// The dialog while open: the settings this project offers, and the values as
 /// edited so far. Nothing is written until Save, since saving restarts the
@@ -25,13 +27,22 @@ pub struct ProjectSettingsState {
 
 struct Draft {
     settings: Vec<ProjectSettingContribution>,
+    /// What was found to choose for the settings that are paths, by id.
+    found: BTreeMap<String, Vec<ProjectSettingOption>>,
     values: BTreeMap<String, String>,
 }
 
 impl ProjectSettingsState {
     pub fn open(&mut self, project_root: &Path, languages: &Registry) {
+        let settings: Vec<ProjectSettingContribution> =
+            languages.project_settings(project_root).into_iter().cloned().collect();
         self.open = Some(Draft {
-            settings: languages.project_settings(project_root).into_iter().cloned().collect(),
+            found: settings
+                .iter()
+                .filter(|setting| setting.kind == ProjectSettingKind::Path)
+                .map(|setting| (setting.id.clone(), languages.project_setting_options(&setting.id, project_root)))
+                .collect(),
+            settings,
             values: fg_core::load_project_config(project_root).settings,
         });
     }
@@ -63,7 +74,12 @@ pub fn show(
                     let name = ui.label(setting.label(fg_i18n::lang().tag()));
                     ui.vertical(|ui| {
                         let value = draft.values.entry(setting.id.clone()).or_default();
-                        show_field(ui, setting, value, name.id, runtimes, inventories);
+                        if setting.kind == ProjectSettingKind::Path {
+                            let found = draft.found.get(&setting.id).map(Vec::as_slice).unwrap_or_default();
+                            show_path_field(ui, project_root, setting, value, name.id, found);
+                        } else {
+                            show_field(ui, setting, value, name.id, runtimes, inventories);
+                        }
                         if let Some(hint) = setting.hint(fg_i18n::lang().tag()) {
                             ui.add(egui::Label::new(egui::RichText::new(hint).weak().small()).wrap());
                         }
@@ -116,6 +132,8 @@ fn show_field(
     ui.set_max_width(FIELD_WIDTH);
     let unset = t().project_settings.from_build_file;
     match &setting.kind {
+        // `show_path_field`'s, which needs to know the project.
+        ProjectSettingKind::Path => {}
         ProjectSettingKind::Text => {
             ui.add(egui::TextEdit::singleline(value).id_salt(&setting.id).desired_width(FIELD_WIDTH))
                 .labelled_by(label_id);
@@ -173,6 +191,49 @@ fn show_field(
                 ui.label(egui::RichText::new(msg::no_runtimes_to_pick(kind.display_name())).weak());
             }
         }
+    }
+}
+
+/// A path to type, with a menu of those the extension found.
+fn show_path_field(
+    ui: &mut egui::Ui,
+    project_root: &Path,
+    setting: &ProjectSettingContribution,
+    value: &mut String,
+    label_id: egui::Id,
+    found: &[ProjectSettingOption],
+) {
+    let tag = fg_i18n::lang().tag();
+    ui.set_max_width(FIELD_WIDTH);
+    ui.horizontal(|ui| {
+        // The menu is laid out first, from the right: the field takes the rest.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_enabled_ui(!found.is_empty(), |ui| {
+                ui.menu_button(t().project_settings.found, |ui| {
+                    egui::ScrollArea::vertical().max_height(FOUND_HEIGHT).show(ui, |ui| {
+                        for option in found {
+                            let shown = format!("{}  {}", option.label(tag), option.value);
+                            let entry = egui::Button::selectable(option.value == *value, shown).wrap_mode(egui::TextWrapMode::Extend);
+                            if ui.add(entry).clicked() {
+                                *value = option.value.clone();
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+            });
+            ui.add(
+                egui::TextEdit::singleline(value)
+                    .id_salt(&setting.id)
+                    .hint_text(t().project_settings.from_build_file)
+                    .desired_width(ui.available_width()),
+            )
+            .labelled_by(label_id);
+        });
+    });
+    let path = value.trim();
+    if !path.is_empty() && !project_root.join(path).exists() {
+        ui.colored_label(ui.visuals().warn_fg_color, t().project_settings.path_missing);
     }
 }
 

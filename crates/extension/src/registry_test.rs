@@ -1676,6 +1676,34 @@ fn a_project_setting_is_offered_only_where_its_build_tool_builds() {
     assert_eq!(settings.iter().map(|s| s.label("en-US")).collect::<Vec<_>>(), ["elvish.level"]);
 }
 
+/// Finds something to choose for its own setting only.
+struct PathFinder;
+
+impl Extension for PathFinder {
+    fn manifest(&self) -> ExtensionManifest {
+        FakeExtension::new("finder", Contributions::default).manifest()
+    }
+
+    fn contributions(&self) -> Contributions {
+        Contributions::default()
+    }
+
+    fn project_setting_options(&self, setting_id: &str, project_root: &Path) -> Vec<crate::ProjectSettingOption> {
+        let value = project_root.join("env").display().to_string();
+        if setting_id == "elvish.home" { vec![crate::ProjectSettingOption { value, label: Vec::new() }] } else { Vec::new() }
+    }
+}
+
+#[test]
+fn what_there_is_to_choose_for_a_setting_comes_from_the_extension_that_has_it() {
+    let mut registry = Registry::new();
+    registry.register(Box::new(FakeExtension::new("first", runtime_setting))).unwrap();
+    registry.register(Box::new(PathFinder)).unwrap();
+    let options = registry.project_setting_options("elvish.home", Path::new("/p"));
+    assert_eq!(options.iter().map(|option| Path::new(&option.value)).collect::<Vec<_>>(), [Path::new("/p/env")]);
+    assert!(registry.project_setting_options("elvish.level", Path::new("/p")).is_empty());
+}
+
 #[test]
 fn a_duplicate_project_setting_id_is_refused() {
     let setting_only = || Contributions { build_tools: Vec::new(), ..runtime_setting() };

@@ -1411,6 +1411,15 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
+    /// What there is to choose for `setting_id`, a [`ProjectSettingKind::Path`]
+    /// of this extension's own `Contributions::project_settings`, in the
+    /// project at `project_root`: likeliest first, each value as it is stored.
+    /// Asked on the UI thread when the dialog opens, so it may look at the
+    /// file system but starts no process.
+    fn project_setting_options(&self, _setting_id: &str, _project_root: &Path) -> Vec<ProjectSettingOption> {
+        Vec::new()
+    }
+
     /// The edits save action `action_id` (one of this extension's
     /// `Contributions::save_actions`) makes to a `language_id` file whose text
     /// is `source` and whose tree is `tree`, before it is written. Empty when

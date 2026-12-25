@@ -333,6 +333,12 @@ impl E2e {
         self.harness.query_by_value(value).is_some()
     }
 
+    /// Whether a text field holds `value`: it is on the field and on the text
+    /// in it.
+    pub(super) fn field_shows(&self, value: &str) -> bool {
+        self.harness.query_all_by_value(value).next().is_some()
+    }
+
     pub(super) fn shows(&self, label: &str) -> bool {
         self.harness.query_all_by_label(label).next().is_some()
     }

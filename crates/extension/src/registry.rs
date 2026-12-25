@@ -816,6 +816,16 @@ impl Registry {
             .collect()
     }
 
+    /// What the extension that has the setting `setting_id` finds to choose for
+    /// it in the project at `project_root`. Reads the file system.
+    pub fn project_setting_options(&self, setting_id: &str, project_root: &Path) -> Vec<crate::ProjectSettingOption> {
+        self.extensions
+            .iter()
+            .map(|extension| extension.project_setting_options(setting_id, project_root))
+            .find(|options| !options.is_empty())
+            .unwrap_or_default()
+    }
+
     /// Command names whose first argument is a `WorkspaceEdit` the client
     /// applies.
     pub fn workspace_edit_commands(&self) -> &[String] {

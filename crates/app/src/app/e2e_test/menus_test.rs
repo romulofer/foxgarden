@@ -688,6 +688,33 @@ fn cancelling_project_settings_writes_nothing() {
     assert!(!app.path(".foxgarden/project.json").exists());
 }
 
+/// A setting that is a path: picked among those found, or typed.
+#[test]
+fn a_python_environment_found_in_the_project_is_picked_and_saved() {
+    let python = if cfg!(windows) { "model_venv/Scripts/python.exe" } else { "model_venv/bin/python" };
+    let mut app = E2e::launch(&[("pyproject.toml", ""), ("model_venv/pyvenv.cfg", "version = 3.11.6"), (python, "")]);
+    app.menu(t().menu.settings, t().menu.project_settings);
+    app.click(t().project_settings.found);
+    app.click("Python 3.11.6  model_venv");
+    assert!(app.field_shows("model_venv"), "the field takes what was picked");
+    assert!(!app.shows(t().project_settings.path_missing));
+    app.click(t().common.save);
+
+    let saved = fg_core::load_project_config(&app.path(""));
+    assert_eq!(saved.settings, [("python.environment".to_owned(), "model_venv".to_owned())].into());
+}
+
+#[test]
+fn a_path_that_is_not_on_this_machine_is_told_in_project_settings() {
+    let mut app = E2e::launch(&[
+        ("pyproject.toml", ""),
+        (".foxgarden/project.json", r#"{"settings":{"python.environment":"gone/venv"}}"#),
+    ]);
+    app.menu(t().menu.settings, t().menu.project_settings);
+    assert!(app.field_shows("gone/venv"));
+    assert!(app.shows(t().project_settings.path_missing));
+}
+
 #[test]
 fn project_settings_of_a_project_no_build_tool_claims_are_empty() {
     let mut app = E2e::launch(&[("notes.txt", "hello")]);

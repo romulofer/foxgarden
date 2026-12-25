@@ -377,6 +377,10 @@ pub struct ProjectSettings {
     pub from_build_file: &'static str,
     /// Beside a runtime whose folder is not on this machine.
     pub runtime_missing: &'static str,
+    /// Beside a path that is not on this machine.
+    pub path_missing: &'static str,
+    /// The menu of the paths found for a setting.
+    pub found: &'static str,
 }
 
 /// Settings > External Tools…, one section per contributed analyzer.
@@ -1129,6 +1133,8 @@ pub const PT_BR: Strings = Strings {
         none: "Nenhuma extensão oferece configurações para este projeto.",
         from_build_file: "Definido pelo projeto",
         runtime_missing: "Esta pasta não existe nesta máquina; a configuração é ignorada.",
+        path_missing: "Este caminho não existe nesta máquina; a configuração é ignorada.",
+        found: "Encontrados…",
     },
     dock: Dock {
         terminal: "Terminal",
@@ -1619,6 +1625,8 @@ pub const EN_US: Strings = Strings {
         none: "No extension offers settings for this project.",
         from_build_file: "Set by the project",
         runtime_missing: "This folder is not on this machine; the setting is ignored.",
+        path_missing: "This path is not on this machine; the setting is ignored.",
+        found: "Found…",
     },
     dock: Dock {
         terminal: "Terminal",
