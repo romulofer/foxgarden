@@ -18,22 +18,29 @@
 //! on Unix the child leads its own process group, on Windows it is put in a
 //! Job Object of its own. The job is created with `KILL_ON_JOB_CLOSE`, so on
 //! Windows the whole tree also dies when FoxGarden does, however it goes. On
-//! Linux, after a SIGKILL of FoxGarden only the direct child dies; its own
-//! children are left. macOS has no way to tie a child to FoxGarden's death.
+//! Unix `reaper` does that: a shell that waits for FoxGarden's end and then
+//! kills the groups still there. It is all there is on macOS, which has no
+//! `PR_SET_PDEATHSIG`; on Linux it ends what the children started.
 //!
 //! Terminal shells need none of this: each leads its own session on a pty
 //! whose master only FoxGarden holds, so the kernel hangs it up when that
 //! closes.
 
+#[cfg(unix)]
+mod reaper;
+
 use std::io;
 use std::ops::{Deref, DerefMut};
-use std::process::{Child, Command};
+use std::process::{Child, Command, ExitStatus};
 
 /// A child started by `spawn_tied`. It is used as a `Child`; `kill_tree`
 /// ends the processes it started as well.
 #[derive(Debug)]
 pub struct TiedChild {
     child: Child,
+    /// Whether `reaper` has the child's group on its list.
+    #[cfg(unix)]
+    is_listed: bool,
     /// The job holding the child's tree; `None` if the child could not be
     /// put in one, so only the child itself is killed.
     #[cfg(windows)]
@@ -41,6 +48,42 @@ pub struct TiedChild {
 }
 
 impl TiedChild {
+    /// As `Child::try_wait`. It takes the place of the one `Deref` leads to, to
+    /// take a group that is gone off the reaper's list: once the child is
+    /// waited for, its id may be another group's.
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        let status = self.child.try_wait()?;
+        if status.is_some() {
+            self.unlist_if_gone();
+        }
+        Ok(status)
+    }
+
+    /// As `Child::wait`, for the reason `try_wait` is here.
+    pub fn wait(&mut self) -> io::Result<ExitStatus> {
+        let status = self.child.wait()?;
+        self.unlist_if_gone();
+        Ok(status)
+    }
+
+    #[cfg(unix)]
+    fn unlist_if_gone(&mut self) {
+        // SAFETY: signal 0 sends nothing, it only asks whether the group is there.
+        if self.is_listed && unsafe { libc::kill(-(self.child.id() as libc::pid_t), 0) } != 0 {
+            self.unlist();
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn unlist_if_gone(&mut self) {}
+
+    #[cfg(unix)]
+    fn unlist(&mut self) {
+        if std::mem::take(&mut self.is_listed) {
+            reaper::forget(self.child.id());
+        }
+    }
+
     /// Kills the child and every process it started that is still in its
     /// tree (Unix: its process group; Windows: its job). A child that already
     /// exited is not an error: its tree may outlive it, and is still ended.
@@ -66,6 +109,13 @@ impl TiedChild {
     }
 }
 
+#[cfg(unix)]
+impl Drop for TiedChild {
+    fn drop(&mut self) {
+        self.unlist();
+    }
+}
+
 impl Deref for TiedChild {
     type Target = Child;
 
@@ -80,9 +130,8 @@ impl DerefMut for TiedChild {
     }
 }
 
-/// Spawns `command` so that the child is killed when FoxGarden exits for any
-/// reason (Linux and Windows), and so that `TiedChild::kill_tree` ends what it
-/// starts (Unix and Windows). Elsewhere it is a plain `Command::spawn`.
+/// Spawns `command` so that the child and what it starts are killed when
+/// FoxGarden exits for any reason, and so that `TiedChild::kill_tree` ends them.
 pub fn spawn_tied(mut command: Command) -> io::Result<TiedChild> {
     #[cfg(unix)]
     {
@@ -99,8 +148,11 @@ pub fn spawn_tied(mut command: Command) -> io::Result<TiedChild> {
         let job = windows::Job::holding(&child);
         Ok(TiedChild { child, job })
     }
-    #[cfg(not(windows))]
-    Ok(TiedChild { child })
+    #[cfg(unix)]
+    {
+        reaper::list(child.id());
+        Ok(TiedChild { child, is_listed: true })
+    }
 }
 
 #[cfg(target_os = "linux")]
