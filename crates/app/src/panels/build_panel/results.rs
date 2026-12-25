@@ -74,21 +74,16 @@ impl BuildState {
         locate: impl Fn(&fg_core::TestCase) -> Option<(PathBuf, usize)>,
     ) {
         let summary = fg_core::summarize(cases);
-        self.rows.push(BuildRow {
-            text: String::new(),
-            problem: None,
-        });
-        self.rows.push(BuildRow {
-            text: format!(
-                "Tests: {} total, {} passed, {} failed, {} errored, {} skipped",
-                summary.total,
-                summary.passed(),
-                summary.failed,
-                summary.errored,
-                summary.skipped
-            ),
-            problem: None,
-        });
+        self.push_row(BuildRow::new(String::new(), None));
+        let summary = format!(
+            "Tests: {} total, {} passed, {} failed, {} errored, {} skipped",
+            summary.total,
+            summary.passed(),
+            summary.failed,
+            summary.errored,
+            summary.skipped
+        );
+        self.push_row(BuildRow::new(summary, None));
         for case in cases.iter().filter(|case| has_failed(case)) {
             let label = if case.classname.is_empty() { case.name.clone() } else { format!("{}.{}", case.classname, case.name) };
             let problem = locate(case).map(|(path, line)| BuildProblem {
@@ -98,10 +93,7 @@ impl BuildState {
                 severity: ProblemSeverity::Error,
                 message: label.clone(),
             });
-            self.rows.push(BuildRow {
-                text: format!("FAILED  {label}"),
-                problem,
-            });
+            self.push_row(BuildRow::new(format!("FAILED  {label}"), problem));
         }
     }
 
@@ -113,26 +105,14 @@ impl BuildState {
         let result = tool
             .coverage_results(project_root)
             .unwrap_or_else(|| Err(format!("{} reports no coverage data", tool.display_name)));
-        self.rows.push(BuildRow {
-            text: String::new(),
-            problem: None,
-        });
+        self.push_row(BuildRow::new(String::new(), None));
         match &result {
-            Ok(files) => self.rows.push(BuildRow {
-                text: format!("Coverage: {} source file(s) with data", files.len()),
-                problem: None,
-            }),
-            Err(err) => self.rows.push(BuildRow {
-                text: format!("Coverage report couldn't be read: {err}"),
-                problem: None,
-            }),
+            Ok(files) => self.push_row(BuildRow::new(format!("Coverage: {} source file(s) with data", files.len()), None)),
+            Err(err) => self.push_row(BuildRow::new(format!("Coverage report couldn't be read: {err}"), None)),
         }
         self.coverage_result = Some(result);
     }
 
-    /// Takes in what the running task printed and starts what follows it (the
-    /// program after its compile). Called every frame, by the app as well as by
-    /// the panel: a run goes on while another tab of the dock is on screen.
     /// Asks the build tool what would make the build that failed succeed. Not
     /// for a program that ran and failed.
     pub(super) fn look_for_fixes(&mut self) {

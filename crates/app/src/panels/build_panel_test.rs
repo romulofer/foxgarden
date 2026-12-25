@@ -705,3 +705,64 @@ exit 1
 
     assert_eq!(run("package").output(), "", "it ran no tests");
 }
+
+/// `sh` stands in for a program.
+#[cfg(unix)]
+fn sh(script: &str) -> std::process::Command {
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", script]);
+    command
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_that_prints_without_end_leaves_the_editor_its_frames() {
+    let mut state = BuildState::default();
+    state.spawn_process(sh("exec yes")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    for _ in 0..20 {
+        let started = std::time::Instant::now();
+        state.poll();
+        assert!(started.elapsed() < std::time::Duration::from_millis(500), "{:?}", started.elapsed());
+    }
+    assert!(state.running());
+    assert!(!state.rows.is_empty() && state.rows.len() <= MAX_ROWS);
+    state.stop();
+    let started = std::time::Instant::now();
+    while state.running() {
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "it is still running");
+        state.poll();
+    }
+}
+
+/// Without a frame for each moment that it runs: only what it prints and its end
+/// ask for one.
+#[cfg(unix)]
+#[test]
+fn a_run_asks_for_a_frame_when_something_happens() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    let mut state = BuildState {
+        wake: Arc::new(Wake::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })),
+        ..BuildState::default()
+    };
+    let wait_for = |times: usize| {
+        let started = std::time::Instant::now();
+        while asked.load(std::sync::atomic::Ordering::SeqCst) < times {
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "no frame was asked for");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Whatever else it might ask for.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), times);
+    };
+    state.spawn_process(sh("echo one; echo two; exec sleep 60")).unwrap();
+    wait_for(1);
+    state.poll();
+    state.stop();
+    wait_for(2);
+    state.poll();
+    assert!(!state.running());
+}

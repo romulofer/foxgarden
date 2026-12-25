@@ -144,8 +144,6 @@ impl FoxGardenApp {
             // The language server's answer and the program's arrival have no
             // waker (the debug adapter's messages do).
             || self.debug_state.is_running()
-            // Its output is taken in here when its panel is not on screen.
-            || self.build_state.running()
         {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }

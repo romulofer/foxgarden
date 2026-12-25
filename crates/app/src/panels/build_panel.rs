@@ -14,11 +14,8 @@
 //! actively watching. This instead mirrors `pty_session::PtySession`'s own
 //! shape (a background reader thread pushing into an `mpsc` channel,
 //! drained non-blockingly once a frame) — line-buffered rather than raw
-//! bytes (no terminal emulation needed here), and polling `ctx.
-//! request_repaint()` from the panel's own `show` (like `git_stage`) rather
-//! than from inside the thread (like `pty_session`), since that avoids
-//! capturing an `egui::Context` into the reader threads for no real benefit
-//! here.
+//! bytes (no terminal emulation needed here). What arrives asks for a frame
+//! (`waking.rs`): a server that runs for hours and prints nothing costs none.
 //!
 //! `PLAN.md` Track 22 Phase 2 ("Run") reuses this exact same streaming
 //! plumbing rather than growing its own copy: `start_run` spawns the same
@@ -34,14 +31,18 @@
 //! owning the child outright), so `stop()` can reach in and kill it from
 //! the UI thread at any time, mid-compile or mid-run alike.
 
+mod links;
+mod output;
 mod results;
 mod starting;
+mod waking;
 
+use std::ops::Range;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use fg_core::{BuildProblem, BuildToolHandle, ProblemSeverity, RunConfig};
 use fg_extension::{CommandSpec, LocalizedText, ProjectFix, ProjectTaskHandle};
@@ -52,6 +53,7 @@ use crate::tied_child::TiedChild;
 use results::CoverageResult;
 pub use results::apply_coverage_results;
 use starting::program_command;
+use waking::{Wake, events};
 
 /// One line of accumulated output, with the `BuildProblem` it parsed to (if
 /// any) already computed once, when the line arrived, rather than
@@ -61,7 +63,23 @@ use starting::program_command;
 struct BuildRow {
     text: String,
     problem: Option<BuildProblem>,
+    /// The web addresses in the text (`links::links`).
+    links: Vec<Range<usize>>,
 }
+
+impl BuildRow {
+    fn new(text: String, problem: Option<BuildProblem>) -> Self {
+        let links = links::links(&text);
+        Self { text, problem, links }
+    }
+}
+
+/// The most rows kept. Past it the oldest go, a tenth at a time: a server left
+/// running prints without end.
+const MAX_ROWS: usize = 50_000;
+/// The longest that one frame takes in output. A program that prints faster than
+/// it is read waits, as it does for a terminal, and the editor does not.
+const POLL_TIME: Duration = Duration::from_millis(8);
 
 enum BuildEvent {
     Line(String),
@@ -174,6 +192,11 @@ impl DockerTeardown {
 #[derive(Default)]
 pub struct BuildState {
     rows: Vec<BuildRow>,
+    /// How many rows came before the first of `rows` and are gone.
+    dropped: usize,
+    layout: output::RowLayout,
+    /// Asks for a frame when something arrives.
+    wake: Arc<Wake>,
     rx: Option<Receiver<BuildEvent>>,
     child: Arc<Mutex<Option<TiedChild>>>,
     stage: Option<Stage>,
@@ -223,6 +246,13 @@ pub enum BuildPanelAction {
 }
 
 impl BuildState {
+    /// One whose every event asks for a frame of `ctx`, so that none has to be
+    /// drawn while nothing happens.
+    pub fn waking(ctx: &egui::Context) -> Self {
+        let ctx = ctx.clone();
+        Self { wake: Arc::new(Wake::new(move || ctx.request_repaint())), ..Self::default() }
+    }
+
     pub fn running(&self) -> bool {
         self.rx.is_some()
     }
@@ -341,7 +371,17 @@ impl BuildState {
     /// Adds a line the running program did not print itself, such as a log
     /// point's.
     pub fn push_line(&mut self, text: String) {
-        self.rows.push(BuildRow { text, problem: None });
+        self.push_row(BuildRow::new(text, None));
+    }
+
+    fn push_row(&mut self, row: BuildRow) {
+        if self.rows.len() >= MAX_ROWS {
+            let count = MAX_ROWS / 10;
+            self.rows.drain(..count);
+            self.dropped += count;
+            self.layout.drop_first(count);
+        }
+        self.rows.push(row);
     }
 
     /// Everything the panel shows, one row a line.
@@ -353,6 +393,8 @@ impl BuildState {
     fn reset(&mut self) {
         self.stop();
         self.rows.clear();
+        self.dropped = 0;
+        self.layout = output::RowLayout::default();
         self.rx = None;
         self.stage = None;
         self.debugged = false;
@@ -364,10 +406,19 @@ impl BuildState {
         self.failed_tests = None;
     }
 
+    /// Takes in what the running task printed and starts what follows it (the
+    /// program after its compile). Called every frame, by the app as well as by
+    /// the panel: a run goes on while another tab of the dock is on screen.
     pub fn poll(&mut self) {
         let Some(rx) = self.rx.take() else { return };
+        self.wake.rest();
+        let started = Instant::now();
         let mut still_running = true;
         loop {
+            if started.elapsed() > POLL_TIME {
+                self.wake.ask();
+                break;
+            }
             match rx.try_recv() {
                 Ok(BuildEvent::Line(text)) => {
                     let problem = self.output_tool.as_ref().and_then(|tool| tool.parse_output_line(&text)).map(|mut problem| {
@@ -378,7 +429,7 @@ impl BuildState {
                         }
                         problem
                     });
-                    self.rows.push(BuildRow { text, problem });
+                    self.push_row(BuildRow::new(text, problem));
                 }
                 Ok(BuildEvent::Launch(launch)) => {
                     still_running = false;
@@ -397,7 +448,7 @@ impl BuildState {
                         Err(err) => Some(format!("Failed to resolve run classpath: {err}")),
                     };
                     if let Some(text) = failure {
-                        self.rows.push(BuildRow { text, problem: None });
+                        self.push_row(BuildRow::new(text, None));
                         self.last_success = Some(false);
                     }
                     break;
@@ -414,7 +465,7 @@ impl BuildState {
                             config,
                             debug_port,
                         }) if success => {
-                            let (tx, rx) = channel();
+                            let (tx, rx) = events(&self.wake);
                             std::thread::spawn(move || {
                                 let launch = program_command(&tool, &project_root, &config, debug_port);
                                 let _ = tx.send(BuildEvent::Launch(launch));
@@ -444,10 +495,7 @@ impl BuildState {
                             if success {
                                 self.finish_coverage(&project_root, &tool);
                             } else {
-                                self.rows.push(BuildRow {
-                                    text: "Coverage run failed to complete — see log above.".into(),
-                                    problem: None,
-                                });
+                                self.push_row(BuildRow::new("Coverage run failed to complete — see log above.".into(), None));
                             }
                         }
                         Some(Stage::DockerBuild { project_root }) if success => {
@@ -461,10 +509,7 @@ impl BuildState {
                                     self.docker_teardown = Some(DockerTeardown::Container(name));
                                 }
                                 Err(err) => {
-                                    self.rows.push(BuildRow {
-                                        text: format!("Failed to run container: {err}"),
-                                        problem: None,
-                                    });
+                                    self.push_row(BuildRow::new(format!("Failed to run container: {err}"), None));
                                     self.last_success = Some(false);
                                 }
                             }
@@ -506,9 +551,6 @@ fn has_failed(case: &fg_core::TestCase) -> bool {
 /// whether there is something to start once more.
 pub fn show(ui: &mut egui::Ui, state: &mut BuildState, can_run_again: bool) -> Option<BuildPanelAction> {
     state.poll();
-    if state.running() {
-        ui.ctx().request_repaint();
-    }
 
     let mut clicked = None;
     if state.running() || can_run_again {
@@ -543,28 +585,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuildState, can_run_again: bool) -> O
     if clicked.is_some() {
         state.fixes.clear();
     }
-    egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
-        for row in &state.rows {
-            let Some(problem) = &row.problem else {
-                ui.monospace(&row.text);
-                continue;
-            };
-            let color = match problem.severity {
-                ProblemSeverity::Error => ui.visuals().error_fg_color,
-                ProblemSeverity::Warning => ui.visuals().warn_fg_color,
-            };
-            let response = ui.add(
-                egui::Label::new(egui::RichText::new(&row.text).monospace().color(color)).sense(egui::Sense::click()),
-            );
-            if response.hovered() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-            }
-            if response.clicked() {
-                clicked = Some(BuildPanelAction::Open(problem.path.clone(), problem.line, problem.column));
-            }
-        }
-    });
-    clicked
+    clicked.or(output::show(ui, &state.rows, state.dropped, &mut state.layout))
 }
 
 #[cfg(test)]

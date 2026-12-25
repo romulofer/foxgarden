@@ -3,7 +3,6 @@
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::SystemTime;
@@ -11,6 +10,7 @@ use std::time::SystemTime;
 use fg_core::{BuildToolHandle, RunConfig, RunConfigKind};
 use fg_extension::{CommandSpec, DebugTarget, ProjectTaskHandle};
 
+use super::waking::{EventSender, events};
 use super::{BuildEvent, BuildState, DockerTeardown, Stage};
 use crate::tied_child::TiedChild;
 
@@ -243,7 +243,7 @@ impl BuildState {
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = crate::tied_child::spawn_tied(command)?;
 
-        let (tx, rx) = channel();
+        let (tx, rx) = events(&self.wake);
         let stdout_thread = child.stdout.take().map(|s| spawn_line_reader(s, tx.clone()));
         let stderr_thread = child.stderr.take().map(|s| spawn_line_reader(s, tx.clone()));
 
@@ -324,7 +324,7 @@ fn wait_without_holding_the_lock(slot: &Mutex<Option<TiedChild>>) -> bool {
     }
 }
 
-fn spawn_line_reader<R>(reader: R, tx: Sender<BuildEvent>) -> JoinHandle<()>
+fn spawn_line_reader<R>(reader: R, tx: EventSender) -> JoinHandle<()>
 where
     R: Read + Send + 'static,
 {

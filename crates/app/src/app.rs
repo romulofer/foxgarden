@@ -616,7 +616,7 @@ impl FoxGardenApp {
             source_control_visible,
             git_stage: GitStageState::default(),
             file_history: crate::panels::file_history::FileHistoryState::default(),
-            build_state: build_panel::BuildState::default(),
+            build_state: build_panel::BuildState::waking(&cc.egui_ctx),
             profiler_state: crate::profiler_state::ProfilerState::default(),
             flame_graph: crate::widgets::flame_graph::FlameGraphState::default(),
             debug_state: debug_state::DebugState::default(),
