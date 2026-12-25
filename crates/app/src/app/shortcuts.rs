@@ -68,7 +68,13 @@ impl FoxGardenApp {
             && ui.memory(|m| m.top_modal_layer().is_none())
             && ui.input(|i| shortcut::pressed(i, egui::Key::I, |held| held.command && held.shift))
         {
-            self.format_document();
+            self.format_document(ui.ctx());
+        }
+        if !terminal_focused
+            && ui.memory(|m| m.top_modal_layer().is_none())
+            && ui.input(|i| shortcut::pressed(i, egui::Key::I, |held| held.command && held.alt && !held.shift))
+        {
+            self.format_selection(ui.ctx());
         }
         if !terminal_focused && ui.input(|i| shortcut::pressed(i, egui::Key::E, |held| held.command && held.shift)) {
             self.http_routes

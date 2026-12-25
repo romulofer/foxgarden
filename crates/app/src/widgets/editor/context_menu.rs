@@ -198,6 +198,16 @@ pub(super) fn show_context_menu(
             doc.format_request = Some(fg_core::FormatRequest::Asked);
             ui.close();
         }
+        if ui
+            .add_enabled(!doc.read_only, egui::Button::new(t().menu.format_selection).shortcut_text("Ctrl+Alt+I"))
+            .clicked()
+        {
+            if let Some(caret) = primary_caret {
+                let (first_line, last_line) = super::find::lines_of(doc, caret.range());
+                doc.format_request = Some(fg_core::FormatRequest::Selection { first_line, last_line });
+            }
+            ui.close();
+        }
 
         ui.separator();
 

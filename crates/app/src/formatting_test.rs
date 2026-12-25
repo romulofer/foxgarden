@@ -111,6 +111,38 @@ fn an_answer_to_an_older_text_is_dropped() {
     }
 }
 
+/// Typing went over what was selected.
+#[test]
+fn a_selection_is_not_formatted_anew_after_typing() {
+    let mut f = Fixture::new();
+    let answer = f.start(FormatRequest::Selection { first_line: 0, last_line: 0 });
+    f.doc().buffer.replace(ropey::Rope::from_str("class B {}\n"));
+    answer.send(Ok(TIDY.to_string())).unwrap();
+    f.poll();
+    assert_eq!(f.text(), "class B {}\n");
+    assert_eq!(f.doc().format_request, None);
+}
+
+#[test]
+fn an_answer_is_cut_down_to_the_selected_lines() {
+    let asked = "a  b\nc  d\n";
+    let cut_down = |result: Result<String, String>| {
+        let (tx, rx) = channel();
+        tx.send(result).unwrap();
+        keep_to_lines(&egui::Context::default(), Answer::Program(rx), asked.to_string(), 1..=1, None).wait(asked)
+    };
+    assert_eq!(cut_down(Ok("a b\nc d\n".to_string())), Ok("a  b\nc d\n".to_string()));
+    assert_eq!(cut_down(Err("no".to_string())), Err("no".to_string()));
+    assert_eq!(cut_down(Ok("c d\na b\n".to_string())), Err(t().editor.only_the_whole_file_formats.to_string()));
+
+    let (tx, rx) = channel();
+    let at = |line: u32, character: u32| serde_json::json!({ "line": line, "character": character });
+    let edit = |line: u32| serde_json::json!({ "range": { "start": at(line, 1), "end": at(line, 3) }, "newText": " " });
+    tx.send(Ok(serde_json::json!([edit(0), edit(1)]))).unwrap();
+    let answer = keep_to_lines(&egui::Context::default(), Answer::Server(rx), asked.to_string(), 0..=0, None);
+    assert_eq!(answer.wait(asked), Ok("a b\nc  d\n".to_string()), "a server's as well");
+}
+
 #[test]
 fn a_failure_is_told_unless_code_that_is_not_finished_was_saved() {
     let problem = Diagnostic { range: 0..1, severity: fg_core::Severity::Error, message: "syntax".to_string(), server: None };

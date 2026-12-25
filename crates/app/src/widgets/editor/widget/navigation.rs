@@ -72,6 +72,11 @@ pub fn focus(ctx: &egui::Context, path: &std::path::Path) {
     ctx.memory_mut(|m| m.request_focus(widget_id));
 }
 
+/// The pane showing `path` that has the keyboard focus.
+pub fn focused_pane(ctx: &egui::Context, path: &std::path::Path) -> Option<usize> {
+    (0..2).find(|&pane| ctx.memory(|m| m.has_focus(editor_id(path, pane))))
+}
+
 /// Removes and returns the first event in this frame's input queue matching
 /// `predicate`, if any. The shared "pull one event out of the queue before
 /// `TextEdit::show()` sees it" primitive behind wrap-selection's and the

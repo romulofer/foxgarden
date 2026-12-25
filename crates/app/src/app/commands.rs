@@ -250,6 +250,7 @@ impl FoxGardenApp {
             Command::Replace => menu_outcome.find_request = Some(FindMode::Replace),
             Command::FindInFiles => menu_outcome.find_in_files_request = true,
             Command::FormatDocument => menu_outcome.format_document_request = true,
+            Command::FormatSelection => menu_outcome.format_selection_request = true,
             Command::SortLines => menu_outcome.sort_lines_request = true,
             Command::UniqueLines => menu_outcome.unique_lines_request = true,
         }
@@ -257,10 +258,24 @@ impl FoxGardenApp {
 
     /// Has the focused file formatted; `formatting` starts it further down the
     /// frame. The keyboard goes back to the file, which a menu took it from.
-    pub(super) fn format_document(&mut self) {
+    pub(super) fn format_document(&mut self, ctx: &egui::Context) {
+        self.format(ctx, fg_core::FormatRequest::Asked);
+    }
+
+    /// The same for the selected lines, or the caret's.
+    pub(super) fn format_selection(&mut self, ctx: &egui::Context) {
+        let doc = self.state.active_tab.and_then(|active| self.state.open_tabs.get(active));
+        if let Some((first_line, last_line)) = doc.and_then(|doc| crate::widgets::editor::selected_lines(ctx, doc)) {
+            self.format(ctx, fg_core::FormatRequest::Selection { first_line, last_line });
+        }
+    }
+
+    fn format(&mut self, ctx: &egui::Context, request: fg_core::FormatRequest) {
         if let Some(doc) = self.state.active_tab.and_then(|active| self.state.open_tabs.get_mut(active)) {
-            doc.format_request = Some(fg_core::FormatRequest::Asked);
-            self.pending_focus = Some(doc.path.clone());
+            doc.format_request = Some(request);
+            if crate::widgets::editor::focused_pane(ctx, &doc.path).is_none() {
+                self.pending_focus = Some(doc.path.clone());
+            }
         }
     }
 

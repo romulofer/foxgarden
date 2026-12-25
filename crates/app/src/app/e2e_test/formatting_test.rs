@@ -8,9 +8,13 @@ const SOURCE: &str = "function a() {\n  return 1;\n}\n";
 const FORMATTED: &str = "// formatted\nfunction a() {\n    return 1;\n}\n";
 
 fn project() -> E2e {
+    project_of(SOURCE)
+}
+
+fn project_of(source: &str) -> E2e {
     use std::os::unix::fs::PermissionsExt;
     let script = "#!/bin/sh\n[ \"$1\" = --stdin-filepath ] || exit 1\nsed -e '1{/^\\/\\/ formatted/d}' -e 's/^  *return/    return/' | sed -e '1i // formatted'\n";
-    let app = E2e::launch(&[("app.js", SOURCE), (".prettierrc", "{}"), ("node_modules/.bin/prettier", script)]);
+    let app = E2e::launch(&[("app.js", source), (".prettierrc", "{}"), ("node_modules/.bin/prettier", script)]);
     let program = app.path("node_modules/.bin/prettier");
     std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
     app
@@ -41,6 +45,28 @@ fn format_document_is_one_undo_step_and_keeps_the_caret_on_its_code() {
 
     app.press_briefly(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::I);
     wait_for_text(&mut app, FORMATTED);
+}
+
+/// Two functions the stand-in would indent anew, and a line in front.
+#[test]
+fn format_selection_leaves_the_other_lines_alone() {
+    let source = format!("{SOURCE}{SOURCE}");
+    let mut app = project_of(&source);
+    app.click_tree("app.js");
+    let second = source.rfind("return").unwrap();
+    let expected = format!("{SOURCE}{}", SOURCE.replace("  return", "    return"));
+
+    app.select_in_active_tab(second, 6);
+    app.press_briefly(egui::Modifiers::COMMAND | egui::Modifiers::ALT, egui::Key::I);
+    wait_for_text(&mut app, &expected);
+    assert_eq!(app.active_selection(), second + 2..second + 8, "what was selected still is");
+    app.press(egui::Modifiers::COMMAND, egui::Key::Z);
+    assert_eq!(app.active_tab_text(), source, "one undo step");
+
+    // The caret's line where nothing is selected.
+    app.select_in_active_tab(second, 0);
+    app.menu(t().menu.tools, t().menu.format_selection);
+    wait_for_text(&mut app, &expected);
 }
 
 #[test]

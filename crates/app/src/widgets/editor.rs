@@ -49,7 +49,7 @@ pub use auto_edit::CaseConversion;
 pub use breakpoint_dialog::show as breakpoint_dialog;
 pub(crate) use breakpoint_gutter::move_breakpoints;
 pub use code_action::{CodeActionGutter, QuickFix};
-pub use find::{show_bar as find_bar, single_line_selection, unescape_replacement, FindMode};
+pub use find::{selected_lines, show_bar as find_bar, single_line_selection, unescape_replacement, FindMode};
 pub use codegen::{
     AccessorKind, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, OverrideMethodDialog,
 };
@@ -72,4 +72,4 @@ pub use templates::{
 pub use text_area::peek_caret;
 pub use save_follow::follow_save;
 pub(crate) use save_follow::follow_rewrite;
-pub use widget::{EditorRequests, focus, jump_to, record_undo_step, select_range, show};
+pub use widget::{EditorRequests, focus, focused_pane, jump_to, record_undo_step, select_range, show};

@@ -122,6 +122,10 @@ impl Extension for FileTypesExtension {
         }
     }
 
+    fn blocks_are_indented(&self, language_id: &str) -> bool {
+        language_id == "yaml"
+    }
+
     fn contributions(&self) -> Contributions {
         Contributions {
             languages: vec![

@@ -305,6 +305,8 @@ pub enum FormatRequest {
     /// The user asked for it: what comes of it stays unsaved, and why nothing
     /// does is told.
     Asked,
+    /// The same for these lines alone, 0-based and both included.
+    Selection { first_line: usize, last_line: usize },
     /// It was just saved.
     Saved,
 }

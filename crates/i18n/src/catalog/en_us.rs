@@ -63,6 +63,7 @@ pub const EN_US: Strings = Strings {
         replace: "Replace…",
         find_in_files: "Find in Files…",
         format_document: "Format Document",
+        format_selection: "Format Selection",
         sort_lines: "Sort Lines",
         unique_lines: "Unique Lines",
 
@@ -144,6 +145,7 @@ pub const EN_US: Strings = Strings {
             "Ctrl+Shift+E — search HTTP routes",
             "Ctrl+/ — toggle line comments",
             "Ctrl+Shift+I — format the document",
+            "Ctrl+Alt+I — format the selected lines",
             "Ctrl+Shift+G — generate getters and setters (Java)",
             "Ctrl+Shift+U/L — convert selection to UPPER/lowercase",
             "Tools menu — generate just getters/setters, or Title Case",
@@ -308,6 +310,7 @@ pub const EN_US: Strings = Strings {
         redo: "Redo",
         select_all: "Select All",
         toggle_line_comment: "Toggle Line Comment",
+        only_the_whole_file_formats: "the selection cannot be formatted without the rest of the file; use Format Document",
         duplicate_line: "Duplicate Line",
         find_hint: "Find",
         find_match_case: "Match Case",

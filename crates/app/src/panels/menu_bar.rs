@@ -68,6 +68,7 @@ pub struct MenuBarOutcome {
     /// Edit > Find in Files… (Ctrl+Shift+F).
     pub find_in_files_request: bool,
     pub format_document_request: bool,
+    pub format_selection_request: bool,
     pub sort_lines_request: bool,
     pub unique_lines_request: bool,
     pub open_run_configs_request: bool,

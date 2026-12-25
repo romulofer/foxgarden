@@ -63,6 +63,7 @@ pub const PT_BR: Strings = Strings {
         replace: "Substituir…",
         find_in_files: "Localizar nos Arquivos…",
         format_document: "Formatar Documento",
+        format_selection: "Formatar Seleção",
         sort_lines: "Ordenar Linhas",
         unique_lines: "Remover Linhas Duplicadas",
 
@@ -144,6 +145,7 @@ pub const PT_BR: Strings = Strings {
             "Ctrl+Shift+E — buscar rotas HTTP",
             "Ctrl+/ — comentar/descomentar linhas",
             "Ctrl+Shift+I — formatar o documento",
+            "Ctrl+Alt+I — formatar as linhas selecionadas",
             "Ctrl+Shift+G — gerar getters e setters (Java)",
             "Ctrl+Shift+U/L — converter a seleção para MAIÚSCULAS/minúsculas",
             "Menu Ferramentas — gerar só getters/setters, ou Iniciais Maiúsculas",
@@ -308,6 +310,7 @@ pub const PT_BR: Strings = Strings {
         redo: "Refazer",
         select_all: "Selecionar Tudo",
         toggle_line_comment: "Comentar/Descomentar Linha",
+        only_the_whole_file_formats: "a seleção não pode ser formatada sem o resto do arquivo; use Formatar Documento",
         duplicate_line: "Duplicar Linha",
         find_hint: "Localizar",
         find_match_case: "Diferenciar Maiúsculas e Minúsculas",

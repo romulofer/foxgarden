@@ -183,6 +183,7 @@ pub struct Menu {
     pub replace: &'static str,
     pub find_in_files: &'static str,
     pub format_document: &'static str,
+    pub format_selection: &'static str,
     pub sort_lines: &'static str,
     pub unique_lines: &'static str,
 
@@ -266,7 +267,7 @@ pub struct About {
     /// The shortcut reference lines, in display order. A fixed-size array
     /// rather than a slice so a language that forgets a line fails to
     /// compile instead of silently showing a shorter list.
-    pub shortcuts: [&'static str; 27],
+    pub shortcuts: [&'static str; 28],
 }
 
 /// The project tree and its toolbar.
@@ -496,6 +497,8 @@ pub struct Editor {
     pub redo: &'static str,
     pub select_all: &'static str,
     pub toggle_line_comment: &'static str,
+    /// Why Format Selection changed nothing.
+    pub only_the_whole_file_formats: &'static str,
     pub duplicate_line: &'static str,
     /// The find bar (Ctrl+F, `widgets::editor::find`): the query field's
     /// placeholder, the option and button tooltips, and the counts shown

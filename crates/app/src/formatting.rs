@@ -1,15 +1,16 @@
-//! Format Document and Format on Save. A file is formatted by the program its
+//! Format Document, Format Selection and Format on Save. A file is formatted by the program its
 //! project asks for (`fg_extension::Extension::formatter`), else by the
 //! language server that serves it. Either works on the text it was given, off
 //! the UI thread; the answer is taken only while the file still says the same.
 
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
-use fg_core::{Document, EditorState, FormatRequest, SaveOptions};
+use fg_core::{Document, EditorState, FormatRequest, Language, SaveOptions};
 use fg_extension::CommandSpec;
-use fg_i18n::msg;
+use fg_i18n::{msg, t};
 use syntax::IncrementalParser;
 
 use crate::lsp_client::ResponseError;
@@ -17,6 +18,8 @@ use crate::lsp_state::LspState;
 use crate::panels::tabs;
 use crate::piped_program;
 use crate::style::indent::IndentSettings;
+
+mod selected_lines;
 
 /// How long a formatter may take before it is stopped. The first run of one in
 /// a large project reads its whole configuration.
@@ -37,17 +40,27 @@ impl Answer {
                 Err(TryRecvError::Disconnected) => Some(Ok(asked.to_string())),
             },
             Self::Server(rx) => match rx.try_recv() {
-                Ok(Ok(reply)) => {
-                    // `null` where there is nothing to change.
-                    let edits: Option<Vec<lsp_types::TextEdit>> = serde_json::from_value(reply).unwrap_or_default();
-                    Some(crate::workspace_edit::apply_text_edits(asked, &edits.unwrap_or_default()))
-                }
-                Ok(Err(error)) => Some(Err(error.message)),
+                Ok(reply) => Some(edited(asked, reply)),
                 Err(TryRecvError::Empty) => None,
                 Err(TryRecvError::Disconnected) => Some(Ok(asked.to_string())),
             },
         }
     }
+
+    /// The same, on a thread of its own: waits for the answer.
+    fn wait(self, asked: &str) -> Result<String, String> {
+        match self {
+            Self::Program(rx) => rx.recv().unwrap_or_else(|_| Ok(asked.to_string())),
+            Self::Server(rx) => rx.recv().map_or_else(|_| Ok(asked.to_string()), |reply| edited(asked, reply)),
+        }
+    }
+}
+
+/// `asked` with the edits a server replied with.
+fn edited(asked: &str, reply: Result<serde_json::Value, ResponseError>) -> Result<String, String> {
+    // `null` where there is nothing to change.
+    let edits: Option<Vec<lsp_types::TextEdit>> = serde_json::from_value(reply.map_err(|error| error.message)?).unwrap_or_default();
+    crate::workspace_edit::apply_text_edits(asked, &edits.unwrap_or_default())
 }
 
 struct Running {
@@ -99,6 +112,12 @@ impl Formatting {
             };
             match answer {
                 Ok(answer) => {
+                    let answer = match request {
+                        FormatRequest::Selection { first_line, last_line } => {
+                            keep_to_lines(ctx, answer, asked.clone(), first_line..=last_line, doc.language)
+                        }
+                        FormatRequest::Asked | FormatRequest::Saved => answer,
+                    };
                     self.running.retain(|running| running.path != doc.path);
                     self.running.push(Running { path: doc.path.clone(), request, asked, answer });
                 }
@@ -126,7 +145,8 @@ impl Formatting {
             let doc = &mut state.open_tabs[index];
             if *doc.buffer.rope() != running.asked.as_str() {
                 // Typed in while it was being formatted: what the user asked
-                // for is asked again, a save leaves it to the next one.
+                // for is asked again, a save leaves it to the next one. What
+                // was selected went with the typing.
                 if running.request == FormatRequest::Asked {
                     doc.format_request = Some(FormatRequest::Asked);
                 }
@@ -184,6 +204,20 @@ fn run_in_background(ctx: &egui::Context, command: CommandSpec, text: String, re
         ctx.request_repaint();
     });
     rx
+}
+
+/// Of what `answer` makes of `asked`, only what becomes of its `lines`.
+fn keep_to_lines(ctx: &egui::Context, answer: Answer, asked: String, lines: RangeInclusive<usize>, language: Option<Language>) -> Answer {
+    let (tx, rx) = channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let result = answer.wait(&asked).and_then(|formatted| {
+            selected_lines::format_lines(&asked, &formatted, lines, language).ok_or_else(|| t().editor.only_the_whole_file_formats.to_string())
+        });
+        let _ = tx.send(result);
+        ctx.request_repaint();
+    });
+    Answer::Program(rx)
 }
 
 /// What `command` writes when it is given `text`. `Err` is the first line it

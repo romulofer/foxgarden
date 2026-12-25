@@ -59,6 +59,13 @@ pub(super) fn show_tools_menu(
         outcome.format_document_request = true;
         ui.close();
     }
+    if ui
+        .add_enabled(formattable, egui::Button::new(t().menu.format_selection).shortcut_text("Ctrl+Alt+I"))
+        .clicked()
+    {
+        outcome.format_selection_request = true;
+        ui.close();
+    }
     ui.separator();
     if ui
         .add_enabled(has_active_tab, egui::Button::new(t().menu.generate_getters))

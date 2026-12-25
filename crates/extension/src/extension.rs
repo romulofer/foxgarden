@@ -886,6 +886,13 @@ pub trait Extension: Send + Sync {
         None
     }
 
+    /// Whether the lines of a block are told by their indentation in
+    /// `language_id` (Python, YAML), so that none of them can be indented anew
+    /// without the others.
+    fn blocks_are_indented(&self, _language_id: &str) -> bool {
+        false
+    }
+
     /// What the project at `project_root` checks `file`, a `language_id` file of
     /// its own, with: every linter it is set up for that is installed. Asked on
     /// the UI thread, like [`Extension::formatter`].

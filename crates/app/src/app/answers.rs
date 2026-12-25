@@ -144,7 +144,10 @@ impl FoxGardenApp {
             }
         }
         if menu_outcome.format_document_request {
-            self.format_document();
+            self.format_document(ui.ctx());
+        }
+        if menu_outcome.format_selection_request {
+            self.format_selection(ui.ctx());
         }
         if menu_outcome.find_in_files_request {
             self.open_find_in_files(ui.ctx());

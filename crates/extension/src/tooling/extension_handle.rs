@@ -255,6 +255,10 @@ impl ExtensionHandle {
         self.extension.described_function(language_id, described)
     }
 
+    pub fn blocks_are_indented(&self, language_id: &str) -> bool {
+        self.extension.blocks_are_indented(language_id)
+    }
+
     pub fn hands_down_statics(&self, language_id: &str) -> bool {
         self.extension.hands_down_statics(language_id)
     }

@@ -356,12 +356,32 @@ pub(super) fn current_index(matches: &[Range<usize>], selection: &Range<usize>) 
     matches.get(index).filter(|m| *m == selection).map(|_| index)
 }
 
+/// What is selected in `doc`'s editor (the focused pane's, else the first's), in
+/// chars; empty at the caret where nothing is.
+fn selection_of(ctx: &egui::Context, doc: &Document) -> Option<Range<usize>> {
+    let pane = super::focused_pane(ctx, &doc.path).unwrap_or(0);
+    Some(text_area::peek_caret(ctx, super::widget::editor_id(&doc.path, pane))?.range())
+}
+
+/// The first and the last line of what is selected in `doc`'s editor, the
+/// caret's own where nothing is.
+pub fn selected_lines(ctx: &egui::Context, doc: &Document) -> Option<(usize, usize)> {
+    Some(lines_of(doc, selection_of(ctx, doc)?))
+}
+
+/// The first and the last line of `selection`, in chars. One that ends where a
+/// line begins has nothing of that line.
+pub(super) fn lines_of(doc: &Document, selection: Range<usize>) -> (usize, usize) {
+    let line_of = |offset: usize| doc.buffer.char_to_line(offset.min(doc.buffer.len_chars()));
+    let first = line_of(selection.start);
+    let last = if selection.is_empty() { first } else { line_of(selection.end - 1) };
+    (first, last)
+}
+
 /// The text selected in `doc`'s editor (the focused pane's, else the
 /// first's) when it lies on one line: what find in files starts from.
 pub fn single_line_selection(ctx: &egui::Context, doc: &Document) -> Option<String> {
-    let focused = (0..2).find(|&pane| ctx.memory(|m| m.has_focus(super::widget::editor_id(&doc.path, pane))));
-    let caret = text_area::peek_caret(ctx, super::widget::editor_id(&doc.path, focused.unwrap_or(0)))?;
-    let selection = caret.range();
+    let selection = selection_of(ctx, doc)?;
     (!selection.is_empty() && doc.buffer.char_to_line(selection.start) == doc.buffer.char_to_line(selection.end))
         .then(|| doc.buffer.slice(selection).to_string())
 }

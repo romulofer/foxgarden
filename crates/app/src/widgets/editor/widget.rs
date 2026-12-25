@@ -54,7 +54,7 @@ use highlighting::{highlight_spans_for, highlight_window};
 use line_caches::foldable_ranges_for;
 pub(in crate::widgets::editor) use navigation::editor_id;
 use navigation::editor_id_salt;
-pub use navigation::{focus, jump_to, select_range};
+pub use navigation::{focus, focused_pane, jump_to, select_range};
 pub(in crate::widgets::editor) use signatures::types_inherited;
 pub(in crate::widgets::editor) use type_lookup::{ParsedFile, read_and_parse};
 

@@ -436,6 +436,12 @@ pub fn comment_tokens(language: Language) -> fg_extension::CommentTokens {
     providers().comments.get(language.id()).cloned().unwrap_or_default()
 }
 
+/// Whether indentation alone tells the blocks of `language`
+/// (`Extension::blocks_are_indented`).
+pub fn blocks_are_indented(language: Language) -> bool {
+    providers().extensions.iter().any(|extension| extension.blocks_are_indented(language.id()))
+}
+
 /// The words installed extensions reserve in `language`, for completion.
 pub fn language_keywords(language: Language) -> Vec<String> {
     providers().keywords.get(language.id()).cloned().unwrap_or_default()

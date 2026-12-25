@@ -231,3 +231,16 @@ fn names_that_only_resemble_env_files_are_not_shell_scripts() {
         );
     }
 }
+
+#[test]
+fn only_python_and_yaml_tell_blocks_by_their_indentation() {
+    let registry = builtin_registry();
+    let extensions = registry.handles();
+    let mut ids: Vec<&str> = registry
+        .languages()
+        .map(|language| language.language.id.as_str())
+        .filter(|id| extensions.iter().any(|extension| extension.blocks_are_indented(id)))
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["python", "yaml"]);
+}
