@@ -27,6 +27,8 @@ struct ScaffoldOption {
     language_name: String,
     template_id: String,
     template_name: String,
+    /// Whether the target has a group id to ask for.
+    has_namespace: bool,
     runtime_versions: Vec<u32>,
     /// The extension's note for this target in the interface language.
     note: Option<String>,
@@ -56,6 +58,7 @@ fn scaffold_options(languages: &Registry) -> Vec<ScaffoldOption> {
                 .unwrap_or_else(|| scaffold.language_id.clone()),
             template_id: scaffold.template_id.clone(),
             template_name: scaffold.template_name.clone(),
+            has_namespace: scaffold.has_namespace,
             runtime_versions: scaffold.runtime_versions.clone(),
             note: scaffold.note(fg_i18n::lang().tag()).map(str::to_string),
             runtime_label: scaffold.runtime_label(fg_i18n::lang().tag()).map(str::to_string),
@@ -181,9 +184,9 @@ fn is_single_folder_name(name: &str) -> bool {
 /// `true` once every field holds something the chosen extension's scaffold
 /// could actually act on — checked before enabling Create rather than
 /// after clicking it, so a half-filled form can't produce a confusing
-/// mid-air failure.
-fn form_is_valid(state: &NewProjectWizardState) -> bool {
-    !state.group_id.trim().is_empty()
+/// mid-air failure. A group id only counts for a target that `has_namespace`.
+fn form_is_valid(state: &NewProjectWizardState, has_namespace: bool) -> bool {
+    (!has_namespace || !state.group_id.trim().is_empty())
         && is_single_folder_name(state.artifact_id.trim())
         && !state.location.trim().is_empty()
         && !state.build_tool_id.is_empty()
@@ -250,6 +253,10 @@ pub fn show(ui: &egui::Ui, state: &mut NewProjectWizardState, editor_state: &mut
         &state.template_id,
     );
     sync_runtime_version(state, &runtime_versions);
+    let has_namespace = options
+        .iter()
+        .find(|o| o.build_tool_id == state.build_tool_id && o.language_id == state.language_id && o.template_id == state.template_id)
+        .is_none_or(|o| o.has_namespace);
 
     let mut created = false;
     let outcome = show_modal(ui, "new_project_wizard", state.open.then_some(()), |ui, ()| {
@@ -262,9 +269,11 @@ pub fn show(ui: &egui::Ui, state: &mut NewProjectWizardState, editor_state: &mut
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                ui.label(t().new_project.group_id);
-                ui.add(egui::TextEdit::singleline(&mut state.group_id).hint_text(t().new_project.group_id_hint));
-                ui.end_row();
+                if has_namespace {
+                    ui.label(t().new_project.group_id);
+                    ui.add(egui::TextEdit::singleline(&mut state.group_id).hint_text(t().new_project.group_id_hint));
+                    ui.end_row();
+                }
 
                 ui.label(t().new_project.artifact_id);
                 ui.add(egui::TextEdit::singleline(&mut state.artifact_id).hint_text(t().new_project.artifact_id_hint));
@@ -359,7 +368,7 @@ pub fn show(ui: &egui::Ui, state: &mut NewProjectWizardState, editor_state: &mut
         ui.separator();
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(form_is_valid(state), egui::Button::new(t().new_project.create))
+                .add_enabled(form_is_valid(state, has_namespace), egui::Button::new(t().new_project.create))
                 .clicked()
             {
                 created = true;

@@ -142,3 +142,49 @@ fn the_unnecessary_tag_is_kept_and_handed_back_to_the_server() {
     };
     assert!(!server_fields(&deprecated).unnecessary, "only Unnecessary fades a range");
 }
+
+/// Two extensions with something to tell the same server, one of them not JSON.
+struct Tells(&'static str, &'static str);
+
+impl fg_extension::Extension for Tells {
+    fn manifest(&self) -> fg_extension::ExtensionManifest {
+        fg_extension::ExtensionManifest {
+            id: self.0.to_string(),
+            name: self.0.to_string(),
+            version: "1.0.0".to_string(),
+            schema_version: fg_extension::CURRENT_SCHEMA_VERSION,
+        }
+    }
+    fn contributions(&self) -> fg_extension::Contributions {
+        Default::default()
+    }
+    fn server_settings(&self, server_id: &str, _project_root: &Path) -> Option<String> {
+        (server_id == "lua").then(|| self.1.to_string())
+    }
+}
+
+#[test]
+fn what_the_extensions_tell_a_server_is_joined() {
+    let mut registry = Registry::new();
+    registry.register(Box::new(Tells("a", r#"{"Lua": {"library": ["a"], "version": "5.1"}}"#))).unwrap();
+    registry.register(Box::new(Tells("broken", "{"))).unwrap();
+    registry.register(Box::new(Tells("b", r#"{"Lua": {"library": ["b"], "version": "5.4", "hint": true}, "files": 1}"#))).unwrap();
+    let mut cache = ServerSettingsCache::default();
+    assert_eq!(
+        cache.settings_for("lua", Path::new("/p"), &registry),
+        serde_json::json!({"Lua": {"library": ["a", "b"], "version": "5.1", "hint": true}, "files": 1})
+    );
+    assert!(cache.settings_for("jedi", Path::new("/p"), &registry).is_null());
+    assert!(cache.settings_for("lua", Path::new("/q"), &Registry::new()).is_null(), "another project is asked for anew");
+}
+
+#[test]
+fn only_a_server_there_is_something_to_tell_is_told_to_ask() {
+    let dir = test_support::tempdir();
+    let asks = |settings: serde_json::Value| {
+        let config = SessionConfig { settings, ..test_config(dir.path()) };
+        initialize_params("Test", &config).unwrap().capabilities.workspace.unwrap().configuration
+    };
+    assert_eq!(asks(serde_json::Value::Null), None);
+    assert_eq!(asks(serde_json::json!({"Lua": {}})), Some(true));
+}

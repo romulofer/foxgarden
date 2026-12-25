@@ -18,6 +18,9 @@ pub struct ScaffoldContribution {
     /// What the wizard calls the template. Empty for the ordinary one, which
     /// the wizard names itself.
     pub template_name: String,
+    /// Whether the project has a namespace ([`ScaffoldSpec::namespace`]) for the
+    /// wizard to ask for.
+    pub has_namespace: bool,
     /// Runtime versions a wizard offers for this target, in the order they
     /// should be listed. Empty means the target has no version to pick.
     pub runtime_versions: Vec<u32>,

@@ -22,7 +22,7 @@ use crate::project_settings::ProjectSettingOption;
 use crate::runtimes::RuntimeInstall;
 use crate::save_actions::SaveEdit;
 use crate::tooling::{
-    BuildProblem, BuildTask, BuildToolHandle, CommandSpec, ConfigProperty, Counterpart, CoverageReport, FileDiagnostic,
+    BuildProblem, BuildTask, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty, Counterpart, CoverageReport, FileDiagnostic,
     HttpRoute, ProjectFix, ProjectRelease, ProjectTask, RunSpec, RunTarget, ScaffoldSpec, TaskTestResult, TestCase,
     TestFailureLocation,
 };
@@ -70,6 +70,17 @@ pub trait Extension: Send + Sync {
     /// The default used to rebuild this extension's whole `contributions()`
     /// on every call just to find one server, which is per-frame work.
     fn resolve_server_start(&self, _server_id: &str, _context: &ServerStartContext) -> Option<Result<ResolvedServerStart, String>> {
+        None
+    }
+
+    /// The settings to answer server `server_id`'s `workspace/configuration`
+    /// with for the project at `project_root`, as a JSON object by section
+    /// (`{"Lua": {"runtime": {"version": "LuaJIT"}}}`). Asked of every
+    /// extension, not only of the one that has the server, and the answers are
+    /// joined: a framework's extension tells its language's server what the
+    /// framework needs. `None`, the default, has nothing to tell. Reads the
+    /// project's files; the host asks every few seconds.
+    fn server_settings(&self, _server_id: &str, _project_root: &Path) -> Option<String> {
         None
     }
 
@@ -148,6 +159,22 @@ pub trait Extension: Send + Sync {
     /// launch (classpath resolution failed, no runnable module).
     fn run_command(&self, _tool_id: &str, _project_root: &Path, _run: &RunSpec) -> Option<Result<CommandSpec, String>> {
         None
+    }
+
+    /// The tool of this extension that runs `entry_point`, whichever tool the
+    /// project at `project_root` is built with, and even if none is found there:
+    /// a script or a game that needs no build file, in a folder of a project of
+    /// another kind. `None`, the default, leaves it to the project's own tool,
+    /// as for an entry point that only the build can start.
+    fn run_tool(&self, _project_root: &Path, _entry_point: &str) -> Option<BuildToolId> {
+        None
+    }
+
+    /// What the project at `project_root` runs, told by the files at its top and
+    /// without any of them being open. Empty, the default, where that takes
+    /// reading the sources. Reads the file system, so ask on a command.
+    fn project_entry_points(&self, _project_root: &Path) -> Vec<RunTarget> {
+        Vec::new()
     }
 
     /// The process that runs `target` to be debugged. The program it starts

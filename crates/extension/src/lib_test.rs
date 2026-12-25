@@ -95,6 +95,7 @@ fn a_scaffold_note_prefers_the_interface_language_and_falls_back_to_the_first() 
         language_id: "khuzdul".to_string(),
         template_id: String::new(),
         template_name: String::new(),
+        has_namespace: true,
         runtime_versions: Vec::new(),
         notes: vec![LocalizedText::new("pt-BR", "sem wrapper"), LocalizedText::new("en-US", "no wrapper")],
         runtime_label: Vec::new(),

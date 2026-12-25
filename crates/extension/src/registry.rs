@@ -149,6 +149,12 @@ impl Registry {
         }))
     }
 
+    /// What each extension tells server `server_id` in the project at
+    /// `project_root` ([`Extension::server_settings`]), in registration order.
+    pub fn server_settings(&self, server_id: &str, project_root: &Path) -> Vec<String> {
+        self.extensions.iter().filter_map(|extension| extension.server_settings(server_id, project_root)).collect()
+    }
+
     pub fn language(&self, id: &str) -> Option<&RegisteredLanguage> {
         self.languages.get(id)
     }
@@ -245,7 +251,7 @@ impl Registry {
         let built_by: Vec<&str> = self
             .build_tools
             .iter()
-            .filter(|(tool, ..)| tool.marker_files.iter().any(|name| project_root.join(name).is_file()))
+            .filter(|(tool, ..)| tool.is_marked(project_root))
             .map(|(tool, ..)| tool.id.as_str())
             .collect();
         self.project_settings
@@ -525,7 +531,7 @@ impl Registry {
     pub fn detect_build_tool(&self, project_root: &Path) -> Option<BuildToolHandle> {
         self.build_tools
             .iter()
-            .find(|(tool, ..)| tool.marker_files.iter().any(|name| project_root.join(name).is_file()))
+            .find(|(tool, ..)| tool.is_marked(project_root))
             .map(|(tool, static_id, idx)| {
                 BuildToolHandle::new(static_id, tool.display_name.clone(), self.extensions[*idx].clone())
             })
@@ -539,10 +545,40 @@ impl Registry {
         self.build_tools
             .iter()
             .filter(|(_, _, idx)| self.manifests[*idx].id == extension_id)
-            .find(|(tool, ..)| tool.marker_files.iter().any(|name| project_root.join(name).is_file()))
+            .find(|(tool, ..)| tool.is_marked(project_root))
             .map(|(tool, static_id, idx)| {
                 BuildToolHandle::new(static_id, tool.display_name.clone(), self.extensions[*idx].clone())
             })
+    }
+
+    /// The tool that runs `entry_point` in the project at `project_root`: the one
+    /// an extension names for it ([`Extension::run_tool`]), else the project's
+    /// own. With `extension_id`, whose notation the entry point is in, only that
+    /// extension's tools count.
+    pub fn tool_to_run(&self, project_root: &Path, entry_point: &str, extension_id: Option<&str>) -> Option<BuildToolHandle> {
+        let named = self
+            .extensions
+            .iter()
+            .zip(&self.manifests)
+            .filter(|(_, manifest)| extension_id.is_none_or(|id| manifest.id == id))
+            .find_map(|(extension, _)| extension.run_tool(project_root, entry_point));
+        match (named, extension_id) {
+            (Some(tool_id), _) => self.build_tool(&tool_id),
+            (None, Some(id)) => self.detect_build_tool_of(project_root, id),
+            (None, None) => self.detect_build_tool(project_root),
+        }
+    }
+
+    /// What the project at `project_root` runs, by what its extensions tell of it
+    /// ([`Extension::project_entry_points`]), each with the id of its extension.
+    pub fn project_entry_points(&self, project_root: &Path) -> Vec<(&str, crate::RunTarget)> {
+        self.extensions
+            .iter()
+            .zip(&self.manifests)
+            .flat_map(|(extension, manifest)| {
+                extension.project_entry_points(project_root).into_iter().map(|target| (manifest.id.as_str(), target))
+            })
+            .collect()
     }
 }
 

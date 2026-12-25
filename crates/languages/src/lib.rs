@@ -236,10 +236,13 @@ impl Extension for FileTypesExtension {
 }
 
 /// Every extension this build ships with, in registration order. The
-/// multiplatform one scaffolds on the JVM extension's Gradle and Kotlin, so it
-/// drops its template when that one is among `disabled`.
+/// multiplatform one scaffolds on the JVM extension's Gradle and Kotlin, and
+/// LÖVE's on the Lua extension's language, so each drops its template when that
+/// one is among `disabled`.
 fn shipped(disabled: &[String]) -> Vec<Box<dyn Extension>> {
-    let kmp = if disabled.iter().any(|id| id == "spring") { KmpExtension::without_scaffold() } else { KmpExtension::new() };
+    let is_disabled = |extension: &str| disabled.iter().any(|id| id == extension);
+    let kmp = if is_disabled("spring") { KmpExtension::without_scaffold() } else { KmpExtension::new() };
+    let love2d = if is_disabled("lua") { Love2dExtension::without_scaffold() } else { Love2dExtension::new() };
     vec![
         Box::new(SpringExtension),
         Box::new(kmp),
@@ -247,7 +250,7 @@ fn shipped(disabled: &[String]) -> Vec<Box<dyn Extension>> {
         Box::new(TsExtension),
         Box::new(SvelteExtension),
         Box::new(LuaExtension),
-        Box::new(Love2dExtension),
+        Box::new(love2d),
         Box::new(FileTypesExtension),
     ]
 }

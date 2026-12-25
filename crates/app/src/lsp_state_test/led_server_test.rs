@@ -87,7 +87,7 @@ impl LedServer {
     /// Replaces the process with one that is starting again.
     pub(crate) fn restart(&mut self) {
         let args = ["-c", COMPLETING_SERVER, &self.reply.display().to_string(), &self.log.display().to_string()].map(str::to_string);
-        let session = LspSession::spawn(Path::new("python3"), &args, None, noop_waker()).expect("python3 is always available");
+        let session = LspSession::spawn(Path::new("python3"), &args, None, serde_json::Value::Null, noop_waker()).expect("python3 is always available");
         let (initialize, initialize_rx) = std::sync::mpsc::channel();
         self.initialize = Some(initialize);
         let running = RunningSession { config: test_config(&self.root), session, initialize_rx };

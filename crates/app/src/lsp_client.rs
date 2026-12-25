@@ -113,24 +113,28 @@ fn initialize_request(params: lsp_types::InitializeParams) -> Value {
     params
 }
 
-/// The `result` value to auto-reply a server-to-client *request* with —
-/// this client has no real semantics for any of these yet (no settings UI
-/// to answer `workspace/configuration` from, no dynamic-capability
-/// tracking for `client/registerCapability`), so every reply here is a
-/// generic placeholder whose only job is to stop the server waiting on
-/// one. `workspace/configuration` is the one method whose result shape
-/// actually matters: the spec requires an array the same length as the
-/// request's own `items`, one settings value per item — everything else a
-/// real server sends here (`client/registerCapability`, `window/
-/// workDoneProgress/create`, ...) expects a bare `null`.
-fn default_server_request_reply(method: &str, params: &Value) -> Value {
+/// The `result` value to auto-reply a server-to-client *request* with.
+/// `workspace/configuration` is answered from `settings`, what the extensions
+/// tell this server: the spec requires an array the same length as the
+/// request's own `items`, one settings value per item, `null` for a section
+/// nothing is said of. Everything else a real server sends here
+/// (`client/registerCapability`, `window/workDoneProgress/create`, ...) expects
+/// a bare `null`, whose only job is to stop the server waiting.
+fn server_request_reply(method: &str, params: &Value, settings: &Value) -> Value {
     match method {
-        "workspace/configuration" => {
-            let count = params.get("items").and_then(Value::as_array).map_or(1, Vec::len);
-            Value::Array(vec![Value::Null; count])
-        }
+        "workspace/configuration" => match params.get("items").and_then(Value::as_array) {
+            Some(items) => items.iter().map(|item| section_of(settings, item.get("section").and_then(Value::as_str))).collect(),
+            None => Value::Array(vec![Value::Null]),
+        },
         _ => Value::Null,
     }
+}
+
+/// The part of `settings` that `section` names (`Lua`, `Lua.workspace`), all of
+/// them without one.
+fn section_of(settings: &Value, section: Option<&str>) -> Value {
+    let mut names = section.into_iter().flat_map(|section| section.split('.'));
+    names.try_fold(settings, |found, name| found.get(name)).cloned().unwrap_or(Value::Null)
 }
 
 /// Reads one `Content-Length`-framed JSON-RPC message off `reader` — the
@@ -253,7 +257,10 @@ impl LspSession {
     /// "inspectable via logging"), so letting it flow
     /// straight to this app's own stderr is the simplest way to actually
     /// inspect it.
-    pub fn spawn(binary: &Path, args: &[String], cwd: Option<&Path>, wake: Waker) -> std::io::Result<Self> {
+    ///
+    /// `settings` is what its `workspace/configuration` requests are answered
+    /// from, an object by section or `null`.
+    pub fn spawn(binary: &Path, args: &[String], cwd: Option<&Path>, settings: Value, wake: Waker) -> std::io::Result<Self> {
         let mut command = Command::new(binary);
         command
             .args(args)
@@ -294,7 +301,7 @@ impl LspSession {
                         }
                         IncomingMessage::ServerMessage { method, params, id } => {
                             if let Some(id) = id {
-                                let result = default_server_request_reply(&method, &params);
+                                let result = server_request_reply(&method, &params, &settings);
                                 let response = serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result });
                                 let _ = writer_tx_for_reader.send(response);
                             }

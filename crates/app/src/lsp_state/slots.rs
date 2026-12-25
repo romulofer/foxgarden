@@ -44,6 +44,64 @@ impl RuntimeReleaseCache {
     }
 }
 
+/// What the extensions tell each server of its project
+/// (`Registry::server_settings`), remembered between frames for the reason
+/// [`RuntimeReleaseCache`] is: it takes reading the project's files.
+#[derive(Default)]
+pub(super) struct ServerSettingsCache {
+    by_server: HashMap<String, (PathBuf, Instant, serde_json::Value)>,
+}
+
+impl ServerSettingsCache {
+    const RECHECK_AFTER: Duration = Duration::from_secs(2);
+
+    pub(super) fn settings_for(&mut self, server_id: &str, root: &Path, registry: &Registry) -> serde_json::Value {
+        if let Some((known_root, checked, settings)) = self.by_server.get(server_id)
+            && known_root == root
+            && checked.elapsed() < Self::RECHECK_AFTER
+        {
+            return settings.clone();
+        }
+        let told = registry.server_settings(server_id, root);
+        let settings = told
+            .iter()
+            .filter_map(|text| match serde_json::from_str(text) {
+                Ok(settings) => Some(settings),
+                Err(error) => {
+                    eprintln!("settings for {server_id}: {error}");
+                    None
+                }
+            })
+            .reduce(joined)
+            .unwrap_or_default();
+        self.by_server.insert(server_id.to_string(), (root.to_path_buf(), Instant::now(), settings.clone()));
+        settings
+    }
+}
+
+/// `first` with what `second` says besides: objects are joined name by name and
+/// lists one after the other; of two values for one name the first stays.
+pub(super) fn joined(first: serde_json::Value, second: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match (first, second) {
+        (Value::Object(mut first), Value::Object(second)) => {
+            for (name, value) in second {
+                let value = match first.remove(&name) {
+                    Some(known) => joined(known, value),
+                    None => value,
+                };
+                first.insert(name, value);
+            }
+            Value::Object(first)
+        }
+        (Value::Array(mut first), Value::Array(second)) => {
+            first.extend(second);
+            Value::Array(first)
+        }
+        (first, _) => first,
+    }
+}
+
 /// Whether `server` is turned on and has a program to run. One with no configured
 /// path starts from the `binary_name` it declares, looked up on `PATH`; one that
 /// declares none (the JVM ones, which are installed) waits for a path.
@@ -76,6 +134,7 @@ pub(super) fn desired_config(
         binary: resolved.binary,
         args: resolved.args,
         initialization_options: resolved.initialization_options,
+        settings: serde_json::Value::Null,
         restart_key: resolved.restart_key,
         display_name: server.display_name.clone(),
         language_ids: server.language_ids.clone(),
@@ -124,6 +183,7 @@ fn configs_equivalent(a: &SessionConfig, b: &SessionConfig) -> bool {
         && a.args == b.args
         && a.restart_key == b.restart_key
         && a.initialization_options == b.initialization_options
+        && a.settings == b.settings
 }
 
 pub(super) fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
@@ -217,7 +277,7 @@ pub(super) fn start_session(
     wake: &Waker,
 ) -> Result<RunningSession, String> {
     let _ = server_id;
-    let mut session = LspSession::spawn(&config.binary, &config.args, Some(&config.root), Arc::clone(wake))
+    let mut session = LspSession::spawn(&config.binary, &config.args, Some(&config.root), config.settings.clone(), Arc::clone(wake))
         .map_err(|error| spawn_error_message(display_name, &config.binary, &error))?;
     let params = initialize_params(display_name, &config)?;
     let initialize_rx = session

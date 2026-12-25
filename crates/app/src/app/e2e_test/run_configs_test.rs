@@ -234,3 +234,30 @@ fn the_classes_of_exceptions_to_pause_on_are_named_in_a_dialog() {
     app.click(&msg::exception_classes(2));
     assert!(app.shows("lib.Nowhere"));
 }
+
+const GAME: &str = "function love.draw()\nend\n";
+
+/// The tool that the last run was handed to. These ask for the debugger, which
+/// none of their tools has, so nothing starts.
+fn tool_run(app: &E2e) -> Option<&str> {
+    app.app().last_launch.as_ref().map(|last| last.tool.id)
+}
+
+#[test]
+fn a_love_game_runs_with_love_whatever_file_is_open() {
+    let mut app = E2e::launch(&[("main.lua", GAME), ("src/player.lua", "local Player = {}\nreturn Player\n")]);
+    app.press(Modifiers::NONE, Key::F5);
+    assert_eq!(tool_run(&app), Some("love"));
+
+    app.click_tree("main.lua");
+    app.press(Modifiers::NONE, Key::F5);
+    assert_eq!(tool_run(&app), Some("love"), "plain Lua claims the folder too, but the entry point is a game");
+}
+
+#[test]
+fn a_lua_script_runs_with_lua_in_a_project_that_another_tool_builds() {
+    let mut app = E2e::launch(&[("gen.lua", "print('hi')\n"), ("pom.xml", POM)]);
+    app.click_tree("gen.lua");
+    app.press(Modifiers::NONE, Key::F5);
+    assert_eq!(tool_run(&app), Some("lua"));
+}

@@ -102,6 +102,8 @@ pub(super) fn initialize_params(display_name: &str, config: &SessionConfig) -> R
             // change on disk (`files_changed_on_disk`); jdt.ls registers
             // none without this.
             workspace: Some(lsp_types::WorkspaceClientCapabilities {
+                // Only a server there is something to tell is told to ask.
+                configuration: (!config.settings.is_null()).then_some(true),
                 did_change_watched_files: Some(lsp_types::DidChangeWatchedFilesClientCapabilities {
                     dynamic_registration: Some(true),
                     relative_pattern_support: Some(true),

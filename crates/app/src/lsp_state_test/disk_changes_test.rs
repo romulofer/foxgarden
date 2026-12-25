@@ -52,7 +52,7 @@ fn a_server_asked_for_diagnostics_is_told_which_unopened_files_changed_on_disk()
     ]);
     let slot = |pull_diagnostics| Slot::Ready {
         config: test_config(&root),
-        session: LspSession::spawn(Path::new("python3"), &["-c".to_string(), WATCHING_SERVER.to_string()], None, noop_waker())
+        session: LspSession::spawn(Path::new("python3"), &["-c".to_string(), WATCHING_SERVER.to_string()], None, serde_json::Value::Null, noop_waker())
             .expect("python3 is always available"),
         open_documents: HashMap::from([(open.clone(), String::new())]),
         sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
@@ -97,7 +97,7 @@ fn a_server_is_told_of_the_changed_files_its_watchers_registered() {
         "watches".to_string(),
         Slot::Ready {
             config: test_config(&root),
-            session: LspSession::spawn(Path::new("python3"), &["-c".to_string(), script], None, noop_waker())
+            session: LspSession::spawn(Path::new("python3"), &["-c".to_string(), script], None, serde_json::Value::Null, noop_waker())
                 .expect("python3 is always available"),
             open_documents: HashMap::new(),
             sync_kind: lsp_types::TextDocumentSyncKind::INCREMENTAL,
@@ -155,7 +155,7 @@ fn diagnostics_of_an_unopened_file_are_handed_over_under_the_projects_own_path()
             body.len(),
             status.len()
         );
-        let session = LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, noop_waker()).unwrap();
+        let session = LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, noop_waker()).unwrap();
         let mut slot = ready_slot_around(session);
         if let Slot::Ready { config, .. } = &mut slot {
             config.root = root.clone();
@@ -213,7 +213,7 @@ sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
 sys.stdout.buffer.flush()
 sys.stdin.buffer.read()
 "#;
-        let session = LspSession::spawn(Path::new("python3"), &["-c".to_string(), script.to_string()], None, noop_waker()).unwrap();
+        let session = LspSession::spawn(Path::new("python3"), &["-c".to_string(), script.to_string()], None, serde_json::Value::Null, noop_waker()).unwrap();
         let mut slot = ready_slot_around(session);
         if let Slot::Ready { config, save: wanted, .. } = &mut slot {
             config.root = doc.path.parent().unwrap().to_path_buf();

@@ -165,7 +165,7 @@ fn a_string_id_request_from_the_server_is_answered_with_that_id() {
         ask.len(),
         received.display()
     );
-    let _session = LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, Arc::new(|| {})).expect("sh is always available");
+    let _session = LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, Arc::new(|| {})).expect("sh is always available");
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -180,18 +180,25 @@ fn a_string_id_request_from_the_server_is_answered_with_that_id() {
 }
 
 #[test]
-fn default_server_request_reply_answers_workspace_configuration_with_one_null_per_item() {
+fn workspace_configuration_is_answered_with_one_value_per_item() {
     let params = serde_json::json!({"items": [{"section": "java"}, {"section": "kotlin"}]});
     assert_eq!(
-        default_server_request_reply("workspace/configuration", &params),
+        server_request_reply("workspace/configuration", &params, &serde_json::Value::Null),
         serde_json::json!([null, null])
+    );
+
+    let settings = serde_json::json!({"java": {"home": "/jdk"}});
+    let params = serde_json::json!({"items": [{"section": "java"}, {"section": "java.home"}, {"section": "kotlin"}, {}]});
+    assert_eq!(
+        server_request_reply("workspace/configuration", &params, &settings),
+        serde_json::json!([{"home": "/jdk"}, "/jdk", null, settings])
     );
 }
 
 #[test]
-fn default_server_request_reply_answers_any_other_method_with_a_bare_null() {
+fn any_other_request_of_a_server_is_answered_with_a_bare_null() {
     assert_eq!(
-        default_server_request_reply("client/registerCapability", &serde_json::json!({})),
+        server_request_reply("client/registerCapability", &serde_json::json!({}), &serde_json::json!({"java": 1})),
         serde_json::Value::Null
     );
 }
@@ -234,7 +241,7 @@ fn fake_server_returning(body: &str) -> LspSession {
         "printf 'Content-Length: %d\\r\\n\\r\\n%s' {} '{body}'; cat > /dev/null",
         body.len()
     );
-    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, Arc::new(|| {}))
+    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, Arc::new(|| {}))
         .expect("sh is always available")
 }
 
@@ -249,7 +256,7 @@ fn fake_server_answering(body: &str) -> LspSession {
         "head -c 1 > /dev/null; printf 'Content-Length: %d\\r\\n\\r\\n%s' {} '{body}'; cat > /dev/null",
         body.len()
     );
-    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, Arc::new(|| {}))
+    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, Arc::new(|| {}))
         .expect("sh is always available")
 }
 
@@ -273,6 +280,7 @@ fn fake_server_waking_after(body: &str, after_request: bool) -> (LspSession, Arc
         Path::new("sh"),
         &["-c".to_string(), script],
         None,
+        serde_json::Value::Null,
         Arc::new(move || {
             for_thread.fetch_add(1, Ordering::SeqCst);
         }),
@@ -391,7 +399,7 @@ fn a_request_to_a_server_whose_output_closed_is_disconnected_not_pending_forever
     // Closes its stdout at once but keeps reading stdin, so the request
     // itself still writes fine.
     let script = "exec 1>&-; cat > /dev/null".to_string();
-    let mut session = LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, Arc::new(|| {}))
+    let mut session = LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, Arc::new(|| {}))
         .expect("sh is always available");
 
     let rx = session.send_request("initialize", serde_json::json!({})).unwrap();
@@ -406,7 +414,7 @@ fn a_request_to_a_server_whose_output_closed_is_disconnected_not_pending_forever
 /// `log`, so a test can see what the client sent it.
 fn silent_server_logging_to(log: &Path) -> LspSession {
     let script = format!("cat > '{}'", log.display());
-    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, Arc::new(|| {}))
+    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, Arc::new(|| {}))
         .expect("sh is always available")
 }
 

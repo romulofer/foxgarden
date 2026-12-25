@@ -25,6 +25,8 @@ mod java_dependencies_test;
 mod web_servers_test;
 #[path = "lsp_state_test/python_server_test.rs"]
 mod python_server_test;
+#[path = "lsp_state_test/lua_server_test.rs"]
+mod lua_server_test;
 
 use fg_extension::{
     Contributions, Extension, ExtensionManifest, LanguageContribution, LanguageServerContribution,
@@ -63,6 +65,7 @@ fn test_config(root: &Path) -> SessionConfig {
         binary: PathBuf::from("jdtls"),
         args: Vec::new(),
         initialization_options: None,
+        settings: serde_json::Value::Null,
         restart_key: String::new(),
         display_name: "TestServer".to_string(),
         language_ids: vec!["java".to_string()],
@@ -196,7 +199,7 @@ read_message()
 write_message(b'{"jsonrpc":"2.0","id":0,"result":[{"label":"add(E e) : boolean","kind":2}]}')
 sys.stdin.buffer.read()
 "#;
-    let session = LspSession::spawn(Path::new("python3"), &["-c".to_string(), script.to_string()], None, noop_waker())
+    let session = LspSession::spawn(Path::new("python3"), &["-c".to_string(), script.to_string()], None, serde_json::Value::Null, noop_waker())
         .expect("python3 is always available");
     let (_dir, mut doc) = test_support::temp_document("Foo.java", "class Foo {}");
     let root = doc.path.parent().unwrap().to_path_buf();
@@ -224,6 +227,7 @@ sys.stdin.buffer.read()
         lang_to_server: HashMap::from([("java".to_string(), "jdtls".to_string())]),
         retiring: Vec::new(),
         runtime_release: RuntimeReleaseCache::default(),
+        server_settings: ServerSettingsCache::default(),
         server_root: ServerRootCache::default(),
         virtual_documents: HashMap::new(),
         pending_resolves: Default::default(),
@@ -251,7 +255,7 @@ fn fake_server_sending(body: &str) -> LspSession {
         "printf 'Content-Length: %d\\r\\n\\r\\n%s' {} '{body}'; cat > /dev/null",
         body.len()
     );
-    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, noop_waker()).expect("sh is always available")
+    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, noop_waker()).expect("sh is always available")
 }
 
 fn ready_slot_around(session: LspSession) -> Slot {

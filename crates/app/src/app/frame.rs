@@ -451,19 +451,29 @@ impl FoxGardenApp {
         // The build tool is looked up among the marker's own extension's
         // tools only: the entry point is in that extension's notation, and
         // another extension's tool claiming the directory first could not
-        // launch it.
+        // launch it. A program that needs no build runs in a project of any
+        // kind (`Registry::tool_to_run`); tests are the project's own tool's.
         if let Some(line) = counterpart_request.take() {
             self.go_to_counterpart_at(line);
         }
         if let Some(crate::widgets::editor::RunRequest { marker: entry, debug }) = run_request.take() {
             match self.state.project.as_ref().map(|p| p.root.clone()) {
-                Some(root) => match self.state.languages.detect_build_tool_of(&root, &entry.extension_id) {
-                    Some(tool) => {
-                        let launch = Launch::Config(self.config_of_marker(&root, &entry.target));
-                        self.launch(ui.ctx(), &root, &tool, launch, debug);
+                Some(root) => {
+                    let extension_id = Some(entry.extension_id.as_ref());
+                    let tool = match entry.target.kind {
+                        fg_extension::RunKind::Main => {
+                            self.state.languages.tool_to_run(&root, &entry.target.entry_point, extension_id)
+                        }
+                        _ => self.state.languages.detect_build_tool_of(&root, &entry.extension_id),
+                    };
+                    match tool {
+                        Some(tool) => {
+                            let launch = Launch::Config(self.config_of_marker(&root, &entry.target));
+                            self.launch(ui.ctx(), &root, &tool, launch, debug);
+                        }
+                        None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
                     }
-                    None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
-                },
+                }
                 None => crate::errors::report(&mut self.last_error, t().errors.no_project_open.to_string()),
             }
         }

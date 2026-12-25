@@ -117,6 +117,19 @@ fn file_new_project_dialog_offers_the_multiplatform_template_for_gradle_kotlin_o
     assert!(!app.combo_shows(t().new_project.standard_template));
 }
 
+/// A group id means nothing to a LÖVE game.
+#[test]
+fn file_new_project_dialog_asks_for_a_group_id_only_where_there_is_one() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.menu(t().menu.file, t().menu.new_project);
+    assert!(app.shows(t().new_project.group_id));
+
+    app.open_combo_showing("Maven");
+    app.click("LÖVE");
+    assert!(!app.shows(t().new_project.group_id));
+    assert!(app.combo_shows("Lua"));
+}
+
 /// Same regression as the Cancel test above, via the keyboard rather than a
 /// click — `show_modal`'s `escape_pressed` was equally unused before the
 /// fix.

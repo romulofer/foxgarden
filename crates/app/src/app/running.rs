@@ -36,7 +36,7 @@ impl Launch {
 #[derive(Clone)]
 pub(super) struct LastLaunch {
     root: PathBuf,
-    tool: fg_extension::BuildToolHandle,
+    pub(super) tool: fg_extension::BuildToolHandle,
     pub(super) what: Launch,
     debug: bool,
 }
@@ -116,7 +116,9 @@ impl FoxGardenApp {
 
     /// Runs the project, under the debugger when `debug`: by the run
     /// configuration `name`, which is the chosen one from then on, else by the
-    /// one chosen before. A project without any runs its only entry point.
+    /// one chosen before. A project without any runs its only entry point. An
+    /// extension may run it with a tool other than the project's
+    /// (`Registry::tool_to_run`).
     pub(super) fn run_project(&mut self, ctx: &egui::Context, name: Option<String>, debug: bool) {
         let Some(root) = self.state.project.as_ref().map(|p| p.root.clone()) else {
             return;
@@ -129,15 +131,19 @@ impl FoxGardenApp {
             self.state.chosen_run_configs.insert(root.clone(), name);
         }
         let chosen = self.state.chosen_run_configs.get(&root).map(String::as_str);
-        let mut tool = self.state.languages.detect_build_tool(&root);
         let mut config = fg_core::chosen_run_config(&configs, chosen).map(|index| configs[index].clone());
-        if tool.is_some()
-            && config.is_none()
-            && let [only] = run_configs::entry_points(&self.state, &self.parsers).as_slice()
-        {
-            tool = self.state.languages.detect_build_tool_of(&root, &only.extension_id);
-            config = Some(only.to_config());
-        }
+        let languages = &self.state.languages;
+        let tool = match &config {
+            Some(config) if config.kind == RunConfigKind::Program => languages.tool_to_run(&root, &config.main_class, None),
+            Some(_) => languages.detect_build_tool(&root),
+            None => match run_configs::only_entry_point(&self.state, &self.parsers) {
+                Some(only) => {
+                    config = Some(only.to_config());
+                    languages.tool_to_run(&root, &only.main_class, Some(&only.extension_id))
+                }
+                None => languages.detect_build_tool(&root),
+            },
+        };
         match (tool, config) {
             (Some(tool), Some(config)) => self.launch(ctx, &root, &tool, Launch::Config(config), debug),
             (Some(_), None) => crate::errors::report(&mut self.last_error, t().errors.no_run_config.to_string()),

@@ -43,20 +43,24 @@ fn project_root_joins_location_and_artifact_id() {
 #[test]
 fn form_is_valid_requires_every_field_non_empty() {
     let mut state = NewProjectWizardState::default();
-    assert!(!form_is_valid(&state));
+    assert!(!form_is_valid(&state, true));
 
     state.build_tool_id = "maven".to_string();
     state.language_id = "java".to_string();
-    assert!(!form_is_valid(&state));
+    assert!(!form_is_valid(&state, true));
 
     state.group_id = "com.example".to_string();
-    assert!(!form_is_valid(&state));
+    assert!(!form_is_valid(&state, true));
 
     state.artifact_id = "app".to_string();
-    assert!(!form_is_valid(&state));
+    assert!(!form_is_valid(&state, true));
 
     state.location = "/home/dev".to_string();
-    assert!(form_is_valid(&state));
+    assert!(form_is_valid(&state, true));
+
+    state.group_id.clear();
+    assert!(!form_is_valid(&state, true));
+    assert!(form_is_valid(&state, false), "a target without one does not ask for a group id");
 }
 
 #[test]
@@ -69,7 +73,7 @@ fn form_is_valid_rejects_whitespace_only_fields() {
         language_id: "java".to_string(),
         ..Default::default()
     };
-    assert!(!form_is_valid(&state));
+    assert!(!form_is_valid(&state, true));
 }
 
 #[test]
@@ -212,6 +216,7 @@ fn a_pair_lists_its_templates_naming_the_ordinary_one() {
         language_name: language.to_string(),
         template_id: template_id.to_string(),
         template_name: template_name.to_string(),
+        has_namespace: true,
         runtime_versions: Vec::new(),
         note: None,
         runtime_label: None,
@@ -278,7 +283,7 @@ fn form_is_valid_rejects_an_artifact_id_that_escapes_the_location() {
             language_id: "java".to_string(),
             ..Default::default()
         };
-        assert!(!form_is_valid(&state), "{artifact_id:?} must be refused");
+        assert!(!form_is_valid(&state, true), "{artifact_id:?} must be refused");
     }
 }
 

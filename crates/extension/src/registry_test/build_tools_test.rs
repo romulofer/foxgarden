@@ -332,3 +332,66 @@ fn a_duplicate_project_setting_id_is_refused() {
         })
     );
 }
+
+#[test]
+fn a_marker_that_starts_with_an_asterisk_stands_for_every_name_with_its_ending() {
+    let tool = BuildToolContribution {
+        id: "delve".to_string(),
+        display_name: "Delve".to_string(),
+        marker_files: vec!["*.delve".to_string()],
+    };
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!tool.is_marked(dir.path()));
+    std::fs::create_dir(dir.path().join("old.delve")).unwrap();
+    assert!(!tool.is_marked(dir.path()), "a folder is none");
+    std::fs::write(dir.path().join("moria-1.0.delve"), "").unwrap();
+    assert!(tool.is_marked(dir.path()));
+    assert!(!tool.is_marked(&dir.path().join("missing")));
+}
+
+/// Runs the runes of any project with a tool of its own.
+struct FakeRunes;
+
+impl Extension for FakeRunes {
+    fn capabilities(&self) -> Vec<Capability> {
+        vec![Capability::ProcessExec]
+    }
+    fn manifest(&self) -> ExtensionManifest {
+        ExtensionManifest {
+            id: "runes".to_string(),
+            name: "Runes".to_string(),
+            version: "1.0.0".to_string(),
+            schema_version: CURRENT_SCHEMA_VERSION,
+        }
+    }
+    fn contributions(&self) -> Contributions {
+        Contributions {
+            build_tools: vec![BuildToolContribution {
+                id: "read".to_string(),
+                display_name: "Read".to_string(),
+                marker_files: vec!["runes.toml".to_string()],
+            }],
+            ..Default::default()
+        }
+    }
+    fn run_tool(&self, _project_root: &Path, entry_point: &str) -> Option<String> {
+        entry_point.ends_with(".rune").then(|| "read".to_string())
+    }
+}
+
+#[test]
+fn what_an_extension_runs_by_itself_does_not_wait_for_the_projects_own_tool() {
+    let mut registry = Registry::new();
+    registry.register(Box::new(FakeToolchain)).unwrap();
+    registry.register(Box::new(FakeRunes)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let tool = |entry: &str, extension: Option<&str>| registry.tool_to_run(dir.path(), entry, extension).map(|tool| tool.id);
+
+    assert_eq!(tool("door.rune", None), Some("read"), "with no tool in the project at all");
+    assert_eq!(tool("Moria", None), None);
+    std::fs::write(dir.path().join("delve.toml"), "").unwrap();
+    assert_eq!(tool("door.rune", None), Some("read"));
+    assert_eq!(tool("Moria", None), Some("delve"));
+    assert_eq!(tool("door.rune", Some("khazad")), Some("delve"), "in the notation of the other extension");
+    assert_eq!(tool("Moria", Some("runes")), None);
+}

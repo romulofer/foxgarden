@@ -43,7 +43,7 @@ pub(crate) use positions::utf16_range_to_bytes;
 use server_messages::{apply_server_messages, set_server_diagnostics};
 use server_roots::ServerRootCache;
 pub use server_roots::{ServerRootChange, ServerRoots};
-use slots::{RuntimeReleaseCache, can_start, desired_config, reconcile_slot, retire_slot};
+use slots::{RuntimeReleaseCache, ServerSettingsCache, can_start, desired_config, reconcile_slot, retire_slot};
 
 fn slot_display_name(slot: &Slot) -> &str {
     match slot {
@@ -67,6 +67,9 @@ struct SessionConfig {
     args: Vec<String>,
     /// Pre-built `initializationOptions` JSON string from the extension.
     initialization_options: Option<String>,
+    /// What every extension tells this server of the project, joined; `null` for
+    /// nothing. Another one starts the server anew.
+    settings: serde_json::Value,
     /// Opaque key from the extension — any change triggers a session restart.
     restart_key: String,
     /// Human-readable name for error messages and the status bar.
@@ -164,6 +167,7 @@ pub struct LspState {
     servers: HashMap<String, Slot>,
     retiring: Vec<RetiringSession>,
     runtime_release: RuntimeReleaseCache,
+    server_settings: ServerSettingsCache,
     server_root: ServerRootCache,
     /// Maps language id → server id, rebuilt each `sync` call.
     lang_to_server: HashMap<String, String>,
@@ -300,6 +304,7 @@ impl LspState {
             let config = desired_config(server, settings, root.map(|(root, _)| root.as_path()), needed, registry, ctx)
                 .map(|config| SessionConfig {
                     canonical_root: root.map_or_else(|| config.root.clone(), |(_, canonical)| canonical.clone()),
+                    settings: self.server_settings.settings_for(&server.id, &config.root, registry),
                     ..config
                 });
             let slot = self.servers.entry(server.id.clone()).or_default();

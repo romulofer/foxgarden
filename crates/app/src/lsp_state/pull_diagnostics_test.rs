@@ -29,7 +29,7 @@ while True:
 "#;
 
 fn session() -> LspSession {
-    LspSession::spawn(Path::new("python3"), &["-c".to_string(), SERVER.to_string()], None, std::sync::Arc::new(|| {}))
+    LspSession::spawn(Path::new("python3"), &["-c".to_string(), SERVER.to_string()], None, serde_json::Value::Null, std::sync::Arc::new(|| {}))
         .expect("python3 is always available")
 }
 

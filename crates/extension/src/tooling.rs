@@ -21,7 +21,7 @@ mod extension_handle;
 mod scaffolds;
 mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::Extension;
@@ -55,8 +55,24 @@ pub struct BuildToolContribution {
     /// another contribution matches on.
     pub display_name: String,
     /// Any one of these existing at the project root means this tool builds
-    /// the project. Checked in order, first match wins.
+    /// the project. Checked in order, first match wins. One that starts with a
+    /// `*` stands for every name with that ending (`*.rockspec`), which takes
+    /// listing the folder.
     pub marker_files: Vec<String>,
+}
+
+impl BuildToolContribution {
+    /// Whether `project_root` holds one of the marker files.
+    pub fn is_marked(&self, project_root: &Path) -> bool {
+        self.marker_files.iter().any(|name| match name.strip_prefix('*') {
+            None => project_root.join(name).is_file(),
+            Some(ending) => std::fs::read_dir(project_root).is_ok_and(|entries| {
+                entries
+                    .flatten()
+                    .any(|entry| entry.file_name().to_string_lossy().ends_with(ending) && entry.path().is_file())
+            }),
+        })
+    }
 }
 
 /// Which of a build tool's own standard jobs the core is asking for.

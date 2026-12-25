@@ -197,11 +197,32 @@ fn open_files<'a>(
     indices.filter_map(|index| Some((state.open_tabs.get(index)?, parsers.get(index)?.as_ref()?)))
 }
 
-/// The entry points "New" can start from: the open tabs' first (the active
-/// tab before the others, as their parse trees already stand), else a walk of
-/// the project's files for one. A file is parsed in that walk only if its
-/// text mentions `main`.
+/// The entry points "New" can start from: the open tabs' first, then what the
+/// extensions know the project to run, else a walk of the project's files for
+/// one.
 pub fn entry_points(state: &EditorState, parsers: &[Option<IncrementalParser>]) -> Vec<EntryPoint> {
+    let mut found = of_open_files(state, parsers);
+    for entry in of_the_project(state) {
+        if !found.iter().any(|e| e.main_class == entry.main_class) {
+            found.push(entry);
+        }
+    }
+    if found.is_empty() { by_reading_files(state) } else { found }
+}
+
+/// What a plain Run starts where no configuration says: the only entry point of
+/// the open files, else the only one that the project is known to run, else the
+/// only one in its files.
+pub fn only_entry_point(state: &EditorState, parsers: &[Option<IncrementalParser>]) -> Option<EntryPoint> {
+    let only = |mut found: Vec<EntryPoint>| (found.len() == 1).then(|| found.remove(0));
+    let open = of_open_files(state, parsers);
+    let is_any_open = !open.is_empty();
+    only(open).or_else(|| only(of_the_project(state))).or_else(|| if is_any_open { None } else { only(by_reading_files(state)) })
+}
+
+/// Those of the open tabs, the active one before the others, as their parse
+/// trees already stand.
+fn of_open_files(state: &EditorState, parsers: &[Option<IncrementalParser>]) -> Vec<EntryPoint> {
     let mut found = Vec::new();
     for (doc, parser) in open_files(state, parsers) {
         if let Some(tree) = parser.tree() {
@@ -209,9 +230,27 @@ pub fn entry_points(state: &EditorState, parsers: &[Option<IncrementalParser>]) 
             push_mains(&mut found, syntax::main_entries(tree, &source, parser.language(), doc.path()));
         }
     }
-    if found.is_empty()
-        && let Some(project) = &state.project
-    {
+    found
+}
+
+/// Those that no file has to be read for.
+fn of_the_project(state: &EditorState) -> Vec<EntryPoint> {
+    let Some(project) = &state.project else { return Vec::new() };
+    let known = state.languages.project_entry_points(&project.root).into_iter();
+    known
+        .map(|(extension_id, target)| EntryPoint {
+            label: target.label,
+            main_class: target.entry_point,
+            extension_id: extension_id.to_string(),
+        })
+        .collect()
+}
+
+/// Those a walk of the project's files comes upon. A file is parsed only if its
+/// text mentions `main`.
+fn by_reading_files(state: &EditorState) -> Vec<EntryPoint> {
+    let mut found = Vec::new();
+    if let Some(project) = &state.project {
         let mut files = Vec::new();
         source_files(&project.tree, &mut files);
         let mut read = 0;
