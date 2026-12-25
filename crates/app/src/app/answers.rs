@@ -380,7 +380,7 @@ impl FoxGardenApp {
                 Some(profiler) if profiler.contribution.install.is_none() => {
                     crate::errors::report(&mut self.last_error, msg::profiler_unavailable(profiler.display_name()));
                 }
-                Some(profiler) => match crate::profiler_manager::installed_launcher(&profiler) {
+                Some(profiler) => match self.profiler_state.manager.installed_launcher(&profiler) {
                     Some(launcher) => {
                         let secs = crate::profiler_state::DEFAULT_DURATION_SECS;
                         self.profiler_state

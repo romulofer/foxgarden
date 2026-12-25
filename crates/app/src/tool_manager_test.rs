@@ -37,8 +37,7 @@ fn extract_zip_and_locate_launcher_finds_the_launcher_inside_the_versioned_direc
 
     let launcher =
         extract_zip_and_locate_launcher("PMD", "pmd", "bin/pmd", dir.path(), &buf).expect("locates the launcher");
-    assert_eq!(launcher, dir.path().join("pmd-bin-7.26.0").join("bin").join("pmd"));
-    assert!(launcher.exists());
+    assert_eq!(launcher, ("pmd-bin-7.26.0".to_string(), PathBuf::from("bin/pmd")));
 }
 
 #[test]
@@ -50,7 +49,7 @@ fn the_launcher_path_is_whatever_the_extension_names() {
 
     let launcher =
         extract_zip_and_locate_launcher("PMD", "pmd", "bin/pmd.bat", dir.path(), &buf).expect("locates the launcher");
-    assert_eq!(launcher, dir.path().join("pmd-bin-7.26.0").join("bin").join("pmd.bat"));
+    assert_eq!(launcher, ("pmd-bin-7.26.0".to_string(), PathBuf::from("bin/pmd.bat")));
 }
 
 #[test]
@@ -103,4 +102,60 @@ fn tool_manager_state_starts_with_nothing_installing_or_checking() {
         assert!(!state.installing(id));
         assert!(!state.checking(id));
     }
+}
+
+fn pmd() -> AnalyzerPackaging {
+    AnalyzerPackaging::Zip { dir_hint: "pmd".to_string(), launcher: "bin/pmd".to_string() }
+}
+
+/// What `dir` holds, by name.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> =
+        std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn an_install_replaces_the_version_before_it_and_no_other_tool() {
+    let dir = test_support::tempdir();
+    for old in ["pmd-bin-7.9.0", "pmd-bin-7.26.0", "spotbugs-4.10.3"] {
+        std::fs::create_dir_all(dir.path().join(old).join("bin")).unwrap();
+        std::fs::write(dir.path().join(old).join("bin/stale"), "").unwrap();
+    }
+    std::fs::write(dir.path().join("checkstyle-10.26.1-all.jar"), "").unwrap();
+
+    let binary = unpack(dir.path(), "pmd", "PMD", &pmd(), &zip_with("pmd-bin-7.26.0/bin/pmd", b"", true)).unwrap();
+    assert_eq!(binary, dir.path().join("pmd-bin-7.26.0").join("bin").join("pmd"));
+    assert_eq!(names(dir.path()), ["checkstyle-10.26.1-all.jar", "pmd-bin-7.26.0", "spotbugs-4.10.3"]);
+    assert_eq!(names(&dir.path().join("pmd-bin-7.26.0/bin")), ["pmd"]);
+
+    let jar = AnalyzerPackaging::File { name: "checkstyle-11.0.0-all.jar".to_string() };
+    let binary = unpack(dir.path(), "checkstyle", "Checkstyle", &jar, b"jar").unwrap();
+    assert_eq!(std::fs::read(binary).unwrap(), b"jar");
+    assert_eq!(names(dir.path()), ["checkstyle-11.0.0-all.jar", "pmd-bin-7.26.0", "spotbugs-4.10.3"]);
+}
+
+#[test]
+fn a_failed_install_leaves_the_copy_there_and_nothing_else() {
+    let dir = test_support::tempdir();
+    std::fs::create_dir(dir.path().join("pmd-bin-7.9.0")).unwrap();
+    let archive = zip_with("pmd-bin-7.26.0/lib/other.jar", b"", false);
+    assert!(unpack(dir.path(), "pmd", "PMD", &pmd(), &archive).is_err());
+    assert_eq!(names(dir.path()), ["pmd-bin-7.9.0"]);
+}
+
+#[test]
+fn a_test_has_no_installed_tools_unless_it_names_the_folder() {
+    let mut pinned = install("");
+    pinned.packaging = pmd();
+    let dir = test_support::tempdir();
+    std::fs::create_dir(dir.path().join("pmd-bin-7.26.0")).unwrap();
+    let mut state = ToolManagerState::default();
+    assert!(state.installed_copies(&pinned).is_empty());
+
+    state.tools_dir = Some(dir.path().to_path_buf());
+    assert_eq!(state.installed_copies(&pinned), [dir.path().join("pmd-bin-7.26.0")]);
+    pinned.packaging = AnalyzerPackaging::Zip { dir_hint: String::new(), launcher: "bin/pmd".to_string() };
+    assert!(state.installed_copies(&pinned).is_empty(), "an empty hint names no tool");
 }

@@ -511,6 +511,8 @@ impl FoxGardenApp {
             &mut self.static_analysis,
             &mut self.external_tool_paths,
             &self.state.languages.analyzers(),
+            &mut self.profiler_state,
+            &self.state.languages.profilers(),
         );
         let uninstalled = lsp_servers::show_settings(ui, &mut self.lsp_servers, &mut self.lsp_settings);
         self.lsp.note_uninstalled(uninstalled);

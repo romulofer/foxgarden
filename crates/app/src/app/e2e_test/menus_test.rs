@@ -239,6 +239,49 @@ fn settings_external_tools_dialog_opens() {
     assert!(!app.shows_containing("Checkstyle"));
 }
 
+/// Uninstall… asks first and deletes the copy, of an analyzer and of a profiler.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn settings_external_tools_dialog_uninstalls_an_analyzer_and_a_profiler() {
+    let (tools, profilers) = (test_support::tempdir(), test_support::tempdir());
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.menu(t().menu.settings, t().menu.external_tools);
+    assert!(!app.shows(t().extensions.uninstall), "nothing is installed");
+    let profiler = app.app().state.languages.profilers().remove(0);
+    app.set_installed_tools(tools.path(), profilers.path());
+    app.settle();
+
+    let confirm = t().extensions.uninstall.trim_end_matches('…');
+    let left = |dir: &std::path::Path| std::fs::read_dir(dir).unwrap().count();
+    let gone = |app: &mut E2e, dir: &std::path::Path| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while left(dir) > 0 {
+            assert!(std::time::Instant::now() < deadline, "the copy is never deleted");
+            app.settle();
+        }
+        app.settle();
+    };
+
+    app.click_nth(t().extensions.uninstall, 0);
+    assert!(app.shows(&fg_i18n::msg::uninstall_extension("PMD")));
+    app.press(egui::Modifiers::NONE, egui::Key::Escape);
+    assert!(!app.shows(t().lsp.uninstall_body));
+    assert!(app.shows(t().external_tools.heading), "Escape closes the question alone");
+    assert_eq!(left(tools.path()), 1);
+
+    app.click_nth(t().extensions.uninstall, 0);
+    app.click(confirm);
+    gone(&mut app, tools.path());
+    assert_eq!(app.app().external_tool_paths.get("pmd"), Some(&Default::default()));
+
+    app.click(t().extensions.uninstall);
+    assert!(app.shows(&fg_i18n::msg::uninstall_extension(profiler.display_name())));
+    app.click(confirm);
+    gone(&mut app, &profilers.path().join(profiler.id()));
+    assert!(!app.shows(t().extensions.uninstall));
+    app.click(t().common.close);
+}
+
 #[test]
 fn settings_language_servers_dialog_opens() {
     let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);

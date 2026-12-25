@@ -122,6 +122,24 @@ impl E2e {
         state.config_properties.free_members.read_now(language, project);
     }
 
+    /// Has the analyzers and the profilers be installed in `tools` and
+    /// `profilers`, with a PMD and the one profiler there already.
+    pub(super) fn set_installed_tools(&mut self, tools: &std::path::Path, profilers: &std::path::Path) {
+        let app = self.harness.state_mut();
+        app.static_analysis.tool_manager.tools_dir = Some(tools.to_path_buf());
+        app.external_tool_paths.apply_installed(&crate::tool_manager::Installed {
+            analyzer_id: "pmd".to_string(),
+            version: "7.26.0".to_string(),
+            binary: test_support::write_file(tools, "pmd-bin-7.26.0/bin/pmd", ""),
+            default_config: None,
+        });
+        let profiler = app.state.languages.profilers().remove(0);
+        let install = profiler.contribution.install.as_ref().expect("a build for this platform");
+        let launcher = format!("{}/{}/{}", profiler.id(), install.dir_name, install.launcher);
+        test_support::write_file(profilers, &launcher, "");
+        app.profiler_state.manager.profilers_dir = Some(profilers.to_path_buf());
+    }
+
     /// Has the language servers be installed in `dir`, with `server_id` there
     /// already: installing one takes the network.
     pub(super) fn set_installed_server(&mut self, dir: &std::path::Path, server_id: &str) {
@@ -160,6 +178,12 @@ impl E2e {
     /// itself the assertion most tests here want out of a click.
     pub(super) fn click(&mut self, label: &str) {
         self.harness.get_by_label(label).click();
+        self.settle();
+    }
+
+    /// Clicks the `index`th of the widgets labelled `label`, as they were added.
+    pub(super) fn click_nth(&mut self, label: &str, index: usize) {
+        self.harness.get_all_by_label(label).nth(index).expect("as many widgets").click();
         self.settle();
     }
 

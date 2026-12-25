@@ -168,3 +168,26 @@ fn installing_writes_the_binary_config_and_version_into_that_analyzers_entry() {
     assert_eq!(pmd.installed_version, "7.26.0");
     assert!(tools.get("checkstyle").is_none());
 }
+
+#[test]
+fn an_uninstalled_tool_is_forgotten_but_not_a_path_the_user_typed() {
+    let pmd = analyzer("pmd");
+    let default_config = pmd.contribution.install.as_ref().unwrap().default_config.clone().unwrap();
+    let copies = [PathBuf::from("/cache/pmd-bin-7.26.0")];
+    let entry = |binary: &str, config: &str| {
+        let mut tools = ExternalToolPaths::default();
+        *tools.get_mut("pmd") = AnalyzerSettings {
+            binary: binary.to_string(),
+            config: config.to_string(),
+            installed_version: "7.26.0".to_string(),
+        };
+        tools.forget_installed(&pmd, &copies);
+        tools.get("pmd").unwrap().clone()
+    };
+    assert_eq!(entry("/cache/pmd-bin-7.26.0/bin/pmd", &default_config), AnalyzerSettings::default());
+    let own_rules = entry("/cache/pmd-bin-7.26.0/bin/pmd", "/home/me/rules.xml");
+    assert_eq!((own_rules.binary.as_str(), own_rules.config.as_str()), ("", "/home/me/rules.xml"));
+    let own_binary = entry("/usr/bin/pmd", &default_config);
+    assert_eq!((own_binary.binary.as_str(), own_binary.config.as_str()), ("/usr/bin/pmd", default_config.as_str()));
+    assert_eq!(own_binary.installed_version, "");
+}

@@ -77,3 +77,18 @@ fn state_starts_idle() {
     let state = ProfilerManagerState::default();
     assert!(!state.installing());
 }
+
+#[test]
+fn an_install_replaces_the_version_before_it() {
+    let dir = test_support::tempdir();
+    std::fs::create_dir(dir.path().join("prof-0.9")).unwrap();
+    std::fs::create_dir(dir.path().join("other-0.9")).unwrap();
+    let bytes = tarball(&[("prof-1.0/bin/launch", b"#!/bin/sh\n")]);
+
+    let launcher = unpack(&install(ArchiveKind::TarGz), dir.path(), &bytes).unwrap();
+    assert_eq!(launcher, dir.path().join("prof-1.0").join("bin/launch"));
+    assert!(launcher.exists());
+    let copies = copies_in(dir.path(), &install(ArchiveKind::TarGz));
+    assert_eq!(copies, [dir.path().join("prof-1.0")]);
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2, "and nothing else goes or stays");
+}

@@ -228,6 +228,15 @@ impl FoxGardenApp {
                 }
             }
         }
+        for (analyzer_id, result) in self.static_analysis.tool_manager.poll_removals() {
+            if let Err(err) = result {
+                let name = self.analyzer_name(&analyzer_id);
+                crate::errors::report(&mut self.last_error, msg::language_server_removal_failed(&name, &err));
+            }
+        }
+        if let Some((name, err)) = self.profiler_state.manager.poll_removal() {
+            crate::errors::report(&mut self.last_error, msg::language_server_removal_failed(&name, &err));
+        }
         for (analyzer_id, result) in self.static_analysis.tool_manager.poll_checks() {
             self.static_analysis.record_latest_version(analyzer_id, result);
         }
@@ -284,7 +293,11 @@ impl FoxGardenApp {
         // background thread (`PLAN.md` Track 26 Phase 1), the same "no input
         // event will wake us, so ask for a timed repaint" shape the language-
         // server installer above uses.
-        if self.profiler_state.manager.installing() || self.profiler_state.is_capturing() {
+        if self.profiler_state.manager.installing()
+            || self.profiler_state.manager.removing()
+            || self.profiler_state.is_capturing()
+            || self.static_analysis.tool_manager.busy()
+        {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
         self.diff.poll(&mut self.state);

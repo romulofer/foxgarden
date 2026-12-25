@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use fg_extension::ServerInstallHandle;
 
 use super::{LspManagerState, cache_dir};
+use crate::installed_copies::{delete_all, entries, is_version_of};
 
 /// Folders of one server (or of those installed together) that are to go.
 /// They are deleted once no server runs from them: a process would lose the
@@ -21,30 +22,9 @@ pub(super) struct Removal {
 }
 
 /// The folders in `servers_dir` that hold a version of the server installed as
-/// `folder_name`. A version begins with a digit, which tells `lua-1.0` from a
-/// `lua-extras-1.0`.
+/// `folder_name`.
 fn version_folders(servers_dir: &Path, folder_name: &str) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(servers_dir) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .and_then(|name| name.strip_prefix(folder_name)?.strip_prefix('-'))
-                .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
-        })
-        .map(|entry| entry.path())
-        .collect()
-}
-
-fn delete_all(folders: &[PathBuf]) -> Result<(), String> {
-    folders
-        .iter()
-        .try_for_each(|folder| std::fs::remove_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display())))
+    entries(servers_dir, true, |name| is_version_of(name, folder_name))
 }
 
 impl LspManagerState {

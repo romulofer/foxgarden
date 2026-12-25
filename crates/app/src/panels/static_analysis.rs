@@ -7,16 +7,18 @@
 //! analyzer's own background scan, and applying a completed scan's findings
 //! to open documents.
 
-use fg_i18n::{msg, t};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use fg_core::{Diagnostic, EditorState};
 use fg_extension::{AnalyzerHandle, AnalyzerRun};
 
 use crate::tool_manager::{self, ToolManagerState};
-use crate::widgets::modal::show_modal;
+
+mod settings;
+
+pub use settings::show_settings;
 
 /// One analyzer's Settings > External Tools entry: where its binary is,
 /// what configuration to run it with, and which version (if any)
@@ -64,6 +66,21 @@ impl ExternalToolPaths {
         entry.binary = installed.binary.display().to_string();
         entry.config = installed.default_config.clone().unwrap_or_default();
         entry.installed_version = installed.version.clone();
+    }
+
+    /// Forgets the copy that was installed as one of `copies`, and the
+    /// configuration it came with. A path of the user's own stays.
+    pub fn forget_installed(&mut self, analyzer: &AnalyzerHandle, copies: &[PathBuf]) {
+        let entry = self.get_mut(analyzer.id());
+        entry.installed_version.clear();
+        if !copies.iter().any(|copy| Path::new(&entry.binary).starts_with(copy)) {
+            return;
+        }
+        entry.binary.clear();
+        let came_with_it = analyzer.contribution.install.as_ref().and_then(|install| install.default_config.as_ref());
+        if came_with_it == Some(&entry.config) || copies.iter().any(|copy| Path::new(&entry.config).starts_with(copy)) {
+            entry.config.clear();
+        }
     }
 
     /// Reads each of `analyzer_ids`' settings back out of `storage`, leaving
@@ -115,6 +132,8 @@ type ScanResult = Result<Vec<(PathBuf, Diagnostic)>, String>;
 #[derive(Default)]
 pub struct StaticAnalysisState {
     settings_open: bool,
+    /// The id of the analyzer or profiler the uninstall confirmation asks about.
+    confirm_uninstall: Option<String>,
     scans: HashMap<String, Receiver<ScanResult>>,
     /// Backs the Settings > External Tools… dialog's own Install/Check for
     /// Updates buttons — a separate concern from the scans above
@@ -201,136 +220,6 @@ pub fn apply_results(state: &mut EditorState, analyzer_id: &str, results: &[(Pat
             .collect();
         doc.analyzer_diagnostics.insert(analyzer_id.to_string(), findings);
     }
-}
-
-/// Settings > External Tools… dialog — one section per analyzer: a binary
-/// path field, a configuration field when the analyzer takes one, and an
-/// Install/Update row backed by `crate::tool_manager` when the extension
-/// says how to fetch it. A tool doesn't have to already be on the user's
-/// system for these fields to get filled in.
-pub fn show_settings(
-    ui: &egui::Ui,
-    state: &mut StaticAnalysisState,
-    tools: &mut ExternalToolPaths,
-    analyzers: &[AnalyzerHandle],
-) {
-    let outcome = show_modal(
-        ui,
-        "external_tools_dialog",
-        state.settings_open.then_some(()),
-        |ui, ()| {
-            ui.set_min_width(460.0);
-            ui.heading(t().external_tools.heading);
-            ui.label(
-                egui::RichText::new(
-                    "Install fetches a specific, verified-compatible release into a local cache — not necessarily \
-                 GitHub's newest (hover \"GitHub's latest\" below for why). The tool may still need its own runtime already on PATH. \
-                 Or point the fields at a binary you've already installed yourself.",
-                )
-                .weak(),
-            );
-            ui.separator();
-
-            for (index, analyzer) in analyzers.iter().enumerate() {
-                if index > 0 {
-                    ui.add_space(8.0);
-                }
-                let id = analyzer.id();
-                ui.strong(analyzer.display_name());
-                let installed_version = tools.get(id).map(|s| s.installed_version.clone()).unwrap_or_default();
-                show_install_row(ui, state, analyzer, &installed_version);
-                let settings = tools.get_mut(id);
-                labeled_path_field(ui, &format!("{id}_binary_path"), "Binary", &mut settings.binary);
-                if let Some(label) = &analyzer.contribution.config_label {
-                    labeled_path_field(ui, &format!("{id}_config_path"), label, &mut settings.config);
-                }
-            }
-
-            ui.separator();
-            ui.button(t().common.close).clicked()
-        },
-    );
-    if let Some((close_clicked, escape_pressed)) = outcome
-        && (close_clicked || escape_pressed)
-    {
-        state.settings_open = false;
-    }
-}
-
-/// One analyzer's Install/Update row: installed-version status, an Install
-/// (or Reinstall) button, and a Check for Updates button + whatever its last
-/// result was. Kicks off `state.tool_manager`'s background work directly
-/// from the button click — this dialog already owns `&mut
-/// StaticAnalysisState`, so there's no need to bubble a `menu_bar`-style
-/// outcome flag up through `FoxGardenApp::ui` just to start it one frame
-/// later. Nothing is drawn for an analyzer the extension can't fetch.
-fn show_install_row(ui: &mut egui::Ui, state: &mut StaticAnalysisState, analyzer: &AnalyzerHandle, installed_version: &str) {
-    let Some(install) = &analyzer.contribution.install else {
-        return;
-    };
-    let id = analyzer.id();
-    ui.horizontal(|ui| {
-        if installed_version.is_empty() {
-            ui.label(egui::RichText::new(t().common.not_installed).weak());
-        } else {
-            ui.label(msg::installed_version(installed_version));
-        }
-
-        let installing = state.tool_manager.installing(id);
-        let install_label = if installing {
-            t().install.installing
-        } else if installed_version.is_empty() {
-            t().install.install
-        } else {
-            t().install.reinstall
-        };
-        if ui.add_enabled(!installing, egui::Button::new(install_label)).clicked() {
-            state
-                .tool_manager
-                .install(id, analyzer.display_name(), install.clone());
-        }
-
-        if let Some(latest) = &install.latest_release {
-            let checking = state.tool_manager.checking(id);
-            if ui
-                .add_enabled(
-                    !checking,
-                    egui::Button::new(if checking {
-                        t().install.checking
-                    } else {
-                        t().install.check_for_updates
-                    }),
-                )
-                .clicked()
-            {
-                state.tool_manager.check_latest(id, latest.clone());
-            }
-        }
-
-        match state.latest_version(id) {
-            Some(Ok(version)) if version == installed_version => {
-                ui.label(egui::RichText::new(msg::up_to_date_at(version)).weak());
-            }
-            // Deliberately not "you're behind" phrasing — Install never
-            // auto-upgrades to this, so a version mismatch here is the
-            // normal steady state, not a warning. See the hover text.
-            Some(Ok(version)) => {
-                ui.label(egui::RichText::new(msg::githubs_latest(version)).weak())
-                    .on_hover_text(msg::install_pin_explanation(&install.version));
-            }
-            Some(Err(err)) => {
-                ui.label(egui::RichText::new(msg::update_check_failed(&err.to_string())).weak());
-            }
-            None => {}
-        }
-    });
-}
-
-fn labeled_path_field(ui: &mut egui::Ui, id_salt: &str, label: &str, value: &mut String) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.add(egui::TextEdit::singleline(value).id_salt(id_salt).desired_width(280.0));
-    });
 }
 
 #[cfg(test)]

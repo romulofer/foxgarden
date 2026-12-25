@@ -17,6 +17,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use directories::ProjectDirs;
 use fg_extension::{AnalyzerInstall, AnalyzerPackaging, LatestRelease};
 
+use crate::installed_copies::{Staging, delete_all, entries, family, is_version_of};
 use crate::pinned_download::{download, sha256_hex};
 
 /// Where a completed install landed: `binary` is what the analyzer's
@@ -63,44 +64,87 @@ fn verify_download(display_name: &str, install: &AnalyzerInstall, downloaded: &[
     Ok(())
 }
 
-/// Extracts `downloaded` (a zip's raw bytes) under `dir`, then locates
-/// `launcher` inside whatever versioned top-level directory the archive
-/// itself contains — read back from the actual extracted tree (via
-/// `dir_hint`) rather than string-building the expected name, so an upstream
-/// archive-layout change fails loudly here (a missing launcher) instead of
-/// silently pointing at the wrong path.
+/// Extracts `downloaded` (a zip's raw bytes) into the empty folder `dir`, then
+/// finds the archive's versioned top-level directory and `launcher` inside it:
+/// the directory's name and the launcher's path within it. Both are read back
+/// from the extracted tree (via `dir_hint`) rather than string-building the
+/// expected name, so an upstream archive-layout change fails loudly here (a
+/// missing launcher) instead of silently pointing at the wrong path.
 fn extract_zip_and_locate_launcher(
     display_name: &str,
     dir_hint: &str,
     launcher: &str,
     dir: &Path,
     downloaded: &[u8],
-) -> Result<PathBuf, String> {
+) -> Result<(String, PathBuf), String> {
     let mut archive =
         zip::ZipArchive::new(std::io::Cursor::new(downloaded)).map_err(|e| format!("not a valid zip: {e}"))?;
     archive
         .extract(dir)
         .map_err(|e| format!("failed to extract archive: {e}"))?;
 
-    let top_level = std::fs::read_dir(dir)
-        .map_err(|e| e.to_string())?
-        .filter_map(|entry| entry.ok())
-        .find(|entry| {
-            entry.file_type().is_ok_and(|t| t.is_dir()) && entry.file_name().to_string_lossy().contains(dir_hint)
-        })
-        .ok_or_else(|| format!("couldn't find {display_name}'s extracted directory under {}", dir.display()))?
-        .path();
-
-    let script = launcher.split('/').fold(top_level, |path, part| path.join(part));
-    if !script.exists() {
-        return Err(format!("expected launcher at {} but it doesn't exist", script.display()));
+    let folder = entries(dir, true, |name| name.contains(dir_hint))
+        .pop()
+        .ok_or_else(|| format!("couldn't find {display_name}'s extracted directory under {}", dir.display()))?;
+    let script: PathBuf = launcher.split('/').collect();
+    if !folder.join(&script).exists() {
+        return Err(format!("expected launcher at {} but it doesn't exist", folder.join(&script).display()));
     }
-    Ok(script)
+    let name = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Ok((name, script))
+}
+
+/// Every copy of the tool in `dir`, of any version.
+fn copies_in(dir: &Path, packaging: &AnalyzerPackaging) -> Vec<PathBuf> {
+    match packaging {
+        AnalyzerPackaging::File { name: pinned } => {
+            let extension = |name: &str| Path::new(name).extension().map(ToOwned::to_owned);
+            entries(dir, false, |name| {
+                name == pinned
+                    || family(pinned).is_some_and(|family| is_version_of(name, family))
+                        && extension(name) == extension(pinned)
+            })
+        }
+        AnalyzerPackaging::Zip { dir_hint, .. } if dir_hint.is_empty() => Vec::new(),
+        AnalyzerPackaging::Zip { dir_hint, .. } => {
+            entries(dir, true, |name| name.contains(dir_hint.as_str()) && !name.starts_with('.'))
+        }
+    }
+}
+
+/// Puts what was `downloaded` in place in `dir` and deletes the versions
+/// before it. Returns where the program landed.
+fn unpack(
+    dir: &Path,
+    analyzer_id: &str,
+    display_name: &str,
+    packaging: &AnalyzerPackaging,
+    downloaded: &[u8],
+) -> Result<PathBuf, String> {
+    let staging = Staging::new(dir, analyzer_id)?;
+    let (placed, binary) = match packaging {
+        AnalyzerPackaging::File { name } => {
+            std::fs::write(staging.path.join(name), downloaded).map_err(|e| e.to_string())?;
+            let placed = staging.place(name, dir)?;
+            (placed.clone(), placed)
+        }
+        AnalyzerPackaging::Zip { dir_hint, launcher } => {
+            let (name, script) =
+                extract_zip_and_locate_launcher(display_name, dir_hint, launcher, &staging.path, downloaded)?;
+            let placed = staging.place(&name, dir)?;
+            (placed.clone(), placed.join(script))
+        }
+    };
+    let mut older = copies_in(dir, packaging);
+    older.retain(|copy| *copy != placed);
+    // The new copy works all the same.
+    let _ = delete_all(&older);
+    Ok(binary)
 }
 
 /// Downloads and installs `install`'s pinned release into the cache
 /// directory, returning where it landed. Re-running this for an
-/// already-installed tool re-downloads and overwrites it — simple, and
+/// already-installed tool re-downloads and replaces it — simple, and
 /// cheap enough given this only ever runs on explicit user action (an
 /// "Install"/"Reinstall" button click), never automatically.
 fn install_sync(analyzer_id: String, display_name: String, install: AnalyzerInstall) -> InstallResult {
@@ -109,17 +153,7 @@ fn install_sync(analyzer_id: String, display_name: String, install: AnalyzerInst
 
     let downloaded = download(&install.download_url)?;
     verify_download(&display_name, &install, &downloaded)?;
-
-    let binary = match &install.packaging {
-        AnalyzerPackaging::File { name } => {
-            let dest = dir.join(name);
-            std::fs::write(&dest, &downloaded).map_err(|e| e.to_string())?;
-            dest
-        }
-        AnalyzerPackaging::Zip { dir_hint, launcher } => {
-            extract_zip_and_locate_launcher(&display_name, dir_hint, launcher, &dir, &downloaded)?
-        }
-    };
+    let binary = unpack(&dir, &analyzer_id, &display_name, &install.packaging, &downloaded)?;
 
     Ok(Installed {
         analyzer_id,
@@ -158,6 +192,10 @@ fn check_latest_sync(latest: LatestRelease) -> LatestVersionResult {
 pub struct ToolManagerState {
     installs: HashMap<String, Receiver<InstallResult>>,
     checks: HashMap<String, Receiver<LatestVersionResult>>,
+    removals: HashMap<String, Receiver<Result<(), String>>>,
+    /// Where the tools are installed, in a test. A test has none unless it
+    /// gives one: nothing is deleted from the folder of whoever runs it.
+    pub tools_dir: Option<PathBuf>,
 }
 
 impl ToolManagerState {
@@ -167,6 +205,30 @@ impl ToolManagerState {
 
     pub fn checking(&self, analyzer_id: &str) -> bool {
         self.checks.contains_key(analyzer_id)
+    }
+
+    pub fn removing(&self, analyzer_id: &str) -> bool {
+        self.removals.contains_key(analyzer_id)
+    }
+
+    /// Whether a thread of any of them is at work, whose end no input tells.
+    pub fn busy(&self) -> bool {
+        !self.installs.is_empty() || !self.checks.is_empty() || !self.removals.is_empty()
+    }
+
+    /// Every version of the tool that is installed.
+    pub fn installed_copies(&self, install: &AnalyzerInstall) -> Vec<PathBuf> {
+        let dir = self.tools_dir.clone().or_else(|| if cfg!(test) { None } else { cache_dir().ok() });
+        dir.map_or_else(Vec::new, |dir| copies_in(&dir, &install.packaging))
+    }
+
+    /// Deletes `copies` of the tool, on a thread of its own.
+    pub fn remove(&mut self, analyzer_id: &str, copies: Vec<PathBuf>) {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(delete_all(&copies));
+        });
+        self.removals.insert(analyzer_id.to_string(), rx);
     }
 
     /// Kicks off the install on a background thread — downloading PMD's
@@ -204,6 +266,10 @@ impl ToolManagerState {
     /// tools it was.
     pub fn poll_installs(&mut self) -> Vec<(String, InstallResult)> {
         poll_all(&mut self.installs)
+    }
+
+    pub fn poll_removals(&mut self) -> Vec<(String, Result<(), String>)> {
+        poll_all(&mut self.removals)
     }
 
     pub fn poll_checks(&mut self) -> Vec<(String, LatestVersionResult)> {
