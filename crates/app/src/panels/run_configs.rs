@@ -1,7 +1,7 @@
 use fg_i18n::t;
 use std::path::{Path, PathBuf};
 
-use fg_core::{EditorState, FileKind, FileNode, RunConfig};
+use fg_core::{EditorState, FileKind, FileNode, RunConfig, RunConfigKind};
 use fg_extension::RunKind;
 use syntax::IncrementalParser;
 
@@ -35,6 +35,17 @@ impl EntryPoint {
     }
 }
 
+/// Tests a configuration can run, as an open file declares them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestChoice {
+    /// The file's name, or one of its groups or tests.
+    pub label: String,
+    /// What the build tool's test run takes.
+    pub filter: String,
+    /// Stands for its whole file, those after it for a part of it.
+    pub is_file: bool,
+}
+
 /// Transient state for the Run > Edit Configurations… dialog, owned by the
 /// caller across frames. `configs` is loaded from disk (`fg_core::
 /// load_run_configs`) once, when the dialog opens (`open`), and written
@@ -59,6 +70,8 @@ pub struct RunConfigsDialogState {
     /// What "New" fills a configuration in from, found when the dialog
     /// opened.
     entry_points: Vec<EntryPoint>,
+    /// The tests of the open files, when the dialog opened.
+    test_choices: Vec<TestChoice>,
 }
 
 impl RunConfigsDialogState {
@@ -66,9 +79,16 @@ impl RunConfigsDialogState {
     /// dialog on the one named `chosen`. A saved file that cannot be read leaves the dialog
     /// closed and returns the error: opening on an empty list would save
     /// that empty list over the file on close.
-    pub fn open(&mut self, project_root: &Path, entry_points: Vec<EntryPoint>, chosen: Option<&str>) -> Result<(), String> {
+    pub fn open(
+        &mut self,
+        project_root: &Path,
+        entry_points: Vec<EntryPoint>,
+        test_choices: Vec<TestChoice>,
+        chosen: Option<&str>,
+    ) -> Result<(), String> {
         self.configs = fg_core::load_run_configs(project_root)?;
         self.entry_points = entry_points;
+        self.test_choices = test_choices;
         self.selected = fg_core::chosen_run_config(&self.configs, chosen).unwrap_or(0);
         self.new_env_key.clear();
         self.new_env_value.clear();
@@ -109,6 +129,7 @@ pub fn show(
     let escape_pressed = outcome.is_some_and(|(_, escape)| escape);
     if close_clicked || escape_pressed {
         state.open = false;
+        name_the_unnamed(&mut state.configs);
         if let Err(err) = fg_core::save_run_configs(project_root, &state.configs) {
             crate::errors::report(last_error, format!("failed to save run configurations: {err}"));
         }
@@ -119,7 +140,22 @@ pub fn show(
 
 /// What to call `config` in a list.
 pub fn title(config: &RunConfig) -> &str {
-    [&config.name, &config.main_class].into_iter().find(|text| !text.is_empty()).map_or(t().run_configs.unnamed, |text| text)
+    let unnamed = match config.kind {
+        RunConfigKind::Tests => t().run_configs.all_tests,
+        RunConfigKind::Program | RunConfigKind::Task => t().run_configs.unnamed,
+    };
+    [&config.name, config.target()].into_iter().find(|text| !text.is_empty()).unwrap_or(unnamed)
+}
+
+/// Gives each configuration left without a name its title for one: the chosen
+/// one is known by its name. One that says nothing at all stays as it is.
+fn name_the_unnamed(configs: &mut [RunConfig]) {
+    for index in 0..configs.len() {
+        let config = &configs[index];
+        if config.name.is_empty() && (config.kind == RunConfigKind::Tests || !config.target().is_empty()) {
+            configs[index].name = unique_name(configs, title(config));
+        }
+    }
 }
 
 /// Widths of an environment variable's key and value fields. egui's default
@@ -128,18 +164,46 @@ pub fn title(config: &RunConfig) -> &str {
 const ENV_KEY_WIDTH: f32 = 140.0;
 const ENV_VALUE_WIDTH: f32 = 220.0;
 
+/// The tests the open files declare, those of the active tab first.
+pub fn test_choices(state: &EditorState, parsers: &[Option<IncrementalParser>]) -> Vec<TestChoice> {
+    let mut found: Vec<TestChoice> = Vec::new();
+    let mut push = |target: fg_extension::RunTarget, is_file| {
+        if !found.iter().any(|choice| choice.filter == target.entry_point) {
+            found.push(TestChoice { label: target.label, filter: target.entry_point, is_file });
+        }
+    };
+    for (doc, parser) in open_files(state, parsers) {
+        let Some(tree) = parser.tree() else { continue };
+        let source = doc.buffer.to_string();
+        if let Some(file) = syntax::file_test_marker(tree, &source, parser.language(), doc.path()) {
+            push(file.target, true);
+        }
+        for marker in syntax::main_entries(tree, &source, parser.language(), doc.path()) {
+            if marker.target.kind != RunKind::Main {
+                push(marker.target, false);
+            }
+        }
+    }
+    found
+}
+
+/// The open tabs of a known language, the active one first.
+fn open_files<'a>(
+    state: &'a EditorState,
+    parsers: &'a [Option<IncrementalParser>],
+) -> impl Iterator<Item = (&'a fg_core::Document, &'a IncrementalParser)> {
+    let others = (0..state.open_tabs.len()).filter(|index| Some(*index) != state.active_tab);
+    let indices = state.active_tab.into_iter().chain(others);
+    indices.filter_map(|index| Some((state.open_tabs.get(index)?, parsers.get(index)?.as_ref()?)))
+}
+
 /// The entry points "New" can start from: the open tabs' first (the active
 /// tab before the others, as their parse trees already stand), else a walk of
 /// the project's files for one. A file is parsed in that walk only if its
 /// text mentions `main`.
 pub fn entry_points(state: &EditorState, parsers: &[Option<IncrementalParser>]) -> Vec<EntryPoint> {
     let mut found = Vec::new();
-    let active = state.active_tab.into_iter();
-    let others = (0..state.open_tabs.len()).filter(|index| Some(*index) != state.active_tab);
-    for index in active.chain(others) {
-        let (Some(doc), Some(Some(parser))) = (state.open_tabs.get(index), parsers.get(index)) else {
-            continue;
-        };
+    for (doc, parser) in open_files(state, parsers) {
         if let Some(tree) = parser.tree() {
             let source = doc.buffer.to_string();
             push_mains(&mut found, syntax::main_entries(tree, &source, parser.language(), doc.path()));
@@ -202,7 +266,7 @@ fn source_files(node: &FileNode, out: &mut Vec<PathBuf>) {
 fn new_config(existing: &[RunConfig], entry_points: &[EntryPoint]) -> RunConfig {
     let unused = entry_points
         .iter()
-        .find(|entry| !existing.iter().any(|config| config.main_class == entry.main_class));
+        .find(|entry| fg_core::run_config_for(existing, None, RunConfigKind::Program, &entry.main_class).is_none());
     let Some(entry) = unused.or(entry_points.first()) else {
         return RunConfig::default();
     };
@@ -236,10 +300,20 @@ fn show_config_list(ui: &mut egui::Ui, state: &mut RunConfigsDialogState) {
         });
 
         ui.horizontal(|ui| {
-            if ui.button(t().run_configs.new).clicked() {
-                state.configs.push(new_config(&state.configs, &state.entry_points));
+            ui.menu_button(t().run_configs.new, |ui| {
+                let made = if ui.button(t().run_configs.program).clicked() {
+                    new_config(&state.configs, &state.entry_points)
+                } else if ui.button(t().run_configs.tests).clicked() {
+                    RunConfig::of_tests(unique_name(&state.configs, t().run_configs.all_tests), "")
+                } else if ui.button(t().run_configs.task).clicked() {
+                    RunConfig { kind: RunConfigKind::Task, ..RunConfig::default() }
+                } else {
+                    return;
+                };
+                state.configs.push(made);
                 state.selected = state.configs.len() - 1;
-            }
+                ui.close();
+            });
             let has_selection = !state.configs.is_empty();
             if ui
                 .add_enabled(has_selection, egui::Button::new(t().run_configs.duplicate))
@@ -261,7 +335,43 @@ fn show_config_list(ui: &mut egui::Ui, state: &mut RunConfigsDialogState) {
     });
 }
 
+/// Has `config` run the tests of `choice`, and be called after them unless the
+/// user gave it a name of their own.
+fn choose_tests(configs: &mut [RunConfig], selected: usize, choices: &[TestChoice], choice: &TestChoice) {
+    let config = &configs[selected];
+    let before = choices.iter().find(|other| other.filter == config.tests);
+    let given = before.map_or(t().run_configs.all_tests, |before| &before.label);
+    // `(2)` and so on, where the name was taken.
+    let is_given = config.name.strip_prefix(given).is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("));
+    let name = (config.name.is_empty() || is_given).then(|| unique_name(configs, &choice.label));
+    let config = &mut configs[selected];
+    config.name = name.unwrap_or_else(|| std::mem::take(&mut config.name));
+    config.tests = choice.filter.clone();
+}
+
+/// The menu of the open files' tests. Returns the one picked.
+fn show_test_choices<'a>(ui: &mut egui::Ui, choices: &'a [TestChoice]) -> Option<&'a TestChoice> {
+    let mut picked = None;
+    ui.add_enabled_ui(!choices.is_empty(), |ui| {
+        ui.menu_button(t().run_configs.choose_tests, |ui| {
+            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                for choice in choices {
+                    let label = if choice.is_file { choice.label.clone() } else { format!("    {}", choice.label) };
+                    if ui.button(label).clicked() {
+                        picked = Some(choice);
+                        ui.close();
+                    }
+                }
+            });
+        });
+    })
+    .response
+    .on_disabled_hover_text(t().run_configs.no_tests_open);
+    picked
+}
+
 fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &mut RunConfigsDialogState) {
+    let mut picked = None;
     let Some(config) = state.configs.get_mut(state.selected) else {
         ui.weak(t().run_configs.empty_hint);
         return;
@@ -273,17 +383,36 @@ fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &m
             ui.add(egui::TextEdit::singleline(&mut config.name).hint_text(t().run_configs.name_hint));
             ui.end_row();
 
-            ui.label(t().run_configs.main_class);
-            ui.add(egui::TextEdit::singleline(&mut config.main_class).hint_text(t().run_configs.main_class_hint));
-            ui.end_row();
+            match config.kind {
+                RunConfigKind::Program => {
+                    ui.label(t().run_configs.main_class);
+                    ui.add(egui::TextEdit::singleline(&mut config.main_class).hint_text(t().run_configs.main_class_hint));
+                    ui.end_row();
 
-            ui.label(t().run_configs.vm_args);
-            ui.add(egui::TextEdit::singleline(&mut config.vm_args).hint_text(t().run_configs.vm_args_hint));
-            ui.end_row();
+                    ui.label(t().run_configs.vm_args);
+                    ui.add(egui::TextEdit::singleline(&mut config.vm_args).hint_text(t().run_configs.vm_args_hint));
+                    ui.end_row();
 
-            ui.label(t().run_configs.program_args);
-            ui.add(egui::TextEdit::singleline(&mut config.program_args).hint_text(t().run_configs.program_args_hint));
-            ui.end_row();
+                    ui.label(t().run_configs.program_args);
+                    ui.add(egui::TextEdit::singleline(&mut config.program_args).hint_text(t().run_configs.program_args_hint));
+                    ui.end_row();
+                }
+                RunConfigKind::Tests => {
+                    ui.label(t().run_configs.tests);
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut config.tests).hint_text(t().run_configs.all_tests));
+                        picked = show_test_choices(ui, &state.test_choices);
+                    });
+                    ui.end_row();
+                    // The build tool runs them where the project is.
+                    return;
+                }
+                RunConfigKind::Task => {
+                    ui.label(t().run_configs.task);
+                    ui.add(egui::TextEdit::singleline(&mut config.task).hint_text(t().run_configs.task_hint));
+                    ui.end_row();
+                }
+            }
 
             ui.label(t().run_configs.working_dir);
             ui.horizontal(|ui| {
@@ -354,6 +483,9 @@ fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &m
             }
         });
     });
+    if let Some(choice) = picked {
+        choose_tests(&mut state.configs, state.selected, &state.test_choices, choice);
+    }
 }
 
 #[cfg(test)]

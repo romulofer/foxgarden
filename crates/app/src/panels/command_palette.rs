@@ -191,6 +191,14 @@ pub enum Picked {
     RunConfig { index: usize, debug: bool },
 }
 
+/// A run configuration as the palette lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunConfigEntry {
+    pub name: String,
+    /// A build tool's task only runs.
+    pub can_debug: bool,
+}
+
 /// Case-insensitive substring match on the command's own name, the same
 /// rule the other palettes in this app use.
 fn matches(label: &str, query: &str) -> bool {
@@ -201,15 +209,17 @@ fn matches(label: &str, query: &str) -> bool {
 /// commands, with the run configurations right after Debug Project, and the
 /// analyzers' "Run <analyzer>" entries and then the project's task labels
 /// where the build and analysis actions sit — right after Run Tests.
-fn entries(analyzers: &[String], tasks: &[String], configs: &[String]) -> Vec<(Picked, String, &'static str)> {
+fn entries(analyzers: &[String], tasks: &[String], configs: &[RunConfigEntry]) -> Vec<(Picked, String, &'static str)> {
     let mut entries = Vec::new();
     for command in Command::ALL {
         entries.push((Picked::Command(command), command.label().to_string(), command.shortcut()));
         if command == Command::DebugProject {
-            for (index, name) in configs.iter().enumerate() {
+            for (index, RunConfigEntry { name, can_debug }) in configs.iter().enumerate() {
                 let picked = |debug| Picked::RunConfig { index, debug };
                 entries.push((picked(false), fg_i18n::msg::run_configuration(name), ""));
-                entries.push((picked(true), fg_i18n::msg::debug_configuration(name), ""));
+                if *can_debug {
+                    entries.push((picked(true), fg_i18n::msg::debug_configuration(name), ""));
+                }
             }
         }
         if command == Command::RunTests {
@@ -226,14 +236,13 @@ fn entries(analyzers: &[String], tasks: &[String], configs: &[String]) -> Vec<(P
 
 /// Draws the palette, returning whichever entry was picked this frame.
 /// `analyzers` are the display names of the contributed analyzers, `tasks`
-/// the labels of the project's extra tasks, `configs` the names of its run
-/// configurations.
+/// the labels of the project's extra tasks, `configs` its run configurations.
 pub fn show(
     ui: &egui::Ui,
     state: &mut CommandPaletteState,
     analyzers: &[String],
     tasks: &[String],
-    configs: &[String],
+    configs: &[RunConfigEntry],
 ) -> Option<Picked> {
     if !state.open {
         return None;

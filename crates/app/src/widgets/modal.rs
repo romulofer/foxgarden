@@ -34,6 +34,8 @@ pub fn show_modal<T, R>(
     // treatment because every modal has the same failure mode.
     let screen = ctx.content_rect();
     let max_size = egui::vec2(screen.width() * 0.9, screen.height() * 0.85);
+    let layers = |ctx: &egui::Context| ctx.memory(|memory| memory.areas().visible_layer_ids());
+    let before = layers(&ctx);
     let response = egui::Modal::new(egui::Id::new(id)).show(&ctx, |ui| {
         ui.set_max_size(max_size);
         egui::ScrollArea::both()
@@ -41,6 +43,16 @@ pub fn show_modal<T, R>(
             .show(ui, |ui| body(ui, &data))
             .inner
     });
+    // A menu or combo box that `body` just opened goes above the modal. A click
+    // that begins and ends in one frame raises both at once, and egui then
+    // keeps the order they had: a popup last seen before the modal was closed
+    // and opened again would stay behind it.
+    let modal = response.response.layer_id;
+    for popup in layers(&ctx) {
+        if popup.order == modal.order && popup != modal && !before.contains(&popup) {
+            ctx.set_sublayer(modal, popup);
+        }
+    }
     // Deliberately narrower than `ModalResponse::should_close` (which also
     // treats a backdrop click as a close) — only Escape was asked for, and
     // backdrop-click-to-close is a distinct UX decision this app hasn't

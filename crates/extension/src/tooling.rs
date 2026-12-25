@@ -1069,6 +1069,12 @@ impl BuildToolHandle {
         self.extension.test_command(self.id, project_root, filter)
     }
 
+    /// The process that hands `arguments` to the tool's own program (`clean
+    /// verify`). `None` when the tool runs no tasks.
+    pub fn task_command(&self, project_root: &Path, arguments: &[String]) -> Option<CommandSpec> {
+        self.extension.task_command(self.id, project_root, arguments)
+    }
+
     /// The process that launches the project's own program. `None` when the
     /// tool does not know how to run anything; `Err` when it does but
     /// something (classpath resolution, a missing root module) failed.

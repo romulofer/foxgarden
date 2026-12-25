@@ -41,7 +41,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use fg_core::{BuildProblem, BuildToolHandle, EditorState, LineCoverage, ProblemSeverity, RunConfig};
+use fg_core::{BuildProblem, BuildToolHandle, EditorState, LineCoverage, ProblemSeverity, RunConfig, RunConfigKind};
 use fg_extension::{CommandSpec, DebugTarget, LocalizedText, ProjectFix, ProjectTaskHandle};
 use fg_i18n::t;
 
@@ -307,6 +307,39 @@ impl BuildState {
         Ok(())
     }
 
+    /// Starts what `config` runs: the program, the tests or the build tool's
+    /// task, waiting for a debugger on `debug_port` when there is one.
+    pub fn start_config(
+        &mut self,
+        project_root: &Path,
+        tool: &BuildToolHandle,
+        config: RunConfig,
+        debug_port: Option<u16>,
+    ) -> std::io::Result<()> {
+        match config.kind {
+            RunConfigKind::Program => self.start_program(project_root, tool, config, debug_port),
+            RunConfigKind::Tests => self.start_tests(project_root, tool, &config, debug_port),
+            RunConfigKind::Task => self.start_config_task(project_root, tool, &config),
+        }
+    }
+
+    /// The build tool with the configuration's own arguments. What it prints
+    /// is read like a build's, relative paths against where it runs.
+    fn start_config_task(&mut self, project_root: &Path, tool: &BuildToolHandle, config: &RunConfig) -> std::io::Result<()> {
+        self.reset();
+        let mut spec = tool
+            .task_command(project_root, &fg_extension::split_arguments(&config.task))
+            .ok_or_else(|| std::io::Error::other(format!("{} runs no tasks", tool.display_name)))?;
+        if let Some(dir) = config.working_dir_in(project_root) {
+            spec.cwd = dir;
+        }
+        self.output_tool = Some(tool.clone());
+        self.output_root = Some(spec.cwd.clone());
+        self.spawn_process(with_env(spec, config).to_command())?;
+        self.stage = Some(Stage::Build);
+        Ok(())
+    }
+
     /// Starts a Run: the same compile command `start_build` uses, but
     /// `poll`'s own `Finished` handling chains into launching `config` via
     /// the tool's own launch command once (and only if) that compile succeeds —
@@ -318,22 +351,6 @@ impl BuildState {
     /// A tool with nothing to compile (an interpreter's) launches at once.
     /// Relative paths in a launched program's output are read against its
     /// working directory.
-    pub fn start_run(&mut self, project_root: &Path, tool: &BuildToolHandle, config: RunConfig) -> std::io::Result<()> {
-        self.start_program(project_root, tool, config, None)
-    }
-
-    /// [`Self::start_run`], with the program waiting for a debugger on
-    /// `debug_port`.
-    pub fn start_debug_run(
-        &mut self,
-        project_root: &Path,
-        tool: &BuildToolHandle,
-        config: RunConfig,
-        debug_port: u16,
-    ) -> std::io::Result<()> {
-        self.start_program(project_root, tool, config, Some(debug_port))
-    }
-
     fn start_program(
         &mut self,
         project_root: &Path,
@@ -362,66 +379,43 @@ impl BuildState {
     }
 
     /// Starts a Test: the tool's own test task (which already compiles
-    /// everything it needs, unlike Run — no chained second process here).
+    /// everything it needs, unlike Run — no chained second process here), or
+    /// where `config` names some tests its filtered one, which fails when the
+    /// tool cannot narrow a test run.
     /// `poll`'s own `Finished` handling summarizes the tool's own test
     /// report once this exits, regardless of exit status (a test
     /// failure makes the process itself exit non-zero, but the report is
     /// still written and is what actually answers "which tests failed",
     /// not the exit code).
-    pub fn start_test(&mut self, project_root: &Path, tool: &BuildToolHandle) -> std::io::Result<()> {
-        self.reset();
-        self.spawn_task(project_root, tool, fg_core::BuildTask::Test)?;
-        self.stage = Some(Stage::Test {
-            project_root: project_root.to_path_buf(),
-            tool: tool.clone(),
-            filter: None,
-        });
-        Ok(())
-    }
-
-    /// Starts a Test narrowed to `filter` (a class, or `class#method`), through
-    /// the tool's own filtered test command. Fails when the tool cannot narrow
-    /// a test run.
-    pub fn start_filtered_test(&mut self, project_root: &Path, tool: &BuildToolHandle, filter: &str) -> std::io::Result<()> {
-        self.reset();
-        let spec = tool
-            .test_command(project_root, filter)
-            .ok_or_else(|| std::io::Error::other(format!("{} cannot run a single test", tool.display_name)))?;
-        self.spawn_filtered_test(project_root, tool, filter, spec)
-    }
-
-    /// [`Self::start_filtered_test`], with the tests waiting for a debugger on
-    /// `debug_port`.
-    pub fn start_debug_test(
+    fn start_tests(
         &mut self,
         project_root: &Path,
         tool: &BuildToolHandle,
-        filter: &str,
-        debug_port: u16,
+        config: &RunConfig,
+        debug_port: Option<u16>,
     ) -> std::io::Result<()> {
         self.reset();
-        self.debugged = true;
-        let spec = tool
-            .debug_command(project_root, DebugTarget::Tests(filter), debug_port)
-            .unwrap_or_else(|| Err(cannot_debug(tool)))
-            .map_err(std::io::Error::other)?;
-        self.spawn_filtered_test(project_root, tool, filter, spec)
-    }
-
-    fn spawn_filtered_test(
-        &mut self,
-        project_root: &Path,
-        tool: &BuildToolHandle,
-        filter: &str,
-        spec: CommandSpec,
-    ) -> std::io::Result<()> {
+        self.debugged = debug_port.is_some();
+        let filter = Some(config.tests.trim()).filter(|tests| !tests.is_empty());
+        let spec = match (debug_port, filter) {
+            (Some(port), _) => tool
+                .debug_command(project_root, filter.map_or(DebugTarget::AllTests, DebugTarget::Tests), port)
+                .unwrap_or_else(|| Err(cannot_debug(tool))),
+            (None, Some(filter)) => tool
+                .test_command(project_root, filter)
+                .ok_or_else(|| format!("{} cannot run a single test", tool.display_name)),
+            (None, None) => tool
+                .command(project_root, fg_core::BuildTask::Test)
+                .ok_or_else(|| does_not_support(tool)),
+        }
+        .map_err(std::io::Error::other)?;
         self.output_tool = Some(tool.clone());
         self.output_root = Some(project_root.to_path_buf());
-        self.spawn_process(spec.to_command())?;
+        self.spawn_process(with_env(spec, config).to_command())?;
         self.stage = Some(Stage::Test {
             project_root: project_root.to_path_buf(),
             tool: tool.clone(),
-            filter: Some(filter.to_string()),
+            filter: filter.map(str::to_string),
         });
         Ok(())
     }
@@ -571,9 +565,7 @@ impl BuildState {
         tool: &BuildToolHandle,
         task: fg_core::BuildTask,
     ) -> std::io::Result<()> {
-        let spec = tool.command(project_root, task).ok_or_else(|| {
-            std::io::Error::other(format!("{} does not support this task", tool.display_name))
-        })?;
+        let spec = tool.command(project_root, task).ok_or_else(|| std::io::Error::other(does_not_support(tool)))?;
         self.output_tool = Some(tool.clone());
         self.output_root = Some(project_root.to_path_buf());
         self.spawn_process(spec.to_command())
@@ -849,7 +841,7 @@ fn program_command(
     config: &RunConfig,
     debug_port: Option<u16>,
 ) -> Result<CommandSpec, String> {
-    let run = config.to_run_spec();
+    let run = config.to_run_spec(project_root);
     match debug_port {
         Some(port) => tool
             .debug_command(project_root, DebugTarget::Program(&run), port)
@@ -858,6 +850,17 @@ fn program_command(
             .run_command(project_root, &run)
             .unwrap_or_else(|| Err(format!("{} cannot launch a program", tool.display_name))),
     }
+}
+
+/// `spec` with the configuration's environment variables, which win over the
+/// tool's own.
+fn with_env(mut spec: CommandSpec, config: &RunConfig) -> CommandSpec {
+    spec.env.extend(config.env.iter().cloned());
+    spec
+}
+
+fn does_not_support(tool: &BuildToolHandle) -> String {
+    format!("{} does not support this task", tool.display_name)
 }
 
 fn cannot_debug(tool: &BuildToolHandle) -> String {

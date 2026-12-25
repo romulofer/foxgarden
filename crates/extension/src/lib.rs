@@ -513,6 +513,8 @@ pub enum DebugTarget<'a> {
     Program(&'a RunSpec),
     /// The tests a filter names, as [`Extension::test_command`] runs them.
     Tests(&'a str),
+    /// All of the project's tests, as [`BuildTask::Test`] runs them.
+    AllTests,
 }
 
 /// Where a debug adapter reaches a program that is waiting for it.
@@ -606,6 +608,14 @@ pub trait Extension: Send + Sync {
     /// (`com.example.CalcTest#addIsBroken`). `None` when this extension does
     /// not own that tool or cannot narrow its test run.
     fn test_command(&self, _tool_id: &str, _project_root: &Path, _filter: &str) -> Option<CommandSpec> {
+        None
+    }
+
+    /// The process that hands `arguments` to the program of build tool
+    /// `tool_id`, as its command line takes them: Maven goals, Gradle tasks,
+    /// `run <script>` of a package manager. `None` when this extension does not
+    /// own that tool, or it runs no tasks.
+    fn task_command(&self, _tool_id: &str, _project_root: &Path, _arguments: &[String]) -> Option<CommandSpec> {
         None
     }
 

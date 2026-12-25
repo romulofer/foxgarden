@@ -384,6 +384,17 @@ pub struct ExternalTools {
 pub struct RunConfigs {
     pub heading: &'static str,
     pub new: &'static str,
+    /// What "New" makes: a configuration of a program, of tests or of a build
+    /// tool's task. `tests` and `task` are their fields' labels as well.
+    pub program: &'static str,
+    pub tests: &'static str,
+    pub task: &'static str,
+    pub task_hint: &'static str,
+    /// Nothing named: every test, also as a new configuration's name.
+    pub all_tests: &'static str,
+    /// Lists the tests of the open files.
+    pub choose_tests: &'static str,
+    pub no_tests_open: &'static str,
     pub duplicate: &'static str,
     pub name: &'static str,
     /// Placeholder examples shown in each empty field — a hint at the
@@ -549,6 +560,8 @@ pub struct Errors {
     /// root to resolve a classpath against, so nothing to run.
     pub no_project_open: &'static str,
     pub no_run_config: &'static str,
+    /// Debug, with the run configuration of a build tool's task chosen.
+    pub task_cannot_be_debugged: &'static str,
     pub no_dockerfile_detected: &'static str,
     pub no_compose_file_detected: &'static str,
     pub rename_empty_name: &'static str,
@@ -898,6 +911,13 @@ pub const PT_BR: Strings = Strings {
     run_configs: RunConfigs {
         heading: "Configurações de Execução",
         new: "+ Nova",
+        program: "Programa",
+        tests: "Testes",
+        task: "Tarefa",
+        task_hint: "clean verify, bootRun, run build",
+        all_tests: "Todos os testes",
+        choose_tests: "Escolher…",
+        no_tests_open: "Nenhum arquivo de teste aberto",
         duplicate: "Duplicar",
         name: "Nome",
         name_hint: "Minha Configuração",
@@ -1008,6 +1028,7 @@ pub const PT_BR: Strings = Strings {
         no_profiler: "Nenhuma extensão instalada oferece um profiler.",
         no_project_open: "Abra um projeto antes de executar — sem raiz não há classpath para resolver.",
         no_run_config: "Crie uma configuração de execução primeiro, em Executar > Editar Configurações…",
+        task_cannot_be_debugged: "A configuração escolhida é uma tarefa da ferramenta de build, que só pode ser executada (Ctrl+F5)",
         no_dockerfile_detected: "Nenhum Dockerfile encontrado na raiz do projeto.",
         no_compose_file_detected: "Nenhum arquivo compose.yaml/docker-compose.yml encontrado na raiz do projeto.",
         no_compiled_classes: "Nenhuma classe compilada encontrada. Execute Executar > Compilar primeiro.",
@@ -1374,6 +1395,13 @@ pub const EN_US: Strings = Strings {
     run_configs: RunConfigs {
         heading: "Run Configurations",
         new: "+ New",
+        program: "Program",
+        tests: "Tests",
+        task: "Task",
+        task_hint: "clean verify, bootRun, run build",
+        all_tests: "All tests",
+        choose_tests: "Choose…",
+        no_tests_open: "No test file is open",
         duplicate: "Duplicate",
         name: "Name",
         name_hint: "My Configuration",
@@ -1484,6 +1512,7 @@ pub const EN_US: Strings = Strings {
         no_profiler: "No installed extension offers a profiler.",
         no_project_open: "Open a project before running — with no root there is no classpath to resolve.",
         no_run_config: "Create a Run Configuration first, under Run > Edit Configurations…",
+        task_cannot_be_debugged: "The chosen configuration is a build tool task, which can only be run (Ctrl+F5)",
         no_dockerfile_detected: "No Dockerfile found at the project root.",
         no_compose_file_detected: "No compose.yaml/docker-compose.yml found at the project root.",
         no_compiled_classes: "No compiled classes found. Run Run > Build first.",

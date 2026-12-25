@@ -1135,3 +1135,11 @@ fn resolve_pending_navigation_clamps_a_byte_offset_stale_past_the_buffers_curren
     assert_eq!(char_offset, state.open_tabs[index].buffer.len_chars());
     assert!(pending_navigation.is_none(), "resolving clears the pending navigation");
 }
+
+#[test]
+fn failed_tests_run_again_with_the_variables_of_the_run_they_failed_in() {
+    let env = vec![("PROFILE".to_string(), "ci".to_string())];
+    let ran = fg_core::RunConfig { env: env.clone(), ..fg_core::RunConfig::of_tests("All tests", "") };
+    let Launch::Config(again) = Launch::Config(ran).of_failed_tests("a.B#c".to_string()) else { panic!("a configuration") };
+    assert_eq!(again, fg_core::RunConfig { env, ..fg_core::RunConfig::of_tests("", "a.B#c") });
+}

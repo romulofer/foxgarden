@@ -79,10 +79,13 @@ fn project_tasks_follow_the_analyzers() {
 
 #[test]
 fn a_run_configuration_is_run_or_debugged_from_the_palette() {
-    let entries = entries(&[], &[], &["dev".to_string(), "prod".to_string()]);
+    let config = |name: &str, can_debug| RunConfigEntry { name: name.to_string(), can_debug };
+    let entries = entries(&[], &[], &[config("dev", true), config("prod", true), config("verify", false)]);
     let project = entries.iter().position(|(picked, ..)| *picked == Picked::Command(Command::DebugProject)).unwrap();
     assert_eq!(entries[project + 1].1, fg_i18n::msg::run_configuration("dev"));
     assert_eq!(entries[project + 1].0, Picked::RunConfig { index: 0, debug: false });
     assert_eq!(entries[project + 4].1, fg_i18n::msg::debug_configuration("prod"));
     assert_eq!(entries[project + 4].0, Picked::RunConfig { index: 1, debug: true });
+    assert_eq!(entries[project + 5].0, Picked::RunConfig { index: 2, debug: false });
+    assert_eq!(entries[project + 6].0, Picked::Command(Command::ALL[project + 1]), "a task is not debugged");
 }

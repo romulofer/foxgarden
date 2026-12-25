@@ -1,6 +1,7 @@
-use fg_core::RunConfig;
+use fg_core::{RunConfig, RunConfigKind};
+use fg_i18n::t;
 
-use super::{EntryPoint, new_config};
+use super::{EntryPoint, TestChoice, choose_tests, name_the_unnamed, new_config, title};
 
 fn entry(label: &str, main_class: &str) -> EntryPoint {
     EntryPoint {
@@ -43,4 +44,31 @@ fn a_taken_name_gets_a_number() {
 #[test]
 fn with_no_entry_point_a_new_configuration_is_empty() {
     assert_eq!(new_config(&[], &[]), RunConfig::default());
+}
+
+#[test]
+fn chosen_tests_name_the_configuration_until_the_user_does() {
+    let choice = |label: &str, filter: &str| TestChoice { label: label.to_owned(), filter: filter.to_owned(), is_file: false };
+    let choices = [choice("adds", "a.B#adds"), choice("subtracts", "a.B#subtracts")];
+    let mut configs = [RunConfig::of_tests("adds", ""), RunConfig::of_tests(t().run_configs.all_tests, "")];
+
+    choose_tests(&mut configs, 1, &choices, &choices[0]);
+    assert_eq!((configs[1].name.as_str(), configs[1].tests.as_str()), ("adds (2)", "a.B#adds"));
+    choose_tests(&mut configs, 1, &choices, &choices[1]);
+    assert_eq!((configs[1].name.as_str(), configs[1].tests.as_str()), ("subtracts", "a.B#subtracts"));
+
+    configs[1].name = "Slow one".to_owned();
+    choose_tests(&mut configs, 1, &choices, &choices[0]);
+    assert_eq!((configs[1].name.as_str(), configs[1].tests.as_str()), ("Slow one", "a.B#adds"));
+}
+
+/// The chosen one is known by its name, so two may not share an empty one.
+#[test]
+fn a_configuration_without_a_name_gets_one_of_what_it_runs() {
+    let task = |task: &str| RunConfig { kind: RunConfigKind::Task, task: task.to_owned(), ..RunConfig::default() };
+    let mut configs = [task("verify"), task("verify"), RunConfig::of_tests("", ""), RunConfig::default()];
+    name_the_unnamed(&mut configs);
+    let names: Vec<&str> = configs.iter().map(|config| config.name.as_str()).collect();
+    assert_eq!(names, ["verify", "verify (2)", t().run_configs.all_tests, ""]);
+    assert_eq!(title(&configs[3]), t().run_configs.unnamed);
 }

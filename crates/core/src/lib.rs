@@ -54,7 +54,7 @@ pub use project_config::{
     ProjectConfig, load_project_config, parse_project_config, relative_language_server_root, save_project_config, serialize_project_config,
 };
 pub use run_config::{
-    RunConfig, chosen_run_config, load_run_configs, parse_run_configs, run_config_for, save_run_configs,
+    RunConfig, RunConfigKind, chosen_run_config, load_run_configs, parse_run_configs, run_config_for, save_run_configs,
     serialize_run_configs,
 };
 pub use scaffold::write_scaffold;

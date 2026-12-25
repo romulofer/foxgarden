@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use fg_core::{ClosedBreakpoints, EditorState, Language};
+use fg_core::{ClosedBreakpoints, EditorState, Language, RunConfigKind};
 use fg_i18n::{msg, t};
 use notify::Watcher;
 use ropey::Rope;
@@ -794,12 +794,21 @@ fn sync_watched_dirs(
 /// What a run in the build panel starts.
 #[derive(Clone)]
 enum Launch {
-    Program(fg_core::RunConfig),
-    /// The tests this filter names (`Extension::test_command`).
-    Tests(String),
-    AllTests,
+    /// A run configuration, or what a ▶ or the Run menu runs without one.
+    Config(fg_core::RunConfig),
     /// One of the project's extra tasks.
     Task(fg_extension::ProjectTaskHandle),
+}
+
+impl Launch {
+    /// The tests `filter` names, which failed in this run: with its variables.
+    fn of_failed_tests(self, filter: String) -> Self {
+        let env = match self {
+            Launch::Config(config) => config.env,
+            Launch::Task(_) => Vec::new(),
+        };
+        Launch::Config(fg_core::RunConfig { env, ..fg_core::RunConfig::of_tests("", filter) })
+    }
 }
 
 /// The last `Launch`, to be started once more.
@@ -1856,7 +1865,7 @@ impl FoxGardenApp {
     }
 
     /// Starts what was run last once more, or only the tests `failed` names of
-    /// it. A program goes by its run configuration as that is now.
+    /// it. It goes by its run configuration as that is now.
     fn run_again(&mut self, ctx: &egui::Context, failed: Option<String>) {
         if !self.can_run_again() {
             return;
@@ -1864,15 +1873,17 @@ impl FoxGardenApp {
         let Some(LastLaunch { root, tool, mut what, debug }) = self.last_launch.clone() else {
             return;
         };
-        if let Some(filter) = failed {
-            what = Launch::Tests(filter);
-        }
-        if let Launch::Program(config) = &mut what {
+        if let Launch::Config(config) = &mut what {
             let saved = fg_core::load_run_configs(&root).unwrap_or_default();
-            let same = |other: &&fg_core::RunConfig| other.name == config.name && other.main_class == config.main_class;
+            let same = |other: &&fg_core::RunConfig| {
+                other.name == config.name && other.kind == config.kind && other.target() == config.target()
+            };
             if let Some(current) = saved.iter().find(same) {
                 *config = current.clone();
             }
+        }
+        if let Some(filter) = failed {
+            what = what.of_failed_tests(filter);
         }
         self.launch(ctx, &root, &tool, what, debug);
     }
@@ -1917,7 +1928,7 @@ impl FoxGardenApp {
             config = Some(only.to_config());
         }
         match (tool, config) {
-            (Some(tool), Some(config)) => self.launch(ctx, &root, &tool, Launch::Program(config), debug),
+            (Some(tool), Some(config)) => self.launch(ctx, &root, &tool, Launch::Config(config), debug),
             (Some(_), None) => crate::errors::report(&mut self.last_error, t().errors.no_run_config.to_string()),
             (None, _) => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
         }
@@ -1931,10 +1942,17 @@ impl FoxGardenApp {
             Vec::new()
         });
         let chosen = self.state.chosen_run_configs.get(root).map(String::as_str);
-        fg_core::run_config_for(&configs, chosen, &target.entry_point).cloned().unwrap_or_else(|| fg_core::RunConfig {
-            name: target.label.clone(),
-            main_class: target.entry_point.clone(),
-            ..fg_core::RunConfig::default()
+        let kind = match target.kind {
+            fg_extension::RunKind::Main => RunConfigKind::Program,
+            fg_extension::RunKind::Test | fg_extension::RunKind::SingleTest => RunConfigKind::Tests,
+        };
+        fg_core::run_config_for(&configs, chosen, kind, &target.entry_point).cloned().unwrap_or_else(|| match kind {
+            RunConfigKind::Tests => fg_core::RunConfig::of_tests(&target.label, &target.entry_point),
+            _ => fg_core::RunConfig {
+                name: target.label.clone(),
+                main_class: target.entry_point.clone(),
+                ..fg_core::RunConfig::default()
+            },
         })
     }
 
@@ -1982,6 +2000,9 @@ impl FoxGardenApp {
         what: Launch,
         debug: bool,
     ) {
+        if debug && matches!(&what, Launch::Config(config) if config.kind == RunConfigKind::Task) {
+            return crate::errors::report(&mut self.last_error, t().errors.task_cannot_be_debugged.to_string());
+        }
         self.last_launch =
             Some(LastLaunch { root: root.to_path_buf(), tool: tool.clone(), what: what.clone(), debug });
         let debug_port = if debug {
@@ -1999,13 +2020,9 @@ impl FoxGardenApp {
         };
         self.save_before_build(ctx);
         let build = &mut self.build_state;
-        let started = match (what, debug_port) {
-            (Launch::Program(config), None) => build.start_run(root, tool, config),
-            (Launch::Program(config), Some(port)) => build.start_debug_run(root, tool, config, port),
-            (Launch::Tests(filter), None) => build.start_filtered_test(root, tool, &filter),
-            (Launch::Tests(filter), Some(port)) => build.start_debug_test(root, tool, &filter, port),
-            (Launch::AllTests, _) => build.start_test(root, tool),
-            (Launch::Task(task), _) => build.start_task(tool, &task),
+        let started = match what {
+            Launch::Config(config) => build.start_config(root, tool, config, debug_port),
+            Launch::Task(task) => build.start_task(tool, &task),
         };
         match started {
             Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),
@@ -2655,14 +2672,20 @@ impl eframe::App for FoxGardenApp {
             .flatten()
             .map(|task| task.task.label.clone())
             .collect();
-        let config_names: Vec<String> =
-            self.palette_run_configs.iter().map(|config| run_configs::title(config).to_string()).collect();
+        let run_configs: Vec<crate::panels::command_palette::RunConfigEntry> = self
+            .palette_run_configs
+            .iter()
+            .map(|config| crate::panels::command_palette::RunConfigEntry {
+                name: run_configs::title(config).to_string(),
+                can_debug: config.kind != RunConfigKind::Task,
+            })
+            .collect();
         let picked = crate::panels::command_palette::show(
             ui,
             &mut self.command_palette,
             &analyzer_names,
             &task_labels,
-            &config_names,
+            &run_configs,
         );
         match picked {
             Some(crate::panels::command_palette::Picked::Command(command)) => {
@@ -3082,6 +3105,7 @@ impl eframe::App for FoxGardenApp {
                 .open(
                     &root,
                     run_configs::entry_points(&self.state, &self.parsers),
+                    run_configs::test_choices(&self.state, &self.parsers),
                     self.state.chosen_run_configs.get(&root).map(String::as_str),
                 )
         {
@@ -3124,7 +3148,7 @@ impl eframe::App for FoxGardenApp {
             && let Some(root) = self.state.project.as_ref().map(|p| p.root.clone())
         {
             match self.state.languages.detect_build_tool(&root) {
-                Some(tool) => self.launch(ui.ctx(), &root, &tool, Launch::AllTests, false),
+                Some(tool) => self.launch(ui.ctx(), &root, &tool, Launch::Config(fg_core::RunConfig::of_tests("", "")), false),
                 None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
             }
         }
@@ -3542,12 +3566,7 @@ impl eframe::App for FoxGardenApp {
             match self.state.project.as_ref().map(|p| p.root.clone()) {
                 Some(root) => match self.state.languages.detect_build_tool_of(&root, &entry.extension_id) {
                     Some(tool) => {
-                        let launch = match entry.target.kind {
-                            syntax::RunKind::Main => Launch::Program(self.config_of_marker(&root, &entry.target)),
-                            syntax::RunKind::Test | syntax::RunKind::SingleTest => {
-                                Launch::Tests(entry.target.entry_point.clone())
-                            }
-                        };
+                        let launch = Launch::Config(self.config_of_marker(&root, &entry.target));
                         self.launch(ui.ctx(), &root, &tool, launch, debug);
                     }
                     None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),

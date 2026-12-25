@@ -63,3 +63,52 @@ fn no_escape_event_leaves_the_modal_open() {
 fn a_closed_modal_guard_short_circuits_to_none_even_with_escape_queued() {
     assert_eq!(run_modal(None, false, vec![escape_event()]), None);
 }
+
+/// A tap presses and releases in one frame, which raises the modal and the menu
+/// it opens at once.
+#[test]
+fn a_menu_opened_in_a_modal_shown_again_is_above_it() {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let frame = |open: bool, events: Vec<egui::Event>| {
+        let (mut button, mut item) = (egui::Rect::NOTHING, None);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input, |ui| {
+            show_modal(ui, "test_modal", open.then_some(()), |ui, ()| {
+                ui.set_min_size(egui::vec2(300.0, 200.0));
+                let menu = ui.menu_button("menu", |ui| ui.button("item").interact_rect);
+                button = menu.response.rect;
+                item = menu.inner;
+            });
+        });
+        (button, item)
+    };
+    let tap = |pos: egui::Pos2| {
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        vec![egui::Event::PointerMoved(pos), press(true), press(false)]
+    };
+
+    for time in ["first", "second"] {
+        frame(true, vec![]);
+        let (button, _) = frame(true, vec![]);
+        frame(true, vec![egui::Event::PointerMoved(button.center())]);
+        frame(true, tap(button.center()));
+        frame(true, vec![]);
+        let (_, item) = frame(true, vec![]);
+        let at = item.expect("the menu is open").center();
+        let layer = ctx.layer_id_at(at).expect("something is there");
+        assert_ne!(layer.id, egui::Id::new("test_modal"), "the {time} time");
+        frame(true, tap(button.center()));
+        frame(false, vec![]);
+        frame(false, vec![]);
+    }
+}

@@ -11,6 +11,7 @@ fn sample() -> RunConfig {
             ("PORT".to_string(), "8080".to_string()),
         ],
         working_dir: Some(PathBuf::from("/home/user/project")),
+        ..RunConfig::default()
     }
 }
 
@@ -126,9 +127,41 @@ fn the_chosen_configuration_is_the_one_of_that_name_else_the_first() {
 #[test]
 fn a_main_class_runs_by_the_chosen_configuration_if_that_is_of_it() {
     let configs = [named("seed", "a.Seeder"), named("dev", "a.App"), named("prod", "a.App")];
-    let name = |chosen, main_class| run_config_for(&configs, chosen, main_class).map(|config| config.name.as_str());
+    let name = |chosen, main_class| run_config_for(&configs, chosen, RunConfigKind::Program, main_class).map(|config| config.name.as_str());
     assert_eq!(name(Some("prod"), "a.App"), Some("prod"));
     assert_eq!(name(Some("seed"), "a.App"), Some("dev"));
     assert_eq!(name(None, "a.Seeder"), Some("seed"));
     assert_eq!(name(None, "a.Other"), None);
+}
+
+#[test]
+fn a_test_filter_runs_by_the_configuration_of_those_tests_and_no_other_kind() {
+    let configs = [named("app", "a.B"), RunConfig::of_tests("all", ""), RunConfig::of_tests("b", "a.B")];
+    let name = |kind, target| run_config_for(&configs, None, kind, target).map(|config| config.name.as_str());
+    assert_eq!(name(RunConfigKind::Tests, "a.B"), Some("b"));
+    assert_eq!(name(RunConfigKind::Program, "a.B"), Some("app"));
+    assert_eq!(name(RunConfigKind::Tests, "a.C"), None);
+}
+
+#[test]
+fn tests_and_tasks_round_trip_and_a_program_is_written_as_before() {
+    let task = RunConfig {
+        name: "Verify".to_string(),
+        kind: RunConfigKind::Task,
+        task: "clean verify".to_string(),
+        ..RunConfig::default()
+    };
+    let configs = vec![RunConfig::of_tests("Failing", "a.js\nadds|subtracts"), task];
+    assert_eq!(parse_run_configs(&serialize_run_configs(&configs)).unwrap(), configs);
+
+    let program = serialize_run_configs(&[sample()]);
+    assert!(!["kind", "tests", "task"].iter().any(|key| program.contains(&format!("\"{key}\""))), "{program}");
+}
+
+#[test]
+fn a_relative_working_directory_is_the_projects() {
+    let mut config = sample();
+    assert_eq!(config.working_dir_in(Path::new("/p")), Some(PathBuf::from("/home/user/project")));
+    config.working_dir = Some(PathBuf::from("api"));
+    assert_eq!(config.to_run_spec(Path::new("/p")).working_dir, Some(PathBuf::from("/p/api")));
 }

@@ -306,6 +306,7 @@ fn a_new_run_configuration_is_filled_in_from_the_projects_main_class() {
     app.menu(t().menu.run, t().menu.edit_configurations);
 
     app.click(t().run_configs.new);
+    app.click(t().run_configs.program);
     app.click(t().common.close);
 
     let saved = app.on_disk(".foxgarden/run_configs.json");

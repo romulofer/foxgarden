@@ -2,8 +2,22 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// What a [`RunConfig`] runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunConfigKind {
+    /// The project's own program, from `main_class`.
+    #[default]
+    Program,
+    /// The tests `tests` names.
+    Tests,
+    /// The build tool, with `task` as its command line.
+    Task,
+}
+
 /// A named "how to run this project" configuration — main class, VM/
-/// program args, environment variables, working directory. Stored
+/// program args, environment variables, working directory, or what tests or
+/// build tool task to run. Stored
 /// per-project (`.foxgarden/run_configs.json` under the project root, see
 /// `load_run_configs`/`save_run_configs`), not in this app's own
 /// `eframe::Storage` settings: a teammate opening the same project
@@ -18,7 +32,16 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct RunConfig {
     pub name: String,
+    #[serde(skip_serializing_if = "is_program")]
+    pub kind: RunConfigKind,
     pub main_class: String,
+    /// The filter the build tool's test run takes, in its own notation (a run
+    /// marker's entry point). Empty for all of the project's tests.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tests: String,
+    /// What follows the build tool's name on its command line (`clean verify`).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub task: String,
     pub vm_args: String,
     pub program_args: String,
     /// `(key, value)` pairs, in the order they were added.
@@ -29,16 +52,40 @@ pub struct RunConfig {
     pub working_dir: Option<PathBuf>,
 }
 
+fn is_program(kind: &RunConfigKind) -> bool {
+    *kind == RunConfigKind::Program
+}
+
 impl RunConfig {
+    /// The tests `filter` names, all of them when it is empty.
+    pub fn of_tests(name: impl Into<String>, filter: impl Into<String>) -> Self {
+        Self { name: name.into(), kind: RunConfigKind::Tests, tests: filter.into(), ..Self::default() }
+    }
+
+    /// What it runs: the main class, the test filter or the task.
+    pub fn target(&self) -> &str {
+        match self.kind {
+            RunConfigKind::Program => &self.main_class,
+            RunConfigKind::Tests => &self.tests,
+            RunConfigKind::Task => &self.task,
+        }
+    }
+
+    /// The directory it runs in, for a project at `project_root`. A relative
+    /// one is the project's, wherever a teammate has it.
+    pub fn working_dir_in(&self, project_root: &Path) -> Option<PathBuf> {
+        self.working_dir.as_ref().map(|dir| project_root.join(dir))
+    }
+
     /// The subset a build tool's extension needs to assemble a real launch —
     /// everything but this config's own name, which is editor bookkeeping.
-    pub fn to_run_spec(&self) -> fg_extension::RunSpec {
+    pub fn to_run_spec(&self, project_root: &Path) -> fg_extension::RunSpec {
         fg_extension::RunSpec {
             entry_point: self.main_class.clone(),
             vm_args: self.vm_args.clone(),
             program_args: self.program_args.clone(),
             env: self.env.clone(),
-            working_dir: self.working_dir.clone(),
+            working_dir: self.working_dir_in(project_root),
         }
     }
 }
@@ -49,11 +96,16 @@ pub fn chosen_run_config(configs: &[RunConfig], chosen: Option<&str>) -> Option<
     named.or((!configs.is_empty()).then_some(0))
 }
 
-/// The one of `configs` that runs `main_class`: the chosen one when it does,
-/// else the first that does.
-pub fn run_config_for<'a>(configs: &'a [RunConfig], chosen: Option<&str>, main_class: &str) -> Option<&'a RunConfig> {
+/// The one of `configs` that runs `target`, a main class or a test filter: the
+/// chosen one when it does, else the first that does.
+pub fn run_config_for<'a>(
+    configs: &'a [RunConfig],
+    chosen: Option<&str>,
+    kind: RunConfigKind,
+    target: &str,
+) -> Option<&'a RunConfig> {
     let chosen = chosen_run_config(configs, chosen).map(|index| &configs[index]);
-    chosen.into_iter().chain(configs).find(|config| config.main_class == main_class)
+    chosen.into_iter().chain(configs).find(|config| config.kind == kind && config.target() == target)
 }
 
 /// `PathBuf`'s own `serde` impl rejects a non-UTF-8 path (real, if rare, on

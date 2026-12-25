@@ -198,7 +198,7 @@ fn a_launched_programs_relative_error_paths_resolve_against_its_working_director
     let tool = registry.build_tool("echo").unwrap();
 
     let mut state = BuildState::default();
-    state.start_run(&root, &tool, RunConfig::default()).unwrap();
+    state.start_config(&root, &tool, RunConfig::default(), None).unwrap();
     while state.running() {
         state.poll();
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -295,7 +295,7 @@ fn a_failed_build_offers_what_would_make_it_succeed() {
     state.start_build(&root, &tool).unwrap();
     finish(&mut state);
     assert!(state.fixes.is_empty(), "the build went through");
-    state.start_run(&root, &tool, RunConfig::default()).unwrap();
+    state.start_config(&root, &tool, RunConfig::default(), None).unwrap();
     finish(&mut state);
     assert_eq!((state.last_success, state.fixes.len()), (Some(false), 0), "the program failed, not its build");
     state.start_rebuild(&root, &tool).unwrap();
@@ -327,7 +327,7 @@ fn a_run_with_no_compile_step_launches_the_file_through_the_projects_interpreter
     };
 
     let mut state = BuildState::default();
-    state.start_run(&root, &tool, config).unwrap();
+    state.start_config(&root, &tool, config, None).unwrap();
     assert!(state.is_run_running() || state.last_success.is_some());
     while state.running() {
         state.poll();
@@ -366,7 +366,7 @@ fn a_python_test_runs_pytest_on_its_node_id_and_ends_with_the_summary_of_its_rep
     let tool = registry.detect_build_tool(&root).expect("a Python project");
 
     let mut state = BuildState::default();
-    state.start_filtered_test(&root, &tool, "/p/test_calc.py::TestCalc::test_adds").unwrap();
+    state.start_config(&root, &tool, RunConfig::of_tests("", "/p/test_calc.py::TestCalc::test_adds"), None).unwrap();
     while state.running() {
         state.poll();
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -409,7 +409,7 @@ fn a_javascript_test_ends_with_the_summary_of_the_report_its_runner_wrote() {
     let tool = registry.detect_build_tool(&root).expect("a Node project");
 
     let mut state = BuildState::default();
-    state.start_filtered_test(&root, &tool, "/p/calc.test.js::Calc::adds").unwrap();
+    state.start_config(&root, &tool, RunConfig::of_tests("", "/p/calc.test.js::Calc::adds"), None).unwrap();
     while state.running() {
         state.poll();
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -474,7 +474,7 @@ fn a_debugged_program_is_compiled_first_and_told_where_its_debugger_is() {
     let config = RunConfig { main_class: "Main".to_string(), ..RunConfig::default() };
 
     let mut state = BuildState::default();
-    state.start_debug_run(dir.path(), &tool, config, 45871).unwrap();
+    state.start_config(dir.path(), &tool, config, Some(45871)).unwrap();
     assert!(state.is_debug_running());
     while state.running() {
         state.poll();
@@ -486,7 +486,7 @@ fn a_debugged_program_is_compiled_first_and_told_where_its_debugger_is() {
     // Working out the launch (Maven again, for a real one) must not hold up the
     // frame, and Stop meanwhile must keep the program from starting.
     let config = RunConfig { main_class: "Slow".to_string(), ..RunConfig::default() };
-    state.start_debug_run(dir.path(), &tool, config, 45871).unwrap();
+    state.start_config(dir.path(), &tool, config, Some(45871)).unwrap();
     while !matches!(state.stage, Some(Stage::RunResolving)) {
         let polled = std::time::Instant::now();
         state.poll();
@@ -500,7 +500,7 @@ fn a_debugged_program_is_compiled_first_and_told_where_its_debugger_is() {
     state.poll();
     assert_eq!(state.output(), "compiling\n", "the stopped program never started");
 
-    assert!(state.start_debug_test(dir.path(), &tool, "a.B", 45871).is_err(), "this tool debugs no tests");
+    assert!(state.start_config(dir.path(), &tool, RunConfig::of_tests("", "a.B"), Some(45871)).is_err(), "this tool debugs no tests");
     state.start_build(dir.path(), &tool).unwrap();
     assert!(!state.is_debug_running(), "a build is not the debugger's program");
 }
@@ -537,7 +537,7 @@ exit 1
     };
 
     let mut state = BuildState::default();
-    state.start_test(&root, &tool).unwrap();
+    state.start_config(&root, &tool, RunConfig::of_tests("", ""), None).unwrap();
     finish(&mut state);
     let mut harness = egui_kittest::Harness::new_ui_state(
         |ui, (state, clicked): &mut (BuildState, Option<BuildPanelAction>)| {
@@ -556,12 +556,12 @@ exit 1
     assert_eq!(harness.state().1, Some(BuildPanelAction::RunAgain));
 
     let state = &mut harness.state_mut().0;
-    state.start_filtered_test(&root, &tool, "a.CalcTest#adds").unwrap();
+    state.start_config(&root, &tool, RunConfig::of_tests("", "a.CalcTest#adds"), None).unwrap();
     finish(state);
     assert!(state.output().contains("Tests: 1 total, 0 passed, 1 failed"), "{}", state.output());
 
     std::fs::write(root.join("broken"), "").unwrap();
-    state.start_test(&root, &tool).unwrap();
+    state.start_config(&root, &tool, RunConfig::of_tests("", ""), None).unwrap();
     finish(state);
     assert!(!state.output().contains("Tests:"), "no results of an earlier run: {}", state.output());
     harness.run();
@@ -589,7 +589,7 @@ exit 1
     std::fs::set_permissions(&jest, std::fs::Permissions::from_mode(0o755)).unwrap();
     let tool = fg_languages::builtin_registry().detect_build_tool(&root).unwrap();
     let mut state = BuildState::default();
-    state.start_filtered_test(&root, &tool, &test.display().to_string()).unwrap();
+    state.start_config(&root, &tool, RunConfig::of_tests("", test.display().to_string()), None).unwrap();
     while state.running() {
         state.poll();
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -598,4 +598,44 @@ exit 1
     let (filter, count) = state.failed_tests.clone().unwrap();
     assert_eq!(count, 1);
     assert!(filter.starts_with(&format!("{}\n", test.display())), "{filter}");
+}
+
+/// With `mvnw` standing in for Maven.
+#[cfg(unix)]
+#[test]
+fn a_configuration_of_a_task_or_of_tests_reaches_the_build_tool_with_its_variables() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = test_support::tempdir();
+    let root = dir.path().canonicalize().unwrap();
+    test_support::write_file(&root, "pom.xml", "<project/>");
+    std::fs::create_dir(root.join("api")).unwrap();
+    let maven = test_support::write_file(&root, "mvnw", "#!/bin/sh\necho \"$PROFILE in $PWD: $@\"\n");
+    std::fs::set_permissions(&maven, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let tool = fg_languages::builtin_registry().detect_build_tool(&root).unwrap();
+    let env = vec![("PROFILE".to_string(), "ci".to_string())];
+    let output = |config: RunConfig| {
+        let mut state = BuildState::default();
+        state.start_config(&root, &tool, config, None).unwrap();
+        while state.running() {
+            state.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(state.last_success, Some(true));
+        state.output()
+    };
+
+    let task = RunConfig {
+        kind: RunConfigKind::Task,
+        task: "verify -Dgreeting='hi there'".to_string(),
+        env: env.clone(),
+        working_dir: Some(PathBuf::from("api")),
+        ..RunConfig::default()
+    };
+    assert_eq!(output(task), format!("ci in {}: -B verify -Dgreeting=hi there\n", root.join("api").display()));
+
+    let all = RunConfig { env: env.clone(), ..RunConfig::of_tests("", " ") };
+    assert_eq!(output(all), format!("ci in {}: -B test\n", root.display()));
+    let one = output(RunConfig { env, ..RunConfig::of_tests("", "a.B#c") });
+    assert!(one.starts_with("ci in ") && one.contains("-Dtest=a.B#c"), "{one}");
 }

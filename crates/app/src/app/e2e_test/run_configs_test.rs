@@ -4,7 +4,7 @@
 
 use super::common_test::E2e;
 use egui::{Key, Modifiers};
-use fg_core::{Breakpoint, Breakpoints};
+use fg_core::{Breakpoint, Breakpoints, RunConfigKind};
 use fg_i18n::{msg, t};
 
 const CONFIGS: &str = r#"[
@@ -77,7 +77,7 @@ fn the_last_run_starts_again_with_its_configuration_as_it_is_now() {
 
     let mut app = E2e::launch(&[("App.java", APP), (FILE, CONFIGS), ("pom.xml", POM), ("mvnw", "")]);
     let arguments = |app: &E2e| match app.app().last_launch.as_ref().map(|last| &last.what) {
-        Some(Launch::Program(config)) => Some(config.program_args.clone()),
+        Some(Launch::Config(config)) => Some(config.program_args.clone()),
         _ => None,
     };
     let failed = msg::failed_to_start_build("");
@@ -96,7 +96,46 @@ fn the_last_run_starts_again_with_its_configuration_as_it_is_now() {
     assert_eq!(arguments(&app).as_deref(), Some("--other"));
 
     app.menu(t().menu.run, t().menu.run_tests);
-    assert!(matches!(app.app().last_launch.as_ref().unwrap().what, Launch::AllTests));
+    let all_tests = fg_core::RunConfig::of_tests("", "");
+    assert!(matches!(&app.app().last_launch.as_ref().unwrap().what, Launch::Config(config) if *config == all_tests));
+}
+
+const CALC_TEST: &str = "package a;\n\nimport org.junit.jupiter.api.Test;\n\nclass CalcTest {\n    @Test\n    void adds() {\n    }\n}\n";
+
+#[test]
+fn a_configuration_of_an_open_files_tests_is_made_in_the_dialog() {
+    let mut app = E2e::launch(&[("CalcTest.java", CALC_TEST), ("pom.xml", POM)]);
+    app.click_tree("CalcTest.java");
+
+    app.menu(t().menu.run, t().menu.edit_configurations);
+    app.click(t().run_configs.new);
+    app.click(t().run_configs.tests);
+    app.click(t().run_configs.choose_tests);
+    // Indented below its file.
+    app.click("    adds");
+    app.click(t().common.close);
+
+    let saved = fg_core::parse_run_configs(&app.on_disk(FILE)).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!((saved[0].kind, saved[0].tests.as_str()), (RunConfigKind::Tests, "a.CalcTest#adds"));
+    assert!(saved[0].name.contains("adds"), "{:?}", saved[0]);
+}
+
+/// Shown by the toast of a wrapper that may not be executed.
+#[cfg(unix)]
+#[test]
+fn a_task_is_run_by_the_build_tool_and_never_debugged() {
+    let task = r#"[{ "name": "Verify", "kind": "task", "task": "clean verify" }]"#;
+    let mut app = E2e::launch(&[("App.java", APP), (FILE, task), ("pom.xml", POM), ("mvnw", "")]);
+
+    app.press(Modifiers::NONE, Key::F5);
+    assert!(app.shows_containing(t().errors.task_cannot_be_debugged));
+    assert!(app.app().last_launch.is_none());
+
+    app.dismiss_toasts();
+    app.press(Modifiers::COMMAND, Key::F5);
+    assert!(app.shows_containing(&msg::failed_to_start_build("")));
+    assert!(app.app().last_launch.is_some());
 }
 
 #[test]

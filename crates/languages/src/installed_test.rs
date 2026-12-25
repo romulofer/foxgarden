@@ -444,6 +444,8 @@ read line
 case "$line" in
   *'"method":"build_command"'*) echo '{"result":{"program":"make","args":["all"],"env":[["CI","1"]]}}' ;;
   *'"method":"test_command"'*) echo '{"result":null}' ;;
+  *'"method":"task_command"'*'"arguments":["dist","-j2"]'*) echo '{"result":{"program":"make","args":["dist","-j2"]}}' ;;
+  *'"arguments":["dist","-j2"]'*'"method":"task_command"'*) echo '{"result":{"program":"make","args":["dist","-j2"]}}' ;;
   *'"method":"run_command"'*) echo '{"error":"no target named main"}' ;;
   *'"method":"test_results"'*) echo '{"result":[{"classname":"a","name":"ok","outcome":"passed"},{"classname":"a","name":"bad","outcome":"failed","detail":"boom"},{"classname":"a","name":"odd","outcome":"flaky"}]}' ;;
   *'"method":"runtime_classpath"'*) echo '{"error":"no jar for lib"}' ;;
@@ -476,6 +478,9 @@ esac
         assert_eq!(build.env, vec![("CI".to_string(), "1".to_string())]);
 
         assert_eq!(extension.test_command("make", project, "t"), None, "null is no command");
+        let arguments = ["dist".to_string(), "-j2".to_string()];
+        assert_eq!(extension.task_command("make", project, &arguments).unwrap().args, arguments);
+        assert_eq!(extension.task_command("maven", project, &arguments), None, "another extension's tool");
         let run = extension.run_command("make", project, &RunSpec::default());
         assert_eq!(run, Some(Err("no target named main".to_string())), "a failed run says why");
     }

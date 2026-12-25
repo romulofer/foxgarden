@@ -613,6 +613,13 @@ impl Extension for InstalledExtension {
         reply.map(|command| command.into_spec(project_root))
     }
 
+    fn task_command(&self, tool_id: &str, project_root: &Path, arguments: &[String]) -> Option<CommandSpec> {
+        let process = self.process_for_tool(tool_id)?;
+        let params = serde_json::json!({ "tool": tool_id, "project_root": project_root, "arguments": arguments });
+        let reply: Option<CommandReply> = process.call("task_command", &params).ok().flatten();
+        reply.map(|command| command.into_spec(project_root))
+    }
+
     /// Asked once per test run, after it ends, never per output line. A process
     /// that fails or answers nothing reports no cases.
     fn test_results(&self, tool_id: &str, project_root: &Path) -> Vec<TestCase> {

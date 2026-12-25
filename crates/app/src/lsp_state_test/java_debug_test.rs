@@ -309,7 +309,7 @@ fn java_debug_of_a_program_against_a_real_server_compiles_it_and_shows_its_outpu
     );
     let port = session.debug_port();
     let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
-    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
 
     session.wait_for_pause_at(3);
     assert!(!session.build.output().contains("fixture running"), "paused before the line runs");
@@ -347,7 +347,7 @@ fn debug_one_test(tool: &str, build_files: &[(&str, &str)]) {
     let port = session.debug_port();
     session
         .build
-        .start_debug_test(session.dir.path(), &session.tool, "com.example.CalcTest#adds", port)
+        .start_config(session.dir.path(), &session.tool, fg_core::RunConfig::of_tests("", "com.example.CalcTest#adds"), Some(port))
         .unwrap();
 
     session.wait_for_pause_at(7);
@@ -387,7 +387,7 @@ fn java_debug_against_a_real_server_pauses_only_when_a_breakpoints_condition_hol
     set(&mut session, "i == 2");
     let port = session.debug_port();
     let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
-    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
 
     assert_eq!(session.turn_paused_in(), "2");
     assert!(session.debug.take_notices().is_empty());
@@ -419,7 +419,7 @@ fn java_debug_against_a_real_server_pauses_only_on_a_breakpoints_hit_count() {
     session.doc.breakpoints.insert(4, fg_core::Breakpoint::OnHit(2));
     let port = session.debug_port();
     let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
-    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
     assert_eq!(session.turn_paused_in(), "1");
 
     session.doc.breakpoints.insert(4, fg_core::Breakpoint::OnHit(3));
@@ -465,7 +465,7 @@ fn java_debug_against_a_real_server_evaluates_expressions_and_watches() {
     session.watches = vec!["i * 10".to_string(), "slow()".to_string(), "nothing".to_string()];
     let port = session.debug_port();
     let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
-    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
     session.wait_for_pause_at(9);
 
     assert_eq!(session.watched("i * 10").unwrap().value, "0");
@@ -555,7 +555,7 @@ fn java_debug_against_a_real_server_finds_the_variable_under_the_pointer() {
     let mut session = Session::open("maven", &[("pom.xml", POM), (file, OBJECTS)], file, 14);
     let port = session.debug_port();
     let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
-    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
     session.wait_for_pause_at(14);
     session.wait_for_variable("order");
 
@@ -626,7 +626,7 @@ fn java_debug_against_a_real_server_finds_static_captured_and_outer_variables() 
     session.doc.breakpoints.insert(19, fg_core::Breakpoint::default());
     let port = session.debug_port();
     let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
-    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
     session.wait_for_pause_at(26);
     session.wait_for_variable("this");
     for (text, expected) in [
@@ -688,7 +688,7 @@ fn java_debug_against_a_real_server_prints_a_closed_files_log_point_without_paus
     session.closed = Some((greeter, [(3, log)].into()));
     let port = session.debug_port();
     let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
-    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
 
     // The first pause there is: none of the log point's came before it.
     assert_eq!(session.turn_paused_in(), "4");
@@ -760,7 +760,7 @@ fn java_debug_against_a_real_server_shows_a_librarys_source_and_what_a_list_hold
         9,
     );
     let port = session.debug_port();
-    session.build.start_debug_test(session.dir.path(), &session.tool, "com.example.LibraryTest#steps", port).unwrap();
+    session.build.start_config(session.dir.path(), &session.tool, fg_core::RunConfig::of_tests("", "com.example.LibraryTest#steps"), Some(port)).unwrap();
     session.wait_for_pause_at(9);
 
     session.wait_for_variable("numbers");
@@ -812,7 +812,7 @@ fn java_debug_against_a_real_server_follows_every_program_a_test_run_starts() {
     let port = session.debug_port();
     session
         .build
-        .start_debug_test(session.dir.path(), &session.tool, "com.example.Calc*Test", port)
+        .start_config(session.dir.path(), &session.tool, fg_core::RunConfig::of_tests("", "com.example.Calc*Test"), Some(port))
         .unwrap();
 
     session.wait_for_pause_at(7);
@@ -835,7 +835,7 @@ fn java_debug_stopped_while_paused_leaves_no_test_process_behind() {
     let port = session.debug_port();
     session
         .build
-        .start_debug_test(session.dir.path(), &session.tool, "com.example.CalcTest#adds", port)
+        .start_config(session.dir.path(), &session.tool, fg_core::RunConfig::of_tests("", "com.example.CalcTest#adds"), Some(port))
         .unwrap();
     session.wait_for_pause_at(7);
     session.stop_leaving_nothing_behind(port);
@@ -855,7 +855,7 @@ fn java_debug_against_a_real_server_skips_a_watch_that_never_ends_after_the_firs
     let start = |session: &mut Session| {
         let port = session.debug_port();
         let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
-        session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+        session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
         session.wait_for_pause_at(9);
         port
     };
@@ -913,7 +913,7 @@ fn java_debug_against_a_real_server_completes_an_expression() {
     let mut session = Session::open("maven", &[("pom.xml", POM), (file, COMPLETED)], file, 11);
     let port = session.debug_port();
     let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), ..Default::default() };
-    session.build.start_debug_run(session.dir.path(), &session.tool, config, port).unwrap();
+    session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
     session.wait_for_pause_at(11);
 
     for (typed, rest, label, text) in [
@@ -1046,7 +1046,7 @@ impl Session {
     fn debug_kotlin(&mut self) {
         let port = self.debug_port();
         let config = fg_core::RunConfig { main_class: "com.example.MainKt".to_string(), ..Default::default() };
-        self.build.start_debug_run(self.dir.path(), &self.tool, config, port).unwrap();
+        self.build.start_config(self.dir.path(), &self.tool, config, Some(port)).unwrap();
     }
 
     fn names_shown(&mut self) -> Vec<String> {
