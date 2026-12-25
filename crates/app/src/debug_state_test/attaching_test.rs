@@ -12,13 +12,18 @@ use crate::debug_stand_ins::StandIns;
 use crate::debug_state::*;
 use crate::lsp_state::LspState;
 
+/// An adapter that listens on `port` and asks for no greeting.
+pub(crate) fn at(port: u16) -> DebugAdapterAddress {
+    DebugAdapterAddress { port, greeting: String::new() }
+}
+
 /// A session waiting for its program, as it is once the language server gave
 /// the adapter's port.
 pub(super) fn awaiting_program(adapter_port: u16) -> DebugState {
     let adapter = test_support::languages().debug_adapter_of("maven").unwrap().clone();
     DebugState {
         phase: Phase::AwaitingProgram,
-        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter, adapter_port: Some(adapter_port), stand_ins: StandIns::default(), making_stand_ins: None, wake: std::sync::Arc::new(|| ()), root: PathBuf::from("/p") }),
+        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter, adapter_answered: true, adapter_address: Some((at(adapter_port), Instant::now())), stand_ins: StandIns::default(), making_stand_ins: None, wake: std::sync::Arc::new(|| ()), root: PathBuf::from("/p") }),
         ..DebugState::default()
     }
 }
@@ -48,6 +53,9 @@ fn each_program_that_arrives_is_attached_to_with_the_breakpoints_of_that_moment(
         let names: Vec<&str> = commands.iter().map(|(command, _)| command.as_str()).collect();
         assert_eq!(names, ["initialize", "attach", "setBreakpoints", "configurationDone"]);
         assert_eq!(commands[2].1["breakpoints"], json!([{ "line": line + 1 }]));
+        // For the next one: an address is good for one program.
+        let run = state.run.as_mut().unwrap();
+        assert!(run.adapter_address.replace((at(port), Instant::now())).is_none());
         while !matches!(state.phase, Phase::AwaitingProgram) {
             state.poll(test_support::languages(), [(doc.path.as_path(), &doc.breakpoints)].into_iter());
             assert!(std::time::Instant::now() < deadline, "the program's end was missed");
@@ -58,6 +66,69 @@ fn each_program_that_arrives_is_attached_to_with_the_breakpoints_of_that_moment(
     state.finish();
     assert_eq!(state.status(), DebugStatus::Idle);
     assert!(state.run.is_none(), "nothing listens for a program once the run is over");
+}
+
+/// The address holds a secret, sent before anything else on each connection.
+#[test]
+fn an_adapter_is_greeted_before_the_first_message() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = DebugAdapterAddress { port: listener.local_addr().unwrap().port(), greeting: "Auth: x\r\n\r\n".to_string() };
+    let mut session = DapSession::connect(&address, std::sync::Arc::new(|| ())).unwrap();
+    session.send_request("initialize", json!({})).unwrap();
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut greeting = [0; 11];
+    std::io::Read::read_exact(&mut stream, &mut greeting).unwrap();
+    assert_eq!(&greeting, b"Auth: x\r\n\r\n");
+    let message = crate::lsp_client::read_message(&mut std::io::BufReader::new(stream)).unwrap().unwrap();
+    assert_eq!(message["command"], "initialize");
+}
+
+/// The answer to an adapter's start command leads to the next step, or to an
+/// error that does not repeat it.
+#[test]
+fn the_answer_of_the_language_server_says_where_the_adapter_listens() {
+    let answered = |answer: Value| {
+        let mut state = awaiting_program(1);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Ok(answer)).unwrap();
+        state.phase = Phase::RequestingPort { rx, command: "start".to_string(), program: None };
+        state.run.as_mut().unwrap().adapter_address = None;
+        state.poll(test_support::languages(), std::iter::empty());
+        (state.run.take().and_then(|run| run.adapter_address).map(|(address, _)| address), state)
+    };
+    let (address, _state) = answered(json!({ "host": "127.0.0.1", "port": 5, "authToken": "t" }));
+    assert_eq!(address, Some(DebugAdapterAddress { port: 5, greeting: "JavaDebug-Auth: t\r\n\r\n".to_string() }));
+    assert_eq!(answered(json!(5)).0, Some(at(5)));
+    let (address, state) = answered(json!({ "authToken": "secret" }));
+    assert_eq!(address, None);
+    assert!(matches!(&state.phase, Phase::Failed(error) if !error.contains("secret")));
+}
+
+/// A build that takes longer than java-debug listens for: the program is not
+/// attached to where nobody may listen any more, but at an address of its own.
+#[test]
+fn a_program_that_comes_late_is_given_an_address_of_its_own() {
+    let mut state = awaiting_program(1);
+    let run = state.run.as_mut().unwrap();
+    run.adapter_address = Some((at(1), Instant::now() - ADDRESS_LIFETIME));
+    let _program = std::net::TcpStream::connect(("127.0.0.1", run.relay.port())).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while matches!(state.phase, Phase::AwaitingProgram) {
+        state.poll(test_support::languages(), std::iter::empty());
+        assert!(Instant::now() < deadline);
+    }
+    let Phase::ProgramArrived { port: program } = state.phase else { panic!("{:?}", state.status()) };
+
+    let (port, asked) = agreeable_adapter(json!([]));
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(Ok(json!(port))).unwrap();
+    state.phase = Phase::RequestingPort { rx, command: "start".to_string(), program: Some(program) };
+    let mut commands = Vec::new();
+    while commands.last().is_none_or(|command| command != "attach") {
+        state.poll(test_support::languages(), std::iter::empty());
+        commands.extend(asked.try_iter().map(|(command, _)| command));
+        assert!(state.is_running() && Instant::now() < deadline, "{:?}", state.status());
+    }
 }
 
 /// An adapter as debugpy's is: it says where it waits for the program, and
@@ -99,8 +170,8 @@ fn attached_to_a_waiting_adapter() -> (DebugState, Receiver<(String, Value)>) {
     let mut state = awaiting_program(0);
     let run = state.run.as_mut().unwrap();
     run.adapter = test_support::languages().debug_adapter_of("python").unwrap().clone();
-    run.adapter_port = None;
-    let session = DapSession::connect(port, std::sync::Arc::new(|| ())).unwrap();
+    run.adapter_address = None;
+    let session = DapSession::connect(&at(port), std::sync::Arc::new(|| ())).unwrap();
     state.phase = initialize(session, &run.adapter, json!({})).unwrap();
     (state, rx)
 }

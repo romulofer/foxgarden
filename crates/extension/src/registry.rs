@@ -345,6 +345,17 @@ impl Registry {
         self.extensions[*owner].debug_adapter_command(adapter_id, project_root)
     }
 
+    /// Where `adapter_id` listens, by the `answer` to the command that starts
+    /// it: what the extension that owns it reads there, else a port's number,
+    /// quoted or not. `None` for an answer that tells neither.
+    pub fn debug_adapter_address(&self, adapter_id: &str, answer: &str) -> Option<crate::DebugAdapterAddress> {
+        let (_, owner) = self.debug_adapters.iter().find(|(adapter, _)| adapter.adapter_id == adapter_id)?;
+        self.extensions[*owner].debug_adapter_address(adapter_id, answer).or_else(|| {
+            let port = answer.trim().trim_matches('"').parse().ok().filter(|port| *port != 0)?;
+            Some(crate::DebugAdapterAddress { port, greeting: String::new() })
+        })
+    }
+
     /// The DAP `attach` arguments for `adapter_id`, from the extension that
     /// owns it.
     pub fn debug_attach_arguments(&self, adapter_id: &str, attach: &DebugAttach) -> Option<String> {

@@ -449,24 +449,9 @@ impl LspState {
         }
     }
 
-    /// Runs `command` (`DebugAdapterStart::LanguageServer`) on the
-    /// server of `language_id` — a workspace command the server's debug
-    /// plugin registers, not a real LSP method. It starts the plugin's own
-    /// DAP server inside the running server and answers with the TCP port
-    /// it's listening on. No document/byte-offset to flush first (unlike
-    /// every `request_*` above); it just needs the session `Ready`. A
-    /// server without the plugin answers with its own "unknown command"
-    /// error, a real inspectable message rather than a client-side guess.
-    pub fn request_start_debug_session(
-        &mut self,
-        language_id: &str,
-        command: &str,
-    ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
-        self.request_command(language_id, &fg_extension::ServerCommand { command: command.to_string(), arguments: Vec::new() })
-    }
-
     /// Has the server of `language_id` run `command`; `None` when it is not
-    /// ready.
+    /// ready. A server that does not know it, as one without its debug plugin,
+    /// answers with an error of its own.
     pub fn request_command(
         &mut self,
         language_id: &str,

@@ -33,7 +33,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use fg_core::{Breakpoints, Language};
-use fg_extension::{BuildToolHandle, DebugAdapterContribution, DebugAdapterStart, ExceptionChoice, Registry};
+use fg_extension::{BuildToolHandle, DebugAdapterAddress, DebugAdapterContribution, DebugAdapterStart, ExceptionChoice, Registry};
 use serde_json::{Value, json};
 
 use crate::dap_client::{DapResult, DapSession};
@@ -75,15 +75,19 @@ enum Phase {
     /// Waiting for the language server that has the adapter, which may have to
     /// be started first (`DebugState::reach_server`).
     AwaitingServer {
-        adapter: DebugAdapterContribution,
         since: Instant,
     },
     /// Waiting on the response to the adapter's start command
-    /// (`DebugAdapterStart::LanguageServer`): the port to connect to.
+    /// (`DebugAdapterStart::LanguageServer`): where to connect to.
     RequestingPort {
         rx: Receiver<Result<Value, ResponseError>>,
         command: String,
+        /// The relay's port with the program to attach to, if there is one yet.
+        program: Option<u16>,
     },
+    /// A program waits on this port of the relay for an adapter in a language
+    /// server, which `reach_server` asks for an address.
+    ProgramArrived { port: u16 },
     /// The adapter is ready; the program is still being compiled or started,
     /// or the last one ended and the test run may start another. `DebugState::
     /// finish` ends this once the run is over.
@@ -190,6 +194,11 @@ struct Step {
 /// How long a step may go on by itself through inlined code.
 const STEP_TIME_LIMIT: Duration = Duration::from_secs(3);
 
+/// How long an adapter in a language server is counted on to listen where it
+/// said. java-debug's does for 30 s, and for one program: a build may take
+/// longer, and a test run may start several.
+const ADDRESS_LIFETIME: Duration = Duration::from_secs(10);
+
 /// How long a server that was asked for may take to begin to start.
 const SERVER_GRACE: Duration = Duration::from_secs(1);
 
@@ -197,8 +206,10 @@ const SERVER_GRACE: Duration = Duration::from_secs(1);
 struct Run {
     relay: DebugRelay,
     adapter: DebugAdapterContribution,
-    /// Where an adapter that runs in a language server listens, once it does.
-    adapter_port: Option<u16>,
+    /// Whether an adapter that runs in a language server has answered.
+    adapter_answered: bool,
+    /// Where it listens and since when, until a program is attached to there.
+    adapter_address: Option<(DebugAdapterAddress, Instant)>,
     stand_ins: StandIns,
     /// Those still being made; the program waits for them.
     making_stand_ins: Option<Receiver<std::io::Result<StandIns>>>,
@@ -280,7 +291,7 @@ impl DebugState {
         match &self.phase {
             Phase::Idle => DebugStatus::Idle,
             Phase::AwaitingServer { .. } => DebugStatus::Starting("starting the language server…"),
-            Phase::RequestingPort { .. } => DebugStatus::Starting("requesting a debug port…"),
+            Phase::RequestingPort { .. } | Phase::ProgramArrived { .. } => DebugStatus::Starting("requesting a debug port…"),
             Phase::AwaitingProgram => DebugStatus::Starting("waiting for the program…"),
             Phase::AwaitingInitializeResponse { .. } => DebugStatus::Starting("connected, initializing…"),
             Phase::Attaching(_) => DebugStatus::Starting("attaching…"),
@@ -387,7 +398,7 @@ impl DebugState {
         let relay = DebugRelay::listen().map_err(|error| format!("could not listen for the program to debug: {error}"))?;
         let phase = if is_in_server {
             lsp.start_to_debug(&adapter.language_id, root);
-            Phase::AwaitingServer { adapter: adapter.clone(), since: Instant::now() }
+            Phase::AwaitingServer { since: Instant::now() }
         } else {
             start_adapter(registry, &adapter, root, wake.clone())?
         };
@@ -403,21 +414,29 @@ impl DebugState {
         let port = relay.port();
         self.sent = Sent::default();
         self.server_told = None;
-        self.run = Some(Run { relay, adapter, adapter_port: None, stand_ins: StandIns::default(), making_stand_ins, wake, root: root.to_path_buf() });
+        self.run = Some(Run { relay, adapter, adapter_answered: false, adapter_address: None, stand_ins: StandIns::default(), making_stand_ins, wake, root: root.to_path_buf() });
         self.phase = phase;
         self.reach_server(lsp);
         Ok(port)
     }
 
-    /// Asks the adapter's language server for a debug port once it is ready.
-    /// Called once a frame before `poll`, after `LspState::sync`.
+    /// Asks the adapter's language server for a debug port once it is ready,
+    /// so that one without its debug plugin is told of at once, and again for
+    /// a program that the answer is too old for. Called once a frame before
+    /// `poll`, after `LspState::sync`.
     pub fn reach_server(&mut self, lsp: &mut LspState) {
-        let Phase::AwaitingServer { adapter, since } = &self.phase else { return };
-        let DebugAdapterStart::LanguageServer { command } = &adapter.start else { return };
+        let (since, program) = match &self.phase {
+            Phase::AwaitingServer { since } => (*since, None),
+            Phase::ProgramArrived { port } => (Instant::now(), Some(*port)),
+            _ => return,
+        };
+        let Some(Run { adapter, .. }) = &self.run else { return };
+        let DebugAdapterStart::LanguageServer { command, arguments } = &adapter.start else { return };
         match lsp.debug_server(&adapter.language_id) {
             DebugServer::Ready => {
-                if let Some(rx) = lsp.request_start_debug_session(&adapter.language_id, command) {
-                    self.phase = Phase::RequestingPort { rx, command: command.clone() };
+                let start = fg_extension::ServerCommand { command: command.clone(), arguments: arguments.clone() };
+                if let Some(rx) = lsp.request_command(&adapter.language_id, &start) {
+                    self.phase = Phase::RequestingPort { rx, command: command.clone(), program };
                 }
             }
             DebugServer::Absent => self.phase = Phase::Failed(fg_i18n::t().debug.needs_server.to_string()),
@@ -465,7 +484,7 @@ impl DebugState {
     /// arrived starts with, by file (`EditorState::breakpoints`).
     pub fn poll<'a>(&mut self, registry: &Registry, breakpoints: impl Iterator<Item = (&'a Path, &'a Breakpoints)>) {
         self.phase = match std::mem::replace(&mut self.phase, Phase::Idle) {
-            Phase::RequestingPort { rx, command } => self.poll_requesting_port(rx, command),
+            Phase::RequestingPort { rx, command, program } => self.poll_requesting_port(rx, command, program, registry),
             Phase::AwaitingProgram => self.poll_awaiting_program(registry),
             Phase::AwaitingInitializeResponse { session, rx, attach_args } => {
                 poll_awaiting_initialize(session, rx, attach_args, &mut self.capabilities, &self.run)
@@ -491,7 +510,7 @@ impl DebugState {
                 };
                 poll_attached(registry, session, paused, stack_trace_rx, var_fetch, told)
             }
-            other @ (Phase::Idle | Phase::AwaitingServer { .. } | Phase::Failed(_)) => other,
+            other @ (Phase::Idle | Phase::AwaitingServer { .. } | Phase::ProgramArrived { .. } | Phase::Failed(_)) => other,
         };
         self.notice_slow_evaluation();
     }
@@ -524,24 +543,22 @@ impl DebugState {
         &mut self,
         rx: Receiver<Result<Value, ResponseError>>,
         command: String,
+        program: Option<u16>,
+        registry: &Registry,
     ) -> Phase {
         match rx.try_recv() {
-            // Verified live against a real jdt.ls 1.60.0 + java-debug 0.53.2:
-            // `vscode.java.startDebugSession`'s (the Java adapter's start
-            // command) response body is a bare JSON number (`33267`), not the
-            // quoted string the real `vscode-java-debug` extension's own
-            // TypeScript types (`Promise<string>`) implied before this was
-            // actually run — `as_u64` first, `as_str` kept as a fallback in
-            // case a different server version really does quote it, rather than
-            // assuming either shape from docs alone.
             Ok(Ok(body)) => {
-                let port = body.as_u64().or_else(|| body.as_str().and_then(|s| s.parse().ok()));
-                match (port.and_then(|port| u16::try_from(port).ok()), &mut self.run) {
-                    (Some(port), Some(run)) => {
-                        run.adapter_port = Some(port);
+                let Some(run) = &mut self.run else { return Phase::Idle };
+                let address = registry.debug_adapter_address(&run.adapter.adapter_id, &body.to_string());
+                match (address, program) {
+                    (Some(address), Some(program)) => self.attach_to(program, &address, registry),
+                    (Some(address), None) => {
+                        run.adapter_answered = true;
+                        run.adapter_address = Some((address, Instant::now()));
                         Phase::AwaitingProgram
                     }
-                    _ => Phase::Failed(format!("the language server returned an unusable debug port: {body}")),
+                    // Not the answer itself: it may hold a secret.
+                    (None, _) => Phase::Failed("the language server did not say where its debug adapter listens".to_string()),
                 }
             }
             // The server does not know the command of a plugin it did not load.
@@ -549,14 +566,14 @@ impl DebugState {
                 Phase::Failed(fg_i18n::msg::debug_adapter_missing(&error.message))
             }
             Ok(Err(error)) => Phase::Failed(format!("{command} failed: {}", error.message)),
-            Err(TryRecvError::Empty) => Phase::RequestingPort { rx, command },
+            Err(TryRecvError::Empty) => Phase::RequestingPort { rx, command, program },
             Err(TryRecvError::Disconnected) => Phase::Failed("the language server session ended".to_string()),
         }
     }
 
     /// Attaches to the next program that has connected to the relay, if any.
     fn poll_awaiting_program(&mut self, registry: &Registry) -> Phase {
-        let Some(Run { relay, adapter, adapter_port, stand_ins, making_stand_ins, wake, .. }) = &mut self.run else {
+        let Some(Run { relay, adapter, adapter_address, stand_ins, making_stand_ins, .. }) = &mut self.run else {
             return Phase::Idle;
         };
         // Otherwise it could pause on what is to be passed over.
@@ -565,7 +582,9 @@ impl DebugState {
         }
         // An adapter that is its own process has debugged its program: only the
         // end of the run is still to come.
-        let Some(adapter_port) = adapter_port else { return Phase::AwaitingProgram };
+        if matches!(adapter.start, DebugAdapterStart::Process { .. }) {
+            return Phase::AwaitingProgram;
+        }
         match making_stand_ins.as_ref().map(Receiver::try_recv) {
             None => {}
             Some(Err(TryRecvError::Empty)) => return Phase::AwaitingProgram,
@@ -580,15 +599,24 @@ impl DebugState {
             Ok(None) => return Phase::AwaitingProgram,
             Err(error) => return Phase::Failed(format!("lost the program to debug: {error}")),
         };
+        match adapter_address.take().filter(|(_, since)| since.elapsed() < ADDRESS_LIFETIME) {
+            Some((address, _)) => self.attach_to(port, &address, registry),
+            None => Phase::ProgramArrived { port },
+        }
+    }
+
+    /// Opens a session at `address` for the program on the relay's `port`.
+    fn attach_to(&mut self, port: u16, address: &DebugAdapterAddress, registry: &Registry) -> Phase {
+        let Some(Run { adapter, stand_ins, wake, .. }) = &self.run else { return Phase::Idle };
         // This program's adapter session has been told nothing yet.
         self.sent = Sent::default();
         let attach_args = match attach_arguments(registry, adapter, port, stand_ins.roots().to_vec()) {
             Ok(attach_args) => attach_args,
             Err(error) => return Phase::Failed(error),
         };
-        match DapSession::connect(*adapter_port, wake.clone()) {
+        match DapSession::connect(address, wake.clone()) {
             Ok(session) => initialize(session, adapter, attach_args).unwrap_or_else(Phase::Failed),
-            Err(error) => Phase::Failed(format!("failed to connect to the debug adapter on port {adapter_port}: {error}")),
+            Err(error) => Phase::Failed(format!("failed to connect to the debug adapter on port {}: {error}", address.port)),
         }
     }
 
@@ -679,7 +707,7 @@ impl DebugState {
         let Some(run) = &self.run else { return };
         self.exceptions = chosen;
         // The server is ready from when it gave the adapter's port.
-        if run.adapter_port.is_some() && self.server_told.as_ref().is_none_or(|told| told.exceptions != self.exceptions) {
+        if run.adapter_answered && self.server_told.as_ref().is_none_or(|told| told.exceptions != self.exceptions) {
             let settings = registry.debug_exception_settings(&run.adapter.adapter_id, &self.exceptions);
             let rx = settings.and_then(|settings| lsp.request_command(&run.adapter.language_id, &settings));
             self.server_told = Some(ServerTold { exceptions: self.exceptions.clone(), rx });

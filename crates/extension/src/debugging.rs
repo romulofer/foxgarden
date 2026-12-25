@@ -65,9 +65,14 @@ pub struct ServerCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DebugAdapterStart {
     /// The language server of [`DebugAdapterContribution::language_id`] runs it:
-    /// this `workspace/executeCommand` is answered with the TCP port the
-    /// adapter listens on. The adapter connects to the program.
-    LanguageServer { command: String },
+    /// this `workspace/executeCommand` is answered with where the adapter
+    /// listens ([`Extension::debug_adapter_address`]). The adapter connects to
+    /// the program.
+    LanguageServer {
+        command: String,
+        /// Unparsed JSON, one for each argument.
+        arguments: Vec<String>,
+    },
     /// A process of its own ([`Extension::debug_adapter_command`]) that speaks
     /// DAP on its standard input and output, one for each session.
     Process {
@@ -78,6 +83,15 @@ pub enum DebugAdapterStart {
         /// not start.
         install: String,
     },
+}
+
+/// Where an adapter that a language server runs listens, on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DebugAdapterAddress {
+    pub port: u16,
+    /// Sent as it is on each new connection, before any message: what proves to
+    /// the adapter who is calling. Empty for one that asks for nothing.
+    pub greeting: String,
 }
 
 /// What a debug session runs.

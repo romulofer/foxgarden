@@ -1,5 +1,5 @@
 #[path = "debug_state_test/attaching_test.rs"]
-mod attaching_test;
+pub(crate) mod attaching_test;
 #[path = "debug_state_test/breakpoints_test.rs"]
 mod breakpoints_test;
 #[path = "debug_state_test/evaluating_test.rs"]

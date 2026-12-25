@@ -85,7 +85,7 @@ pub use tooling::{
 };
 
 pub use debugging::{
-    DebugAdapterContribution, DebugAdapterStart, DebugAttach, DebugTarget, ExceptionChoice, ExceptionFilter,
+    DebugAdapterAddress, DebugAdapterContribution, DebugAdapterStart, DebugAttach, DebugTarget, ExceptionChoice, ExceptionFilter,
     ServerCommand,
 };
 pub use extension::Extension;

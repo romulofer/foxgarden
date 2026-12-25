@@ -159,15 +159,17 @@ impl Drop for Process {
 }
 
 impl DapSession {
-    /// Connects to `java-debug`'s DAP server at `127.0.0.1:<port>` — the
-    /// port `lsp_state`'s `vscode.java.startDebugSession` call hands back —
-    /// and starts the background reader/writer threads. No handshake is
-    /// sent here (the DAP `initialize`/`launch`/`configurationDone`
+    /// Connects to `java-debug`'s DAP server on `127.0.0.1`, where the answer
+    /// to `vscode.java.startDebugSession` says it listens, sends the greeting
+    /// it asks for and starts the background reader/writer threads. No DAP
+    /// message is sent here (the `initialize`/`launch`/`configurationDone`
     /// sequence is a *caller* concern, `debug_state`'s own job, mirroring
     /// `LspSession::spawn` leaving `initialize`/`initialized` to its own
     /// caller too). `wake` runs after each message, and once the adapter is gone.
-    pub fn connect(port: u16, wake: Waker) -> std::io::Result<Self> {
-        let stream = TcpStream::connect(("127.0.0.1", port))?;
+    pub fn connect(address: &fg_extension::DebugAdapterAddress, wake: Waker) -> std::io::Result<Self> {
+        let mut stream = TcpStream::connect(("127.0.0.1", address.port))?;
+        // A few bytes: they fit in the socket's buffer, nothing waits here.
+        stream.write_all(address.greeting.as_bytes())?;
         let read_stream = stream.try_clone()?;
         let write_stream = stream;
         // Bounds how long the writer thread can sit in a write to an adapter

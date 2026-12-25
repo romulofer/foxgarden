@@ -125,7 +125,7 @@ fn fake_adapter(body: &str, after_request: bool) -> (DapSession, std::thread::Jo
         let mut sink = Vec::new();
         let _ = socket.read_to_end(&mut sink);
     });
-    let session = DapSession::connect(port, std::sync::Arc::new(|| ())).expect("connecting to the fake adapter");
+    let session = DapSession::connect(&crate::debug_state::debug_state_test::attaching_test::at(port), std::sync::Arc::new(|| ())).expect("connecting to the fake adapter");
     (session, handle)
 }
 
@@ -182,7 +182,7 @@ fn a_request_queued_right_before_drop_still_reaches_the_adapter() {
         String::from_utf8_lossy(&received).into_owned()
     });
 
-    let mut session = DapSession::connect(port, std::sync::Arc::new(|| ())).expect("connecting to the fake adapter");
+    let mut session = DapSession::connect(&crate::debug_state::debug_state_test::attaching_test::at(port), std::sync::Arc::new(|| ())).expect("connecting to the fake adapter");
     let _ = session.send_request("disconnect", serde_json::json!({ "terminateDebuggee": true }));
     drop(session);
 

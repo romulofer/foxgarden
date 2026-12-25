@@ -114,6 +114,13 @@ pub trait Extension: Send + Sync {
         None
     }
 
+    /// Where debug adapter `adapter_id` listens, by the `answer` (JSON) to the
+    /// command that starts it ([`DebugAdapterStart::LanguageServer`]). `None`,
+    /// the default, where the answer is the port's number and no more.
+    fn debug_adapter_address(&self, _adapter_id: &str, _answer: &str) -> Option<crate::DebugAdapterAddress> {
+        None
+    }
+
     /// The DAP `attach` arguments, as unparsed JSON, for debug adapter
     /// `adapter_id`. `None` — the default — for an adapter this extension
     /// does not own.

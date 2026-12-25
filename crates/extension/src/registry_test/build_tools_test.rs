@@ -185,7 +185,7 @@ pub(super) fn adapter(language_id: &str) -> DebugAdapterContribution {
     DebugAdapterContribution {
         language_id: language_id.to_string(),
         adapter_id: format!("{language_id}-dap"),
-        start: DebugAdapterStart::LanguageServer { command: format!("{language_id}.startDebugging") },
+        start: DebugAdapterStart::LanguageServer { command: format!("{language_id}.startDebugging"), arguments: Vec::new() },
         also_debugs: Vec::new(),
         exception_filters: Vec::new(),
         pauses_by_class: false,
@@ -258,6 +258,13 @@ fn a_tools_programs_are_debugged_by_its_extensions_adapter_whose_owner_writes_th
     assert!(registry.debug_adapter_command("dwarvish-dap", Path::new("/forge")).is_none());
     assert_eq!(registry.debug_attach_arguments("elvish-dap", &attach).as_deref(), Some("{\"port\":5005}"));
     assert!(registry.debug_attach_arguments("other", &attach).is_none());
+    let address = |answer: &str| registry.debug_adapter_address("elvish-dap", answer);
+    let port_alone = Some(crate::DebugAdapterAddress { port: 33267, greeting: String::new() });
+    assert_eq!(address("33267"), port_alone);
+    assert_eq!(address("\"33267\""), port_alone);
+    for unusable in ["null", "0", "70000", "{\"port\":1}"] {
+        assert_eq!(address(unusable), None, "{unusable}");
+    }
     assert_eq!(registry.debug_log_message("elvish-dap", "i is {i}"), "i is {i}", "unchanged unless it says otherwise");
 }
 
