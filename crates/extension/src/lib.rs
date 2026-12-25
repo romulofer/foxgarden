@@ -38,6 +38,7 @@ mod debug_path;
 mod editing;
 mod imports;
 mod info;
+mod json_comments;
 mod linters;
 mod name_match;
 mod profilers;
@@ -63,6 +64,7 @@ pub use debug_path::{DebugVariablePath, DebugVariableStep};
 pub use editing::{CompletionSite, ModulePathSite, Snippet, TagClose};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
 pub use info::ExtensionInfo;
+pub use json_comments::strip_json_comments;
 pub use linters::{LintFinding, LintFix, Linter, LinterHandle};
 pub use name_match::{NameMatch, match_name, may_skip_letters};
 pub use profilers::{ProfileEvent, ProfileRequest, ProfilerContribution, ProfilerHandle, ProfilerInstall};
@@ -1450,14 +1452,13 @@ pub trait Extension: Send + Sync {
     }
 
     /// What the project at `project_root` checks `file`, a `language_id` file of
-    /// its own, with. `None` when it is not set up for a linter, when that one is
-    /// not installed, and for languages this extension knows no linter of.
-    /// Asked on the UI thread, like [`Extension::formatter`].
-    fn linter(&self, _language_id: &str, _project_root: &Path, _file: &Path) -> Option<Linter> {
-        None
+    /// its own, with: every linter it is set up for that is installed. Asked on
+    /// the UI thread, like [`Extension::formatter`].
+    fn linters(&self, _language_id: &str, _project_root: &Path, _file: &Path) -> Vec<Linter> {
+        Vec::new()
     }
 
-    /// Reads what `linter`, an answer of [`Extension::linter`], wrote about
+    /// Reads what `linter`, one of [`Extension::linters`], wrote about
     /// `source`. `Err` is a message for the user: it did not get to check the
     /// file (its configuration is wrong, say).
     fn lint_findings(&self, _linter: &Linter, _source: &str, _stdout: &str, _stderr: &str) -> Result<Vec<LintFinding>, String> {

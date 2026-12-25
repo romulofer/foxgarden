@@ -1,5 +1,5 @@
-//! Marks what the project's own linter (`fg_extension::Extension::linter`: its
-//! ESLint, its Ruff) finds in the files on screen, and keeps what it offers to
+//! Marks what the project's own linters (`fg_extension::Extension::linters`: its
+//! ESLint, its Biome, its Ruff) find in the files on screen, and keeps what they offer to
 //! mend them, for Alt+Enter. A file is checked when it is opened and again each
 //! time it is saved, reloaded or mended; between two checks the marks follow
 //! the text. Off until asked for (`ViewSettings::show_linter_problems`), as it
@@ -27,13 +27,15 @@ const MARKS: &str = "linter";
 /// the whole project first.
 const TIME_LIMIT: Duration = Duration::from_secs(60);
 
+/// What a linter found, by its name.
+type Answer = (String, Result<Vec<LintFinding>, String>);
+
 struct Running {
     path: PathBuf,
-    /// The linter's name.
-    name: String,
     /// The text that was handed over.
     asked: String,
-    answer: Receiver<Result<Vec<LintFinding>, String>>,
+    /// Of all of the file's linters at once.
+    answers: Receiver<Vec<Answer>>,
 }
 
 #[derive(Default)]
@@ -78,61 +80,73 @@ impl Linting {
             return;
         }
         self.checked.insert(doc.path.clone(), doc.saved_buffer.clone());
-        let linter = doc
+        let linters = doc
             .language
-            .and_then(|language| state.languages.linter(language.id(), project_of(state, &doc.path)?, &doc.path));
+            .and_then(|language| Some(state.languages.linters(language.id(), project_of(state, &doc.path)?, &doc.path)))
+            .unwrap_or_default();
         let doc = &mut state.open_tabs[index];
-        let Some(linter) = linter else {
+        if linters.is_empty() {
             clear(doc);
             return;
-        };
+        }
         doc.is_linted = true;
+        // Its positions would be those of another text. The marks there are
+        // stay until the file is saved, which has it checked.
+        if doc.is_dirty() && linters.iter().any(|linter| linter.linter.reads_saved_file) {
+            return;
+        }
         let asked = doc.buffer.to_string();
-        self.running.push(Running {
-            path: doc.path.clone(),
-            name: linter.linter.name.clone(),
-            asked: asked.clone(),
-            answer: run_in_background(ctx, linter, asked),
-        });
+        self.running.push(Running { path: doc.path.clone(), asked: asked.clone(), answers: run_in_background(ctx, linters, asked) });
     }
 
     fn poll(&mut self, state: &mut EditorState, last_error: &mut Option<String>) {
         self.running.retain(|running| {
-            let found = match running.answer.try_recv() {
-                Ok(found) => found,
+            let answers = match running.answers.try_recv() {
+                Ok(answers) => answers,
                 Err(TryRecvError::Empty) => return true,
-                Err(TryRecvError::Disconnected) => Ok(Vec::new()),
+                Err(TryRecvError::Disconnected) => Vec::new(),
             };
             // Closed in the meantime.
             let Some(index) = state.find_tab(&running.path) else { return false };
-            let doc = &mut state.open_tabs[index];
-            match found {
-                Ok(found) => mark(doc, found, &running.asked),
-                Err(err) => {
-                    clear_marks(doc);
-                    let err = msg::linter_failed(&running.name, &err);
-                    if self.told.insert(err.clone()) {
-                        crate::errors::report(last_error, err);
+            let mut all = Vec::new();
+            for (name, found) in answers {
+                match found {
+                    Ok(found) => all.extend(found),
+                    Err(err) => {
+                        let err = msg::linter_failed(&name, &err);
+                        if self.told.insert(err.clone()) {
+                            crate::errors::report(last_error, err);
+                        }
                     }
                 }
             }
+            mark(&mut state.open_tabs[index], all, &running.asked);
             false
         });
     }
 }
 
-fn run_in_background(ctx: &egui::Context, linter: LinterHandle, text: String) -> Receiver<Result<Vec<LintFinding>, String>> {
+fn run_in_background(ctx: &egui::Context, linters: Vec<LinterHandle>, text: String) -> Receiver<Vec<Answer>> {
     let (tx, rx) = channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let output = piped_program::run(&linter.linter.command, text.clone(), TIME_LIMIT);
-        // It ends with an error where it finds something, so what it wrote is
-        // all that tells.
-        let found = output.and_then(|output| linter.findings(&text, &output.stdout_text(), &output.stderr_text()));
-        let _ = tx.send(found);
+        let text = text.as_str();
+        let answers = std::thread::scope(|scope| {
+            let running: Vec<_> = linters.iter().map(|linter| scope.spawn(move || run(linter, text))).collect();
+            let answers = linters.iter().zip(running);
+            answers.filter_map(|(linter, run)| Some((linter.linter.name.clone(), run.join().ok()?))).collect()
+        });
+        let _ = tx.send(answers);
         ctx.request_repaint();
     });
     rx
+}
+
+fn run(linter: &LinterHandle, text: &str) -> Result<Vec<LintFinding>, String> {
+    let output = piped_program::run(&linter.linter.command, text.to_string(), TIME_LIMIT)?;
+    // It ends with an error where it finds something, so what it wrote is all
+    // that tells.
+    linter.findings(text, &output.stdout_text(), &output.stderr_text())
 }
 
 fn clear(doc: &mut Document) {

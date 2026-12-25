@@ -87,7 +87,7 @@ impl Formatting {
             }
             let asked = doc.buffer.to_string();
             let answer = match formatter {
-                Some(Ok(command)) => Ok(Answer::Program(run_in_background(ctx, command, asked.clone()))),
+                Some(Ok(command)) => Ok(Answer::Program(run_in_background(ctx, command, asked.clone(), request))),
                 Some(Err(err)) => Err(msg::failed_to_format(&file_name(&doc.path), &err)),
                 None => match lsp.request_formatting(doc, indent.for_document(doc)) {
                     Some(rx) => Ok(Answer::Server(rx)),
@@ -176,11 +176,11 @@ pub fn project_of<'a>(state: &'a EditorState, path: &'a Path) -> Option<&'a Path
     project.filter(|root| path.starts_with(root)).or_else(|| path.parent())
 }
 
-fn run_in_background(ctx: &egui::Context, command: CommandSpec, text: String) -> Receiver<Result<String, String>> {
+fn run_in_background(ctx: &egui::Context, command: CommandSpec, text: String, request: FormatRequest) -> Receiver<Result<String, String>> {
     let (tx, rx) = channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(run(&command, text, TIME_LIMIT));
+        let _ = tx.send(run(&command, text, request, TIME_LIMIT));
         ctx.request_repaint();
     });
     rx
@@ -188,21 +188,31 @@ fn run_in_background(ctx: &egui::Context, command: CommandSpec, text: String) ->
 
 /// What `command` writes when it is given `text`. `Err` is the first line it
 /// says about what is wrong.
-fn run(command: &CommandSpec, text: String, time_limit: Duration) -> Result<String, String> {
+fn run(command: &CommandSpec, text: String, request: FormatRequest, time_limit: Duration) -> Result<String, String> {
     let program = file_name(&command.program);
-    let has_text = !text.trim().is_empty();
-    let output = piped_program::run(command, text, time_limit)?;
+    let output = piped_program::run(command, text.clone(), time_limit)?;
     let status = output.status;
     if !status.success() {
-        let errors = output.stderr_text();
-        let said = errors.lines().map(|line| line.trim().trim_start_matches("[error] ").trim_start_matches("error: "));
-        return Err(said.into_iter().find(|line| !line.is_empty()).map_or_else(|| format!("{program}: {status}"), str::to_string));
+        // Biome gives the text back where the project has it leave the file
+        // alone. A save goes on without a word then.
+        if request == FormatRequest::Saved && !text.is_empty() && output.stdout == text.as_bytes() {
+            return Ok(text);
+        }
+        return Err(first_problem(&output.stderr_text()).unwrap_or_else(|| format!("{program}: {status}")));
     }
     let formatted = String::from_utf8(output.stdout).map_err(|err| format!("{program}: {err}"))?;
-    if has_text && formatted.trim().is_empty() {
+    if !text.trim().is_empty() && formatted.trim().is_empty() {
         return Err(format!("{program}: {status}"));
     }
     Ok(formatted)
+}
+
+/// The first line of `errors` that says what is wrong, without the marks each
+/// formatter puts in front of it. Biome's comes below a ruled line.
+fn first_problem(errors: &str) -> Option<String> {
+    let mut lines = errors.lines().map(str::trim).filter(|line| !line.is_empty() && !line.ends_with('━'));
+    let marks = ["[error] ", "error: ", "× "];
+    lines.next().map(|line| marks.iter().fold(line, |line, mark| line.trim_start_matches(mark)).to_string())
 }
 
 #[cfg(test)]

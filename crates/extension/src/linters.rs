@@ -15,6 +15,8 @@ pub struct Linter {
     /// What it is called: `"ESLint"`.
     pub name: String,
     pub command: CommandSpec,
+    /// It reads the file itself instead, and so finds only what is saved.
+    pub reads_saved_file: bool,
 }
 
 /// A problem a linter found. Ranges are in bytes of the text it was given.

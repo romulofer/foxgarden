@@ -29,17 +29,17 @@ impl Fixture {
     }
 
     /// As if the linter had just been started, on the text as it is.
-    fn start(&mut self) -> Sender<Result<Vec<LintFinding>, String>> {
+    fn start(&mut self) -> Sender<Vec<Answer>> {
         let (tx, rx) = channel();
         let doc = &self.state.open_tabs[0];
         self.linting.checked.insert(doc.path.clone(), doc.saved_buffer.clone());
         let (path, asked) = (doc.path.clone(), doc.buffer.to_string());
-        self.linting.running.push(Running { path, name: "ESLint".to_string(), asked, answer: rx });
+        self.linting.running.push(Running { path, asked, answers: rx });
         tx
     }
 
     fn found(&mut self, found: Vec<LintFinding>) {
-        self.start().send(Ok(found)).unwrap();
+        self.start().send(answer(Ok(found))).unwrap();
         self.update(true);
     }
 
@@ -60,6 +60,10 @@ impl Fixture {
         let text = doc.buffer.to_string();
         doc.analyzer_diagnostics.get(MARKS).into_iter().flatten().map(|mark| text[mark.range.clone()].to_string()).collect()
     }
+}
+
+fn answer(found: Result<Vec<LintFinding>, String>) -> Vec<Answer> {
+    vec![("ESLint".to_string(), found)]
 }
 
 /// A problem with the first `name` in `SOURCE`, mended by writing `z`.
@@ -106,9 +110,9 @@ fn marks_follow_their_code_and_go_when_it_is_edited() {
 #[test]
 fn what_was_typed_while_the_linter_ran_moves_the_marks() {
     let mut f = Fixture::new();
-    let answer = f.start();
+    let late = f.start();
     f.doc().buffer.replace(Rope::from_str(&SOURCE.replace("int x", "long x")));
-    answer.send(Ok(vec![finding("x"), finding("y")])).unwrap();
+    late.send(answer(Ok(vec![finding("x"), finding("y")]))).unwrap();
     f.update(true);
     assert_eq!(f.marked(), ["x", "y"]);
 }
@@ -154,18 +158,18 @@ fn turned_off_it_takes_its_marks_along() {
     let late = f.start();
     f.update(false);
     assert!(f.marked().is_empty() && f.doc().lint_fixes.is_empty() && !f.doc().is_linted);
-    assert!(late.send(Ok(Vec::new())).is_err(), "nobody waits for it");
+    assert!(late.send(Vec::new()).is_err(), "nobody waits for it");
 }
 
 #[test]
 fn a_linter_that_fails_is_told_of_once() {
     let mut f = Fixture::new();
     f.found(vec![finding("x")]);
-    f.start().send(Err("bad config".to_string())).unwrap();
+    f.start().send(answer(Err("bad config".to_string()))).unwrap();
     f.update(true);
     assert_eq!(f.errors.take(), Some(msg::linter_failed("ESLint", "bad config")));
     assert!(f.marked().is_empty());
-    f.start().send(Err("bad config".to_string())).unwrap();
+    f.start().send(answer(Err("bad config".to_string()))).unwrap();
     f.update(true);
     assert_eq!(f.errors, None);
 }
@@ -202,4 +206,18 @@ fn fixes_that_overlap_are_not_applied_together() {
     f.found(vec![finding("int x;"), finding("x"), finding("int"), by_hand]);
     let edits = all_fixes(f.doc()).unwrap();
     assert_eq!(fg_extension::apply_save_edits(SOURCE, &edits).unwrap().matches('z').count(), 1);
+}
+
+#[test]
+fn what_each_linter_found_is_marked_whatever_becomes_of_the_others() {
+    let mut f = Fixture::new();
+    let answers = vec![
+        ("ESLint".to_string(), Ok(vec![finding("x")])),
+        ("Ruff".to_string(), Err("bad config".to_string())),
+        ("Biome".to_string(), Ok(vec![finding("y")])),
+    ];
+    f.start().send(answers).unwrap();
+    f.update(true);
+    assert_eq!(f.marked(), ["x", "y"]);
+    assert_eq!(f.errors, Some(msg::linter_failed("Ruff", "bad config")));
 }

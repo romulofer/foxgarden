@@ -177,7 +177,7 @@ mod programs {
     use super::*;
 
     fn sh(script: &str, text: &str, time_limit: Duration) -> Result<String, String> {
-        run(&CommandSpec::new("sh", "/").args(["-c", script]), text.to_string(), time_limit)
+        run(&CommandSpec::new("sh", "/").args(["-c", script]), text.to_string(), FormatRequest::Asked, time_limit)
     }
 
     /// More than any pipe holds: neither side may wait for the other.
@@ -192,6 +192,20 @@ mod programs {
         let script = "echo; echo '[error] a.ts: SyntaxError (2:1)' >&2; echo '[error]   1 | x' >&2; exit 2";
         assert_eq!(sh(script, "x", TIME_LIMIT), Err("a.ts: SyntaxError (2:1)".to_string()));
         assert!(sh("exit 3", "x", TIME_LIMIT).unwrap_err().contains('3'));
+    }
+
+    #[test]
+    fn what_biome_says_is_read_below_its_heading() {
+        let script = "echo '/p/a.ts:1:10 parse ━━━━━━' >&2; echo >&2; echo '  × Expected a type.' >&2; exit 1";
+        assert_eq!(sh(script, "x", TIME_LIMIT), Err("Expected a type.".to_string()));
+    }
+
+    #[test]
+    fn a_file_the_formatter_is_told_to_leave_alone_is_saved_without_a_word() {
+        let command = CommandSpec::new("sh", "/").args(["-c", "cat; echo 'a.ts is ignored.' >&2; exit 1"]);
+        let format = |request| run(&command, "x".to_string(), request, TIME_LIMIT);
+        assert_eq!(format(FormatRequest::Saved), Ok("x".to_string()));
+        assert_eq!(format(FormatRequest::Asked), Err("a.ts is ignored.".to_string()));
     }
 
     #[test]
@@ -210,6 +224,6 @@ mod programs {
     #[test]
     fn a_program_that_is_not_there_is_named() {
         let command = CommandSpec::new("/nowhere/prettier", "/");
-        assert!(run(&command, String::new(), TIME_LIMIT).unwrap_err().starts_with("prettier: "));
+        assert!(run(&command, String::new(), FormatRequest::Asked, TIME_LIMIT).unwrap_err().starts_with("prettier: "));
     }
 }
