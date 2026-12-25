@@ -2,9 +2,41 @@
 
 use fg_core::ClosedBreakpoints;
 
-use crate::app::files::process_file_events;
+use crate::app::disk_changes::{DiskChanges, FileEvents};
 use crate::app::*;
 use crate::file_watch;
+
+/// Takes in the events queued in `rx`, waiting for the files to be read.
+fn process_file_events(
+    rx: &std::sync::mpsc::Receiver<notify::Result<notify::Event>>,
+    state: &mut EditorState,
+    parsers: &mut [Option<IncrementalParser>],
+    conflicts: &mut HashSet<PathBuf>,
+    deleted: &mut HashSet<PathBuf>,
+) -> FileEvents {
+    let mut changes = DiskChanges::default();
+    let events = changes.observe(rx, state);
+    follow(&mut changes, state, parsers, conflicts, deleted);
+    follow(&mut changes, state, parsers, conflicts, deleted);
+    assert_eq!(changes.unread().count(), 0);
+    events
+}
+
+/// One frame of `changes`, and the wait for what it has read.
+fn follow(
+    changes: &mut DiskChanges,
+    state: &mut EditorState,
+    parsers: &mut [Option<IncrementalParser>],
+    conflicts: &mut HashSet<PathBuf>,
+    deleted: &mut HashSet<PathBuf>,
+) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    changes.follow(state, parsers, conflicts, deleted, &mut DiffState::default(), None, move || {
+        let _ = tx.send(());
+    });
+    // Without anything to read `tx` is dropped, which ends the wait too.
+    let _ = rx.recv();
+}
 
 fn modify_event(path: PathBuf) -> notify::Result<notify::Event> {
     Ok(notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Any)).add_path(path))
@@ -35,8 +67,6 @@ fn process_file_events_reloads_a_clean_tab_transparently() {
         &mut parsers,
         &mut conflicts,
         &mut deleted,
-        &mut DiffState::default(),
-        None,
     );
 
     assert_eq!(
@@ -69,8 +99,6 @@ fn process_file_events_finds_a_closed_files_breakpoints_again() {
         &mut [],
         &mut HashSet::new(),
         &mut HashSet::new(),
-        &mut DiffState::default(),
-        None,
     );
 
     assert_eq!(*state.closed_breakpoints[&path].current(), breakpoint(2));
@@ -99,8 +127,6 @@ fn process_file_events_flags_a_conflict_for_a_dirty_tab() {
         &mut parsers,
         &mut conflicts,
         &mut deleted,
-        &mut DiffState::default(),
-        None,
     );
 
     assert_eq!(
@@ -135,8 +161,6 @@ fn process_file_events_ignores_its_own_recent_save() {
         &mut parsers,
         &mut conflicts,
         &mut deleted,
-        &mut DiffState::default(),
-        None,
     );
 
     assert!(!state.open_tabs[index].is_dirty());
@@ -164,8 +188,6 @@ fn process_file_events_marks_an_externally_deleted_tab() {
         &mut parsers,
         &mut conflicts,
         &mut deleted,
-        &mut DiffState::default(),
-        None,
     );
 
     assert!(deleted.contains(&path));
@@ -193,12 +215,61 @@ fn process_file_events_only_lists_paths_with_no_open_tab() {
         &mut parsers,
         &mut conflicts,
         &mut deleted,
-        &mut DiffState::default(),
-        None,
     );
 
     assert!(conflicts.is_empty());
     assert!(deleted.is_empty());
     assert!(!events.tree_changed);
     assert_eq!(events.changed, file_watch::ChangedFiles::from([(unrelated, false)]));
+}
+
+/// What was read may be older than the save that came meanwhile.
+#[test]
+fn a_file_saved_while_it_was_being_read_is_not_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = test_support::placeholder_java_file(dir.path(), "Foo.java");
+    let mut state = test_support::editor_state();
+    let index = state.open_tab(path.clone()).unwrap();
+    let mut parsers = vec![tabs::open_parser_for(&mut state.open_tabs[index])];
+    let (mut conflicts, mut deleted) = (HashSet::new(), HashSet::new());
+    let mut changes = DiskChanges::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+
+    std::fs::write(&path, "class Theirs {}\n").unwrap();
+    tx.send(modify_event(path.clone())).unwrap();
+    changes.observe(&rx, &state);
+    follow(&mut changes, &mut state, &mut parsers, &mut conflicts, &mut deleted);
+    assert_eq!(changes.unread().collect::<Vec<_>>(), [&path], "not to be saved over by itself");
+
+    state.open_tabs[index].buffer.insert(0, "// mine\n");
+    state.open_tabs[index].save(&fg_core::SaveOptions::default()).unwrap();
+    let saved = state.open_tabs[index].buffer.to_string();
+    follow(&mut changes, &mut state, &mut parsers, &mut conflicts, &mut deleted);
+
+    assert_eq!(state.open_tabs[index].buffer.to_string(), saved);
+    assert!(conflicts.is_empty() && deleted.is_empty());
+    assert_eq!(changes.unread().count(), 0);
+}
+
+/// Edits made while the file was being read count: it is a conflict then.
+#[test]
+fn a_file_edited_while_it_was_being_read_is_a_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = test_support::placeholder_java_file(dir.path(), "Foo.java");
+    let mut state = test_support::editor_state();
+    let index = state.open_tab(path.clone()).unwrap();
+    let mut parsers = vec![tabs::open_parser_for(&mut state.open_tabs[index])];
+    let (mut conflicts, mut deleted) = (HashSet::new(), HashSet::new());
+    let mut changes = DiskChanges::default();
+    let (tx, rx) = std::sync::mpsc::channel();
+
+    std::fs::write(&path, "class Theirs {}\n").unwrap();
+    tx.send(modify_event(path.clone())).unwrap();
+    changes.observe(&rx, &state);
+    follow(&mut changes, &mut state, &mut parsers, &mut conflicts, &mut deleted);
+    state.open_tabs[index].buffer.insert(0, "// mine\n");
+    follow(&mut changes, &mut state, &mut parsers, &mut conflicts, &mut deleted);
+
+    assert!(conflicts.contains(&path));
+    assert!(state.open_tabs[index].buffer.to_string().starts_with("// mine\n"));
 }

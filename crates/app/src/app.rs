@@ -1,6 +1,7 @@
 mod answers;
 mod background;
 mod commands;
+mod disk_changes;
 mod drafts;
 mod files;
 mod frame;
@@ -325,8 +326,10 @@ pub struct FoxGardenApp {
     file_watcher: Option<notify::RecommendedWatcher>,
     /// The other end of `file_watcher`'s `notify::EventHandler` sender —
     /// events arrive on `notify`'s own background thread and are drained
-    /// here once per frame (`process_file_events`), never blocking.
+    /// here once per frame (`DiskChanges::observe`), never blocking.
     file_event_rx: std::sync::mpsc::Receiver<notify::Result<notify::Event>>,
+    /// The changed files that are being read.
+    disk_changes: disk_changes::DiskChanges,
     /// Which directories `file_watcher` currently has a `watch()` on —
     /// re-derived from `state.open_tabs` every frame
     /// (`file_watch::watched_dirs_for`) so closing the last tab in a
@@ -644,6 +647,7 @@ impl FoxGardenApp {
             last_error,
             file_watcher,
             file_event_rx,
+            disk_changes: Default::default(),
             watched_dirs: HashSet::new(),
             external_conflicts: HashSet::new(),
             externally_deleted: HashSet::new(),
@@ -732,7 +736,7 @@ impl eframe::App for FoxGardenApp {
 
         // `i.time`/`i.focused`/`i.events` are read up front (frame-stable),
         // but the actual auto-save trigger check happens *after*
-        // `process_file_events` below, so it sees this frame's freshest
+        // `follow_project` below, so it sees this frame's freshest
         // `external_conflicts` — a conflict banner that just appeared this
         // very frame must already suppress it, not wait a frame.
         let (now, focused, had_activity) = ui.input(|i| (i.time, i.focused, !i.events.is_empty()));
@@ -750,12 +754,14 @@ impl eframe::App for FoxGardenApp {
         self.follow_project(ui, now, &diff_root);
 
         if auto_save_fired {
+            // A file that changed may be in conflict too, once it is read.
+            let kept = self.external_conflicts.iter().chain(self.disk_changes.unread()).cloned().collect();
             tabs::save_all_dirty_tabs(
                 ui.ctx(),
                 &mut self.state,
                 &mut self.parsers,
                 &mut self.last_error,
-                &self.external_conflicts,
+                &kept,
                 &self.save_options,
             );
         }

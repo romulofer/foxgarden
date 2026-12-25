@@ -45,7 +45,7 @@
 //!   arrives on a background thread whenever it arrives.
 //! - **The file watcher's external-change paths** (reload, conflict banner,
 //!   externally-deleted) — `notify` delivers on its own thread with no
-//!   bound on when, so `super::app_test` drives `process_file_events` with
+//!   bound on when, so `super::app_test` drives `DiskChanges` with
 //!   hand-built events instead.
 //! - **Auto-save's timers**, for the same reason, plus needing wall-clock
 //!   time to pass.

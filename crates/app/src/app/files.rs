@@ -11,7 +11,6 @@ use ropey::Rope;
 use syntax::IncrementalParser;
 
 use crate::file_watch;
-use crate::file_watch::ReconcileOutcome;
 use crate::panels::git_diff::DiffState;
 use crate::panels::tabs;
 
@@ -156,7 +155,7 @@ pub(super) fn handle_rename(state: &mut EditorState, parsers: &mut [Option<Incre
 /// dirty before or after, since it only fires when there were no local
 /// edits to begin with), so this explicit call is what actually covers it;
 /// re-running for the manual-Reload case too is harmless, just redundant.
-fn reload_tab_from_disk(
+pub(super) fn reload_tab_from_disk(
     state: &mut EditorState,
     parsers: &mut [Option<IncrementalParser>],
     index: usize,
@@ -214,91 +213,6 @@ pub(super) fn sync_watched_dirs(
         let _ = watcher.unwatch(dir);
     }
     *watched_dirs = needed;
-}
-
-/// What `process_file_events` found beyond the open tabs it reconciled.
-#[derive(Default)]
-pub(super) struct FileEvents {
-    /// A file or folder appeared or went away.
-    pub(super) tree_changed: bool,
-    /// Every file reported, open in a tab or not.
-    pub(super) changed: file_watch::ChangedFiles,
-}
-
-/// Drains every filesystem event `file_watcher` has queued since the last
-/// frame, reconciling each one that touches an open tab
-/// (`file_watch::reconcile`) — `try_recv` never blocks, so a frame with no
-/// pending events costs one empty channel check. Paths outside any open
-/// tab (most events, for a directory holding more than one file) are only
-/// listed in the result; `find_tab` is the same "does this path have an open
-/// tab" lookup every other path-driven outcome in this app already uses.
-pub(super) fn process_file_events(
-    rx: &std::sync::mpsc::Receiver<notify::Result<notify::Event>>,
-    state: &mut EditorState,
-    parsers: &mut [Option<IncrementalParser>],
-    external_conflicts: &mut HashSet<PathBuf>,
-    externally_deleted: &mut HashSet<PathBuf>,
-    diff: &mut DiffState,
-    diff_root: Option<&Path>,
-) -> FileEvents {
-    let mut events = FileEvents::default();
-    while let Ok(event_result) = rx.try_recv() {
-        let Ok(event) = event_result else { continue };
-        if !matches!(
-            event.kind,
-            notify::EventKind::Modify(_) | notify::EventKind::Create(_) | notify::EventKind::Remove(_)
-        ) {
-            continue;
-        }
-        // A create or delete changes the *shape* of the tree, so the side
-        // panel needs rebuilding — including for paths with no open tab,
-        // which is the common case (a file appearing in a folder nobody
-        // has opened yet). A plain content modification never does.
-        if matches!(event.kind, notify::EventKind::Create(_) | notify::EventKind::Remove(_)) {
-            events.tree_changed = true;
-        }
-        let created = matches!(event.kind, notify::EventKind::Create(_));
-        for path in &event.paths {
-            *events.changed.entry(path.clone()).or_default() |= created;
-            let Some(index) = state.find_tab(path) else {
-                continue;
-            };
-            let disk_content = std::fs::read_to_string(path).ok();
-            let doc = &state.open_tabs[index];
-            let outcome = file_watch::reconcile(doc.is_dirty(), &doc.buffer.to_string(), disk_content.as_deref());
-
-            match outcome {
-                ReconcileOutcome::Unchanged => {
-                    external_conflicts.remove(path);
-                    externally_deleted.remove(path);
-                }
-                ReconcileOutcome::ReloadTransparently => {
-                    reload_tab_from_disk(
-                        state,
-                        parsers,
-                        index,
-                        &disk_content.expect("Some per ReloadTransparently"),
-                        diff,
-                        diff_root.map(Path::to_path_buf),
-                    );
-                    external_conflicts.remove(path);
-                    externally_deleted.remove(path);
-                }
-                ReconcileOutcome::Conflict => {
-                    external_conflicts.insert(path.clone());
-                }
-                ReconcileOutcome::Deleted => {
-                    externally_deleted.insert(path.clone());
-                    external_conflicts.remove(path);
-                }
-            }
-        }
-    }
-    // Once per file, however many events told of it.
-    for path in events.changed.keys() {
-        state.follow_closed_file(path);
-    }
-    events
 }
 
 /// Draws the "changed on disk" / "deleted on disk" banner for the active

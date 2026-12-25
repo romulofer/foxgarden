@@ -7,7 +7,7 @@ use fg_i18n::msg;
 
 use super::FoxGardenApp;
 use crate::app::drafts::DRAFT_INTERVAL_SECONDS;
-use crate::app::files::{TREE_REFRESH_DEBOUNCE_SECONDS, process_file_events, sync_watched_dirs};
+use crate::app::files::{TREE_REFRESH_DEBOUNCE_SECONDS, sync_watched_dirs};
 use crate::panels::bottom_dock::BottomTab;
 use crate::panels::{exception_filters, static_analysis, tabs};
 
@@ -44,14 +44,16 @@ impl FoxGardenApp {
         }
 
         sync_watched_dirs(&mut self.file_watcher, &mut self.watched_dirs, &self.state);
-        let file_events = process_file_events(
-            &self.file_event_rx,
+        let file_events = self.disk_changes.observe(&self.file_event_rx, &self.state);
+        let ctx = ui.ctx().clone();
+        self.disk_changes.follow(
             &mut self.state,
             &mut self.parsers,
             &mut self.external_conflicts,
             &mut self.externally_deleted,
             &mut self.diff,
             diff_root.as_deref(),
+            move || ctx.request_repaint(),
         );
         self.lsp.files_changed_on_disk(&file_events.changed);
         self.config_properties.free_members.files_changed(file_events.changed.keys());

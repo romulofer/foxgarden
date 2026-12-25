@@ -160,7 +160,9 @@ impl EditorState {
         let root = self.project.as_ref().map(|project| project.root.clone()).unwrap_or_default();
         let closed: Vec<PathBuf> = self.closed_breakpoints.keys().filter(|path| path.starts_with(&root)).cloned().collect();
         for path in closed {
-            self.follow_closed_file(&path);
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                self.follow_closed_file(&path, &text);
+            }
         }
         Ok(())
     }
@@ -276,13 +278,12 @@ impl EditorState {
         document.breakpoints = closed.map(|closed| closed.within(&document.buffer.to_string())).unwrap_or_default();
     }
 
-    /// Finds a closed file's breakpoints again after it changed on disk. One
-    /// that cannot be read keeps them where they were: it may come back.
-    pub fn follow_closed_file(&mut self, path: &Path) {
-        if let Some(closed) = self.closed_breakpoints.get_mut(path)
-            && let Ok(text) = std::fs::read_to_string(path)
-        {
-            closed.follow(&text);
+    /// Finds a closed file's breakpoints again after it changed on disk, where
+    /// it now holds `text`. Not to be called for one that cannot be read: it
+    /// may come back, and its breakpoints stay where they were.
+    pub fn follow_closed_file(&mut self, path: &Path, text: &str) {
+        if let Some(closed) = self.closed_breakpoints.get_mut(path) {
+            closed.follow(text);
         }
     }
 

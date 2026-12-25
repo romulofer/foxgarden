@@ -448,11 +448,8 @@ fn a_closed_files_breakpoints_follow_what_it_says_on_disk() {
     state.close_tab(0);
 
     std::fs::write(&path, "zero\none\ntwo\nthree\n").unwrap();
-    state.follow_closed_file(&path);
+    state.follow_closed_file(&path, "zero\none\ntwo\nthree\n");
     assert_eq!(closed_lines(&state, &path), [2]);
-    std::fs::remove_file(&path).unwrap();
-    state.follow_closed_file(&path);
-    assert_eq!(closed_lines(&state, &path), [2], "it may come back");
 
     // Changed while its project was not open, so with nobody looking.
     std::fs::write(&path, "x\ny\nzero\none\ntwo\nthree\n").unwrap();
