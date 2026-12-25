@@ -1,5 +1,6 @@
 //! What is asked of the language servers, and which of them a file is served by.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::Receiver;
 
@@ -15,12 +16,43 @@ use super::document_sync::{serves_path, sync_one_document};
 use super::file_uri::file_uri;
 use super::positions::byte_to_utf16_position;
 use super::server_messages::with_server_fields;
+use super::server_roots::{ServedRoot, key_for};
 use super::{CompletionServer, CompletionTrigger, DebugServer, LspState, RunningSession, Slot, slot_display_name};
 use crate::completion_resolve::{PendingResolve, ResolvedEdit};
 use crate::lsp_client::ResponseError;
 use crate::style::indent::IndentSettings;
 
 impl LspState {
+    /// The server for `doc`: that of its language, on the root that holds it.
+    fn slot_of(&self, doc: &Document) -> Option<&Slot> {
+        let server_id = self.lang_to_server.get(doc.language?.id())?;
+        self.servers.get(key_for(&self.server_root.roots, server_id, &doc.path))
+    }
+
+    /// The same, to ask it something: what its answer leads to is asked of it
+    /// too.
+    fn slot_asked_by(&mut self, doc: &Document) -> Option<&mut Slot> {
+        let server_id = self.lang_to_server.get(doc.language?.id())?;
+        let key = key_for(&self.server_root.roots, server_id, &doc.path);
+        if self.last_asked.get(server_id).is_none_or(|last| last != key) {
+            self.last_asked.insert(server_id.clone(), key.to_string());
+        }
+        self.servers.get_mut(key)
+    }
+
+    /// Which of the servers of `server_id` debugs, where it has several roots:
+    /// the one last asked something, whose files are being worked on, if it
+    /// runs, else any that does.
+    fn debug_key<'a>(&'a self, server_id: &'a str) -> &'a str {
+        self.debug_key_in(&self.server_root.roots, server_id)
+    }
+
+    pub(super) fn debug_key_in<'a>(&'a self, roots: &'a HashMap<String, Vec<ServedRoot>>, server_id: &'a str) -> &'a str {
+        let runs = |key: &&String| matches!(self.servers.get(*key), Some(Slot::Starting(_) | Slot::Ready { .. }));
+        let mut others = roots.get(server_id).into_iter().flatten().map(|root| &root.key);
+        self.last_asked.get(server_id).filter(runs).or_else(|| others.find(runs)).map_or(server_id, String::as_str)
+    }
+
     /// Sends a `textDocument/completion` request at `byte_offset` in
     /// `doc`, for whichever session matches `doc.language` — `None` if no
     /// server serves that language, or no session for it is `Ready`.
@@ -41,8 +73,7 @@ impl LspState {
         byte_offset: usize,
         trigger: CompletionTrigger,
     ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
-        let server_id = doc.language.and_then(|lang| self.lang_to_server.get(lang.id())).cloned()?;
-        let slot = self.servers.get_mut(&server_id)?;
+        let slot = self.slot_asked_by(doc)?;
         let lang_id = doc.language.map(|l| l.id()).unwrap_or("");
         let display_name = slot_display_name(slot).to_string();
         let mut errors = Vec::new();
@@ -85,8 +116,7 @@ impl LspState {
     /// over the reply. Nothing is flushed first, since `item` belongs to the
     /// text the server already has.
     pub fn resolve_completion(&mut self, doc: &Document, item: &lsp_types::CompletionItem, before_word: &str) {
-        let server = doc.language.and_then(|lang| self.lang_to_server.get(lang.id()));
-        let Some(Slot::Ready { session, resolves_completions: true, .. }) = server.and_then(|id| self.servers.get_mut(id)) else {
+        let Some(Slot::Ready { session, resolves_completions: true, .. }) = self.slot_asked_by(doc) else {
             return;
         };
         let Ok(params) = serde_json::to_value(item) else { return };
@@ -120,8 +150,7 @@ impl LspState {
         doc: &mut Document,
         byte_offset: usize,
     ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
-        let server_id = doc.language.and_then(|lang| self.lang_to_server.get(lang.id())).cloned()?;
-        let slot = self.servers.get_mut(&server_id)?;
+        let slot = self.slot_asked_by(doc)?;
         let lang_id = doc.language.map(|l| l.id()).unwrap_or("");
         let display_name = slot_display_name(slot).to_string();
         let mut errors = Vec::new();
@@ -154,8 +183,7 @@ impl LspState {
         if !self.completion_server(doc).knows_the_project() {
             return None;
         }
-        let server_id = doc.language.and_then(|lang| self.lang_to_server.get(lang.id())).cloned()?;
-        let slot = self.servers.get_mut(&server_id)?;
+        let slot = self.slot_asked_by(doc)?;
         if !matches!(slot, Slot::Ready { offers_signature_help: true, .. }) {
             return None;
         }
@@ -185,8 +213,7 @@ impl LspState {
         doc: &mut Document,
         byte_offset: usize,
     ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
-        let server_id = doc.language.and_then(|lang| self.lang_to_server.get(lang.id())).cloned()?;
-        let slot = self.servers.get_mut(&server_id)?;
+        let slot = self.slot_asked_by(doc)?;
         let lang_id = doc.language.map(|l| l.id()).unwrap_or("");
         let display_name = slot_display_name(slot).to_string();
         let mut errors = Vec::new();
@@ -224,8 +251,7 @@ impl LspState {
         doc: &mut Document,
         byte_offset: usize,
     ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
-        let server_id = doc.language.and_then(|lang| self.lang_to_server.get(lang.id())).cloned()?;
-        let slot = self.servers.get_mut(&server_id)?;
+        let slot = self.slot_asked_by(doc)?;
         let lang_id = doc.language.map(|l| l.id()).unwrap_or("");
         let display_name = slot_display_name(slot).to_string();
         let mut errors = Vec::new();
@@ -263,8 +289,7 @@ impl LspState {
         byte_offset: usize,
         new_name: &str,
     ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
-        let server_id = doc.language.and_then(|lang| self.lang_to_server.get(lang.id())).cloned()?;
-        let slot = self.servers.get_mut(&server_id)?;
+        let slot = self.slot_asked_by(doc)?;
         let lang_id = doc.language.map(|l| l.id()).unwrap_or("");
         let display_name = slot_display_name(slot).to_string();
         let mut errors = Vec::new();
@@ -294,8 +319,7 @@ impl LspState {
         doc: &mut Document,
         indent: IndentSettings,
     ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
-        let server_id = doc.language.and_then(|lang| self.lang_to_server.get(lang.id())).cloned()?;
-        let slot = self.servers.get_mut(&server_id)?;
+        let slot = self.slot_asked_by(doc)?;
         if !matches!(slot, Slot::Ready { offers_formatting: true, .. }) {
             return None;
         }
@@ -324,21 +348,14 @@ impl LspState {
     /// language — the condition under which a quick fix can ever be offered
     /// on one of its lines. Two map lookups, cheap enough to ask every frame.
     pub fn serves(&self, doc: &Document) -> bool {
-        doc.language
-            .and_then(|lang| self.lang_to_server.get(lang.id()))
-            .and_then(|server_id| self.servers.get(server_id))
-            .is_some_and(|slot| matches!(slot, Slot::Ready { .. }))
+        self.slot_of(doc).is_some_and(|slot| matches!(slot, Slot::Ready { .. }))
     }
 
     /// How far `doc`'s server is on its way to answering
     /// `request_completion`. Two map lookups and a path prefix, cheap enough
     /// for every frame a popup is open.
     pub fn completion_server(&self, doc: &Document) -> CompletionServer {
-        let slot = doc
-            .language
-            .and_then(|lang| self.lang_to_server.get(lang.id()))
-            .and_then(|server_id| self.servers.get(server_id));
-        match slot {
+        match self.slot_of(doc) {
             Some(Slot::Starting(RunningSession { config, .. })) if serves_path(config, &doc.path) => CompletionServer::Starting,
             Some(Slot::Ready { config, status_message, service_ready, .. }) if serves_path(config, &doc.path) => {
                 if *service_ready {
@@ -369,8 +386,7 @@ impl LspState {
         doc: &mut Document,
         diagnostic: &Diagnostic,
     ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
-        let server_id = doc.language.and_then(|lang| self.lang_to_server.get(lang.id())).cloned()?;
-        let slot = self.servers.get_mut(&server_id)?;
+        let slot = self.slot_asked_by(doc)?;
         let lang_id = doc.language.map(|l| l.id()).unwrap_or("");
         let display_name = slot_display_name(slot).to_string();
         let mut errors = Vec::new();
@@ -427,7 +443,9 @@ impl LspState {
     pub fn request_virtual_document(&mut self, uri: &str) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
         let scheme = uri.split_once(':')?.0;
         let route = self.virtual_documents.get(scheme)?;
-        let Slot::Ready { session, .. } = self.servers.get_mut(&route.server_id)? else {
+        // The one that named it knows the project it is a dependency of.
+        let key = self.last_asked.get(&route.server_id).unwrap_or(&route.server_id);
+        let Slot::Ready { session, .. } = self.servers.get_mut(key)? else {
             return None;
         };
         session.send_request(&route.method, json!({ "uri": uri })).ok()
@@ -441,7 +459,7 @@ impl LspState {
 
     pub fn debug_server(&self, language_id: &str) -> DebugServer {
         let Some(id) = self.lang_to_server.get(language_id) else { return DebugServer::Absent };
-        match self.servers.get(id) {
+        match self.servers.get(self.debug_key(id)) {
             Some(Slot::Ready { .. }) => DebugServer::Ready,
             Some(Slot::Starting(_)) => DebugServer::Starting,
             None | Some(Slot::Empty) if self.startable.contains(id) => DebugServer::Stopped,
@@ -457,8 +475,8 @@ impl LspState {
         language_id: &str,
         command: &fg_extension::ServerCommand,
     ) -> Option<Receiver<Result<serde_json::Value, ResponseError>>> {
-        let server_id = self.lang_to_server.get(language_id).cloned()?;
-        let Slot::Ready { session, .. } = self.servers.get_mut(&server_id)? else {
+        let key = self.debug_key(self.lang_to_server.get(language_id)?).to_string();
+        let Slot::Ready { session, .. } = self.servers.get_mut(&key)? else {
             return None;
         };
         let params = lsp_types::ExecuteCommandParams {

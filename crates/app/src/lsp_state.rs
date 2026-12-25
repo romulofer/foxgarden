@@ -10,6 +10,7 @@ mod document_sync;
 mod file_uri;
 mod file_watchers;
 mod initialize;
+mod memory_limit;
 mod positions;
 mod project_problems;
 mod pull_diagnostics;
@@ -41,8 +42,9 @@ pub(crate) use file_uri::uri_to_path;
 use file_uri::{changed_file_uri, file_uri};
 pub(crate) use positions::utf16_range_to_bytes;
 use server_messages::{apply_server_messages, set_server_diagnostics};
-use server_roots::ServerRootCache;
-pub use server_roots::{ServerRootChange, ServerRoots};
+use memory_limit::MemoryWatch;
+use server_roots::{ROOT_MARK, ServerRootCache, key_for};
+pub use server_roots::{ServerRoot, ServerRootChange, ServerRoots};
 use slots::{RuntimeReleaseCache, ServerSettingsCache, can_start, desired_config, reconcile_slot, retire_slot};
 
 fn slot_display_name(slot: &Slot) -> &str {
@@ -84,6 +86,8 @@ struct SessionConfig {
     /// Whether its files do well without it: that it is missing is not told
     /// either.
     is_optional: bool,
+    /// What it may use at most, in megabytes; 0 for no limit.
+    memory_limit_mb: u32,
 }
 
 struct RunningSession {
@@ -167,17 +171,22 @@ struct VirtualDocumentRoute {
     file_extension: String,
 }
 
-/// One session per registered server for FoxGarden's one project.
+/// One session per registered server for FoxGarden's one project, or one for
+/// each root the user gave the server.
 /// Failed configurations stay failed until their project/binary setting
 /// changes, preventing an invalid executable from being spawned every frame.
 #[derive(Default)]
 pub struct LspState {
-    /// Keyed by the server's registered id (e.g. `"jdtls"`).
+    /// Keyed by the server's registered id (e.g. `"jdtls"`), those on a further
+    /// root of its by `ServedRoot::key`.
     servers: HashMap<String, Slot>,
     retiring: Vec<RetiringSession>,
     runtime_release: RuntimeReleaseCache,
     server_settings: ServerSettingsCache,
     server_root: ServerRootCache,
+    /// By server id, the key of the session last asked something.
+    last_asked: HashMap<String, String>,
+    memory: MemoryWatch,
     /// Maps language id → server id, rebuilt each `sync` call.
     lang_to_server: HashMap<String, String>,
     /// URI scheme → the server that serves it, rebuilt each `sync` call.
@@ -290,58 +299,94 @@ impl LspState {
         }
         let installed_runtimes = registry.installed_runtimes();
 
+        // Taken out while the sessions are gone through, which change with them.
+        let roots = std::mem::take(&mut self.server_root.roots);
+        let mut wanted: HashSet<&str> = HashSet::new();
         for server in registry.language_servers() {
-            let root = project_root.and_then(|_| self.server_root.roots.get(&server.id));
-            // A document outside the server's root is none of its business,
-            // so it does not start it either.
-            let needed = documents.iter().any(|doc| {
-                doc.language.is_some_and(|lang| server.language_ids.iter().any(|id| id == lang.id()))
-                    && root.is_none_or(|(root, canonical)| doc.path.starts_with(root) || doc.path.starts_with(canonical))
-            }) || self
+            let served = project_root.and_then(|_| roots.get(&server.id)).map_or(&[][..], Vec::as_slice);
+            let is_debugged = self
                 .debugging
                 .as_ref()
                 .is_some_and(|(language, debugged)| server.language_ids.contains(language) && project_root == Some(debugged));
+            let handles = |doc: &Document| doc.language.is_some_and(|lang| server.language_ids.iter().any(|id| id == lang.id()));
             let runtime_release = project_root.and_then(|root| self.runtime_release.release_for(root, registry));
-            let ctx = ServerStartContext {
-                configured_binary: settings.binary_for(&server.id).to_string(),
-                installed_launcher: settings.installed_launcher(&server.id),
-                runtime_home: settings.runtime_home_for(&server.id).to_string(),
-                runtime_release,
-                installed_runtimes: installed_runtimes.clone(),
-                project_root: project_root.map(Path::to_path_buf),
-            };
-            if can_start(server, settings, &ctx) {
-                self.startable.insert(server.id.clone());
-            }
-            let config = desired_config(server, settings, root.map(|(root, _)| root.as_path()), needed, registry, ctx)
-                .map(|config| SessionConfig {
-                    canonical_root: root.map_or_else(|| config.root.clone(), |(_, canonical)| canonical.clone()),
-                    settings: self.server_settings.settings_for(&server.id, &config.root, registry),
-                    was_uninstalled: self.uninstalled.contains(&server.id),
-                    is_optional: registry.is_server_optional(&server.id),
-                    ..config
-                });
-            let slot = self.servers.entry(server.id.clone()).or_default();
-            reconcile_slot(slot, config, &server.id, server.display_name.as_str(), &mut self.retiring, &mut errors, wake);
-            sync_documents(slot, &server.language_ids, server.display_name.as_str(), documents, &mut errors);
-            let mut published = Vec::new();
-            apply_server_messages(slot, server.display_name.as_str(), project_root, documents, &mut errors, &mut published);
-            if !matches!(slot, Slot::Ready { .. }) {
-                self.problems.forget_server(&server.id);
-                // What it said of the open files goes too: nobody corrects it as
-                // the text changes.
-                documents
-                    .iter_mut()
-                    .filter(|doc| doc.language.is_some_and(|lang| server.language_ids.iter().any(|id| id == lang.id())))
-                    .for_each(|doc| doc.lsp_diagnostics.clear());
-            }
-            for (path, problems) in published {
-                self.problems.set(&server.id, path, problems);
-            }
-            if let Slot::Ready { session, open_documents, pull_diagnostics: Some(pull), .. } = slot {
-                pull.poll(session, project_root, documents, |path| open_documents.contains_key(path));
+
+            // Without a project there is no root, but the slot to empty.
+            for index in 0..served.len().max(1) {
+                let root = served.get(index);
+                let key = root.map_or(server.id.as_str(), |root| root.key.as_str());
+                wanted.insert(key);
+                let name = match root.and_then(|root| root.label.as_ref()) {
+                    Some(label) => format!("{} ({label})", server.display_name),
+                    None => server.display_name.clone(),
+                };
+                // One of its servers is enough to debug: any that runs, else
+                // the first.
+                let is_to_debug = is_debugged && (self.debug_key_in(&roots, &server.id) == key);
+                // A document outside the server's root is none of its business,
+                // so it does not start it either.
+                let needed =
+                    is_to_debug || documents.iter().any(|doc| handles(doc) && root.is_none_or(|root| root.holds(&doc.path)));
+                let ctx = ServerStartContext {
+                    configured_binary: settings.binary_for(&server.id).to_string(),
+                    installed_launcher: settings.installed_launcher(&server.id),
+                    runtime_home: settings.runtime_home_for(&server.id).to_string(),
+                    runtime_release,
+                    installed_runtimes: installed_runtimes.clone(),
+                    project_root: project_root.map(Path::to_path_buf),
+                    server_root: root.map(|root| root.path.clone()).filter(|root| Some(root.as_path()) != project_root),
+                };
+                if can_start(server, settings, &ctx) {
+                    self.startable.insert(server.id.clone());
+                }
+                let config = desired_config(server, settings, root.map(|root| root.path.as_path()), needed, registry, ctx)
+                    .map(|config| SessionConfig {
+                        canonical_root: root.map_or_else(|| config.root.clone(), |root| root.canonical.clone()),
+                        settings: self.server_settings.settings_for(key, &server.id, &config.root, registry),
+                        display_name: name.clone(),
+                        was_uninstalled: self.uninstalled.contains(&server.id),
+                        is_optional: registry.is_server_optional(&server.id),
+                        ..config
+                    });
+                let slot = self.servers.entry(key.to_string()).or_default();
+                reconcile_slot(slot, config, &server.id, &name, &mut self.retiring, &mut errors, wake);
+                sync_documents(slot, &server.language_ids, &name, documents, &mut errors);
+                let mut published = Vec::new();
+                apply_server_messages(slot, &name, project_root, documents, &mut errors, &mut published);
+                if !matches!(slot, Slot::Ready { .. }) {
+                    self.problems.forget_server(key);
+                    // What it said of the open files goes too: nobody corrects it as
+                    // the text changes.
+                    documents
+                        .iter_mut()
+                        .filter(|doc| handles(doc) && key_for(&roots, &server.id, &doc.path) == key)
+                        .for_each(|doc| doc.lsp_diagnostics.clear());
+                }
+                for (path, problems) in published {
+                    self.problems.set(key, path, problems);
+                }
+                if let Slot::Ready { session, open_documents, pull_diagnostics: Some(pull), .. } = slot {
+                    pull.poll(session, project_root, documents, |path| open_documents.contains_key(path));
+                }
             }
         }
+        // Those on a root that was taken from their server.
+        let is_stale = |key: &String| key.contains(ROOT_MARK) && !wanted.contains(key.as_str());
+        let stale: Vec<String> = self.servers.keys().filter(|key| is_stale(key)).cloned().collect();
+        for key in stale {
+            let Some(slot) = self.servers.remove(&key) else { continue };
+            if let Slot::Ready { config, .. } = &slot {
+                let was_served = |doc: &&mut Document| {
+                    doc.language.is_some_and(|lang| config.language_ids.iter().any(|id| id == lang.id()))
+                        && serves_path(config, &doc.path)
+                };
+                documents.iter_mut().filter(was_served).for_each(|doc| doc.lsp_diagnostics.clear());
+            }
+            self.problems.forget_server(&key);
+            retire_slot(slot, &mut self.retiring);
+        }
+        self.server_root.roots = roots;
+        self.stop_over_limit(settings.memory_limit_mb, &mut errors, wake);
         errors
     }
 

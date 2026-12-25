@@ -37,12 +37,14 @@ pub struct ProjectConfig {
     /// (`TECHNICAL_DEBT.md` #30). Read it through `language_server_root`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language_server_root: Option<String>,
-    /// One server's own root, by server id, in the same form as
-    /// `language_server_root`, which it overrides for that server: a Kotlin
-    /// backend and a TypeScript frontend each get their own module. Read it
-    /// through `language_server_root_for`.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub language_server_roots: BTreeMap<String, String>,
+    /// One server's own roots, by server id, in the same form as
+    /// `language_server_root`, which they override for that server: a Kotlin
+    /// backend and a TypeScript frontend each get their own module. With
+    /// several the server is started once for each. A single one is written as
+    /// a plain string, as before there could be more. Read them through
+    /// `language_server_roots_for`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", with = "one_or_more_by_id")]
+    pub language_server_roots: BTreeMap<String, Vec<String>>,
     /// Settings > Project Settings: the settings an extension declares for a
     /// project, by id. One left at its default has no entry. The extension
     /// reads them from the file itself, under this key.
@@ -62,14 +64,59 @@ impl ProjectConfig {
             .unwrap_or_else(|| project_root.to_path_buf())
     }
 
-    /// The folder the server `server_id` should be rooted at: its own entry
-    /// in `language_server_roots` when that names an existing folder inside
-    /// the project, `language_server_root` otherwise.
-    pub fn language_server_root_for(&self, project_root: &Path, server_id: &str) -> PathBuf {
-        self.language_server_roots
-            .get(server_id)
-            .and_then(|relative| inside_project(project_root, relative))
-            .unwrap_or_else(|| self.language_server_root(project_root))
+    /// The folders the server `server_id` should be rooted at, at least one:
+    /// those of its own entry in `language_server_roots` that exist inside the
+    /// project, `language_server_root` without any. None is within another: a
+    /// file has one server.
+    pub fn language_server_roots_for(&self, project_root: &Path, server_id: &str) -> Vec<PathBuf> {
+        let mut roots: Vec<PathBuf> = Vec::new();
+        for relative in self.language_server_roots.get(server_id).into_iter().flatten() {
+            if let Some(root) = inside_project(project_root, relative)
+                && !roots.iter().any(|other| other.starts_with(&root) || root.starts_with(other))
+            {
+                roots.push(root);
+            }
+        }
+        if roots.is_empty() {
+            roots.push(self.language_server_root(project_root));
+        }
+        roots
+    }
+}
+
+/// A map whose values are lists, a list of one written as its only item.
+mod one_or_more_by_id {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMore {
+        One(String),
+        More(Vec<String>),
+    }
+
+    pub fn serialize<S: Serializer>(map: &BTreeMap<String, Vec<String>>, serializer: S) -> Result<S::Ok, S::Error> {
+        let written: BTreeMap<&String, OneOrMore> = map
+            .iter()
+            .map(|(id, values)| match values.as_slice() {
+                [only] => (id, OneOrMore::One(only.clone())),
+                values => (id, OneOrMore::More(values.to_vec())),
+            })
+            .collect();
+        written.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BTreeMap<String, Vec<String>>, D::Error> {
+        let read = BTreeMap::<String, OneOrMore>::deserialize(deserializer)?;
+        Ok(read
+            .into_iter()
+            .map(|(id, value)| match value {
+                OneOrMore::One(only) => (id, vec![only]),
+                OneOrMore::More(values) => (id, values),
+            })
+            .collect())
     }
 }
 

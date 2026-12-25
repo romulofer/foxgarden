@@ -53,15 +53,16 @@ use crate::lsp_state::slots::start_session;
 
 /// A `Waker` for tests that don't assert on wakeups — nothing here runs a
 /// UI event loop, so there is nothing to wake.
-fn noop_waker() -> Waker {
+pub(crate) fn noop_waker() -> Waker {
     Arc::new(|| {})
 }
 
 /// A `SessionConfig` for tests that only care about which fields the test
 /// sets. `display_name` defaults to `"TestServer"` and `language_ids` to
 /// `["java"]` so the common cases need no boilerplate.
-fn test_config(root: &Path) -> SessionConfig {
+pub(super) fn test_config(root: &Path) -> SessionConfig {
     SessionConfig {
+        memory_limit_mb: 0,
         root: root.to_path_buf(),
         canonical_root: root.to_path_buf(),
         binary: PathBuf::from("jdtls"),
@@ -234,6 +235,8 @@ sys.stdin.buffer.read()
         runtime_release: RuntimeReleaseCache::default(),
         server_settings: ServerSettingsCache::default(),
         server_root: ServerRootCache::default(),
+        last_asked: HashMap::new(),
+        memory: Default::default(),
         virtual_documents: HashMap::new(),
         pending_resolves: Default::default(),
         problems: ProjectProblems::default(),
@@ -256,7 +259,7 @@ sys.stdin.buffer.read()
 /// notification then blocks reading its own stdin — `lsp_client`'s own
 /// `fake_server_returning` shape, reimplemented here since that helper
 /// is private to `lsp_client`'s test module.
-fn fake_server_sending(body: &str) -> LspSession {
+pub(crate) fn fake_server_sending(body: &str) -> LspSession {
     let script = format!(
         "printf 'Content-Length: %d\\r\\n\\r\\n%s' {} '{body}'; cat > /dev/null",
         body.len()

@@ -22,6 +22,7 @@ mod panels;
 mod pinned_download;
 mod piped_program;
 mod installed_copies;
+mod process_memory;
 mod profiler_manager;
 mod profiler_state;
 mod project_search;

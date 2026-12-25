@@ -174,6 +174,7 @@ pub const PT_BR: Strings = Strings {
         use_as_server_root: "Usar como Raiz dos Servidores de Linguagem",
         reset_server_root: "Voltar Servidores de Linguagem à Raiz do Projeto",
         use_as_root_of_one: "Usar como Raiz de Um Servidor de Linguagem",
+        add_as_root_of_one: "Acrescentar como Raiz de Um Servidor de Linguagem",
         server_root_hint: "Servidores de linguagem só veem esta pasta",
     },
     welcome: Welcome {
@@ -238,6 +239,9 @@ pub const PT_BR: Strings = Strings {
         binary_hint: "caminho do executável, ou use Instalar",
         uninstall_body: "A cópia que o FoxGarden instalou é apagada. Ela pode ser instalada de novo aqui.",
         removing: "Removendo…",
+        memory_limit: "Limite de memória por servidor",
+        no_memory_limit: "Sem limite",
+        memory_limit_hint: "Um servidor de linguagem que usa mais é parado. Outro limite o inicia de novo.",
         detect: "Detectar",
         detect_hint: "Procura nesta máquina uma instalação em que o servidor consiga rodar.",
         project_release: "Release do Projeto",

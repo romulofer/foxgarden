@@ -203,6 +203,9 @@ pub fn show_settings(ui: &mut egui::Ui, state: &mut LspServersState, settings: &
         ui.separator();
 
         ui.checkbox(&mut settings.enabled, "Enabled");
+        if crate::process_memory::IS_KNOWN {
+            show_memory_limit(ui, &mut settings.memory_limit_mb);
+        }
         ui.add_space(4.0);
 
         for server in state.installers.clone() {
@@ -253,6 +256,24 @@ fn show_uninstall_confirm(ui: &mut egui::Ui, state: &mut LspServersState, settin
         state.confirm_uninstall = None;
     }
     if confirmed { state.uninstall(&server, settings) } else { Vec::new() }
+}
+
+/// The most memory one server may use, in steps of a quarter of a gigabyte.
+fn show_memory_limit(ui: &mut egui::Ui, limit_mb: &mut u32) {
+    ui.horizontal(|ui| {
+        let label = ui.label(t().lsp.memory_limit).on_hover_text(t().lsp.memory_limit_hint);
+        let value = egui::DragValue::new(limit_mb)
+            .range(0..=1024 * 1024)
+            .speed(64.0)
+            // While it is being typed too, it would stop a server at `2` of `2048`.
+            .update_while_editing(false)
+            .custom_formatter(|value, _| if value == 0.0 { t().lsp.no_memory_limit.to_string() } else { format!("{value:.0} MB") })
+            .custom_parser(|text| match text.trim() {
+                text if text == t().lsp.no_memory_limit => Some(0.0),
+                text => text.trim_end_matches(|c: char| !c.is_ascii_digit()).trim().parse().ok(),
+            });
+        ui.add(value).labelled_by(label.id).on_hover_text(t().lsp.memory_limit_hint);
+    });
 }
 
 /// One server's whole section. Kept as a single function rather than split

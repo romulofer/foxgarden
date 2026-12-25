@@ -171,11 +171,11 @@ fn what_the_extensions_tell_a_server_is_joined() {
     registry.register(Box::new(Tells("b", r#"{"Lua": {"library": ["b"], "version": "5.4", "hint": true}, "files": 1}"#))).unwrap();
     let mut cache = ServerSettingsCache::default();
     assert_eq!(
-        cache.settings_for("lua", Path::new("/p"), &registry),
+        cache.settings_for("lua", "lua", Path::new("/p"), &registry),
         serde_json::json!({"Lua": {"library": ["a", "b"], "version": "5.1", "hint": true}, "files": 1})
     );
-    assert!(cache.settings_for("jedi", Path::new("/p"), &registry).is_null());
-    assert!(cache.settings_for("lua", Path::new("/q"), &Registry::new()).is_null(), "another project is asked for anew");
+    assert!(cache.settings_for("jedi", "jedi", Path::new("/p"), &registry).is_null());
+    assert!(cache.settings_for("lua", "lua", Path::new("/q"), &Registry::new()).is_null(), "another project is asked for anew");
 }
 
 #[test]

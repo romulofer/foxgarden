@@ -283,6 +283,7 @@ pub struct SidePanel {
     pub use_as_server_root: &'static str,
     pub reset_server_root: &'static str,
     pub use_as_root_of_one: &'static str,
+    pub add_as_root_of_one: &'static str,
     pub server_root_hint: &'static str,
 }
 
@@ -374,6 +375,9 @@ pub struct Lsp {
     pub uninstall_body: &'static str,
     /// Beside a server whose installed copy is being deleted.
     pub removing: &'static str,
+    pub memory_limit: &'static str,
+    pub no_memory_limit: &'static str,
+    pub memory_limit_hint: &'static str,
     /// Hover on the runtime home label — why it exists and what blank means.
     pub detect: &'static str,
     pub detect_hint: &'static str,

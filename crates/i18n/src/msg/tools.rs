@@ -105,6 +105,14 @@ msg! {
 }
 
 msg! {
+    /// A server that was stopped for the memory it used, in megabytes.
+    language_server_over_memory(server: &str, used: &str, limit: &str) {
+        pt: "{server} foi parado: usava {used} MB de memória, e o limite é {limit} MB. Aumente-o em Configurações > Servidores de Linguagem…, ou use só uma pasta do projeto como raiz do servidor (menu da pasta na árvore).",
+        en: "{server} was stopped: it used {used} MB of memory, and the limit is {limit} MB. Raise it in Settings > Language Servers…, or have the server see one folder of the project only (the folder's menu in the tree).",
+    }
+}
+
+msg! {
     /// The same for a server that FoxGarden can install.
     language_server_not_installed(server: &str, binary: &str) {
         pt: "{server} não encontrado: instale-o em Configurações > Servidores de Linguagem…, ou instale `{binary}` no ambiente do projeto ou no PATH.",

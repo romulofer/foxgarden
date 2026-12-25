@@ -232,7 +232,7 @@ fn a_folder_chosen_as_one_language_servers_root_is_saved_for_that_server_alone()
     app.click(&server.display_name);
 
     let saved = fg_core::load_project_config(&app.path(""));
-    assert_eq!(saved.language_server_roots.get(&server.id).map(String::as_str), Some("web"));
+    assert_eq!(saved.language_server_roots.get(&server.id), Some(&vec!["web".to_string()]));
     assert_eq!(saved.language_server_root, None, "the other servers keep the project root");
     assert!(app.shows_containing("web \u{2022}"), "the chosen folder's row is marked");
 
@@ -241,6 +241,33 @@ fn a_folder_chosen_as_one_language_servers_root_is_saved_for_that_server_alone()
 
     assert!(fg_core::load_project_config(&app.path("")).language_server_roots.is_empty());
     assert!(!app.shows_containing("\u{2022}"), "no row is marked once reset");
+}
+
+#[test]
+fn a_second_folder_is_added_to_the_roots_of_one_language_server() {
+    let mut app = E2e::launch(&[
+        ("Main.java", MAIN_JAVA),
+        ("api/Placeholder.java", "class Placeholder {}\n"),
+        ("web/Placeholder.java", "class Placeholder {}\n"),
+    ]);
+    let server = app.app().state.languages.language_servers()[0].clone();
+
+    app.click_secondary_containing("web");
+    assert!(!app.shows_containing(t().side_panel.add_as_root_of_one), "it has none to add one to");
+    app.click_containing(t().side_panel.use_as_root_of_one);
+    app.click(&server.display_name);
+    app.click_secondary_containing("api");
+    app.click_containing(t().side_panel.add_as_root_of_one);
+    app.click(&server.display_name);
+
+    let saved = fg_core::load_project_config(&app.path(""));
+    assert_eq!(saved.language_server_roots.get(&server.id), Some(&vec!["web".to_string(), "api".to_string()]));
+    assert!(app.shows_containing("web \u{2022}") && app.shows_containing("api \u{2022}"));
+
+    app.click_secondary_containing("web");
+    app.click(t().side_panel.reset_server_root);
+    let saved = fg_core::load_project_config(&app.path(""));
+    assert_eq!(saved.language_server_roots.get(&server.id), Some(&vec!["api".to_string()]));
 }
 
 /// `TECHNICAL_DEBT.md` #33: the New File row (and the inline rename field)

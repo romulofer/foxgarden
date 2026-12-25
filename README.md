@@ -200,8 +200,13 @@ works on that folder alone (marked with a dot), which keeps its indexing time
 and memory to that module. Files outside it get no server features until you
 pick *Reset Language Servers to Project Root*. *Use as Root of One Language
 Server* scopes a single server instead, so a backend's server and a frontend's
-can each work on their own folder. The choice is saved in the project's
-`.foxgarden/project.json`.
+can each work on their own folder. *Add as Root of One Language Server* gives a
+server one more folder: it is started once for each, when a file in it is open. The
+choice is saved in the project's `.foxgarden/project.json`.
+
+Settings ▸ Language Servers… also takes a *memory limit per server* (none by default;
+Linux and macOS): a server that uses more, with all it started, is stopped, and a
+message says so.
 
 ### 🗂️ Project layout
 
@@ -411,7 +416,13 @@ um ponto), o que limita a indexação e a memória àquele módulo. Arquivos for
 dela ficam sem recursos do servidor até você escolher *Voltar Servidores de
 Linguagem à Raiz do Projeto*. *Usar como Raiz de Um Servidor de Linguagem*
 limita um servidor só, para que o do backend e o do frontend trabalhem cada um na
-sua pasta. A escolha fica salva em `.foxgarden/project.json` do projeto.
+sua pasta. *Acrescentar como Raiz de Um Servidor de Linguagem* dá mais uma pasta a um
+servidor: ele é iniciado uma vez para cada uma, quando há um arquivo dela aberto. A
+escolha fica salva em `.foxgarden/project.json` do projeto.
+
+Configurações ▸ Language Servers… também aceita um *limite de memória por servidor*
+(nenhum por padrão; Linux e macOS): um servidor que usa mais, com tudo que iniciou, é
+parado, e uma mensagem avisa.
 
 ### 🗂️ Estrutura do projeto
 

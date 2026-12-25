@@ -174,6 +174,7 @@ pub const EN_US: Strings = Strings {
         use_as_server_root: "Use as Language Server Root",
         reset_server_root: "Reset Language Servers to Project Root",
         use_as_root_of_one: "Use as Root of One Language Server",
+        add_as_root_of_one: "Add as Root of One Language Server",
         server_root_hint: "Language servers only see this folder",
     },
     welcome: Welcome {
@@ -238,6 +239,9 @@ pub const EN_US: Strings = Strings {
         binary_hint: "path to the executable, or use Install",
         uninstall_body: "The copy FoxGarden installed is deleted. It can be installed here again.",
         removing: "Removing…",
+        memory_limit: "Memory limit per server",
+        no_memory_limit: "No limit",
+        memory_limit_hint: "A language server that uses more is stopped. Another limit starts it again.",
         detect: "Detect",
         detect_hint: "Scans this machine for an install the server can run on.",
         project_release: "Project release",

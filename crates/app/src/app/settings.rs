@@ -5,7 +5,7 @@ use super::storage_keys::{
     AUTO_SAVE_ENABLED_KEY, AUTO_SAVE_IDLE_SECONDS_KEY, AUTO_SAVE_MODE_AFTER_IDLE, AUTO_SAVE_MODE_KEY,
     AUTO_SAVE_MODE_ON_FOCUS_LOSS, BOTTOM_DOCK_OPEN_KEY, BOTTOM_DOCK_TAB_KEY, CURSOR_BLINK_KEY,
     CUSTOM_GLOBAL_TEMPLATES_KEY, DARK_MODE_KEY, EDITOR_FONT_KEY, FONT_SIZE_KEY, FORMAT_ON_SAVE_KEY, INDENT_DETECT_KEY,
-    INDENT_USE_TABS_KEY, INDENT_WIDTH_KEY, INSERT_FINAL_NEWLINE_KEY, LANGUAGE_KEY, LSP_ENABLED_KEY,
+    INDENT_USE_TABS_KEY, INDENT_WIDTH_KEY, INSERT_FINAL_NEWLINE_KEY, LANGUAGE_KEY, LSP_ENABLED_KEY, LSP_MEMORY_LIMIT_KEY,
     SHOW_EDITOR_OUTLINE_KEY, SHOW_INDENT_GUIDES_KEY, SHOW_INLINE_BLAME_KEY, SHOW_LINTER_PROBLEMS_KEY,
     SHOW_STICKY_SCROLL_KEY, SHOW_WHITESPACE_KEY, SIDE_PANEL_VISIBLE_KEY, SIDE_PANEL_WIDTH_KEY,
     SOURCE_CONTROL_PANEL_VISIBLE_KEY, TRIM_TRAILING_WHITESPACE_KEY, UI_SCALE_KEY, WORD_WRAP_KEY, custom_templates_key,
@@ -204,6 +204,9 @@ pub(super) fn restore_settings(
     if let Some(enabled) = storage.get_string(LSP_ENABLED_KEY) {
         lsp_settings.enabled = enabled == "true";
     }
+    if let Some(limit) = storage.get_string(LSP_MEMORY_LIMIT_KEY).and_then(|limit| limit.parse().ok()) {
+        lsp_settings.memory_limit_mb = limit;
+    }
     for server in languages.language_servers() {
         let keys = lsp_server_keys(&server.id);
         // Only a server with something stored gets an entry: one that is found
@@ -316,6 +319,7 @@ pub(super) fn persist_settings(
         );
     }
     storage.set_string(LSP_ENABLED_KEY, lsp_settings.enabled.to_string());
+    storage.set_string(LSP_MEMORY_LIMIT_KEY, lsp_settings.memory_limit_mb.to_string());
     for server in languages.language_servers() {
         let keys = lsp_server_keys(&server.id);
         let configured = lsp_settings.servers.get(&server.id).cloned().unwrap_or_default();

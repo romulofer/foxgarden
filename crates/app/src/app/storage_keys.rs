@@ -118,6 +118,7 @@ pub(super) const AUTO_SAVE_MODE_ON_FOCUS_LOSS: &str = "on_focus_loss";
 pub(super) const AUTO_SAVE_MODE_AFTER_IDLE: &str = "after_idle";
 
 pub(super) const LSP_ENABLED_KEY: &str = "lsp_enabled";
+pub(super) const LSP_MEMORY_LIMIT_KEY: &str = "lsp_memory_limit_mb";
 
 /// The storage key a language's user live templates are saved under. The
 /// shipped languages keep the keys older builds wrote (`custom_java_templates`).

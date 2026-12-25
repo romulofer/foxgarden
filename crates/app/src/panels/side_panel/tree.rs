@@ -10,7 +10,7 @@ use super::ClipboardOp;
 use super::actions::TreeActions;
 use super::error_marks::ErrorMarks;
 use super::rows::{row_label, show_rename_field};
-use crate::lsp_state::{ServerRootChange, ServerRoots};
+use crate::lsp_state::{ServerRoot, ServerRootChange, ServerRoots};
 use crate::style::icons;
 
 /// The `CollapsingState` id for a directory row. A pure function of the
@@ -254,8 +254,8 @@ pub(super) fn render_node(
                 ui.add_enabled_ui(single_target && !server_roots.servers.is_empty(), |ui| {
                     ui.menu_button(t().side_panel.use_as_root_of_one, |ui| {
                         for server in &server_roots.servers {
-                            let here = server.root.as_deref() == Some(terminal.path.as_path());
-                            if ui.add_enabled(!here, egui::Button::new(&server.name)).clicked() {
+                            let is_only = server.roots.as_slice() == [terminal.path.as_path()];
+                            if ui.add_enabled(!is_only, egui::Button::new(&server.name)).clicked() {
                                 actions.server_root = Some(ServerRootChange::One {
                                     server: server.id.clone(),
                                     folder: terminal.path.clone(),
@@ -265,6 +265,22 @@ pub(super) fn render_node(
                         }
                     });
                 });
+                // One more, for a server that has some: a process for each, on
+                // the modules being worked on of a project too large for one.
+                let has_roots = |server: &&ServerRoot| !server.roots.is_empty() && !server.is_at(&terminal.path);
+                if single_target && server_roots.servers.iter().any(|server| has_roots(&server)) {
+                    ui.menu_button(t().side_panel.add_as_root_of_one, |ui| {
+                        for server in server_roots.servers.iter().filter(has_roots) {
+                            if ui.button(&server.name).clicked() {
+                                actions.server_root = Some(ServerRootChange::Also {
+                                    server: server.id.clone(),
+                                    folder: terminal.path.clone(),
+                                });
+                                ui.close();
+                            }
+                        }
+                    });
+                }
             });
         }
         None => {

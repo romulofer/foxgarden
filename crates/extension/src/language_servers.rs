@@ -107,6 +107,17 @@ pub struct ServerStartContext {
     /// The open project's root, for a server that is found in, or configured
     /// from, the project itself (a Python virtual environment, say).
     pub project_root: Option<PathBuf>,
+    /// The folder this server is started on, where that is not `project_root`:
+    /// the user gave it one of its own. One server may run on several at once,
+    /// so what it writes for itself is to be kept apart by this folder.
+    pub server_root: Option<PathBuf>,
+}
+
+impl ServerStartContext {
+    /// The folder the server is started on.
+    pub fn root(&self) -> Option<&std::path::Path> {
+        self.server_root.as_deref().or(self.project_root.as_deref())
+    }
 }
 
 /// How an extension says to actually start one of its servers, computed from

@@ -249,6 +249,11 @@ pub struct LspSession {
 }
 
 impl LspSession {
+    /// The server's process, which is also the id of the group of all it starts.
+    pub fn process_id(&self) -> u32 {
+        self.child.id()
+    }
+
     /// Spawns `binary` (`args`, `cwd` if given — the project root) as a
     /// language server and starts its background reader *and* writer
     /// threads. The server's own stderr is inherited (not piped) — `jdtls`/

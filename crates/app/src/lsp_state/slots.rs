@@ -49,14 +49,15 @@ impl RuntimeReleaseCache {
 /// [`RuntimeReleaseCache`] is: it takes reading the project's files.
 #[derive(Default)]
 pub(super) struct ServerSettingsCache {
-    by_server: HashMap<String, (PathBuf, Instant, serde_json::Value)>,
+    /// By `ServedRoot::key`.
+    by_session: HashMap<String, (PathBuf, Instant, serde_json::Value)>,
 }
 
 impl ServerSettingsCache {
     const RECHECK_AFTER: Duration = Duration::from_secs(2);
 
-    pub(super) fn settings_for(&mut self, server_id: &str, root: &Path, registry: &Registry) -> serde_json::Value {
-        if let Some((known_root, checked, settings)) = self.by_server.get(server_id)
+    pub(super) fn settings_for(&mut self, key: &str, server_id: &str, root: &Path, registry: &Registry) -> serde_json::Value {
+        if let Some((known_root, checked, settings)) = self.by_session.get(key)
             && known_root == root
             && checked.elapsed() < Self::RECHECK_AFTER
         {
@@ -74,7 +75,7 @@ impl ServerSettingsCache {
             })
             .reduce(joined)
             .unwrap_or_default();
-        self.by_server.insert(server_id.to_string(), (root.to_path_buf(), Instant::now(), settings.clone()));
+        self.by_session.insert(key.to_string(), (root.to_path_buf(), Instant::now(), settings.clone()));
         settings
     }
 }
@@ -142,6 +143,7 @@ pub(super) fn desired_config(
         is_installable,
         was_uninstalled: false,
         is_optional: false,
+        memory_limit_mb: settings.memory_limit_mb,
     })
 }
 
@@ -176,7 +178,10 @@ fn slot_matches(slot: &Slot, desired: Option<&SessionConfig>) -> bool {
         (Slot::Empty, None) => true,
         (Slot::Starting(running), Some(config)) => configs_equivalent(&running.config, config),
         (Slot::Ready { config: existing, .. }, Some(config)) => configs_equivalent(existing, config),
-        (Slot::Failed { config: existing, .. }, Some(config)) => configs_equivalent(existing, config),
+        // Another limit is reason enough to try again: it may have been that.
+        (Slot::Failed { config: existing, .. }, Some(config)) => {
+            configs_equivalent(existing, config) && existing.memory_limit_mb == config.memory_limit_mb
+        }
         _ => false,
     }
 }

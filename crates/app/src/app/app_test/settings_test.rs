@@ -62,6 +62,7 @@ fn persisted_settings_round_trip() {
     };
     let saved_lsp = LspSettings {
         enabled: true,
+        memory_limit_mb: 4096,
         servers: std::collections::BTreeMap::from([
             (
                 "jdtls".to_string(),

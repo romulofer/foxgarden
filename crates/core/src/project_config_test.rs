@@ -5,7 +5,7 @@ fn sample() -> ProjectConfig {
         runtime_release: Some(17),
         runtime_home: Some(PathBuf::from("/opt/jdk17")),
         language_server_root: Some("services/billing".to_string()),
-        language_server_roots: [("kotlin".to_string(), "services/orders".to_string())].into(),
+        language_server_roots: [("kotlin".to_string(), vec!["services/orders".to_string()])].into(),
         settings: [("java.language_level".to_string(), "17".to_string())].into(),
     }
 }
@@ -129,21 +129,21 @@ fn a_server_of_its_own_root_overrides_the_shared_one() {
     let config = ProjectConfig {
         language_server_root: Some("services/billing".to_string()),
         language_server_roots: [
-            ("typescript".to_string(), "web".to_string()),
-            ("lua".to_string(), "../elsewhere".to_string()),
+            ("typescript".to_string(), vec!["web".to_string()]),
+            ("lua".to_string(), vec!["../elsewhere".to_string()]),
         ]
         .into(),
         ..ProjectConfig::default()
     };
-    assert_eq!(config.language_server_root_for(dir.path(), "typescript"), web);
-    assert_eq!(config.language_server_root_for(dir.path(), "jdtls"), billing, "no entry: the shared root");
-    assert_eq!(config.language_server_root_for(dir.path(), "lua"), billing, "an entry escaping the project is ignored");
+    assert_eq!(config.language_server_roots_for(dir.path(), "typescript"), std::slice::from_ref(&web));
+    assert_eq!(config.language_server_roots_for(dir.path(), "jdtls"), std::slice::from_ref(&billing), "no entry: the shared root");
+    assert_eq!(config.language_server_roots_for(dir.path(), "lua"), std::slice::from_ref(&billing), "an entry escaping the project is ignored");
 
     let only_one = ProjectConfig {
-        language_server_roots: [("typescript".to_string(), "web".to_string())].into(),
+        language_server_roots: [("typescript".to_string(), vec!["web".to_string()])].into(),
         ..ProjectConfig::default()
     };
-    assert_eq!(only_one.language_server_root_for(dir.path(), "jdtls"), dir.path());
+    assert_eq!(only_one.language_server_roots_for(dir.path(), "jdtls"), [dir.path()]);
     assert!(!serialize_project_config(&ProjectConfig::default()).contains("language_server_roots"));
 }
 
@@ -165,4 +165,27 @@ fn settings_round_trip_and_stay_out_of_a_file_that_has_none() {
 
     config.settings.insert("java.language_level".to_owned(), "21".to_owned());
     assert_eq!(parse_project_config(&serialize_project_config(&config)), config);
+}
+
+#[test]
+fn a_server_has_several_roots_none_within_another() {
+    let dir = test_support::tempdir();
+    let folder = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    };
+    let (orders, billing) = (folder("services/orders"), folder("services/billing"));
+    folder("services/billing/api");
+    let read = |roots: &str| parse_project_config(&format!(r#"{{ "language_server_roots": {{ "jdtls": {roots} }} }}"#));
+
+    let several = read(r#"["services/orders", "services/gone", "services/billing/api", "services/billing"]"#);
+    let api = billing.join("api");
+    assert_eq!(several.language_server_roots_for(dir.path(), "jdtls"), [orders.clone(), api]);
+    assert_eq!(parse_project_config(&serialize_project_config(&several)), several);
+
+    let one = read(r#""services/orders""#);
+    assert_eq!(one.language_server_roots_for(dir.path(), "jdtls"), [orders]);
+    assert!(serialize_project_config(&one).contains(r#""jdtls": "services/orders""#), "as it was written before");
+    assert_eq!(read("[]").language_server_roots_for(dir.path(), "jdtls"), [dir.path()]);
 }

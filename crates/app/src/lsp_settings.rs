@@ -12,6 +12,11 @@ use crate::lsp_manager::Installed;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LspSettings {
     pub enabled: bool,
+    /// What a server may use at most, in megabytes: one that goes over it is
+    /// stopped. 0 for no limit, which is how it starts out: a stopped server
+    /// takes its completions with it, and how much is too much depends on the
+    /// machine.
+    pub memory_limit_mb: u32,
     /// One entry per language server, keyed by its registered id.
     pub servers: BTreeMap<String, ServerSettings>,
 }
