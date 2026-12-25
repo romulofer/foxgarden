@@ -135,9 +135,9 @@ impl Session {
 
     fn debug_port(&mut self) -> u16 {
         let project = fg_core::Project::open(self.dir.path().to_path_buf()).expect("open the fixture");
-        let files = crate::debug_state::files_to_stand_in_for(&project, test_support::languages());
+        let files = crate::debug_state::files_to_stand_in_for(&project, test_support::languages(), &self.tool);
         self.debug
-            .start(&mut self.lsp, test_support::languages(), self.dir.path(), files, noop_waker())
+            .start(&mut self.lsp, test_support::languages(), &self.tool, self.dir.path(), files, noop_waker())
             .expect("nothing else is debugged")
     }
 

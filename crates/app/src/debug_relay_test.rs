@@ -40,6 +40,26 @@ fn bytes_pass_both_ways_between_the_program_and_the_adapter() {
 }
 
 #[test]
+fn a_program_is_joined_to_an_adapter_that_waits_for_it() {
+    let relay = DebugRelay::listen().unwrap();
+    let adapters = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = adapters.local_addr().unwrap().port();
+    assert!(!relay.hand_program_to(port).unwrap(), "there is none yet");
+
+    let mut program = connect(relay.port());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !relay.hand_program_to(port).unwrap() {
+        assert!(Instant::now() < deadline, "the program's connection never arrived");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (mut adapter, _) = adapters.accept().unwrap();
+    assert_carries(&mut adapter, &mut program, b"hello");
+    assert_carries(&mut program, &mut adapter, b"hello");
+    drop(adapter);
+    assert_eq!(program.read(&mut [0; 1]).unwrap(), 0, "the program does not wait for one that is gone");
+}
+
+#[test]
 fn either_side_closing_closes_the_other() {
     let relay = DebugRelay::listen().unwrap();
     for program_closes in [true, false] {

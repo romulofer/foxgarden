@@ -10,26 +10,27 @@
 //! verbatim rather than reimplemented — the "shared framing code with Track
 //! 20's LSP client where genuinely reusable" `PLAN.md` itself calls for.
 //!
-//! The other real difference from `lsp_client::LspSession`: there is no
-//! child process here. `java-debug` (`com.microsoft.java.debug.plugin`) runs
-//! *inside* the already-running jdt.ls JVM as a loaded OSGi bundle; a
-//! `workspace/executeCommand` call for `vscode.java.startDebugSession`
-//! (`lsp_state`) is what actually starts its DAP server and hands back the
-//! TCP port to connect to — verified concretely against the real
-//! `vscode-java-debug` extension's own bundled client code (`extension.js`'s
-//! `startDebugSession`/`DebugAdapterServer`, not assumed), since protocol details are never assumed unverified.
-//! `DapSession::connect` therefore takes a `port`, not a `binary`+`args`.
+//! An adapter is reached in one of two ways. `java-debug`
+//! (`com.microsoft.java.debug.plugin`) runs *inside* the already-running jdt.ls
+//! JVM as a loaded OSGi bundle; a `workspace/executeCommand` call for
+//! `vscode.java.startDebugSession` (`lsp_state`) is what actually starts its DAP
+//! server and hands back the TCP port to connect to (`DapSession::connect`),
+//! verified against the real `vscode-java-debug` extension's own client code.
+//! Others, such as debugpy, are a process of their own that speaks DAP on its
+//! standard input and output (`DapSession::spawn`).
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use std::io::BufReader;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
 use crate::lsp_client::{Waker, read_message, write_message};
+use crate::tied_child::{TiedChild, spawn_tied};
 
 /// One message read off the adapter's socket, already classified enough to
 /// route it. Unlike LSP's `id` (present on every request/response), DAP
@@ -138,6 +139,23 @@ pub struct DapSession {
     next_seq: i64,
     pending: PendingResponses,
     events_rx: Receiver<(String, Value)>,
+    process: Option<Process>,
+}
+
+/// An adapter that is a process of its own. It goes with its session: the
+/// program it debugs is the build panel's to end.
+struct Process {
+    child: TiedChild,
+    /// The last line it wrote on its standard error, where it says why it
+    /// ended.
+    last_error: Arc<Mutex<String>>,
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.child.kill_tree();
+        let _ = self.child.wait();
+    }
 }
 
 impl DapSession {
@@ -151,17 +169,61 @@ impl DapSession {
     pub fn connect(port: u16, wake: Waker) -> std::io::Result<Self> {
         let stream = TcpStream::connect(("127.0.0.1", port))?;
         let read_stream = stream.try_clone()?;
-        let mut write_stream = stream;
+        let write_stream = stream;
         // Bounds how long the writer thread can sit in a write to an adapter
         // that stopped reading, so the close below always happens.
         write_stream.set_write_timeout(Some(std::time::Duration::from_secs(2)))?;
 
+        // Reached once the session is dropped and every message queued before
+        // that has been written — so a `disconnect` sent just before dropping
+        // actually goes out before the socket closes.
+        let close = |stream: TcpStream| drop(stream.shutdown(std::net::Shutdown::Both));
+        Ok(Self::over(read_stream, write_stream, close, || (), wake))
+    }
+
+    /// Starts `command`, an adapter that speaks DAP on its standard input and
+    /// output, and the threads that read and write it, as `connect` does.
+    pub fn spawn(mut command: Command, wake: Waker) -> std::io::Result<Self> {
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = spawn_tied(command)?;
+        let missing = || std::io::Error::other("the debug adapter has no standard streams");
+        let (stdin, stdout) = (child.stdin.take().ok_or_else(missing)?, child.stdout.take().ok_or_else(missing)?);
+        let stderr = child.stderr.take().ok_or_else(missing)?;
+        let last_error = Arc::new(Mutex::new(String::new()));
+        let kept = Arc::clone(&last_error);
+        let errors = std::thread::spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            let mut line = Vec::new();
+            while matches!(reader.read_until(b'\n', &mut line), Ok(1..)) {
+                let text = String::from_utf8_lossy(&line).trim().to_string();
+                if !text.is_empty() {
+                    *kept.lock().unwrap() = text;
+                }
+                line.clear();
+            }
+        });
+        // Its last words are there before anyone learns that it is gone.
+        let ended = move || drop(errors.join());
+        let session = Self::over(stdout, stdin, drop, ended, wake);
+        Ok(Self { process: Some(Process { child, last_error }), ..session })
+    }
+
+    /// A session over the two ends of a connection. `close` ends the writing
+    /// one after the last message; `ended` runs once the adapter sends nothing
+    /// more, before the requests it left unanswered are given up.
+    fn over<W: Write + Send + 'static>(
+        reader: impl Read + Send + 'static,
+        mut writer: W,
+        close: impl FnOnce(W) + Send + 'static,
+        ended: impl FnOnce() + Send + 'static,
+        wake: Waker,
+    ) -> Self {
         let pending: PendingResponses = Arc::new(Mutex::new(HashMap::new()));
         let (events_tx, events_rx) = mpsc::channel();
         let pending_for_thread = Arc::clone(&pending);
 
         std::thread::spawn(move || {
-            let mut reader = BufReader::new(read_stream);
+            let mut reader = BufReader::new(reader);
             loop {
                 match read_message(&mut reader) {
                     Ok(Some(value)) => match classify(value) {
@@ -190,33 +252,45 @@ impl DapSession {
                         // waiting on one, same trade-off as `Unroutable`.
                         IncomingMessage::ReverseRequest { .. } | IncomingMessage::Unroutable => {}
                     },
-                    Ok(None) => break, // adapter closed the socket
+                    Ok(None) => break, // the adapter closed the connection
                     Err(_) => break,
                 }
                 wake();
             }
+            ended();
+            // Whoever waits for an answer learns that there will be none.
+            pending_for_thread.lock().unwrap().clear();
             wake();
         });
 
         let (writer_tx, writer_rx) = mpsc::channel::<Value>();
         std::thread::spawn(move || {
             for message in writer_rx {
-                if write_message(&mut write_stream, &message).is_err() {
-                    break; // adapter closed the socket or the write failed
+                if write_message(&mut writer, &message).is_err() {
+                    break; // the adapter closed the connection or the write failed
                 }
             }
-            // Reached once the session is dropped and every message queued
-            // before that has been written — so a `disconnect` sent just
-            // before dropping actually goes out before the socket closes.
-            let _ = write_stream.shutdown(std::net::Shutdown::Both);
+            close(writer);
         });
 
-        Ok(Self {
+        Self {
             writer_tx,
             next_seq: 1,
             pending,
             events_rx,
-        })
+            process: None,
+        }
+    }
+
+    /// Whether the adapter is a process of its own (`spawn`).
+    pub fn is_process(&self) -> bool {
+        self.process.is_some()
+    }
+
+    /// What the adapter's process last wrote on its standard error; empty for
+    /// one that is not its own process.
+    pub fn last_error(&self) -> String {
+        self.process.as_ref().map(|process| process.last_error.lock().unwrap().clone()).unwrap_or_default()
     }
 
     /// Sends a DAP request, returning a `Receiver` for its eventual

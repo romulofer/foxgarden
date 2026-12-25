@@ -837,11 +837,18 @@ impl Registry {
         &self.source_root_dir_names
     }
 
-    /// The debug adapter a session starts: the first registered, since a
-    /// project has one language server session per language and the run
-    /// configuration does not name a language.
-    pub fn debug_adapter(&self) -> Option<&DebugAdapterContribution> {
-        self.debug_adapters.first().map(|(adapter, _)| adapter)
+    /// The debug adapter for what build tool `tool_id` runs: that of the
+    /// extension the tool is from.
+    pub fn debug_adapter_of(&self, tool_id: &str) -> Option<&DebugAdapterContribution> {
+        let (.., owner) = self.build_tools.iter().find(|(tool, ..)| tool.id == tool_id)?;
+        self.debug_adapters.iter().find(|(_, adapters)| adapters == owner).map(|(adapter, _)| adapter)
+    }
+
+    /// The process of `adapter_id` for the project at `project_root`, from the
+    /// extension that owns it.
+    pub fn debug_adapter_command(&self, adapter_id: &str, project_root: &Path) -> Option<Result<crate::CommandSpec, String>> {
+        let (_, owner) = self.debug_adapters.iter().find(|(adapter, _)| adapter.adapter_id == adapter_id)?;
+        self.extensions[*owner].debug_adapter_command(adapter_id, project_root)
     }
 
     /// The DAP `attach` arguments for `adapter_id`, from the extension that

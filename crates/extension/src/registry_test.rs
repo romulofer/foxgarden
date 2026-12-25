@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::{
     AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerRun, BuildTask, CommandSpec, FilenamePattern,
-    ArchiveKind, DebugAdapterContribution, DebugAttach, LatestVersionSource, RuntimeContribution, RuntimeInstall, ServerInstall,
+    ArchiveKind, DebugAdapterContribution, DebugAdapterStart, DebugAttach, LatestVersionSource, RuntimeContribution, RuntimeInstall, ServerInstall,
     GrammarSource, InjectionContribution, LanguageContribution, NodeKinds, ProblemSeverity, ProfileEvent, ProfileRequest, ProfilerContribution,
 };
 
@@ -1178,17 +1178,21 @@ fn debuggable_languages_are_the_ones_an_extension_declares_and_must_be_registere
     ));
 }
 
+fn tool(id: &str, marker: &str) -> BuildToolContribution {
+    BuildToolContribution { id: id.to_string(), display_name: id.to_string(), marker_files: vec![marker.to_string()] }
+}
+
 fn adapter(language_id: &str) -> DebugAdapterContribution {
     DebugAdapterContribution {
         language_id: language_id.to_string(),
         adapter_id: format!("{language_id}-dap"),
-        start_command: format!("{language_id}.startDebugging"),
+        start: DebugAdapterStart::LanguageServer { command: format!("{language_id}.startDebugging") },
         also_debugs: Vec::new(),
     }
 }
 
 #[test]
-fn the_first_registered_debug_adapter_starts_sessions_and_its_owner_writes_the_attach() {
+fn a_tools_programs_are_debugged_by_its_extensions_adapter_whose_owner_writes_the_attach() {
     struct Launcher;
     impl Extension for Launcher {
         fn capabilities(&self) -> Vec<Capability> {
@@ -1206,18 +1210,37 @@ fn the_first_registered_debug_adapter_starts_sessions_and_its_owner_writes_the_a
             Contributions {
                 languages: vec![lang("elvish", &["elv"])],
                 debug_adapters: vec![adapter("elvish")],
+                build_tools: vec![tool("forge", "forge.toml")],
                 ..Default::default()
             }
+        }
+        fn debug_adapter_command(&self, adapter_id: &str, project_root: &Path) -> Option<Result<CommandSpec, String>> {
+            (adapter_id == "elvish-dap").then(|| Ok(CommandSpec::new("elv-dap", project_root)))
         }
         fn debug_attach_arguments(&self, adapter_id: &str, attach: &DebugAttach) -> Option<String> {
             (adapter_id == "elvish-dap").then(|| format!("{{\"port\":{}}}", attach.port))
         }
     }
     let mut registry = Registry::new();
+    registry
+        .register(Box::new(FakeExtension::new("dwarves", || Contributions {
+            languages: vec![lang("dwarvish", &["dwf"])],
+            debug_adapters: vec![adapter("dwarvish")],
+            ..Default::default()
+        })))
+        .unwrap();
+    registry
+        .register(Box::new(FakeExtension::new("orcs", || Contributions { build_tools: vec![tool("smash", "smash")], ..Default::default() })))
+        .unwrap();
     registry.register(Box::new(Launcher)).unwrap();
     let attach = DebugAttach { host: "127.0.0.1".to_string(), port: 5005, source_roots: Vec::new() };
 
-    assert_eq!(registry.debug_adapter().unwrap().adapter_id, "elvish-dap");
+    assert_eq!(registry.debug_adapter_of("forge").unwrap().adapter_id, "elvish-dap");
+    assert!(registry.debug_adapter_of("smash").is_none(), "no other extension's adapter knows what it runs");
+    assert!(registry.debug_adapter_of("unknown").is_none());
+    let command = registry.debug_adapter_command("elvish-dap", Path::new("/forge")).unwrap().unwrap();
+    assert_eq!((command.program.as_path(), command.cwd.as_path()), (Path::new("elv-dap"), Path::new("/forge")));
+    assert!(registry.debug_adapter_command("dwarvish-dap", Path::new("/forge")).is_none());
     assert_eq!(registry.debug_attach_arguments("elvish-dap", &attach).as_deref(), Some("{\"port\":5005}"));
     assert!(registry.debug_attach_arguments("other", &attach).is_none());
     assert_eq!(registry.debug_log_message("elvish-dap", "i is {i}"), "i is {i}", "unchanged unless it says otherwise");

@@ -101,7 +101,7 @@ fn the_cost_of_a_real_projects_stand_ins() {
     test_support::install_grammars();
     let root = PathBuf::from(std::env::var_os("FOXGARDEN_PROJECT").expect("FOXGARDEN_PROJECT"));
     let project = fg_core::Project::open(root).unwrap();
-    let files = crate::debug_state::files_to_stand_in_for(&project, test_support::languages());
+    let files = crate::debug_state::files_to_stand_in_for(&project, test_support::languages(), &test_support::languages().build_tool("maven").unwrap());
     let count = files.len();
     let start = std::time::Instant::now();
     let found = StandIns::of(files).unwrap();

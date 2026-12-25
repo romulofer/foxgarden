@@ -863,7 +863,7 @@ impl LspState {
         }
     }
 
-    /// Runs `command` (`DebugAdapterContribution::start_command`) on the
+    /// Runs `command` (`DebugAdapterStart::LanguageServer`) on the
     /// server of `language_id` — a workspace command the server's debug
     /// plugin registers, not a real LSP method. It starts the plugin's own
     /// DAP server inside the running server and answers with the TCP port

@@ -157,10 +157,21 @@ fn a_test_files_tab_offers_to_debug_its_tests() {
 
 #[test]
 fn a_language_no_adapter_debugs_offers_only_to_run() {
+    let mut app = E2e::launch(&[("tool.lua", "print('hi')\n")]);
+    app.click_tree("tool.lua");
+
+    app.click_secondary(&msg::run_main_class("tool.lua"));
+
+    assert!(!app.shows(&msg::debug_main_class("tool.lua")));
+}
+
+#[test]
+fn a_python_marker_offers_to_debug_without_a_language_server() {
     let mut app = E2e::launch(&[("tool.py", PYTHON_SCRIPT)]);
     app.click_tree("tool.py");
 
     app.click_secondary(&msg::run_main_class("tool.py"));
+    app.click(&msg::debug_main_class("tool.py"));
 
-    assert!(!app.shows(&msg::debug_main_class("tool.py")));
+    assert!(app.shows(&crate::errors::no_build_tool(test_support::languages())), "a lone script is no project");
 }

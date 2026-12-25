@@ -6,6 +6,9 @@
 //! they speak. That the program arrived is also what says it is ready: no free
 //! port is guessed and handed to a program that binds it later, and nothing is
 //! read from the build's output, which Maven holds back.
+//!
+//! An adapter such as debugpy's waits for the program itself, at a port it
+//! tells only once it runs: the relay then connects to it for the program.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
@@ -31,14 +34,31 @@ impl DebugRelay {
         self.port
     }
 
+    fn next_program(&self) -> std::io::Result<Option<TcpStream>> {
+        match self.programs.accept() {
+            Ok((program, _)) => Ok(Some(program)),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Joins the next waiting program, if there is one, to the adapter that
+    /// listens on `adapter_port`. Whether there was one. Never blocks.
+    pub fn hand_program_to(&self, adapter_port: u16) -> std::io::Result<bool> {
+        let Some(program) = self.next_program()? else { return Ok(false) };
+        std::thread::spawn(move || {
+            // Without an adapter the program's connection ends, and so does it.
+            if let Ok(adapter) = TcpStream::connect((Ipv4Addr::LOCALHOST, adapter_port)) {
+                let _ = join(program, adapter);
+            }
+        });
+        Ok(true)
+    }
+
     /// The port the adapter reaches the next waiting program on, once one has
     /// connected. Never blocks.
     pub fn accept_program(&self) -> std::io::Result<Option<u16>> {
-        let program = match self.programs.accept() {
-            Ok((program, _)) => program,
-            Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(None),
-            Err(error) => return Err(error),
-        };
+        let Some(program) = self.next_program()? else { return Ok(None) };
         let (adapters, port) = loopback_listener()?;
         std::thread::spawn(move || {
             if let Some(adapter) = accept_within(&adapters, ADAPTER_TIMEOUT) {

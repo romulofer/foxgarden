@@ -491,20 +491,40 @@ pub struct FileIcon {
     pub glyph: char,
 }
 
-/// A debugger for one language, reached through that language's server.
+/// A debugger for one language. It debugs what the build tools of the extension
+/// that contributes it run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DebugAdapterContribution {
     pub language_id: LanguageId,
     /// The `adapterID` sent in the DAP `initialize` request.
     pub adapter_id: String,
-    /// The `workspace/executeCommand` the language server answers with the
-    /// TCP port its debug adapter listens on, once started.
-    pub start_command: String,
-    /// Other languages whose code runs in the same programs. The adapter does
+    pub start: DebugAdapterStart,
+    /// Other languages whose code runs in the same programs, for an adapter
+    /// that runs in a language server. The adapter does
     /// not read their files: it is given [`Extension::debug_stand_in`] for one
     /// with breakpoints, and evaluates no expression of theirs, so they have no
     /// conditions and no log points.
     pub also_debugs: Vec<LanguageId>,
+}
+
+/// How a debug adapter is started, and which of the two, it or the program to
+/// debug, waits for the other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DebugAdapterStart {
+    /// The language server of [`DebugAdapterContribution::language_id`] runs it:
+    /// this `workspace/executeCommand` is answered with the TCP port the
+    /// adapter listens on. The adapter connects to the program.
+    LanguageServer { command: String },
+    /// A process of its own ([`Extension::debug_adapter_command`]) that speaks
+    /// DAP on its standard input and output, one for each session.
+    Process {
+        /// The event whose body's `port` is where the adapter waits for the
+        /// program to connect.
+        waiting_event: String,
+        /// How the user installs it (`pip install debugpy`), told when it does
+        /// not start.
+        install: String,
+    },
 }
 
 /// What a debug session runs.
@@ -518,7 +538,9 @@ pub enum DebugTarget<'a> {
     AllTests,
 }
 
-/// Where a debug adapter reaches a program that is waiting for it.
+/// Where a debug adapter reaches a program that is waiting for it. One that
+/// waits for the program itself ([`DebugAdapterStart::Process`]) is to listen
+/// there, on a port of its choice (`0`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DebugAttach {
     pub host: String,
@@ -578,6 +600,13 @@ pub trait Extension: Send + Sync {
     /// message for the user. Blocking: called off the UI thread.
     fn check_server_prerequisites(&self, _server_id: &str) -> Result<(), String> {
         Ok(())
+    }
+
+    /// The process of debug adapter `adapter_id` for the project at
+    /// `project_root` ([`DebugAdapterStart::Process`]). `None`, the default, for
+    /// an adapter this extension does not own; `Err` is a message for the user.
+    fn debug_adapter_command(&self, _adapter_id: &str, _project_root: &Path) -> Option<Result<CommandSpec, String>> {
+        None
     }
 
     /// The DAP `attach` arguments, as unparsed JSON, for debug adapter

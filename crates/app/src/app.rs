@@ -2011,8 +2011,8 @@ impl FoxGardenApp {
             self.debug_state.stop();
             let ctx = ctx.clone();
             let wake = std::sync::Arc::new(move || ctx.request_repaint());
-            let files = self.state.project.as_ref().map(|project| crate::debug_state::files_to_stand_in_for(project, &self.state.languages));
-            match self.debug_state.start(&mut self.lsp, &self.state.languages, root, files.unwrap_or_default(), wake) {
+            let files = self.state.project.as_ref().map(|project| crate::debug_state::files_to_stand_in_for(project, &self.state.languages, tool));
+            match self.debug_state.start(&mut self.lsp, &self.state.languages, tool, root, files.unwrap_or_default(), wake) {
                 Ok(port) => Some(port),
                 Err(err) => return crate::errors::report(&mut self.last_error, err),
             }

@@ -429,6 +429,15 @@ msg! {
 }
 
 msg! {
+    /// The debugger is a program of its own, and does not run. `install` is the
+    /// command that installs it.
+    debug_adapter_not_started(install: &str, error: &str) {
+        pt: "O depurador não iniciou. Se não estiver instalado, instale-o no ambiente do projeto: {install} ({error})",
+        en: "The debugger did not start. If it is not installed, install it in the project's environment: {install} ({error})",
+    }
+}
+
+msg! {
     /// The debugger could not be told of the files it does not read itself.
     debug_stand_ins_failed(error: &str) {
         pt: "Os pontos de parada em Kotlin não valem nesta sessão: {error}",
