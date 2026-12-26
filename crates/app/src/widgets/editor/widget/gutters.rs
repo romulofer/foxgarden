@@ -65,7 +65,7 @@ impl Gutters {
         // languages are debuggable is the extensions' call
         // (`Contributions::debug_adapters`), so a gutter that can never
         // actually pause anything isn't drawn.
-        let breakpoint_gutter_width = if doc.language.is_some_and(syntax::is_debuggable) {
+        let breakpoint_gutter_width = if doc.takes_breakpoints && doc.language.is_some_and(syntax::is_debuggable) {
             breakpoint_gutter::BREAKPOINT_GUTTER_WIDTH
         } else {
             0.0
@@ -201,10 +201,10 @@ impl Gutters {
                 ui,
                 &shell_out.base,
                 &self.main_entries,
+                &doc.path,
                 doc.language.is_some_and(syntax::is_debuggable),
                 id_salt,
                 gutter_left + self.breakpoint_gutter_width + self.code_action_width,
-                dark_mode,
             )
         {
             *run_request = Some(request);

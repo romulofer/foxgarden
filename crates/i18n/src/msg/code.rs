@@ -61,6 +61,22 @@ msg! {
 }
 
 msg! {
+    /// In the quick fixes, in place of a search that found nothing.
+    no_library_found(name: &str) {
+        pt: "Nenhuma biblioteca encontrada para {name}",
+        en: "No library found for {name}",
+    }
+}
+
+msg! {
+    /// In the quick fixes, in place of a search that did not work.
+    library_search_failed(error: &str) {
+        pt: "A busca falhou: {error}",
+        en: "The search failed: {error}",
+    }
+}
+
+msg! {
     /// On a type the file uses without having it.
     name_without_import(name: &str) {
         pt: "{name} não está importado. Alt+Enter mostra de onde importar.",

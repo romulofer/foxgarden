@@ -17,13 +17,17 @@ pub(crate) fn at(port: u16) -> DebugAdapterAddress {
     DebugAdapterAddress { port, greeting: String::new() }
 }
 
+fn to_debug<'a>(tool: &'a BuildToolHandle, root: &'a Path) -> ToDebug<'a> {
+    ToDebug { tool, root, files: Vec::new(), file: None, launcher: None, wake: std::sync::Arc::new(|| ()) }
+}
+
 /// A session waiting for its program, as it is once the language server gave
 /// the adapter's port.
 pub(super) fn awaiting_program(adapter_port: u16) -> DebugState {
     let adapter = test_support::languages().debug_adapter_of("maven").unwrap().clone();
     DebugState {
         phase: Phase::AwaitingProgram,
-        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter, adapter_answered: true, adapter_address: Some((at(adapter_port), Instant::now())), stand_ins: StandIns::default(), making_stand_ins: None, wake: std::sync::Arc::new(|| ()), root: PathBuf::from("/p") }),
+        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter, server: None, adapter_answered: true, adapter_waits_at: None, file: None, project: None, adapter_address: Some((at(adapter_port), Instant::now())), stand_ins: StandIns::default(), making_stand_ins: None, wake: std::sync::Arc::new(|| ()), root: PathBuf::from("/p") }),
         ..DebugState::default()
     }
 }
@@ -189,7 +193,7 @@ fn an_adapter_that_waits_for_the_program_is_told_the_breakpoints_of_its_language
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     };
-    poll_until(&mut state, &|state| matches!(&state.phase, Phase::Attaching(attaching) if attaching.program_expected_at.is_some()));
+    poll_until(&mut state, &|state| state.run.as_ref().is_some_and(|run| run.adapter_waits_at.is_some()));
     assert!(!asked.try_iter().any(|(command, _)| command == "setBreakpoints"), "the program is not there yet");
 
     let mut program = std::net::TcpStream::connect(("127.0.0.1", relay_port)).unwrap();
@@ -233,7 +237,7 @@ fn a_tool_whose_extension_has_no_debugger_starts_no_session() {
     let dir = test_support::tempdir();
     let mut state = DebugState::default();
     let lua = test_support::languages().build_tool("lua").unwrap();
-    let started = state.start(&mut LspState::default(), test_support::languages(), &lua, dir.path(), Vec::new(), std::sync::Arc::new(|| ()));
+    let started = state.start(&mut LspState::default(), test_support::languages(), to_debug(&lua, dir.path()));
     assert_eq!(started, Err("Lua cannot debug this".to_string()));
     assert!(state.can_start());
 }
@@ -261,7 +265,7 @@ fn a_session_without_its_language_server_is_not_started_and_says_what_is_missing
     let dir = test_support::tempdir();
     let mut state = DebugState::default();
     let maven = test_support::languages().build_tool("maven").unwrap();
-    let started = state.start(&mut LspState::default(), test_support::languages(), &maven, dir.path(), Vec::new(), std::sync::Arc::new(|| ()));
+    let started = state.start(&mut LspState::default(), test_support::languages(), to_debug(&maven, dir.path()));
     assert_eq!(started, Err(fg_i18n::t().debug.needs_server.to_string()));
     assert!(state.can_start());
 }

@@ -666,7 +666,7 @@ fn the_command_palette_lists_the_gradle_tasks_of_each_target() {
 
     open_palette_and_type(&mut app, "Gradle:");
 
-    for task in ["allTests", "jvmTest", "iosArm64Test", "linkDebugExecutableIosArm64"] {
+    for task in ["allTests", "jvmTest", "linkDebugExecutableIosArm64"] {
         assert!(app.shows(&format!("Gradle: {task}")), "{task} is offered");
     }
 }

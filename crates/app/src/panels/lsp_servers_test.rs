@@ -94,7 +94,9 @@ fn opening_looks_for_the_servers_that_name_a_program() {
             "vscode-css-language-server",
             "svelte-language-server",
             "lua-language-server",
-            "vscode-json-language-server"
+            "marksman",
+            "vscode-json-language-server",
+            "bash-language-server"
         ]
     );
     assert_eq!(state.provided[0].default_binary, PathBuf::from("jedi-language-server"));

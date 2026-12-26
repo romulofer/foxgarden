@@ -80,7 +80,7 @@ pub fn byte_to_point(text: &str, byte: usize) -> Point {
     let before = &text.as_bytes()[..byte];
     let line_start = before.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
     Point {
-        row: before.iter().filter(|&&b| b == b'\n').count(),
+        row: memchr::memchr_iter(b'\n', before).count(),
         column: byte - line_start,
     }
 }
@@ -137,14 +137,21 @@ pub fn diff_edit(old: &str, new: &str) -> InputEdit {
     let start_byte = prefix_len;
     let old_end_byte = old.len() - suffix_len;
     let new_end_byte = new.len() - suffix_len;
+    let start_position = byte_to_point(old, start_byte);
+    // The lines before the edit are counted once.
+    let end_of = |text: &str, end: usize| {
+        let within = byte_to_point(&text[start_byte..], end - start_byte);
+        let column = if within.row == 0 { start_position.column + within.column } else { within.column };
+        Point { row: start_position.row + within.row, column }
+    };
 
     InputEdit {
         start_byte,
         old_end_byte,
         new_end_byte,
-        start_position: byte_to_point(old, start_byte),
-        old_end_position: byte_to_point(old, old_end_byte),
-        new_end_position: byte_to_point(new, new_end_byte),
+        start_position,
+        old_end_position: end_of(old, old_end_byte),
+        new_end_position: end_of(new, new_end_byte),
     }
 }
 

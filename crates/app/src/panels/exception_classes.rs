@@ -3,6 +3,7 @@
 //! libraries, which are read while it is open, and those the debugger's extension
 //! knows.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use eframe::egui;
@@ -44,7 +45,7 @@ impl ExceptionClassesDialog {
     }
 
     /// Looks up what fits what is typed, unless that is known.
-    fn look_up(&mut self, language: Language, known: &ConfigPropertiesState) {
+    fn look_up(&mut self, language: Language, root: &Path, known: &ConfigPropertiesState) {
         let of_language = self.adapter.as_ref().map_or(&[][..], |adapter| &adapter.known_exceptions);
         let of_project = known.free_members.found();
         let library = known.type_library.library();
@@ -59,15 +60,15 @@ impl ExceptionClassesDialog {
             return;
         }
         let typed = self.typed.trim().to_string();
-        let names = names_for(&typed, language, &of_project, of_language, library.as_deref());
+        let names = names_for(&typed, language, root, &of_project, of_language, library.as_deref());
         self.offered = Some(Offered { typed, of_project, library, names });
         self.selected = 0;
     }
 }
 
-/// The types whose names fit `typed`, in full: one of just that name, then the
-/// project's, those `of_language` and the library's. `typed` may have the package before the name.
-fn names_for(typed: &str, language: Language, of_project: &FreeMembers, of_language: &[String], library: Option<&dyn TypeLibrary>) -> Vec<String> {
+/// The types whose names fit `typed`, in full: one of just that name, then those
+/// of the project at `root`, those `of_language` and the library's. `typed` may have the package before the name.
+fn names_for(typed: &str, language: Language, root: &Path, of_project: &FreeMembers, of_language: &[String], library: Option<&dyn TypeLibrary>) -> Vec<String> {
     let (package, name) = typed.split_at(typed.rfind('.').map_or(0, |dot| dot + 1));
     // A type's name starts with a capital, and a library is only asked for names
     // that start as typed.
@@ -75,8 +76,9 @@ fn names_for(typed: &str, language: Language, of_project: &FreeMembers, of_langu
     let Some(first) = letters.next() else { return Vec::new() };
     let name: String = first.to_uppercase().chain(letters).collect();
 
-    let types = of_project.types_seen_from(language).map(|(.., free)| free);
-    let of_project = types.map(|free| (0, free.member.name.as_str(), &free.qualified_name));
+    // Those of libraries are among them where these are sources.
+    let from = |path: &Path| if path.starts_with(root) { 0 } else { 2 };
+    let of_project = of_project.types_seen_from(language).map(|(path, _, free)| (from(path), free.member.name.as_str(), &free.qualified_name));
     let of_language = of_language.iter().map(|full| (1, full.rsplit('.').next().unwrap_or(full), full));
     let fitting = of_project.chain(of_language).filter_map(|(from, simple, full)| {
         let fit = match_name(simple, &name)?;
@@ -130,7 +132,7 @@ pub fn show(ui: &egui::Ui, state: &mut EditorState, dialog: &mut ExceptionClasse
         ui.separator();
         ui.label(t().debug.exception_classes_help);
 
-        let classes = state.exception_classes.entry(adapter.adapter_id.clone()).or_default().entry(root).or_default();
+        let classes = state.exception_classes.entry(adapter.adapter_id.clone()).or_default().entry(root.clone()).or_default();
         let mut removed = None;
         for (index, class) in classes.iter().enumerate() {
             ui.horizontal(|ui| {
@@ -144,7 +146,7 @@ pub fn show(ui: &egui::Ui, state: &mut EditorState, dialog: &mut ExceptionClasse
             classes.remove(index);
         }
 
-        if let Some(class) = show_field(ui, dialog, language, known, is_reading) {
+        if let Some(class) = show_field(ui, dialog, language, &root, known, is_reading) {
             if !classes.contains(&class) {
                 classes.push(class);
             }
@@ -165,6 +167,7 @@ fn show_field(
     ui: &mut egui::Ui,
     dialog: &mut ExceptionClassesDialog,
     language: Language,
+    root: &Path,
     known: &ConfigPropertiesState,
     is_reading: bool,
 ) -> Option<String> {
@@ -173,7 +176,7 @@ fn show_field(
     if std::mem::take(&mut dialog.focuses) {
         field.request_focus();
     }
-    dialog.look_up(language, known);
+    dialog.look_up(language, root, known);
     let names = dialog.offered.as_ref().map_or(&[][..], |offered| &offered.names);
     let typed = dialog.typed.trim();
     if typed.is_empty() {

@@ -1,6 +1,7 @@
 //! The run gutter (IntelliJ's ▶ beside a `main` or a test): a click-to-run
 //! triangle on every line that declares a runnable entry point or test, as
-//! found by `syntax::main_entries`.
+//! found by `syntax::main_entries`, or a task of the build
+//! (`syntax::task_markers`).
 //!
 //! Built the way `folding::show_fold_gutter` is rather than the way
 //! `breakpoint_gutter` is: only a row that actually *has* an entry point
@@ -26,6 +27,8 @@ pub(super) const RUN_GUTTER_WIDTH: f32 = 14.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunRequest {
     pub marker: RunMarker,
+    /// The file it is in.
+    pub file: std::path::PathBuf,
     /// Under the debugger, rather than on its own.
     pub debug: bool,
 }
@@ -39,14 +42,15 @@ pub(super) fn show_run_gutter(
     ui: &egui::Ui,
     out: &TextAreaOutput,
     entries: &[RunMarker],
+    file: &std::path::Path,
     debuggable: bool,
     id_salt: &str,
     gutter_left: f32,
-    dark_mode: bool,
 ) -> Option<RunRequest> {
     if entries.is_empty() {
         return None;
     }
+    let dark_mode = ui.visuals().dark_mode;
     let painter = ui.painter();
     let mut clicked = None;
 
@@ -69,7 +73,9 @@ pub(super) fn show_run_gutter(
             RunKind::Main => msg::run_main_class(&entry.target.label),
             RunKind::SingleTest => msg::run_test(&entry.target.label),
             RunKind::Test => msg::run_test_class(&entry.target.label),
+            RunKind::Task => msg::run_task(&entry.target.label),
         };
+        let debuggable = debuggable && entry.target.kind != RunKind::Task;
         let hint = if debuggable {
             format!("{label}\n{}", t().tabs.right_click_to_debug)
         } else {
@@ -92,18 +98,18 @@ pub(super) fn show_run_gutter(
         painter.add(egui::Shape::convex_polygon(triangle(rect), color, egui::Stroke::NONE));
 
         if response.clicked() {
-            clicked = Some(RunRequest { marker: entry.clone(), debug: false });
+            clicked = Some(RunRequest { marker: entry.clone(), file: file.to_path_buf(), debug: false });
         }
         if debuggable {
             response.context_menu(|ui| {
                 let debug_label = match entry.target.kind {
-                    RunKind::Main => msg::debug_main_class(&entry.target.label),
+                    RunKind::Main | RunKind::Task => msg::debug_main_class(&entry.target.label),
                     RunKind::SingleTest => msg::debug_test(&entry.target.label),
                     RunKind::Test => msg::debug_test_class(&entry.target.label),
                 };
                 for (label, debug) in [(&label, false), (&debug_label, true)] {
                     if ui.button(label).clicked() {
-                        clicked = Some(RunRequest { marker: entry.clone(), debug });
+                        clicked = Some(RunRequest { marker: entry.clone(), file: file.to_path_buf(), debug });
                         ui.close();
                     }
                 }

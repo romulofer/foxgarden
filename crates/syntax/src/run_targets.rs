@@ -54,6 +54,21 @@ pub fn main_entries(tree: &Tree, source: &str, language: Language, file: &std::p
         .collect()
 }
 
+/// The tasks that `file`, one of a build's own, declares in its text `source`,
+/// from every installed extension, one for each line. A file no language is known
+/// for has them too. Reads the text only.
+pub fn task_markers(source: &str, file: &std::path::Path) -> Vec<RunMarker> {
+    let mut found: Vec<RunMarker> = Vec::new();
+    for extension in &crate::providers::providers().extensions {
+        for target in extension.task_targets(file, source) {
+            if !found.iter().any(|marker| marker.target.line == target.line) {
+                found.push(RunMarker { extension_id: extension.id.clone(), target });
+            }
+        }
+    }
+    found
+}
+
 /// A marker that runs every test in `file`, for a tab's "Run Tests in File":
 /// the first extension whose markers in the file it can cover with one filter
 /// (`Extension::file_test_filter`). `None` when the file has no tests.

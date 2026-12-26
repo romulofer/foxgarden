@@ -23,7 +23,7 @@ pub(super) fn char_to_byte(text: &str, char_idx: usize) -> usize {
     // for one of them does not.
     let mut skipped = 0;
     for block in bytes.as_chunks::<BLOCK>().0 {
-        let leads = block.iter().filter(|&&b| is_char_boundary_byte(b)).count();
+        let leads = leads_in_block(block);
         if seen + leads > char_idx {
             break;
         }
@@ -63,10 +63,20 @@ fn is_char_boundary_byte(byte: u8) -> bool {
 /// `codegen::insert_generated`/`TextEdit`'s cursor API expect.
 pub(super) fn byte_to_char(text: &str, byte: usize) -> usize {
     // Same lead-byte counting as `char_to_byte`, for the same reason.
-    text.as_bytes()[..byte]
-        .iter()
-        .filter(|&&b| is_char_boundary_byte(b))
-        .count()
+    char_count(&text.as_bytes()[..byte])
+}
+
+/// How many characters start in `bytes`.
+pub(super) fn char_count(bytes: &[u8]) -> usize {
+    let (blocks, rest) = bytes.as_chunks::<BLOCK>();
+    let in_blocks: usize = blocks.iter().map(leads_in_block).sum();
+    in_blocks + rest.iter().filter(|&&b| is_char_boundary_byte(b)).count()
+}
+
+/// The same of a block. Counted in single bytes, which one is short enough for,
+/// so that the processor adds sixteen of them at once.
+fn leads_in_block(block: &[u8; BLOCK]) -> usize {
+    usize::from(block.iter().map(|&b| u8::from(is_char_boundary_byte(b))).sum::<u8>())
 }
 
 #[cfg(test)]

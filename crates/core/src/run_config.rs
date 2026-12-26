@@ -35,6 +35,11 @@ pub struct RunConfig {
     #[serde(skip_serializing_if = "is_program")]
     pub kind: RunConfigKind,
     pub main_class: String,
+    /// The source file of what it runs, from the project's folder: two modules of
+    /// a project may have a class of the same name. `None` where that is not
+    /// known, as for a class the user typed.
+    #[serde(with = "path_as_string", skip_serializing_if = "Option::is_none")]
+    pub file: Option<PathBuf>,
     /// The filter the build tool's test run takes, in its own notation (a run
     /// marker's entry point). Empty for all of the project's tests.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -49,7 +54,7 @@ pub struct RunConfig {
     pub env: Vec<(String, String)>,
     /// `None` means "the project root" — the sensible default a run
     /// config doesn't need to state explicitly.
-    #[serde(with = "working_dir_as_string")]
+    #[serde(with = "path_as_string")]
     pub working_dir: Option<PathBuf>,
 }
 
@@ -72,6 +77,11 @@ impl RunConfig {
         }
     }
 
+    /// Whether it may run what `file`, from the project's folder, declares.
+    pub fn may_be_of(&self, file: &Path) -> bool {
+        self.file.as_deref().is_none_or(|own| own == file)
+    }
+
     /// The directory it runs in, for a project at `project_root`. A relative
     /// one is the project's, wherever a teammate has it.
     pub fn working_dir_in(&self, project_root: &Path) -> Option<PathBuf> {
@@ -87,6 +97,7 @@ impl RunConfig {
             program_args: self.program_args.clone(),
             env: self.env.clone(),
             working_dir: self.working_dir_in(project_root),
+            file: self.file.as_ref().map(|file| project_root.join(file)),
         }
     }
 }
@@ -116,7 +127,7 @@ pub fn run_config_for<'a>(
 /// (lossy for non-UTF-8 bytes, same as the previous hand-rolled format
 /// already was) and a plain `PathBuf::from` on the way back keep
 /// `serialize_run_configs` genuinely infallible.
-mod working_dir_as_string {
+mod path_as_string {
     use std::path::PathBuf;
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};

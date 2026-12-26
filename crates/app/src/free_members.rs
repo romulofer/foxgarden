@@ -184,18 +184,19 @@ impl FreeMembersState {
     /// language server tells of the project's types yet: then those in the
     /// languages it reads too.
     pub fn refresh(&mut self, language: Language, project: &Project, with_types: bool) {
-        self.read(language, project, with_types, |language| {
+        self.read(language, project, with_types, false, |language| {
             syntax::has_free_members(language) || (with_types && syntax::has_declared_types(language))
         });
     }
 
     /// The same for the types of a language whose files are not read for them
-    /// at an edit, as nothing completes them there.
+    /// at an edit, as nothing completes them there. With them those of its
+    /// libraries, where they are sources (`syntax::library_folders`).
     pub fn refresh_types(&mut self, language: Language, project: &Project) {
-        self.read(language, project, true, |_| true);
+        self.read(language, project, true, true, |_| true);
     }
 
-    fn read(&mut self, language: Language, project: &Project, with_types: bool, is_wanted: impl Fn(Language) -> bool) {
+    fn read(&mut self, language: Language, project: &Project, with_types: bool, with_libraries: bool, is_wanted: impl Fn(Language) -> bool) {
         self.poll();
         if self.reading.is_some() {
             return;
@@ -211,8 +212,12 @@ impl FreeMembersState {
         let paths: Vec<_> = languages.into_iter().map(|language| (language, source_files(language, project))).collect();
         let found = self.found.clone();
         let (tx, rx) = channel();
+        let root = project.root.clone();
         std::thread::spawn(move || {
-            let read = paths.into_iter().map(|(language, paths)| {
+            let read = paths.into_iter().map(|(language, mut paths)| {
+                if with_libraries {
+                    paths.extend(library_files(language, &root));
+                }
                 (language, read_files(language, paths, &found))
             });
             let _ = tx.send(read.collect());
@@ -260,6 +265,31 @@ pub fn source_files(language: Language, project: &Project) -> Vec<PathBuf> {
     }
     let mut files = Vec::new();
     visit(&project.tree, &syntax::source_file_extensions(language), &mut files);
+    files
+}
+
+/// The source files in the folders of the project's libraries, but for their
+/// tests: nobody's program meets the classes of those.
+fn library_files(language: Language, project_root: &Path) -> Vec<PathBuf> {
+    let extensions = syntax::source_file_extensions(language);
+    let mut folders = syntax::library_folders(language, project_root);
+    let mut seen: HashSet<PathBuf> = folders.iter().cloned().collect();
+    let mut files = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            // A link is not followed: it may lead back up.
+            let Ok(kind) = entry.file_type() else { continue };
+            let path = entry.path();
+            if kind.is_dir() {
+                let is_wanted = !matches!(entry.file_name().to_str(), Some("test" | "tests") | None);
+                if is_wanted && seen.insert(path.clone()) {
+                    folders.push(path);
+                }
+            } else if is_source_file(&path, &extensions) {
+                files.push(path);
+            }
+        }
+    }
     files
 }
 

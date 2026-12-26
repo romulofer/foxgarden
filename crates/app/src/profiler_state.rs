@@ -56,13 +56,10 @@ fn capture_output_path(pid: u32) -> PathBuf {
     std::env::temp_dir().join(format!("foxgarden-profile-{pid}-{nanos}.collapsed"))
 }
 
-/// Drives the contributed profiler: the installer plus at most one in-flight capture and
-/// the most recent result. `manager` is public so the UI can offer Install
-/// and poll it directly, the same way the External Tools dialog reaches
-/// `ToolManagerState`.
+/// Drives the contributed profiler: at most one in-flight capture and the most
+/// recent result. `archived_tools` installs it.
 #[derive(Default)]
 pub struct ProfilerState {
-    pub manager: crate::profiler_manager::ProfilerManagerState,
     capture: Option<Receiver<CaptureResult>>,
     /// The most recent successful capture's tree — kept for Track 26 Phase 2's
     /// flame-graph widget to render.

@@ -7,6 +7,7 @@ use fg_core::RunConfigKind;
 use fg_i18n::{msg, t};
 
 use super::FoxGardenApp;
+use crate::debug_state::ToDebug;
 use crate::panels::bottom_dock::BottomTab;
 use crate::panels::run_configs::OnlyRun;
 use crate::panels::{run_configs, tabs};
@@ -135,11 +136,12 @@ impl FoxGardenApp {
         let chosen = self.state.chosen_run_configs.get(&root).map(String::as_str);
         let mut config = fg_core::chosen_run_config(&configs, chosen).map(|index| configs[index].clone());
         let languages = &self.state.languages;
+        let program_first = debug && !languages.detect_build_tool(&root).is_some_and(|tool| tool.debugs_tasks(&root));
         let tool = match &config {
             Some(config) if config.kind == RunConfigKind::Program => languages.tool_to_run(&root, &config.main_class, None),
             Some(config) if config.kind == RunConfigKind::Tests => languages.tool_to_test(&root, &config.tests, None),
             Some(_) => languages.detect_build_tool(&root),
-            None => match run_configs::only_run(&self.state, &self.parsers, debug).or_else(|| self.active_script(&root).map(OnlyRun::Program)) {
+            None => match run_configs::only_run(&self.state, &self.parsers, program_first).or_else(|| self.active_script(&root).map(OnlyRun::Program)) {
                 Some(OnlyRun::Program(only)) => {
                     config = Some(only.to_config());
                     languages.tool_to_run(&root, &only.main_class, Some(&only.extension_id))
@@ -172,8 +174,9 @@ impl FoxGardenApp {
     pub(super) fn run_file(&mut self, ctx: &egui::Context, debug: bool) {
         let program =
             self.state.active_tab.and_then(|index| run_configs::program_of_file(&self.state, &self.parsers, index));
-        match program {
-            Some(marker) => self.run_marker(ctx, &marker, debug),
+        let file = self.state.active_tab.and_then(|index| self.state.open_tabs.get(index)).map(|doc| doc.path().to_path_buf());
+        match program.zip(file) {
+            Some((marker, file)) => self.run_marker(ctx, &marker, &file, debug),
             None => crate::errors::report(&mut self.last_error, t().errors.file_does_not_run.to_string()),
         }
     }
@@ -188,20 +191,37 @@ impl FoxGardenApp {
     /// extension's tool claiming the directory first could not launch it. A
     /// program that needs no build runs in a project of any kind
     /// (`Registry::tool_to_run`); tests are the project's own tool's, if it has
-    /// one (`Registry::tool_to_test`).
-    pub(super) fn run_marker(&mut self, ctx: &egui::Context, marker: &syntax::RunMarker, debug: bool) {
+    /// one (`Registry::tool_to_test`). An extension may have a task of its own for
+    /// what `file` marks (`Registry::target_task`).
+    pub(super) fn run_marker(&mut self, ctx: &egui::Context, marker: &syntax::RunMarker, file: &Path, debug: bool) {
         let Some(root) = self.state.project.as_ref().map(|project| project.root.clone()) else {
             return crate::errors::report(&mut self.last_error, t().errors.no_project_open.to_string());
         };
+        if marker.target.kind != fg_extension::RunKind::Main
+            && let Some(task) = self.state.languages.target_task(&root, file, &marker.target, &marker.extension_id)
+        {
+            if debug {
+                return crate::errors::report(&mut self.last_error, t().errors.task_cannot_be_debugged.to_string());
+            }
+            return self.run_project_task(ctx, &task);
+        }
         let extension_id = Some(marker.extension_id.as_ref());
         let entry_point = &marker.target.entry_point;
+        // The build a task is of may be one inside the project.
+        let folder = file.parent().unwrap_or(&root);
         let tool = match marker.target.kind {
             fg_extension::RunKind::Main => self.state.languages.tool_to_run(&root, entry_point, extension_id),
+            fg_extension::RunKind::Task => self.state.languages.detect_build_tool_of(folder, &marker.extension_id),
             _ => self.state.languages.tool_to_test(&root, entry_point, extension_id),
         };
         match tool {
             Some(tool) => {
-                let launch = Launch::Config(self.config_of_marker(&root, &marker.target));
+                let mut config = self.config_of_marker(&root, &marker.target, file);
+                if config.kind == RunConfigKind::Task {
+                    let relative = folder.strip_prefix(&root).unwrap_or(folder);
+                    config.working_dir = (!relative.as_os_str().is_empty()).then(|| relative.to_path_buf());
+                }
+                let launch = Launch::Config(config);
                 self.launch(ctx, &root, &tool, launch, debug);
             }
             None => crate::errors::report(&mut self.last_error, crate::errors::no_build_tool(&self.state.languages)),
@@ -210,24 +230,36 @@ impl FoxGardenApp {
 
     /// What a ▶ on `target` runs: the run configuration of that entry point, with
     /// its arguments and variables, else the entry point alone.
-    pub(super) fn config_of_marker(&mut self, root: &Path, target: &fg_extension::RunTarget) -> fg_core::RunConfig {
-        let configs = fg_core::load_run_configs(root).unwrap_or_else(|err| {
+    pub(super) fn config_of_marker(&mut self, root: &Path, target: &fg_extension::RunTarget, file: &Path) -> fg_core::RunConfig {
+        let file = file.strip_prefix(root).unwrap_or(file).to_path_buf();
+        let mut configs = fg_core::load_run_configs(root).unwrap_or_else(|err| {
             crate::errors::report(&mut self.last_error, msg::run_configs_unreadable(&err));
             Vec::new()
         });
+        configs.retain(|config| config.may_be_of(&file));
         let chosen = self.state.chosen_run_configs.get(root).map(String::as_str);
         let kind = match target.kind {
             fg_extension::RunKind::Main => RunConfigKind::Program,
             fg_extension::RunKind::Test | fg_extension::RunKind::SingleTest => RunConfigKind::Tests,
+            fg_extension::RunKind::Task => {
+                return fg_core::RunConfig {
+                    name: target.label.clone(),
+                    kind: RunConfigKind::Task,
+                    task: target.entry_point.clone(),
+                    ..fg_core::RunConfig::default()
+                };
+            }
         };
-        fg_core::run_config_for(&configs, chosen, kind, &target.entry_point).cloned().unwrap_or_else(|| match kind {
+        let mut config = fg_core::run_config_for(&configs, chosen, kind, &target.entry_point).cloned().unwrap_or_else(|| match kind {
             RunConfigKind::Tests => fg_core::RunConfig::of_tests(&target.label, &target.entry_point),
             _ => fg_core::RunConfig {
                 name: target.label.clone(),
                 main_class: target.entry_point.clone(),
                 ..fg_core::RunConfig::default()
             },
-        })
+        });
+        config.file = Some(file);
+        config
     }
 
     /// F5, Ctrl+F5, Ctrl+Shift+F5 and Shift+F5, F10, F11 and Shift+F11, as in VS Code. In a
@@ -265,6 +297,14 @@ impl FoxGardenApp {
         }
     }
 
+    /// The program of the debugger for what `tool` runs, where that is one that is
+    /// downloaded. An error is the one to install first.
+    fn debugger_of(&self, tool: &fg_extension::BuildToolHandle) -> Result<Option<PathBuf>, Box<fg_extension::ArchivedTool>> {
+        let adapter = self.state.languages.debug_adapter_of(tool.id);
+        let Some(archived) = adapter.and_then(|adapter| adapter.archived_tool()) else { return Ok(None) };
+        self.archived_tools.installed_launcher(archived).map(Some).ok_or_else(|| Box::new(archived.clone()))
+    }
+
     /// Runs `what` in the build panel, under the debugger when `debug`.
     pub(super) fn launch(
         &mut self,
@@ -274,7 +314,7 @@ impl FoxGardenApp {
         what: Launch,
         debug: bool,
     ) {
-        if debug && matches!(&what, Launch::Config(config) if config.kind == RunConfigKind::Task) {
+        if debug && matches!(&what, Launch::Config(config) if config.kind == RunConfigKind::Task) && !tool.debugs_tasks(root) {
             return crate::errors::report(&mut self.last_error, t().errors.task_cannot_be_debugged.to_string());
         }
         self.last_launch =
@@ -285,7 +325,22 @@ impl FoxGardenApp {
             let ctx = ctx.clone();
             let wake = std::sync::Arc::new(move || ctx.request_repaint());
             let files = self.state.project.as_ref().map(|project| crate::debug_state::files_to_stand_in_for(project, &self.state.languages, tool));
-            match self.debug_state.start(&mut self.lsp, &self.state.languages, tool, root, files.unwrap_or_default(), wake) {
+            let file = match &what {
+                Launch::Config(config) => config.file.as_ref().map(|file| root.join(file)),
+                Launch::Task(_) => None,
+            };
+            let launcher = match self.debugger_of(tool) {
+                Ok(launcher) => launcher,
+                Err(tool) => {
+                    self.toasts.push(msg::debugger_installing(&tool.display_name));
+                    if !self.archived_tools.installing() {
+                        self.archived_tools.install(*tool);
+                    }
+                    return;
+                }
+            };
+            let what = ToDebug { tool, root, files: files.unwrap_or_default(), file, launcher, wake };
+            match self.debug_state.start(&mut self.lsp, &self.state.languages, what) {
                 Ok(port) => Some(port),
                 Err(err) => return crate::errors::report(&mut self.last_error, err),
             }
@@ -296,7 +351,10 @@ impl FoxGardenApp {
         let build = &mut self.build_state;
         let started = match what {
             Launch::Config(config) => build.start_config(root, tool, config, debug_port),
-            Launch::Task(task) => build.start_task(tool, &task),
+            Launch::Task(mut task) => {
+                task.task.command = self.state.languages.with_project_settings(root, task.task.command);
+                build.start_task(tool, &task)
+            }
         };
         match started {
             Ok(()) => self.bottom_dock.open_tab(BottomTab::Build),

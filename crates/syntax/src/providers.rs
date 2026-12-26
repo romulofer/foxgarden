@@ -55,6 +55,11 @@ pub(crate) struct Providers {
 }
 
 impl Providers {
+    /// The id of the language whose files end in `extension`.
+    pub(crate) fn language_with_extension(&self, extension: &str) -> Option<&str> {
+        self.file_extensions.iter().find(|(_, extensions)| extensions.iter().any(|own| own == extension)).map(|(id, _)| id.as_str())
+    }
+
     fn add(&mut self, registry: &Registry) {
         for handle in registry.handles() {
             if !self.extensions.iter().any(|existing| existing.id == handle.id) {

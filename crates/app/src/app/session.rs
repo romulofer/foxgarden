@@ -70,7 +70,7 @@ pub(super) fn restore_session(
                 Ok(index) => {
                     if index == parsers.len() {
                         let doc = &mut state.open_tabs[index];
-                        doc.read_only = crate::goto_definition::is_virtual_document(doc.path());
+                        crate::goto_definition::mark_virtual_document(doc);
                         parsers.push(tabs::open_parser_for(doc));
                     }
                 }

@@ -2,8 +2,8 @@
 
 use std::borrow::Cow;
 
+use super::pairs::typed_character;
 use crate::style::indent::IndentSettings;
-use crate::widgets::editor::text_offset::char_to_byte;
 
 /// Auto-indents after Enter: matches the new line's indentation to the line
 /// just ended, plus one extra level (per `indent_settings`) if that line
@@ -22,44 +22,15 @@ pub(in crate::widgets::editor) fn apply_auto_indent<'t>(
     cursor_char: Option<usize>,
     indent_settings: IndentSettings,
 ) -> (Cow<'t, str>, Option<usize>) {
-    // A single inserted char is 1-4 UTF-8 bytes, so a byte-length delta
-    // outside that range can't be a single-char insertion — this rules out
-    // deletes, pastes, and multi-char IME commits with one O(1) length
-    // comparison, before paying for the O(n) `.chars()` counts below. A
-    // delta *inside* 1..=4 still needs those counts: e.g. replacing a
-    // 2-byte/1-char selection with a 3-byte/3-char one nets the same +1
-    // byte delta as typing a single ASCII character would, so the byte
-    // delta alone only ever rules cases *out*, never confirms one in.
-    let byte_delta = text.len() as isize - old_text.len() as isize;
-    if !(1..=4).contains(&byte_delta) {
-        return (Cow::Borrowed(text), None);
-    }
-
-    let old_chars = old_text.chars().count();
-    let new_chars = text.chars().count();
-    if new_chars != old_chars + 1 {
-        return (Cow::Borrowed(text), None);
-    }
-    let Some(cursor_char) = cursor_char.filter(|&c| c > 0 && c <= new_chars) else {
+    let (Some((inserted_start, '\n')), Some(cursor_char)) = (typed_character(old_text, text, cursor_char), cursor_char) else {
         return (Cow::Borrowed(text), None);
     };
-
-    let inserted_start = char_to_byte(text, cursor_char - 1);
-    let inserted_end = char_to_byte(text, cursor_char);
-    let inserted = text[inserted_start..inserted_end]
-        .chars()
-        .next()
-        .expect("cursor_char > 0 guarantees a preceding char");
-    if inserted != '\n' {
-        return (Cow::Borrowed(text), None);
-    }
+    let inserted_end = inserted_start + 1;
 
     // The old cursor position (before Enter) is where the line being ended
     // sits; find that line's start and its content up to the cursor.
-    let old_cursor_char = cursor_char - 1;
-    let old_cursor_byte = char_to_byte(old_text, old_cursor_char);
-    let line_start_byte = old_text[..old_cursor_byte].rfind('\n').map_or(0, |i| i + 1);
-    let current_line_before_cursor = &old_text[line_start_byte..old_cursor_byte];
+    let line_start_byte = old_text[..inserted_start].rfind('\n').map_or(0, |i| i + 1);
+    let current_line_before_cursor = &old_text[line_start_byte..inserted_start];
 
     let leading_ws_len = current_line_before_cursor
         .find(|c: char| c != ' ' && c != '\t')

@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::build_tool_handle::BuildToolHandle;
-use super::{ConfigProperty, Counterpart, FileDiagnostic, HttpRoute, ProjectFix, ProjectRelease, RunTarget};
+use super::{ConfigProperty, Counterpart, FetchText, FileDiagnostic, HttpRoute, LibrarySearch, ProjectFix, ProjectRelease, RunTarget};
 use crate::{
-    CodeGeneration, Extension, LanguageId, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields,
+    Capability, CodeGeneration, Extension, LanguageId, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields,
     TypeMember,
 };
 
@@ -65,6 +65,25 @@ impl ExtensionHandle {
         self.extension.project_fixes(language_id, project_root, file, source, byte)
     }
 
+    /// A search for the library of the name at `byte`, by an extension that may
+    /// use the network.
+    pub fn library_search(
+        &self,
+        language_id: &str,
+        project_root: &Path,
+        file: &Path,
+        source: &str,
+        byte: usize,
+    ) -> Option<LibrarySearch> {
+        let may = self.extension.capabilities().contains(&Capability::DownloadFile);
+        may.then(|| self.extension.library_search(language_id, project_root, file, source, byte))?
+    }
+
+    /// What would add each library `search` finds.
+    pub fn found_libraries(&self, search: &LibrarySearch, fetch: &FetchText) -> Result<Vec<ProjectFix>, String> {
+        self.extension.found_libraries(search, fetch)
+    }
+
     /// `text`, the current text of `fix.file`, with `fix` applied.
     pub fn apply_project_fix(&self, fix: &ProjectFix, text: &str) -> Option<String> {
         self.extension.apply_project_fix(fix, text)
@@ -89,6 +108,11 @@ impl ExtensionHandle {
         file: &Path,
     ) -> Vec<RunTarget> {
         self.extension.run_targets(language_id, tree, source, file)
+    }
+
+    /// The tasks a build's own file declares.
+    pub fn task_targets(&self, file: &Path, source: &str) -> Vec<RunTarget> {
+        self.extension.task_targets(file, source)
     }
 
     /// The filter that runs every test in `file`, whose markers are `targets`.
@@ -141,6 +165,12 @@ impl ExtensionHandle {
         self.extension.debug_stand_in(language_id, path, source)
     }
 
+    /// The field that has the value of a variable of the type `kind`, where the
+    /// compiler put it into an object of its own.
+    pub fn debug_held_field(&self, language_id: &str, kind: &str) -> Option<crate::DebugHeldField> {
+        self.extension.debug_held_field(language_id, kind)
+    }
+
     /// What the debugger's variable `name` is shown as, empty for not at all.
     pub fn debug_variable_name(&self, language_id: &str, name: &str) -> Option<String> {
         self.extension.debug_variable_name(language_id, name)
@@ -191,6 +221,21 @@ impl ExtensionHandle {
         self.extension.extension_targets(language_id, tree, source, byte)
     }
 
+    /// [`Extension::argument_name`]
+    pub fn argument_name<'a>(&self, language_id: &str, argument: &'a str) -> Option<&'a str> {
+        self.extension.argument_name(language_id, argument)
+    }
+
+    /// [`Extension::is_misread`]
+    pub fn is_misread(&self, language_id: &str, source: &str, error: std::ops::Range<usize>) -> bool {
+        self.extension.is_misread(language_id, source, error)
+    }
+
+    /// [`Extension::is_made_by_the_build`]
+    pub fn is_made_by_the_build(&self, language_id: &str, path: &Path, qualified_name: &str) -> bool {
+        self.extension.is_made_by_the_build(language_id, path, qualified_name)
+    }
+
     /// A parameter as `language_id` writes it.
     pub fn parameter_text(&self, language_id: &str, type_text: &str, name: &str) -> Option<String> {
         self.extension.parameter_text(language_id, type_text, name)
@@ -235,6 +280,11 @@ impl ExtensionHandle {
 
     pub fn declared_types(&self, language_id: &str, path: &Path, source: &str) -> Vec<crate::FreeMember> {
         self.extension.declared_types(language_id, path, source)
+    }
+
+    /// See [`Extension::library_folders`].
+    pub fn library_folders(&self, language_id: &str, project_root: &Path) -> Vec<PathBuf> {
+        self.extension.library_folders(language_id, project_root)
     }
 
     pub fn types_in_use(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str) -> Vec<crate::TypeInUse> {
@@ -486,6 +536,11 @@ impl ExtensionHandle {
 
     pub fn abbreviation(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, byte: usize) -> Option<crate::emmet::Abbreviation> {
         self.extension.abbreviation(language_id, tree, source, byte)
+    }
+
+    /// [`Extension::completion_tail`]
+    pub fn completion_tail(&self, language_id: &str, source: &str, byte: usize) -> Option<&'static str> {
+        self.extension.completion_tail(language_id, source, byte)
     }
 
     pub fn attribute_quotes(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, byte: usize) -> Option<crate::AttributeQuotes> {

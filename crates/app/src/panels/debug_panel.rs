@@ -58,7 +58,15 @@ pub fn show(
         ui.separator();
     }
 
-    ui.strong(t().debug.call_stack);
+    ui.horizontal(|ui| {
+        ui.strong(t().debug.call_stack);
+        if let Some(program) = state.child_program() {
+            ui.weak(program);
+        }
+        if state.others_paused() > 0 {
+            ui.weak(fg_i18n::msg::debug_others_paused(state.others_paused()));
+        }
+    });
     let mut clicked = None;
     egui::ScrollArea::vertical()
         .id_salt("debug_call_stack")

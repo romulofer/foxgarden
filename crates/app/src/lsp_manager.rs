@@ -14,6 +14,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ use fg_extension::{
 };
 
 use crate::piped_program;
-use crate::pinned_download::fetch_verified;
+use crate::pinned_download::{fetch_verified, write_program};
 
 mod removal;
 
@@ -158,7 +159,7 @@ fn install_packages(files: &[InstallFile], commands: &[CommandSpec], dir: &Path)
         std::fs::write(&path, &file.contents).map_err(|e| format!("couldn't write {}: {e}", path.display()))?;
     }
     for command in commands {
-        let output = piped_program::run(command, String::new(), COMMAND_TIME_LIMIT)?;
+        let output = piped_program::run(command, String::new(), COMMAND_TIME_LIMIT, &AtomicBool::new(false))?;
         if !output.status.success() {
             let (stderr, stdout) = (output.stderr_text(), output.stdout_text());
             let said = if stderr.trim().is_empty() { stdout } else { stderr };
@@ -182,6 +183,7 @@ fn install_archive(
     match kind {
         ArchiveKind::TarGz => extract_tar_gz(&archive, dir)?,
         ArchiveKind::Zip => extract_zip(&archive, dir)?,
+        ArchiveKind::Program => write_program(&archive, &dir.join(server.install.launcher.iter().collect::<PathBuf>()))?,
     }
 
     for companion in companions {

@@ -21,3 +21,18 @@ fn verify_refuses_bytes_that_do_not_match() {
     assert!(error.contains("Tool"), "{error}");
     assert!(error.contains("refusing"), "{error}");
 }
+
+#[test]
+fn a_text_is_only_fetched_over_https() {
+    assert!(fetch_text("http://localhost:1/").unwrap_err().contains("https"));
+}
+
+#[test]
+fn a_download_that_is_a_program_is_written_for_the_user_to_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("server/marksman");
+    write_program(b"#!/bin/sh\necho hi\n", &path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"#!/bin/sh\necho hi\n");
+    #[cfg(unix)]
+    assert_eq!(std::process::Command::new(&path).output().unwrap().stdout, b"hi\n");
+}

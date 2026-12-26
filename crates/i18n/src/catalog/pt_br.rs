@@ -42,6 +42,7 @@ pub const PT_BR: Strings = Strings {
         show_linter_problems_hint: "Verifica cada arquivo que você abre ou salva com o linter do projeto (ESLint, Ruff) e oferece as correções dele com Alt+Enter. Isso executa programas e a configuração do projeto.",
         fix_all_linter_problems: "Corrigir tudo o que o linter corrige no arquivo",
         fix_no_longer_fits: "o texto mudou desde que foi verificado",
+        searching_library: "Buscando…",
         language: "Idioma",
         accessibility: "Acessibilidade…",
         language_servers: "Servidores de Linguagem…",

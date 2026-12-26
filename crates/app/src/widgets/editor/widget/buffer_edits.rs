@@ -1,10 +1,10 @@
 //! Writes to a file's buffer, with what has to follow each.
 
 use fg_core::Document;
-use ropey::Rope;
 use syntax::IncrementalParser;
 
 use super::navigation::editor_id;
+use crate::widgets::editor::text_area::edited_rope;
 use crate::widgets::editor::{breakpoint_gutter, text_area};
 
 /// Commits `new_text` as `doc`'s buffer and brings `parser` (if any) back in
@@ -42,14 +42,14 @@ pub(in crate::widgets::editor) fn apply_edit(
 /// `apply_edit` without the undo step, for an edit the text area already
 /// recorded: the text it produced from typed input, undo and redo included.
 pub(super) fn write_edit(doc: &mut Document, parser: &mut Option<IncrementalParser>, old_text: &str, new_text: &str) {
-    doc.buffer.replace(Rope::from_str(new_text));
+    let edit = syntax::diff_edit(old_text, new_text);
+    doc.buffer.replace(edited_rope(&doc.buffer, old_text, new_text, &edit));
     doc.lsp_version += 1;
     doc.lsp_sync_pending = true;
     if let Some(parser) = parser.as_mut() {
-        let edit = syntax::diff_edit(old_text, new_text);
         breakpoint_gutter::move_breakpoints(doc, old_text, new_text, &edit);
         parser.reparse(new_text, edit);
-        doc.diagnostics = syntax::syntax_errors(parser.tree().expect("just reparsed"));
+        doc.diagnostics = syntax::errors_to_mark(parser.tree().expect("just reparsed"), new_text, parser.language());
     }
 }
 

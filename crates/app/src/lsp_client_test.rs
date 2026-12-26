@@ -165,7 +165,7 @@ fn a_string_id_request_from_the_server_is_answered_with_that_id() {
         ask.len(),
         received.display()
     );
-    let _session = LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, Arc::new(|| {})).expect("sh is always available");
+    let _session = LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], &[], None, serde_json::Value::Null, Arc::new(|| {})).expect("sh is always available");
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -241,7 +241,7 @@ fn fake_server_returning(body: &str) -> LspSession {
         "printf 'Content-Length: %d\\r\\n\\r\\n%s' {} '{body}'; cat > /dev/null",
         body.len()
     );
-    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, Arc::new(|| {}))
+    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], &[], None, serde_json::Value::Null, Arc::new(|| {}))
         .expect("sh is always available")
 }
 
@@ -256,7 +256,7 @@ fn fake_server_answering(body: &str) -> LspSession {
         "head -c 1 > /dev/null; printf 'Content-Length: %d\\r\\n\\r\\n%s' {} '{body}'; cat > /dev/null",
         body.len()
     );
-    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, Arc::new(|| {}))
+    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], &[], None, serde_json::Value::Null, Arc::new(|| {}))
         .expect("sh is always available")
 }
 
@@ -278,7 +278,7 @@ fn fake_server_waking_after(body: &str, after_request: bool) -> (LspSession, Arc
     let for_thread = Arc::clone(&wakes);
     let session = LspSession::spawn(
         Path::new("sh"),
-        &["-c".to_string(), script],
+        &["-c".to_string(), script], &[],
         None,
         serde_json::Value::Null,
         Arc::new(move || {
@@ -399,7 +399,7 @@ fn a_request_to_a_server_whose_output_closed_is_disconnected_not_pending_forever
     // Closes its stdout at once but keeps reading stdin, so the request
     // itself still writes fine.
     let script = "exec 1>&-; cat > /dev/null".to_string();
-    let mut session = LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, Arc::new(|| {}))
+    let mut session = LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], &[], None, serde_json::Value::Null, Arc::new(|| {}))
         .expect("sh is always available");
 
     let rx = session.send_request("initialize", serde_json::json!({})).unwrap();
@@ -414,7 +414,7 @@ fn a_request_to_a_server_whose_output_closed_is_disconnected_not_pending_forever
 /// `log`, so a test can see what the client sent it.
 fn silent_server_logging_to(log: &Path) -> LspSession {
     let script = format!("cat > '{}'", log.display());
-    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, Arc::new(|| {}))
+    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], &[], None, serde_json::Value::Null, Arc::new(|| {}))
         .expect("sh is always available")
 }
 
@@ -477,7 +477,7 @@ fn a_server_is_sent_the_settings_there_are_for_it_once_initialized() {
         let log = dir.path().join("sent");
         let script = format!("cat > '{}'", log.display());
         let mut session =
-            LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, Arc::new(|| {}))
+            LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], &[], None, serde_json::Value::Null, Arc::new(|| {}))
                 .expect("sh is always available");
         session.initialized(&settings).unwrap();
         session.send_notification("last", serde_json::Value::Null).unwrap();

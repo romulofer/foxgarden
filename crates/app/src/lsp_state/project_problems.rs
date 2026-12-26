@@ -71,6 +71,11 @@ impl ProjectProblems {
         self.retain(|_, id| id != server);
     }
 
+    /// The same for each one that `is_it`.
+    pub(super) fn forget_servers(&mut self, is_it: impl Fn(&str) -> bool) {
+        self.retain(|_, id| !is_it(id));
+    }
+
     /// Drops what `server` said about `path`, or about the files in it.
     pub(super) fn forget_path(&mut self, server: &str, path: &Path) {
         self.retain(|file, id| id != server || !file.starts_with(path));

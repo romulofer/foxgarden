@@ -1,6 +1,6 @@
 //! Variables of a paused frame, and those found by a name.
 
-use fg_extension::{DebugVariablePath, DebugVariableStep};
+use fg_extension::{DebugVariablePath, DebugVariableStart, DebugVariableStep};
 
 use super::{look, paused_and_asked, paused_in, poll_until, settle, step};
 use crate::debug_state::evaluation::names_in;
@@ -52,10 +52,10 @@ fn what_the_compiler_named_is_shown_by_the_name_in_the_source() {
     let lazy = state.variables()[0].variables[1].clone();
     state.load_children(lazy);
     settle(&mut state, &[]);
-    let path = |last: DebugVariableStep| DebugVariablePath { is_evaluated: false, steps: vec![step(&["lazy"], "Shop.this"), last] };
+    let path = |last: DebugVariableStep| DebugVariablePath { start: DebugVariableStart::Listed, steps: vec![step(&["lazy"], "Shop.this"), last] };
     look(&mut state, &path(step(&["field"], "size")));
     assert_eq!(look(&mut state, &path(step(&["other", "field"], "size"))).0, found("size", "1"), "either name will do");
-    let hidden_by = |other: &str| path(DebugVariableStep { unless_beside: Some(other.to_string()), ..step(&["field"], "size") });
+    let hidden_by = |other: &str| path(DebugVariableStep { unless_beside: vec![other.to_string()], ..step(&["field"], "size") });
     assert_eq!(look(&mut state, &hidden_by("size")).0, found("size", "1"));
     assert_eq!(look(&mut state, &hidden_by("field")).0, None, "the object has one of that name itself");
 }
@@ -77,7 +77,7 @@ fn what_no_scope_lists_is_evaluated_once_in_each_frame() {
     evaluated();
     let path = |expression: &str, last: Option<&str>| {
         let steps = std::iter::once(step(&[expression], "count")).chain(last.map(DebugVariableStep::named)).collect();
-        DebugVariablePath { is_evaluated: true, steps }
+        DebugVariablePath { start: DebugVariableStart::Evaluated, steps }
     };
     let count = path("Shop.count", None);
     assert_eq!(look(&mut state, &count), (found("", "loading"), 1));

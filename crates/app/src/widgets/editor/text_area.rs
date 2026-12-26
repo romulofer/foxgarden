@@ -17,6 +17,7 @@
 use std::ops::Range;
 
 mod cache;
+mod edited_rope;
 mod history;
 mod input;
 mod render;
@@ -27,6 +28,7 @@ mod shell;
     reason = "no widget.rs-side cache needs a hidden-ranges key yet"
 )]
 pub(super) use cache::hash_hidden;
+pub(super) use edited_rope::edited_rope;
 pub(super) use input::Caret;
 pub(super) use render::{HighlightSpan, TextAreaOutput};
 pub use shell::peek_caret;

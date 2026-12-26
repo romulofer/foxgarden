@@ -35,6 +35,10 @@
 //! can only import another one of the same simple name (Spring's `@Value`, not
 //! Lombok's), its offers come first.
 //!
+//! Last comes an extension's search for the library of a name nobody knows
+//! (`syntax::library_search`). It uses the network, so it runs only once it is
+//! picked: the picker stays, and lists what was found when that is there.
+//!
 //! While no server knows the project nothing reports a name without its import.
 //! Alt+Enter on one asks for it all the same (`look_for_imports`), and the
 //! picker lists what the project and its libraries have of that name
@@ -54,6 +58,7 @@ use super::completion::show_list;
 use super::text_area::TextAreaOutput;
 use crate::lsp_client::ResponseError;
 use crate::lsp_state::LspState;
+use crate::pinned_download::fetch_text;
 use crate::style::theme;
 
 /// Gutter width reserved for the lightbulb column — held for as long as a
@@ -75,7 +80,7 @@ impl Offer {
     fn imported_name(&self) -> Option<&str> {
         match &self.fix {
             QuickFix::Project { fix, .. } => fix.import.as_deref(),
-            QuickFix::Edit(_) | QuickFix::Text { .. } => None,
+            QuickFix::Edit(_) | QuickFix::Text { .. } | QuickFix::AllOfLinter { .. } | QuickFix::Search(_) => None,
         }
     }
 
@@ -102,7 +107,7 @@ impl Offer {
     fn inserts(&self, test: impl Fn(&str) -> bool) -> bool {
         match &self.fix {
             QuickFix::Edit(edit) => crate::workspace_edit::inserted_texts(edit).iter().any(|text| test(text)),
-            QuickFix::Project { .. } | QuickFix::Text { .. } => false,
+            QuickFix::Project { .. } | QuickFix::Text { .. } | QuickFix::AllOfLinter { .. } | QuickFix::Search(_) => false,
         }
     }
 }
@@ -116,11 +121,27 @@ pub enum QuickFix {
         path: PathBuf,
         edits: Vec<fg_extension::SaveEdit>,
     },
+    /// A linter's own way to mend all of the file at `path`.
+    AllOfLinter {
+        path: PathBuf,
+        command: fg_extension::CommandSpec,
+    },
     Project {
         fix: syntax::ProjectFix,
         /// The file with the problem, which `ProjectFix::import` is for.
         source_file: PathBuf,
     },
+    /// Runs in the picker, which then offers what it finds: never handed over.
+    Search(syntax::LibrarySearch),
+}
+
+/// How a search gets a page's text.
+type Fetch = fn(&str) -> Result<String, String>;
+
+/// A search under way.
+struct Searching {
+    name: String,
+    found: Receiver<Result<Vec<syntax::ProjectFix>, String>>,
 }
 
 struct Tracked {
@@ -146,11 +167,55 @@ struct Tracked {
     name: Option<Range<usize>>,
     /// Whether more of those imports may be found.
     is_looking: bool,
+    searching: Option<Searching>,
+    /// All the picker says, once a search was picked: that it runs, or that it
+    /// found nothing.
+    notice: Option<String>,
 }
 
 impl Tracked {
     fn is_picking(&self) -> bool {
         self.open && !self.offers.is_empty()
+    }
+
+    /// The offer in `row`, picked: handed over, or a search started with `fetch`.
+    fn pick(&mut self, row: usize, fetch: Fetch) -> Option<QuickFix> {
+        if self.notice.is_some() {
+            return None;
+        }
+        let offer = self.offers.get(row)?;
+        let QuickFix::Search(search) = &offer.fix else {
+            self.open = false;
+            return Some(offer.fix.clone());
+        };
+        let (tx, found) = std::sync::mpsc::channel();
+        self.searching = Some(Searching { name: search.name.clone(), found });
+        let search = search.clone();
+        // The receiver is gone when the caret went elsewhere meanwhile.
+        std::thread::spawn(move || drop(tx.send(syntax::found_libraries(&search, &fetch))));
+        self.notice = Some(t().menu.searching_library.to_string());
+        self.selected = 0;
+        None
+    }
+
+    /// Lists what the search found, if it is over.
+    fn take_found(&mut self) {
+        let Some(searching) = &self.searching else { return };
+        let found = match searching.found.try_recv() {
+            Ok(found) => found,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Ok(Vec::new()),
+        };
+        self.notice = match found {
+            Ok(fixes) if fixes.is_empty() => Some(msg::no_library_found(&searching.name)),
+            Ok(fixes) => {
+                self.offers = fixes.into_iter().filter_map(|fix| project_offer(fix, &self.doc_path)).collect();
+                None
+            }
+            Err(error) => Some(msg::library_search_failed(&error)),
+        };
+        self.searching = None;
+        self.selected = 0;
     }
 
     /// Takes in the server's offers and the project fixes that waited for
@@ -171,6 +236,8 @@ impl Tracked {
         self.offers.splice(0..0, before);
         self.offers.extend(from_server);
         self.offers.extend(after);
+        // A search is what is left where nobody knows the name.
+        self.offers.sort_by_key(|offer| matches!(offer.fix, QuickFix::Search(_)));
         self.pending = None;
     }
 }
@@ -191,7 +258,7 @@ impl CodeActionGutter {
     /// Same unprompted-background-message concern `HoverState::
     /// wants_repaint` already documents.
     pub fn wants_repaint(&self) -> bool {
-        self.tracked.as_ref().is_some_and(|t| t.pending.is_some() || t.is_looking)
+        self.tracked.as_ref().is_some_and(|t| t.pending.is_some() || t.is_looking || t.searching.is_some())
     }
 
     /// Takes whatever offer was just picked (if any) — `app.rs` polls this
@@ -240,11 +307,10 @@ impl CodeActionGutter {
         let Some(tracked) = self.tracked.as_mut().filter(|tracked| tracked.is_picking()) else { return };
         match key {
             egui::Key::ArrowUp => tracked.selected = tracked.selected.saturating_sub(1),
-            egui::Key::ArrowDown => tracked.selected = (tracked.selected + 1).min(tracked.offers.len() - 1),
-            egui::Key::Enter | egui::Key::Tab => {
-                self.confirmed = tracked.offers.get(tracked.selected).map(|offer| offer.fix.clone());
-                tracked.open = false;
+            egui::Key::ArrowDown if tracked.notice.is_none() => {
+                tracked.selected = (tracked.selected + 1).min(tracked.offers.len() - 1);
             }
+            egui::Key::Enter | egui::Key::Tab => self.confirmed = tracked.pick(tracked.selected, fetch_text),
             _ => tracked.open = false,
         }
     }
@@ -264,6 +330,8 @@ impl CodeActionGutter {
             selected: 0,
             name: Some(name),
             is_looking: true,
+            searching: None,
+            notice: None,
         });
     }
 
@@ -280,7 +348,7 @@ impl CodeActionGutter {
         let offers = imports.into_iter().map(|name| Offer {
             title: msg::import_name(&name),
             fix: QuickFix::Project {
-                fix: syntax::ProjectFix { id: String::new(), title: Vec::new(), file: None, import: Some(name) },
+                fix: syntax::ProjectFix { id: String::new(), title: Vec::new(), file: None, also: Vec::new(), import: Some(name) },
                 source_file: doc.path.clone(),
             },
         });
@@ -328,9 +396,12 @@ impl CodeActionGutter {
                 selected: 0,
                 name: None,
                 is_looking: false,
+                searching: None,
+                notice: None,
             });
         }
         let Some(tracked) = self.tracked.as_mut() else { return };
+        tracked.take_found();
         if let Some(rx) = &tracked.pending {
             match rx.try_recv() {
                 Ok(Ok(value)) => tracked.settle(offers_from_response(value)),
@@ -387,14 +458,15 @@ impl CodeActionGutter {
             return false;
         }
 
-        let text = |offer: &Offer| {
+        let text = |title: &str| {
             let format = egui::TextFormat::simple(egui::FontId::default(), ui.visuals().text_color());
-            egui::text::LayoutJob::single_section(offer.title.clone(), format)
+            egui::text::LayoutJob::single_section(title.to_string(), format)
         };
-        let picked = show_list(ui, id, rect, pane_rect, tracked.offers.len(), |row| text(&tracked.offers[row]), tracked.selected);
+        let title = |row: usize| tracked.notice.as_deref().unwrap_or(&tracked.offers[row].title);
+        let rows = if tracked.notice.is_some() { 1 } else { tracked.offers.len() };
+        let picked = show_list(ui, id, rect, pane_rect, rows, |row| text(title(row)), tracked.selected);
         if let Some(index) = picked {
-            self.confirmed = Some(tracked.offers[index].fix.clone());
-            tracked.open = false;
+            self.confirmed = tracked.pick(index, fetch_text);
             return true;
         }
         let list = ui.ctx().memory(|mem| mem.area_rect(id));
@@ -429,6 +501,11 @@ fn lint_offers(doc: &Document, fixes: &[OfferedFix]) -> Vec<Offer> {
     {
         offers.push(offer(t().menu.fix_all_linter_problems.to_string(), edits));
     }
+    let fixers = doc.lint_fixers.iter().filter(|_| !fixes.is_empty());
+    offers.extend(fixers.map(|(name, command)| Offer {
+        title: format!("{} ({name})", t().menu.fix_all_linter_problems),
+        fix: QuickFix::AllOfLinter { path: doc.path.clone(), command: command.clone() },
+    }));
     offers
 }
 
@@ -441,19 +518,23 @@ fn project_offers(doc: &Document, diagnostic: &fg_core::Diagnostic) -> Vec<Offer
     if diagnostic.severity != fg_core::Severity::Error {
         return Vec::new();
     }
-    syntax::project_fixes(language, root, &doc.path, &doc.buffer.to_string(), diagnostic.range.start)
-        .into_iter()
-        .filter_map(|fix| {
-            let title = LocalizedText::pick(&fix.title, fg_i18n::lang().tag())?.to_string();
-            Some(Offer {
-                title,
-                fix: QuickFix::Project {
-                    fix,
-                    source_file: doc.path.clone(),
-                },
-            })
-        })
-        .collect()
+    let source = doc.buffer.to_string();
+    let fixes = syntax::project_fixes(language, root, &doc.path, &source, diagnostic.range.start);
+    if !fixes.is_empty() {
+        return fixes.into_iter().filter_map(|fix| project_offer(fix, &doc.path)).collect();
+    }
+    let search = syntax::library_search(language, root, &doc.path, &source, diagnostic.range.start);
+    let offer = search.and_then(|search| {
+        let title = LocalizedText::pick(&search.title, fg_i18n::lang().tag())?.to_string();
+        Some(Offer { title, fix: QuickFix::Search(search) })
+    });
+    offer.into_iter().collect()
+}
+
+/// `fix` for a problem in the file at `source_file`.
+fn project_offer(fix: syntax::ProjectFix, source_file: &std::path::Path) -> Option<Offer> {
+    let title = LocalizedText::pick(&fix.title, fg_i18n::lang().tag())?.to_string();
+    Some(Offer { title, fix: QuickFix::Project { fix, source_file: source_file.to_path_buf() } })
 }
 
 /// Decodes a raw `textDocument/codeAction` reply into the `Offer`s worth

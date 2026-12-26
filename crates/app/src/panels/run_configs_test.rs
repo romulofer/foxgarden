@@ -8,6 +8,7 @@ fn entry(label: &str, main_class: &str) -> EntryPoint {
         label: label.to_owned(),
         main_class: main_class.to_owned(),
         extension_id: "spring".to_owned(),
+        file: None,
     }
 }
 

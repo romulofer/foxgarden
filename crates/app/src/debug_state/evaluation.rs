@@ -28,7 +28,7 @@ pub(super) enum EvaluatedFor {
     /// The user typed it in the panel's field: it may be there to change something.
     User,
     Watch,
-    /// The pointer rests on what it gives (`DebugVariablePath::is_evaluated`).
+    /// The pointer rests on what it gives (`DebugVariableStart::Evaluated`).
     Pointer,
 }
 

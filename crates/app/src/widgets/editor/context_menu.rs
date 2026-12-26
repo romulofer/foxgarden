@@ -203,8 +203,7 @@ pub(super) fn show_context_menu(
             .clicked()
         {
             if let Some(caret) = primary_caret {
-                let (first_line, last_line) = super::find::lines_of(doc, caret.range());
-                doc.format_request = Some(fg_core::FormatRequest::Selection { first_line, last_line });
+                doc.format_request = Some(fg_core::FormatRequest::Selection(super::find::lines_of_carets(doc, caret.range())));
             }
             ui.close();
         }

@@ -13,7 +13,8 @@ fn each_language_gets_its_own_icon() {
     assert_eq!(for_file(Path::new("Dockerfile")), '\u{f308}');
     assert_eq!(for_file(Path::new("Dockerfile.dev")), '\u{f308}');
     assert_eq!(for_file(Path::new("Main.JAVA")), '\u{e738}');
-    assert_eq!(for_file(Path::new("README.md")), FILE);
+    assert_eq!(for_file(Path::new("README.md")), '\u{f48a}');
+    assert_eq!(for_file(Path::new("notes.txt")), FILE);
     assert_eq!(for_file(Path::new("no-extension")), FILE);
 }
 

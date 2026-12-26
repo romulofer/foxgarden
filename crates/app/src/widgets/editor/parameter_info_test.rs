@@ -17,7 +17,7 @@ fn signature(params: &[(&str, &str)]) -> Signature {
 }
 
 fn shown(source: Source, index: usize) -> Shown {
-    Shown { editor: egui::Id::new("editor"), at: (0, 0), call: CallArguments { start: 0, index }, source }
+    Shown { editor: egui::Id::new("editor"), at: (0, 0), call: CallArguments { start: 0, index, argument: 0 }, name: None, source }
 }
 
 /// Each row with the parameter being written.
@@ -33,9 +33,20 @@ fn a_signature_is_written_with_its_parameters() {
     assert_eq!(find.label, "find(Long id, String... names)");
     let parameters: Vec<&str> = find.parameters.iter().map(|range| &find.label[range.clone()]).collect();
     assert_eq!(parameters, ["Long id", "String... names"]);
-    assert_eq!([0, 1, 5].map(|index| find.parameter_of(index)), [Some(0), Some(1), Some(1)], "the last takes the rest");
+    assert_eq!([0, 1, 5].map(|index| find.parameter_of(index, None)), [Some(0), Some(1), Some(1)], "the last takes the rest");
     assert_eq!(signature(&[]).label, "find()");
-    assert_eq!(signature(&[("Long", "id")]).parameter_of(1), None);
+    assert_eq!(signature(&[("Long", "id")]).parameter_of(1, None), None);
+}
+
+#[test]
+fn an_argument_that_names_its_parameter_is_for_that_one() {
+    test_support::install_grammars();
+    let signatures = vec![signature(&[("int", "a")]), signature(&[("int", "a"), ("int", "b"), ("int", "c")])];
+    let mut shown = shown(Source::Files { signatures, library: None }, 0);
+    shown.name = Some("c".to_string());
+    assert_eq!(written(&shown)[0], ("find(int a, int b, int c)".to_string(), Some("int c".to_string())));
+    shown.name = Some("d".to_string());
+    assert_eq!(written(&shown)[0].1, None);
 }
 
 #[test]

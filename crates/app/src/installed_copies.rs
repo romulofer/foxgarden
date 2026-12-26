@@ -58,9 +58,10 @@ impl Staging {
         Ok(Self { path })
     }
 
-    /// Moves `name` out of here into `dir`, in the place of what is there.
-    pub fn place(&self, name: &str, dir: &Path) -> Result<PathBuf, String> {
-        let destination = dir.join(name);
+    /// Moves `name` out of here into `dir`, called `new_name` there, in the place
+    /// of what is.
+    pub fn place(&self, name: &str, dir: &Path, new_name: &str) -> Result<PathBuf, String> {
+        let destination = dir.join(new_name);
         if destination.exists() {
             delete_all(std::slice::from_ref(&destination))?;
         }

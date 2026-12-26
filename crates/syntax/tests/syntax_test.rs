@@ -13,7 +13,9 @@ use syntax::{IncrementalParser, InputEdit, Scope, byte_to_point, highlight_spans
 fn parser(language: Language) -> IncrementalParser {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
-        let errors = syntax::install_grammars(&fg_languages::builtin_registry());
+        let registry = fg_languages::builtin_registry();
+        syntax::install_extension_providers(&registry);
+        let errors = syntax::install_grammars(&registry);
         assert!(errors.is_empty(), "shipped grammars must install: {errors:?}");
     });
     IncrementalParser::new(language).expect("an installed grammar must load")
@@ -852,3 +854,50 @@ fn shell_script_commands_keywords_and_flags_have_their_scopes() {
     assert_eq!(scopes_exactly(&spans, source, "fi"), vec![Scope::Keyword]);
 }
 
+#[test]
+fn a_less_file_highlights_its_variables_and_mixins() {
+    let source = "// colors\n@accent: #f00;\n.card(@size: 4px) { padding: @size; }\n.a {\n  color: @accent;\n  .card(8px);\n  &:hover { width: ~\"calc(1px + 2px)\"; }\n}\n";
+    let less = Language::new("less");
+    let mut parser = parser(less);
+    let tree = parser.parse(source);
+    assert!(syntax::errors_to_mark(tree, source, less).is_empty(), "its grammar does not know all of it");
+    let spans = highlight_spans(tree, source, less);
+    assert_eq!(scopes_over(&spans, source, "// colors"), [Scope::Comment]);
+    assert!(scopes_over(&spans, source, "padding").contains(&Scope::Property), "{spans:?}");
+}
+
+#[test]
+fn a_comment_names_the_language_of_a_template() {
+    let source = "const a = /* css */ `color: red;`;\nconst b = /* js */ `const c = 1;`;\nconst d = /* note */ `const e = 1;`;\n";
+    let mut parser = parser(Language::new("javascript"));
+    let tree = parser.parse(source);
+    let spans = highlight_spans(tree, source, Language::new("javascript"));
+    let scope = |text: &str, from: &str| {
+        let start = source.find(from).unwrap() + from.len();
+        let at = start + source[start..].find(text).unwrap();
+        spans.iter().find(|(range, _)| *range == (at..at + text.len())).map(|(_, scope)| *scope)
+    };
+    assert_eq!(scope("color", "css */ "), Some(Scope::Property));
+    assert_eq!(scope("const", "js */ "), Some(Scope::Keyword));
+    assert_eq!(scope("const", "note */ "), None);
+}
+
+#[test]
+fn markdown_is_colored_inside_its_paragraphs_and_its_fences() {
+    let source = "---\ntitle: x\n---\n\n# A heading\n\nSome **bold** and `code` and [a link](to.md).\n\n```java\nclass A {}\n```\n\n```js\nconst a = 1;\n```\n\n```nothing\nclass B {}\n```\n\n- one\n";
+    let markdown = Language::new("markdown");
+    let mut parser = parser(markdown);
+    let tree = parser.parse(source);
+    assert!(syntax::syntax_errors(tree).is_empty());
+    let spans = highlight_spans(tree, source, markdown);
+    let has = |text: &str, scope: Scope| assert!(scopes_over(&spans, source, text).contains(&scope), "{text} in {spans:?}");
+    has("title", Scope::Property);
+    has("**bold**", Scope::Type);
+    has("`code`", Scope::String);
+    has("a link", Scope::Function);
+    has("to.md", Scope::String);
+    has("class", Scope::Keyword);
+    has("const", Scope::Keyword);
+    has("class B {}\n", Scope::String);
+    assert!(spans.iter().any(|(range, scope)| source[range.clone()].starts_with("# A heading") && *scope == Scope::Keyword), "{spans:?}");
+}

@@ -37,12 +37,14 @@ pub(super) fn server_message_report(display_name: &str, params: serde_json::Valu
 
 /// Whether an extension knows `diagnostic` to be a false positive in this
 /// project, as when a server does not understand its source-set layout. Only
-/// a diagnostic carrying a string code is asked about.
+/// a diagnostic carrying a code is asked about.
 fn is_spurious(project_root: Option<&Path>, file: &Path, diagnostic: &lsp_types::Diagnostic) -> bool {
-    let (Some(root), Some(lsp_types::NumberOrString::String(code))) = (project_root, &diagnostic.code) else {
-        return false;
+    let (Some(root), Some(code)) = (project_root, &diagnostic.code) else { return false };
+    let code = match code {
+        lsp_types::NumberOrString::String(code) => code.clone(),
+        lsp_types::NumberOrString::Number(code) => code.to_string(),
     };
-    syntax::is_spurious_server_diagnostic(root, file, code, &diagnostic.message)
+    syntax::is_spurious_server_diagnostic(root, file, &code, &diagnostic.message)
 }
 
 /// What the server attached to `diagnostic` beyond range, severity and

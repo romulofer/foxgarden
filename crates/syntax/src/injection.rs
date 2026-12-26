@@ -19,6 +19,7 @@ use fg_core::Language;
 use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator, Tree};
 
 use crate::grammars::{injection_query_source, installed_language, ts_language};
+use crate::providers::providers;
 use crate::highlight::{Scope, host_spans};
 
 /// How deep embedded languages may nest. A language that injects itself would
@@ -48,6 +49,7 @@ fn cached_query(language: Language) -> Option<&'static Query> {
 fn embedded_ranges(tree: &Tree, source: &str, language: Language, byte_range: Range<usize>) -> Vec<(tree_sitter::Range, Language)> {
     let Some(query) = cached_query(language) else { return Vec::new() };
     let Some(content) = query.capture_index_for_name("injection.content") else { return Vec::new() };
+    let named = query.capture_index_for_name("injection.language");
 
     let mut cursor = QueryCursor::new();
     cursor.set_byte_range(byte_range);
@@ -55,15 +57,16 @@ fn embedded_ranges(tree: &Tree, source: &str, language: Language, byte_range: Ra
     let mut found: HashMap<Range<usize>, (usize, tree_sitter::Range, Language)> = HashMap::new();
     while let Some(m) = matches.next() {
         let Some(node) = m.nodes_for_capture_index(content).next() else { continue };
-        let Some(name) = query
-            .property_settings(m.pattern_index)
-            .iter()
-            .find(|property| &*property.key == "injection.language")
-            .and_then(|property| property.value.as_deref())
-        else {
-            continue;
+        let set = query.property_settings(m.pattern_index).iter().find(|property| &*property.key == "injection.language");
+        let embedded = match set.and_then(|property| property.value.as_deref()) {
+            Some(name) => installed_language(name),
+            // Named by the text itself: the word after a fence's backticks.
+            None => named
+                .and_then(|named| m.nodes_for_capture_index(named).next())
+                .and_then(|node| source.get(node.byte_range()))
+                .and_then(language_called),
         };
-        let Some(embedded) = installed_language(name) else { continue };
+        let Some(embedded) = embedded else { continue };
         let range = node.byte_range();
         if range.is_empty() || found.get(&range).is_some_and(|(pattern, ..)| *pattern > m.pattern_index) {
             continue;
@@ -75,10 +78,20 @@ fn embedded_ranges(tree: &Tree, source: &str, language: Language, byte_range: Ra
     ranges
 }
 
-/// How many embedded parses are kept. A file embeds a handful of ranges and the
-/// cache only has to span a few frames, so a small bound that is cleared when full
-/// is enough.
-const PARSE_CACHE_LIMIT: usize = 32;
+/// The language people call `name`: an installed one's id, or what its files end
+/// in (`js`, `py`, `sh`).
+fn language_called(name: &str) -> Option<Language> {
+    let name = name.to_lowercase();
+    installed_language(&name)
+        .or_else(|| providers().language_with_extension(&name).and_then(installed_language))
+        // `shell` for what is called `shellscript` here.
+        .or_else(|| installed_language(&format!("{name}script")))
+}
+
+/// How many embedded parses are kept. Most files embed a handful of ranges, but
+/// each paragraph of a Markdown one is a range: the cache has to hold those of a
+/// few screens, and is cleared when full.
+const PARSE_CACHE_LIMIT: usize = 512;
 
 /// What makes two parses of an embedded range the same tree: the language, where
 /// the range sits (bytes and rows, since a fold reads the row) and its text.

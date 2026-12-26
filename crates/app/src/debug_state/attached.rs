@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::mpsc::TryRecvError;
 
-use fg_extension::Registry;
+use fg_extension::{DebugAdapterStart, Registry};
 use serde_json::{Value, json};
 
 use super::evaluation::Evaluation;
@@ -11,7 +11,7 @@ use super::paused_frame::PausedFrame;
 use super::replies::{find_source, parse_call_stack, parse_stopped_thread_id};
 use super::variables::{VarFetch, poll_children, poll_var_fetch};
 use super::{Phase, Run, STEP_TIME_LIMIT, Step, Stopping, Thrown};
-use crate::dap_client::DapSession;
+use crate::dap_client::{DapSession, START_DEBUGGING};
 
 /// What `poll_attached` leaves for `DebugState`.
 pub(super) struct Told<'a> {
@@ -21,6 +21,8 @@ pub(super) struct Told<'a> {
     pub(super) stepping: &'a mut Option<Step>,
     pub(super) run: Option<&'a Run>,
     pub(super) explains_exceptions: bool,
+    /// What to attach with to the programs that the debugged one started.
+    pub(super) children: &'a mut Vec<Value>,
 }
 
 pub(super) fn poll_attached(
@@ -31,8 +33,14 @@ pub(super) fn poll_attached(
     mut var_fetch: VarFetch,
     told: Told,
 ) -> Phase {
-    for (event, body) in session.poll_events() {
+    let child_event = told.run.and_then(|run| match &run.adapter.start {
+        DebugAdapterStart::Process { child_event, .. } => child_event.as_deref(),
+        DebugAdapterStart::LanguageServer { .. } | DebugAdapterStart::Server { .. } => None,
+    });
+    for (event, mut body) in session.poll_events() {
         match event.as_str() {
+            START_DEBUGGING => told.children.push(body["configuration"].take()),
+            started if Some(started) == child_event => told.children.push(body),
             // The program's end, not the run's: a test run may start another.
             "terminated" | "exited" => return Phase::AwaitingProgram,
             "stopped" => {

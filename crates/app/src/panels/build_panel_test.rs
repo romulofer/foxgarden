@@ -262,7 +262,7 @@ fn a_failed_build_offers_what_would_make_it_succeed() {
         fn failed_build_fixes(&self, _: &str, root: &Path, problems: &[BuildProblem]) -> Vec<ProjectFix> {
             assert_eq!((problems.len(), &problems[0].path), (1, &root.join("main.c")));
             let title = vec![LocalizedText::new("en-US", "Put it right"), LocalizedText::new("pt-BR", "Put it right")];
-            vec![ProjectFix { id: "fix".to_string(), title, file: Some(root.join("fixed")), import: None }]
+            vec![ProjectFix { id: "fix".to_string(), title, file: Some(root.join("fixed")), also: Vec::new(), import: None }]
         }
     }
 
@@ -648,9 +648,9 @@ fn a_configuration_of_a_task_or_of_tests_reaches_the_build_tool_with_its_variabl
 #[test]
 fn vm_arguments_are_refused_for_tests_of_a_tool_that_takes_none() {
     let dir = test_support::tempdir();
-    test_support::write_file(dir.path(), "package.json", r#"{"scripts":{"test":"true"},"devDependencies":{"vitest":"1"}}"#);
+    test_support::write_file(dir.path(), ".luarc.json", "{}");
     let tool = fg_languages::builtin_registry().detect_build_tool(dir.path()).unwrap();
-    let config = RunConfig { vm_args: "-Xmx1g".to_string(), ..RunConfig::of_tests("", "/p/calc.test.js::adds") };
+    let config = RunConfig { vm_args: "-joff".to_string(), ..RunConfig::of_tests("", "/p/spec/calc_spec.lua::adds") };
     let error = BuildState::default().start_config(dir.path(), &tool, config, None).unwrap_err().to_string();
     assert!(error.contains("takes no VM arguments for tests"), "{error}");
 }

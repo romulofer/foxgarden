@@ -19,6 +19,7 @@ mod focus_test;
 mod frame_cost_test;
 mod line_comment_test;
 mod lombok_import_test;
+mod long_file_completion_test;
 mod markup_test;
 mod multi_cursor_test;
 mod painting_test;

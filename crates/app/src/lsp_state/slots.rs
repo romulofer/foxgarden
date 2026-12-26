@@ -135,6 +135,7 @@ pub(super) fn desired_config(
         canonical_root: root.to_path_buf(),
         binary: resolved.binary,
         args: resolved.args,
+        env: resolved.env,
         initialization_options: resolved.initialization_options,
         settings: serde_json::Value::Null,
         restart_key: resolved.restart_key,
@@ -190,6 +191,7 @@ fn configs_equivalent(a: &SessionConfig, b: &SessionConfig) -> bool {
     a.root == b.root
         && a.binary == b.binary
         && a.args == b.args
+        && a.env == b.env
         && a.restart_key == b.restart_key
         && a.initialization_options == b.initialization_options
         && a.settings == b.settings
@@ -290,7 +292,7 @@ pub(super) fn start_session(
     wake: &Waker,
 ) -> Result<RunningSession, Option<String>> {
     let _ = server_id;
-    let mut session = LspSession::spawn(&config.binary, &config.args, Some(&config.root), config.settings.clone(), Arc::clone(wake))
+    let mut session = LspSession::spawn(&config.binary, &config.args, &config.env, Some(&config.root), config.settings.clone(), Arc::clone(wake))
         .map_err(|error| {
             let is_no_news = config.was_uninstalled || config.is_optional;
             let is_told = !(is_no_news && error.kind() == std::io::ErrorKind::NotFound);

@@ -131,7 +131,7 @@ pub(super) fn handle_rename(state: &mut EditorState, parsers: &mut [Option<Incre
         doc.path = new_path.clone();
 
         let new_language = languages
-            .language_for_path(&new_path)
+            .language_of(&new_path, &doc.buffer.line(0).to_string())
             .map(|registered| Language::new(registered.static_id));
         if new_language != doc.language {
             doc.language = new_language;

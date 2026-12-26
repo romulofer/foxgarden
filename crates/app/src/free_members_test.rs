@@ -87,3 +87,19 @@ fn a_tab_with_edits_counts_as_it_is_there() {
     assert_eq!(names(&state), ["shop", "toDto"]);
     assert_eq!(state.found().text_of(&mappers).unwrap(), "fun Order.toDto() = 1\n");
 }
+
+#[test]
+fn the_libraries_folders_are_read_but_for_their_tests() {
+    test_support::install_grammars();
+    let project = tempfile::tempdir().unwrap();
+    // Python's own library, which the interpreter on the PATH has.
+    let files = library_files(Language::new("python"), project.path());
+    if !std::process::Command::new("python3").arg("--version").output().is_ok_and(|output| output.status.success()) {
+        return;
+    }
+    assert!(files.iter().any(|file| file.ends_with("json/decoder.py")));
+    assert!(!files.iter().any(|file| file.ends_with("test/support/__init__.py")));
+    let decoder: Vec<_> = files.into_iter().filter(|file| file.ends_with("json/decoder.py")).take(1).collect();
+    let read = read_files(Language::new("python"), decoder, &FreeMembers::default());
+    assert!(read[0].types.iter().any(|class| class.qualified_name == "json.decoder.JSONDecodeError"), "{read:?}");
+}

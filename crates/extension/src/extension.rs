@@ -15,7 +15,7 @@ use crate::code_model::{
     CallTarget, CodeGeneration, FreeMember, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda,
     TypeDeclaration, TypeFields, TypeInUse, TypeMember,
 };
-use crate::debug_path::DebugVariablePath;
+use crate::debug_path::{DebugHeldField, DebugVariablePath};
 use crate::editing::{CompletionSite, ModulePathSite, ModulePathTargets, Snippet, TagClose};
 use crate::imports::{DocStub, ImportCandidate, ImportEdit};
 use crate::linters::{LintFinding, Linter};
@@ -24,8 +24,8 @@ use crate::project_settings::ProjectSettingOption;
 use crate::runtimes::RuntimeInstall;
 use crate::save_actions::SaveEdit;
 use crate::tooling::{
-    BuildProblem, BuildTask, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty, Counterpart, CoverageReport, FileDiagnostic,
-    HttpRoute, ProjectFix, ProjectRelease, ProjectTask, RunSpec, RunTarget, RunTask, ScaffoldSpec, TaskTestResult, TestCase,
+    BuildProblem, BuildTask, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty, Counterpart, CoverageReport, FetchText,
+    FileDiagnostic, HttpRoute, LibrarySearch, ProjectFix, ProjectRelease, ProjectTask, RunSpec, RunTarget, RunTask, ScaffoldSpec, TaskTestResult, TestCase,
     TestFailureLocation,
 };
 use crate::type_library::TypeLibrary;
@@ -110,16 +110,27 @@ pub trait Extension: Send + Sync {
     }
 
     /// The process of debug adapter `adapter_id` for the project at
-    /// `project_root` ([`DebugAdapterStart::Process`]). `None`, the default, for
-    /// an adapter this extension does not own; `Err` is a message for the user.
-    fn debug_adapter_command(&self, _adapter_id: &str, _project_root: &Path) -> Option<Result<CommandSpec, String>> {
+    /// `project_root` ([`DebugAdapterStart::Process`], or
+    /// [`DebugAdapterStart::Server`], whose program is installed at `launcher`).
+    /// `None`, the default, for an adapter this extension does not own; `Err` is a
+    /// message for the user.
+    fn debug_adapter_command(&self, _adapter_id: &str, _project_root: &Path, _launcher: Option<&Path>) -> Option<Result<CommandSpec, String>> {
         None
     }
 
     /// Where debug adapter `adapter_id` listens, by the `answer` (JSON) to the
-    /// command that starts it ([`DebugAdapterStart::LanguageServer`]). `None`,
-    /// the default, where the answer is the port's number and no more.
+    /// command that starts it ([`DebugAdapterStart::LanguageServer`]), or by a line
+    /// of its output ([`DebugAdapterStart::Server`]). `None`, the default, where
+    /// the answer is the port's number and no more.
     fn debug_adapter_address(&self, _adapter_id: &str, _answer: &str) -> Option<crate::DebugAdapterAddress> {
+        None
+    }
+
+    /// What the language server that runs debug adapter `adapter_id` calls the
+    /// project `file` is in, by its `answer` (JSON) to the command for that
+    /// ([`DebugAdapterStart::LanguageServer`]). `None`, the default, where it does
+    /// not tell.
+    fn debug_project_of(&self, _adapter_id: &str, _answer: &str, _file: &Path) -> Option<String> {
         None
     }
 
@@ -142,6 +153,15 @@ pub trait Extension: Send + Sync {
     /// whose are to be passed over. `None`, the default, when there is nothing to
     /// tell.
     fn debug_exception_settings(&self, _adapter_id: &str, _chosen: &ExceptionChoice) -> Option<ServerCommand> {
+        None
+    }
+
+    /// What to tell that server for the adapter to list `static` fields among an
+    /// object's and a frame's variables (`shown`), and to leave them out again.
+    /// It is told so around a single question (`DebugVariableStart::Static`).
+    /// `chosen` are the exceptions of [`Extension::debug_exception_settings`],
+    /// where both are told at once. `None`, the default, when it cannot.
+    fn debug_static_settings(&self, _adapter_id: &str, _chosen: &ExceptionChoice, _shown: bool) -> Option<ServerCommand> {
         None
     }
 
@@ -369,6 +389,29 @@ pub trait Extension: Send + Sync {
         None
     }
 
+    /// The tasks that `file`, one of a build's own, declares in its text
+    /// `source`, each of [`crate::RunKind::Task`]: they get a ▶ as well. Asked
+    /// again after each edit of any file, so tell by its name first, and read
+    /// nothing but the text.
+    fn task_targets(&self, _file: &Path, _source: &str) -> Vec<RunTarget> {
+        Vec::new()
+    }
+
+    /// The task that a ▶ on `target` in `file` runs, where that is not left to
+    /// the build tool: a task whose test reports only this extension can place, or
+    /// a test the tool's own test run leaves out. `None`, the default, leaves it.
+    /// Reads build files, so ask on a click.
+    fn target_task(&self, _project_root: &Path, _file: &Path, _target: &RunTarget) -> Option<ProjectTask> {
+        None
+    }
+
+    /// `command`, that of a [`ProjectTask`] of any extension, as the project's
+    /// settings have it run, where it starts a tool of this extension. Unchanged
+    /// by default.
+    fn with_project_settings(&self, _project_root: &Path, command: CommandSpec) -> CommandSpec {
+        command
+    }
+
     /// The tests reported in `report_dirs`, the directories a [`ProjectTask`]
     /// of this extension named. Empty — the default — when there are none.
     fn task_test_results(&self, _report_dirs: &[PathBuf]) -> Vec<TaskTestResult> {
@@ -416,6 +459,27 @@ pub trait Extension: Send + Sync {
         _byte: usize,
     ) -> Vec<ProjectFix> {
         Vec::new()
+    }
+
+    /// A search for the library of the name at `byte` in `file`, where the error
+    /// is, when none of [`Self::project_fixes`] knows it. Asked like those. Needs
+    /// [`Capability::DownloadFile`](crate::Capability::DownloadFile).
+    fn library_search(
+        &self,
+        _language_id: &str,
+        _project_root: &Path,
+        _file: &Path,
+        _source: &str,
+        _byte: usize,
+    ) -> Option<LibrarySearch> {
+        None
+    }
+
+    /// Runs one of this extension's own searches, on a thread of its own, and
+    /// says what would add each library found, the likeliest first. Whatever it
+    /// reads from the network it gets with `fetch`.
+    fn found_libraries(&self, _search: &LibrarySearch, _fetch: &FetchText) -> Result<Vec<ProjectFix>, String> {
+        Ok(Vec::new())
     }
 
     /// Changes to the project's own files that would make a failed build of
@@ -593,6 +657,13 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
+    /// The parameter that `argument`, the source from the start of one in a call on,
+    /// says it is for: `id` for `id = 1, ...`. `None` for one that goes by its
+    /// place, and for every language in which all do.
+    fn argument_name<'a>(&self, _language_id: &str, _argument: &'a str) -> Option<&'a str> {
+        None
+    }
+
     /// A parameter as `language_id` writes it, `Long id` or `id: Long`. Either
     /// part may be empty when it is not known. `None` for a language that is
     /// not this extension's.
@@ -663,6 +734,14 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
+    /// The folders outside of the project at `project_root` with the sources of
+    /// what its files in `language_id` import, for a language whose libraries are
+    /// sources. Asked, off the UI thread, where the user names the classes of
+    /// exceptions to pause on; `declared_types` then tells them.
+    fn library_folders(&self, _language_id: &str, _project_root: &Path) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
     /// The function that `member`, whose `lambda` is `told_by` a type that
     /// `source` declares outside of any other, is given last. `None` when that
     /// type is no function's.
@@ -675,6 +754,19 @@ pub trait Extension: Send + Sync {
     /// string, after a `.`, or where it is the name of a new declaration.
     fn name_site(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Option<NameSite> {
         None
+    }
+
+    /// Whether `error`, where the grammar found no way to read `source`, is valid
+    /// code all the same: a known gap in the grammar. It is not marked then.
+    fn is_misread(&self, _language_id: &str, _source: &str, _error: std::ops::Range<usize>) -> bool {
+        false
+    }
+
+    /// Whether the build of the file at `path` makes the type `qualified_name`,
+    /// which no source of the project declares: an annotation processor's. May look
+    /// at files; not asked on the UI thread.
+    fn is_made_by_the_build(&self, _language_id: &str, _path: &Path, _qualified_name: &str) -> bool {
+        false
     }
 
     /// Where `source` names types that nothing in it declares, each by the first
@@ -840,6 +932,14 @@ pub trait Extension: Send + Sync {
         None
     }
 
+    /// The field that has the value of a variable whose type, as the debugger
+    /// writes it, is `kind`, where the compiler put the value into an object of
+    /// its own: `element` of the `Ref$IntRef` that Kotlin shares a changing
+    /// variable in. `None`, the default, for any other type.
+    fn debug_held_field(&self, _language_id: &str, _kind: &str) -> Option<DebugHeldField> {
+        None
+    }
+
     /// The paths, with `/`, under which a debug adapter that does not read
     /// `language_id` (`DebugAdapterContribution::also_debugs`) looks in the
     /// source folders for the file at `path` when the program pauses in its
@@ -899,6 +999,12 @@ pub trait Extension: Send + Sync {
     /// nothing.
     fn run_analyzer(&self, _analyzer_id: &str, _run: &AnalyzerRun) -> Result<Vec<AnalyzerFinding>, String> {
         Err("this extension does not run that analyzer".to_string())
+    }
+
+    /// The program of analyzer `analyzer_id` that the project itself has, for one
+    /// the user has pointed at no other: the `tsc` in its `node_modules`.
+    fn project_analyzer(&self, _analyzer_id: &str, _project_root: &Path) -> Option<PathBuf> {
+        None
     }
 
     /// Verifies that `home` holds an install of runtime `runtime_id` — one of
@@ -962,6 +1068,12 @@ pub trait Extension: Send + Sync {
     /// the UI thread, like [`Extension::formatter`].
     fn linters(&self, _language_id: &str, _project_root: &Path, _file: &Path) -> Vec<Linter> {
         Vec::new()
+    }
+
+    /// Whether a linter reads its configuration from `file`, by its name: once
+    /// it changes, the files on screen are checked again.
+    fn is_linter_config(&self, _file: &Path) -> bool {
+        false
     }
 
     /// Reads what `linter`, one of [`Extension::linters`], wrote about
@@ -1043,6 +1155,13 @@ pub trait Extension: Send + Sync {
 
     /// The Emmet abbreviation that ends at `byte`, where markup may be written.
     fn abbreviation(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Option<Abbreviation> {
+        None
+    }
+
+    /// What a completion item just accepted needs behind it, right before `byte`
+    /// of `source`, that the item left out: the `: ` after a JSON key. The caret
+    /// goes after it, and the popup opens again there.
+    fn completion_tail(&self, _language_id: &str, _source: &str, _byte: usize) -> Option<&'static str> {
         None
     }
 

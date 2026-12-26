@@ -192,3 +192,60 @@ fn a_python_marker_offers_to_debug_without_a_language_server() {
     assert_eq!(tool_run(&app), Some("python"));
     assert!(!app.shows(t().debug.needs_server));
 }
+
+const MULTIPLATFORM: &str =
+    "plugins { alias(libs.plugins.kotlinMultiplatform) }\nkotlin {\n    jvm(\"desktop\")\n    iosArm64()\n}\ntasks.register(\"docs\") { }\n";
+
+/// No language is known for a Gradle script, and a device's target has no tests.
+#[test]
+fn a_gradle_script_marks_its_targets_and_its_tasks() {
+    let mut app = E2e::launch(&[("build.gradle.kts", MULTIPLATFORM)]);
+    app.click_tree("build.gradle.kts");
+
+    for task in ["allTests", "desktopTest", "docs"] {
+        assert!(app.shows(&msg::run_task(task)), "{task} has a marker");
+    }
+    assert!(!app.shows(&msg::run_task("iosArm64Test")));
+}
+
+/// Through a wrapper that writes down what it is asked, so it needs a shell.
+#[cfg(unix)]
+#[test]
+fn clicking_a_gradle_task_runs_it_in_its_module() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let wrapper = "#!/bin/sh\necho \"$PWD $*\" > \"$(dirname \"$0\")/asked.txt\"\n";
+    let run = |task: &str| {
+        let mut app = E2e::launch(&[
+            ("build.gradle.kts", ""),
+            ("shared/build.gradle.kts", MULTIPLATFORM),
+            ("gradlew", wrapper),
+        ]);
+        std::fs::set_permissions(app.path("gradlew"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        app.press(egui::Modifiers::COMMAND, egui::Key::P);
+        app.type_text("shared/build");
+        app.press(egui::Modifiers::NONE, egui::Key::Enter);
+        app.click(&msg::run_task(task));
+        let asked = app.path("asked.txt");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::fs::read_to_string(&asked).unwrap_or_default().is_empty() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::fs::read_to_string(&asked).unwrap_or_default().trim().replace(&app.path("").display().to_string(), "")
+    };
+    assert!(run("desktopTest").ends_with("--console=plain :shared:desktopTest"));
+    let docs = run("docs");
+    assert!(docs.contains("shared ") && docs.ends_with("--console=plain docs"), "{docs}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_script_without_an_extension_runs_with_its_shell() {
+    let mut app = E2e::launch(&[("deploy", "#!/bin/sh\ntrue\n"), ("lib.sh", "true\n")]);
+    app.click_tree("lib.sh");
+    assert!(!app.shows(&msg::run_main_class("lib.sh")), "others read it");
+
+    app.click_tree("deploy");
+    app.click(&msg::run_main_class("deploy"));
+    assert_eq!(tool_run(&app), Some("shell"));
+}

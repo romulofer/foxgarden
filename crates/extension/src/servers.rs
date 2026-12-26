@@ -15,6 +15,8 @@ use crate::{CommandSpec, Extension, LanguageServerContribution};
 pub enum ArchiveKind {
     Zip,
     TarGz,
+    /// Not packed: the download is the launcher itself.
+    Program,
 }
 
 /// Where "what is the newest upstream version?" is answered. A server that is

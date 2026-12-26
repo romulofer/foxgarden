@@ -104,6 +104,8 @@ pub enum RunKind {
     Test,
     /// One test, run through the build tool's test task.
     SingleTest,
+    /// A task that a build's own file declares, run by its name.
+    Task,
 }
 
 /// One runnable thing an extension found in a file — what puts the ▶ in the
@@ -123,6 +125,7 @@ pub struct RunTarget {
     /// same string a [`RunSpec::entry_point`] carries. For a
     /// [`RunKind::Test`] or [`RunKind::SingleTest`], the filter
     /// [`BuildToolHandle::test_command`] takes, in the toolchain's own notation.
+    /// For a [`RunKind::Task`], what [`crate::Extension::task_command`] takes.
     pub entry_point: String,
     /// The short name to show the user; a tooltip reading `Run Main` beats
     /// one repeating `com.example.deep.package.Main`.
@@ -154,12 +157,31 @@ pub struct ProjectFix {
     /// The file `Extension::apply_project_fix` rewrites. `None` when the
     /// project lacks nothing and `import` is all there is to do.
     pub file: Option<PathBuf>,
+    /// Further files it rewrites, before `file`: the version catalog a build file
+    /// takes the dependency from. `Extension::apply_project_fix` is asked for each,
+    /// named as `file` then.
+    pub also: Vec<PathBuf>,
     /// The qualified name the file with the problem has to import as well, for
     /// a name used there without an import (`Extension::import_edit` writes
     /// it). Such a fix is offered only when the language server has no import
     /// of that name to offer: when it has, the project does not lack anything.
     pub import: Option<String>,
 }
+
+/// A search outside of the project for the library a name comes from. Offered
+/// after the [`ProjectFix`]es, and only run when the user picks it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibrarySearch {
+    /// Says where the name is sent to.
+    pub title: Vec<LocalizedText>,
+    /// The name to look for, in full.
+    pub name: String,
+    /// The file that uses it.
+    pub file: PathBuf,
+}
+
+/// Gets the text at an `https` address, for [`crate::Extension::found_libraries`].
+pub type FetchText<'a> = dyn Fn(&str) -> Result<String, String> + Sync + 'a;
 
 /// A named job an extension offers for the open project beyond the build
 /// tool's standard compile, test and run: one Gradle task per Kotlin
@@ -305,6 +327,11 @@ impl AnalyzerHandle {
 
     pub fn display_name(&self) -> &str {
         &self.contribution.display_name
+    }
+
+    /// The tool's program that the project at `project_root` has.
+    pub fn in_project(&self, project_root: &Path) -> Option<PathBuf> {
+        self.extension.project_analyzer(&self.contribution.id, project_root)
     }
 
     /// Runs the tool and reads its report.

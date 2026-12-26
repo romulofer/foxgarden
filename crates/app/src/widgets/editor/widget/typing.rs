@@ -18,7 +18,7 @@ use crate::widgets::editor::widget::buffer_edits::{apply_edit, write_edit};
 use crate::widgets::editor::widget::completing::abbreviation_at;
 use crate::widgets::editor::widget::completion_sources::language_template_tables;
 use crate::widgets::editor::widget::events::{
-    is_multi_edit_event, is_restoring_or_pasting_event, multi_edit_op_from_events, single_pairable_char, take_event,
+    is_multi_edit_event, is_restoring_or_pasting_event, is_undo_or_redo, multi_edit_op_from_events, single_pairable_char, take_event,
 };
 use crate::widgets::editor::{multi_cursor, templates, text_area};
 
@@ -431,6 +431,10 @@ pub(super) fn take_in_typed(
     // `{` added a second `}`, and undoing a deleted newline re-indented
     // the restored text.
     let typed = !ui.input(|i| i.events.iter().any(is_restoring_or_pasting_event));
+    if ui.input(|i| i.events.iter().any(is_undo_or_redo)) {
+        // It may take back what changed the whole file's.
+        doc.detected_indent = fg_core::detect_indent(&raw_new_text);
+    }
     let (text_after_indent, indent_cursor) = if typed {
         apply_auto_indent(old_text, &raw_new_text, cursor_char, indent_settings)
     } else {

@@ -49,6 +49,10 @@ pub struct VirtualDocuments {
     /// The extension the text is saved under to open it, without the dot:
     /// `"java"`.
     pub file_extension: String,
+    /// What the text starts with when the server wrote it itself, from compiled
+    /// code: its lines are not those the program was compiled from, so no
+    /// breakpoint can be set in it. Empty when it never does.
+    pub decompiled_mark: String,
 }
 
 /// The runtime a language server runs on, and the oldest version it accepts.
@@ -126,6 +130,8 @@ impl ServerStartContext {
 pub struct ResolvedServerStart {
     pub binary: PathBuf,
     pub args: Vec<String>,
+    /// Environment variables for its process, besides the editor's own.
+    pub env: Vec<(String, String)>,
     /// `initializationOptions`, as unparsed JSON. `None` sends none.
     pub initialization_options: Option<String>,
     /// Opaque string the core stores as a restart-detection key. If this

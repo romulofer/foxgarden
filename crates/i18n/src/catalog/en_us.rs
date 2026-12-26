@@ -42,6 +42,7 @@ pub const EN_US: Strings = Strings {
         show_linter_problems_hint: "Checks each file you open or save with the project's linter (ESLint, Ruff) and offers its fixes on Alt+Enter. This runs the project's programs and configuration.",
         fix_all_linter_problems: "Fix all the linter can fix in the file",
         fix_no_longer_fits: "the text has changed since it was checked",
+        searching_library: "Searching…",
         language: "Language",
         accessibility: "Accessibility…",
         language_servers: "Language Servers…",

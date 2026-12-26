@@ -143,7 +143,7 @@ impl Extension for Formatter {
 
     fn linters(&self, language_id: &str, project_root: &Path, _file: &Path) -> Vec<crate::Linter> {
         let command = crate::CommandSpec::new("quill", project_root).arg("--check");
-        let linter = crate::Linter { name: "Quill".to_string(), command, reads_saved_file: false };
+        let linter = crate::Linter { name: "Quill".to_string(), command, reads_saved_file: false, fix_all: None };
         if language_id == "elvish" { vec![linter] } else { Vec::new() }
     }
 

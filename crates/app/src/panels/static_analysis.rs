@@ -11,9 +11,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use fg_core::{Diagnostic, EditorState};
-use fg_extension::{AnalyzerHandle, AnalyzerRun};
+use fg_core::{Diagnostic, EditorState, Severity};
+use fg_extension::{AnalyzerFinding, AnalyzerHandle, AnalyzerRun, ProblemSeverity};
 
+use crate::lsp_state::FileProblem;
 use crate::tool_manager::{self, ToolManagerState};
 
 mod settings;
@@ -123,7 +124,30 @@ fn storage_key(analyzer_id: &str, field: &str) -> String {
     format!("{analyzer_id}_{field}")
 }
 
-type ScanResult = Result<Vec<(PathBuf, Diagnostic)>, String>;
+/// What an analyzer found in the project at `project_root`.
+#[derive(Debug)]
+pub struct Scan {
+    pub project_root: PathBuf,
+    /// By the ranges of each file's text, for the open ones.
+    pub diagnostics: Vec<(PathBuf, Diagnostic)>,
+    /// The same by line and column, for the files no tab has open.
+    pub problems: Vec<(PathBuf, FileProblem)>,
+}
+
+type ScanResult = Result<Scan, String>;
+
+fn file_problem(finding: &AnalyzerFinding) -> (PathBuf, FileProblem) {
+    let problem = FileProblem {
+        line: finding.line.saturating_sub(1) as u32,
+        column: finding.column.unwrap_or(1).saturating_sub(1) as u32,
+        severity: match finding.severity {
+            ProblemSeverity::Error => Severity::Error,
+            ProblemSeverity::Warning => Severity::Warning,
+        },
+        message: finding.message.clone(),
+    };
+    (finding.file.clone(), problem)
+}
 
 /// Settings > External Tools… dialog open flag, plus every still-running
 /// analyzer scan — see `run` and `poll`. One slot per analyzer (not one
@@ -169,7 +193,12 @@ impl StaticAnalysisState {
         let (tx, rx) = channel();
         let id = analyzer.id().to_string();
         std::thread::spawn(move || {
-            let _ = tx.send(analyzer.run(&run).map(fg_core::analyzer_diagnostics));
+            let result = analyzer.run(&run).map(|findings| Scan {
+                project_root: run.project_root,
+                problems: findings.iter().map(file_problem).collect(),
+                diagnostics: fg_core::analyzer_diagnostics(findings),
+            });
+            let _ = tx.send(result);
         });
         self.scans.insert(id, rx);
     }
@@ -210,7 +239,8 @@ impl StaticAnalysisState {
 /// this time correctly ending up with none rather than stale squiggles from
 /// before. Only open tabs get findings applied — this is a tool's results
 /// reaching the same squiggle pipeline as syntax errors already does, and
-/// that pipeline only exists for open documents.
+/// that pipeline only exists for open documents; the others' are listed by
+/// the Problems tab (`Scan::problems`).
 pub fn apply_results(state: &mut EditorState, analyzer_id: &str, results: &[(PathBuf, Diagnostic)]) {
     for doc in &mut state.open_tabs {
         let findings = results

@@ -1,7 +1,7 @@
 //! Which extensions this build ships with, and the one place that knows
 //! it (`PLAN.md` Track 24 Phases 2 and 3).
 //!
-//! Eight extensions, and they no longer sit side by side in this file: the
+//! Ten extensions, and they no longer sit side by side in this file: the
 //! JVM half is `foxgarden-spring`, a separate project under
 //! `../spring-foxgarden` that reaches the editor only through
 //! `fg-extension`, `foxgarden-kmp` (`../kmp-foxgarden`) adds Kotlin
@@ -9,7 +9,7 @@
 //! Python, `foxgarden-ts` (`../ts-foxgarden`) brings JavaScript, TypeScript,
 //! HTML and CSS, `foxgarden-svelte` (`../svelte-foxgarden`) brings Svelte,
 //! `foxgarden-lua` (`../lua-foxgarden`) brings Lua, `foxgarden-love2d`
-//! (`../love2d-foxgarden`) adds LÖVE on top of it, and `file-types` below is general file-type support
+//! (`../love2d-foxgarden`) adds LÖVE on top of it, `markdown.rs` has Markdown, and `file-types` below is general file-type support
 //! with nothing to do with the JVM. That split is the whole point of the
 //! track — a YAML file is not a JVM concept, and someone running this
 //! editor on a project with no JVM in it should still get YAML.
@@ -21,7 +21,7 @@
 
 use fg_extension::{
     CommentTokens, Contributions, Extension, ExtensionInfo, FileIcon, ExtensionManifest, FilenamePattern, GrammarContribution, GrammarSource,
-    LanguageContribution, NodeKinds, RegisterError, Registry, CURRENT_SCHEMA_VERSION,
+    LanguageContribution, NodeKinds, RegisterError, Registry, ScriptInterpreters, CURRENT_SCHEMA_VERSION,
 };
 
 pub use foxgarden_kmp::KmpExtension;
@@ -29,13 +29,15 @@ pub use foxgarden_love2d::Love2dExtension;
 pub use foxgarden_lua::LuaExtension;
 pub use foxgarden_python::PythonExtension;
 pub use foxgarden_svelte::SvelteExtension;
-pub use foxgarden_ts::{JsonExtension, TsExtension};
+pub use foxgarden_ts::{JsonExtension, ShellExtension, TsExtension};
 pub use foxgarden_spring::SpringExtension;
 
 mod installed;
 mod manage;
+mod markdown;
 mod process;
 pub use installed::{InstalledExtension, LoadError, MANIFEST_FILE};
+pub use markdown::MarkdownExtension;
 pub use manage::{install_from, uninstall, ManageError};
 
 fn language(id: &str, display_name: &str, extensions: &[&str], comments: CommentTokens) -> LanguageContribution {
@@ -232,6 +234,7 @@ impl Extension for FileTypesExtension {
                     &[],
                 ),
             ],
+            script_interpreters: vec![ScriptInterpreters::new("shellscript", &["sh", "bash", "zsh", "ksh", "mksh", "dash", "ash"])],
             file_icons: vec![
                 file_icon("properties", '\u{f013}'),
                 file_icon("yaml", '\u{f0219}'),
@@ -264,11 +267,13 @@ fn shipped(disabled: &[String]) -> Vec<Box<dyn Extension>> {
         Box::new(LuaExtension),
         Box::new(love2d),
         Box::new(FileTypesExtension),
+        Box::new(MarkdownExtension),
     ];
     extensions
         .into_iter()
-        // Its languages are the ones registered just before it.
+        // Their languages are the ones registered just before them.
         .chain((!is_disabled("file-types")).then(|| Box::new(JsonExtension) as Box<dyn Extension>))
+        .chain((!is_disabled("file-types")).then(|| Box::new(ShellExtension) as Box<dyn Extension>))
         .collect()
 }
 

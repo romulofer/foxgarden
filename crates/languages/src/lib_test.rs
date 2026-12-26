@@ -5,8 +5,8 @@ use std::path::Path;
 fn every_shipped_extension_registers_without_conflicting() {
     let registry = builtin_registry();
     let ids: Vec<&str> = registry.extensions().iter().map(|e| e.id.as_str()).collect();
-    assert_eq!(ids, vec!["spring", "kmp", "python", "ts", "svelte", "lua", "love2d", "file-types", "json"]);
-    assert_eq!(registry.languages().count(), 19);
+    assert_eq!(ids, vec!["spring", "kmp", "python", "ts", "svelte", "lua", "love2d", "file-types", "markdown", "json", "shell"]);
+    assert_eq!(registry.languages().count(), 22);
 }
 
 /// The six languages the closed `fg_core::Language` enum used to hardcode,
@@ -129,7 +129,7 @@ fn jvm_languages_and_file_types_come_from_different_extensions() {
 #[test]
 fn shipped_extensions_are_listed_in_registration_order() {
     let ids: Vec<String> = shipped_extensions().into_iter().map(|e| e.manifest.id).collect();
-    assert_eq!(ids, vec!["spring", "kmp", "python", "ts", "svelte", "lua", "love2d", "file-types", "json"]);
+    assert_eq!(ids, vec!["spring", "kmp", "python", "ts", "svelte", "lua", "love2d", "file-types", "markdown", "json", "shell"]);
 }
 
 #[test]
@@ -137,16 +137,16 @@ fn a_disabled_extension_contributes_nothing_but_stays_listed() {
     let disabled = vec!["spring".to_string()];
     let registry = builtin_registry_without(&disabled);
     let ids: Vec<&str> = registry.extensions().iter().map(|e| e.id.as_str()).collect();
-    assert_eq!(ids, vec!["kmp", "python", "ts", "svelte", "lua", "love2d", "file-types", "json"]);
+    assert_eq!(ids, vec!["kmp", "python", "ts", "svelte", "lua", "love2d", "file-types", "markdown", "json", "shell"]);
     assert!(registry.language_for_extension("java").is_none());
     assert!(registry.language_for_extension("yaml").is_some());
-    assert_eq!(shipped_extensions().len(), 9);
+    assert_eq!(shipped_extensions().len(), 11);
 }
 
 #[test]
 fn an_unknown_disabled_id_is_ignored() {
     let registry = builtin_registry_without(&["nope".to_string()]);
-    assert_eq!(registry.extensions().len(), 9);
+    assert_eq!(registry.extensions().len(), 11);
 }
 
 #[test]
@@ -261,11 +261,11 @@ fn the_json_server_goes_with_the_common_file_types() {
 }
 
 #[test]
-fn only_the_json_server_is_not_missed() {
+fn the_servers_of_files_every_project_has_are_not_missed() {
     let registry = builtin_registry();
     let optional: Vec<&str> =
         registry.language_servers().iter().map(|server| server.id.as_str()).filter(|id| registry.is_server_optional(id)).collect();
-    assert_eq!(optional, ["vscode-json-language-server"]);
+    assert_eq!(optional, ["marksman", "vscode-json-language-server", "bash-language-server"]);
 }
 
 #[test]
@@ -279,4 +279,19 @@ fn json_files_their_programs_read_with_comments_are_json_with_comments() {
         assert_eq!(language(path), "json", "{path}");
     }
     assert_eq!(language(".vscode/notes.yml"), "yaml");
+}
+
+#[test]
+fn a_script_without_an_extension_is_known_by_its_first_line() {
+    let mut registry = Registry::new();
+    register_builtins(&mut registry, &[]).unwrap();
+    let language = |name: &str, source: &str| registry.language_of(std::path::Path::new(name), source).map(|language| language.static_id);
+    assert_eq!(language("deploy", "#!/usr/bin/env bash\n"), Some("shellscript"));
+    assert_eq!(language("tool", "#!/usr/bin/python3\n"), Some("python"));
+    assert_eq!(language("tool", "#!/usr/bin/env node\n"), Some("javascript"));
+    assert_eq!(language("tool", "#!/usr/bin/luajit\n"), Some("lua"));
+    assert_eq!(language("tool", "#!/usr/bin/perl\n"), None);
+    assert_eq!(language("notes", "text\n"), None);
+    assert_eq!(language("notes.txt", "#!/bin/sh\n"), None, "its name says what it is");
+    assert_eq!(language("Dockerfile", "#!/bin/sh\n"), Some("dockerfile"));
 }

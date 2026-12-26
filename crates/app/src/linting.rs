@@ -8,11 +8,13 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use fg_core::{Diagnostic, Document, EditorState, OfferedFix, Severity};
-use fg_extension::{LintFinding, LinterHandle, ProblemSeverity};
+use fg_extension::{LintFinding, LinterHandle, ProblemSeverity, Registry};
 use fg_i18n::msg;
 use ropey::Rope;
 use syntax::InputEdit;
@@ -36,6 +38,14 @@ struct Running {
     asked: String,
     /// Of all of the file's linters at once.
     answers: Receiver<Vec<Answer>>,
+    is_unwanted: Arc<AtomicBool>,
+}
+
+/// Its linters end with it, those of a file that was closed among them.
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.is_unwanted.store(true, Ordering::Relaxed);
+    }
 }
 
 #[derive(Default)]
@@ -62,9 +72,22 @@ impl Linting {
             return;
         }
         self.poll(state, last_error);
-        self.checked.retain(|path, _| state.open_tabs.iter().any(|doc| doc.path == *path));
+        let is_open = |path: &Path| state.open_tabs.iter().any(|doc| doc.path == *path);
+        self.checked.retain(|path, _| is_open(path));
+        self.running.retain(|running| is_open(&running.path));
         for index in [state.pane_active(0), state.pane_active(1)].into_iter().flatten() {
             self.check(ctx, state, index);
+        }
+    }
+
+    /// Has every file checked again, and what is wrong told again, once a
+    /// linter's configuration is among the `changed` files.
+    pub fn files_changed<'a>(&mut self, registry: &Registry, mut changed: impl Iterator<Item = &'a PathBuf>) {
+        if !self.checked.is_empty() && changed.any(|path| registry.is_linter_config(path)) {
+            self.checked.clear();
+            self.told.clear();
+            // They read what the configuration was.
+            self.running.clear();
         }
     }
 
@@ -90,13 +113,17 @@ impl Linting {
             return;
         }
         doc.is_linted = true;
+        let fixer = |linter: &LinterHandle| Some((linter.linter.name.clone(), linter.linter.fix_all.clone()?));
+        doc.lint_fixers = linters.iter().filter_map(fixer).collect();
         // Its positions would be those of another text. The marks there are
         // stay until the file is saved, which has it checked.
         if doc.is_dirty() && linters.iter().any(|linter| linter.linter.reads_saved_file) {
             return;
         }
         let asked = doc.buffer.to_string();
-        self.running.push(Running { path: doc.path.clone(), asked: asked.clone(), answers: run_in_background(ctx, linters, asked) });
+        let is_unwanted = Arc::new(AtomicBool::new(false));
+        let answers = run_in_background(ctx, linters, asked.clone(), is_unwanted.clone());
+        self.running.push(Running { path: doc.path.clone(), asked, answers, is_unwanted });
     }
 
     fn poll(&mut self, state: &mut EditorState, last_error: &mut Option<String>) {
@@ -126,13 +153,13 @@ impl Linting {
     }
 }
 
-fn run_in_background(ctx: &egui::Context, linters: Vec<LinterHandle>, text: String) -> Receiver<Vec<Answer>> {
+fn run_in_background(ctx: &egui::Context, linters: Vec<LinterHandle>, text: String, is_unwanted: Arc<AtomicBool>) -> Receiver<Vec<Answer>> {
     let (tx, rx) = channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        let text = text.as_str();
+        let (text, is_unwanted) = (text.as_str(), &*is_unwanted);
         let answers = std::thread::scope(|scope| {
-            let running: Vec<_> = linters.iter().map(|linter| scope.spawn(move || run(linter, text))).collect();
+            let running: Vec<_> = linters.iter().map(|linter| scope.spawn(move || run(linter, text, is_unwanted))).collect();
             let answers = linters.iter().zip(running);
             answers.filter_map(|(linter, run)| Some((linter.linter.name.clone(), run.join().ok()?))).collect()
         });
@@ -142,8 +169,8 @@ fn run_in_background(ctx: &egui::Context, linters: Vec<LinterHandle>, text: Stri
     rx
 }
 
-fn run(linter: &LinterHandle, text: &str) -> Result<Vec<LintFinding>, String> {
-    let output = piped_program::run(&linter.linter.command, text.to_string(), TIME_LIMIT)?;
+fn run(linter: &LinterHandle, text: &str, is_unwanted: &AtomicBool) -> Result<Vec<LintFinding>, String> {
+    let output = piped_program::run(&linter.linter.command, text.to_string(), TIME_LIMIT, is_unwanted)?;
     // It ends with an error where it finds something, so what it wrote is all
     // that tells.
     linter.findings(text, &output.stdout_text(), &output.stderr_text())
@@ -151,6 +178,7 @@ fn run(linter: &LinterHandle, text: &str) -> Result<Vec<LintFinding>, String> {
 
 fn clear(doc: &mut Document) {
     doc.is_linted = false;
+    doc.lint_fixers.clear();
     clear_marks(doc);
 }
 

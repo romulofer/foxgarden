@@ -46,7 +46,7 @@ fn names_come_from_the_project_and_its_libraries_by_the_start_of_either_part() {
     let project = Project::open(dir.path().to_path_buf()).unwrap();
     let of_project = FreeMembers::of_project(Language::Java, &project);
     let of_language = ["IllegalWord", "io.IllegalLine"].map(str::to_string);
-    let names = |typed: &str| names_for(typed, Language::Java, &of_project, &of_language, Some(&Library));
+    let names = |typed: &str| names_for(typed, Language::Java, Path::new(""), &of_project, &of_language, Some(&Library));
 
     let all = ["shop.IllegalLine", "shop.Orders.IllegalOrder", "IllegalWord", "io.IllegalLine", "java.lang.IllegalStateException"];
     assert_eq!(names("Illegal"), all);
@@ -76,6 +76,8 @@ fn a_language_read_for_no_other_reason_has_its_types_read_for_the_names() {
     let dir = test_support::tempdir();
     test_support::write_file(dir.path(), "orders.py", "class Missing(LookupError): ...\n");
     test_support::write_file(dir.path(), "net.py", "class KeyErrors(Exception): ...\n");
+    // An interpreter that cannot be started, so that no library is there.
+    test_support::write_file(dir.path(), ".venv/bin/python", "");
     let project = Project::open(dir.path().to_path_buf()).unwrap();
     let python = Language::new("python");
     let mut known = ConfigPropertiesState::default();
@@ -87,7 +89,7 @@ fn a_language_read_for_no_other_reason_has_its_types_read_for_the_names() {
         known.free_members.poll();
     }
     let adapter = test_support::languages().debug_adapter_of("python").unwrap();
-    let names = |typed: &str| names_for(typed, python, &known.free_members.found(), &adapter.known_exceptions, None);
+    let names = |typed: &str| names_for(typed, python, Path::new(""), &known.free_members.found(), &adapter.known_exceptions, None);
     assert_eq!(names("Missi"), ["orders.Missing"]);
     assert_eq!(names("keyerr"), ["net.KeyErrors", "KeyError"]);
     assert_eq!(names("KeyError"), ["KeyError", "net.KeyErrors"], "the one of just that name");

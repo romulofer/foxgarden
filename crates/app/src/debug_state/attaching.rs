@@ -60,14 +60,13 @@ impl<'a> Adapter<'a> {
     /// Whether the file at `path` is in a language of the adapter's: a project
     /// may have breakpoints in others too.
     pub(super) fn debugs(&self, path: &Path) -> bool {
-        self.registry.language_for_path(path).is_some_and(|found| {
-            let id = &found.language.id;
-            *id == self.contribution.language_id || self.contribution.also_debugs.contains(id)
-        })
+        self.registry.language_for_path(path).is_some_and(|found| self.contribution.debugs(&found.language.id))
     }
 
     pub(super) fn send_breakpoints(&self, session: &mut DapSession, path: &Path, breakpoints: &Breakpoints) {
-        let path = self.stand_ins.to_send(path);
+        // A library's source goes by the name its server knows it by.
+        let uri = crate::goto_definition::debuggable_uri(path);
+        let path = uri.map_or_else(|| self.stand_ins.to_send(path), PathBuf::from);
         let id = &self.contribution.adapter_id;
         let args = set_breakpoints_args(&path, breakpoints, &|message| self.registry.debug_log_message(id, message));
         let _ = session.send_request("setBreakpoints", args);
@@ -113,9 +112,10 @@ pub(super) fn breakpoints_to_resend<'a>(
 /// Starts an adapter that is a process of its own and opens a session with it.
 pub(super) fn start_adapter(registry: &Registry, adapter: &DebugAdapterContribution, root: &Path, wake: Waker) -> Result<Phase, String> {
     let command = registry
-        .debug_adapter_command(&adapter.adapter_id, root)
+        .debug_adapter_command(&adapter.adapter_id, root, None)
         .unwrap_or_else(|| Err(format!("the {} debug adapter has no command to start it", adapter.adapter_id)))?;
-    let attach_args = attach_arguments(registry, adapter, 0, Vec::new())?;
+    let attach = DebugAttach { host: "127.0.0.1".to_string(), port: 0, source_roots: Vec::new(), project: None };
+    let attach_args = attach_arguments(registry, adapter, &attach)?;
     let session = DapSession::spawn(command.to_command(), wake).map_err(|error| not_started(adapter, &error.to_string()))?;
     initialize(session, adapter, attach_args)
 }
@@ -124,25 +124,26 @@ pub(super) fn start_adapter(registry: &Registry, adapter: &DebugAdapterContribut
 fn not_started(adapter: &DebugAdapterContribution, error: &str) -> String {
     match &adapter.start {
         DebugAdapterStart::Process { install, .. } => fg_i18n::msg::debug_adapter_not_started(install, error),
-        DebugAdapterStart::LanguageServer { .. } => error.to_string(),
+        DebugAdapterStart::LanguageServer { .. } | DebugAdapterStart::Server { .. } => error.to_string(),
     }
 }
 
 pub(super) fn attach_arguments(
     registry: &Registry,
     adapter: &DebugAdapterContribution,
-    port: u16,
-    source_roots: Vec<PathBuf>,
+    attach: &DebugAttach,
 ) -> Result<Value, String> {
-    let attach = DebugAttach { host: "127.0.0.1".to_string(), port, source_roots };
     registry
-        .debug_attach_arguments(&adapter.adapter_id, &attach)
+        .debug_attach_arguments(&adapter.adapter_id, attach)
         .and_then(|json| serde_json::from_str(&json).ok())
         .ok_or_else(|| format!("the {} debug adapter gave no usable attach arguments", adapter.adapter_id))
 }
 
 pub(super) fn initialize(mut session: DapSession, adapter: &DebugAdapterContribution, attach_args: Value) -> Result<Phase, String> {
-    let args = json!({ "clientID": "foxgarden", "adapterID": adapter.adapter_id, "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path" });
+    let mut args = json!({ "clientID": "foxgarden", "adapterID": adapter.adapter_id, "linesStartAt1": true, "columnsStartAt1": true, "pathFormat": "path" });
+    if matches!(adapter.start, DebugAdapterStart::Server { .. }) {
+        args["supportsStartDebuggingRequest"] = true.into();
+    }
     match session.send_request("initialize", args) {
         Ok(rx) => Ok(Phase::AwaitingInitializeResponse { session, rx, attach_args }),
         Err(error) => Err(format!("failed to send the DAP initialize request: {error}")),
@@ -184,7 +185,6 @@ pub(super) fn attach(mut session: DapSession, attach_args: Value) -> Phase {
             attach_rx,
             attach_done: false,
             initialized_event_seen: false,
-            program_expected_at: None,
         }),
         Err(error) => Phase::Failed(format!("failed to send the DAP attach request: {error}")),
     }
@@ -208,12 +208,12 @@ pub(super) fn poll_attaching<'a>(
     breakpoints: impl Iterator<Item = (&'a Path, &'a Breakpoints)>,
     exceptions: &ExceptionChoice,
     sent: &mut Sent,
-    run: &Run,
+    run: &mut Run,
     registry: &Registry,
 ) -> Phase {
     let waiting_event = match &run.adapter.start {
         DebugAdapterStart::Process { waiting_event, .. } => Some(waiting_event),
-        DebugAdapterStart::LanguageServer { .. } => None,
+        DebugAdapterStart::LanguageServer { .. } | DebugAdapterStart::Server { .. } => None,
     };
     let was_initialized = attaching.initialized_event_seen;
     for (event, body) in attaching.session.poll_events() {
@@ -221,14 +221,7 @@ pub(super) fn poll_attaching<'a>(
             attaching.initialized_event_seen = true;
         } else if waiting_event == Some(&event) {
             let port = body.get("port").and_then(Value::as_u64);
-            attaching.program_expected_at = port.and_then(|port| u16::try_from(port).ok());
-        }
-    }
-    if let Some(port) = attaching.program_expected_at {
-        match run.relay.hand_program_to(port) {
-            Ok(true) => attaching.program_expected_at = None,
-            Ok(false) => {}
-            Err(error) => return Phase::Failed(format!("lost the program to debug: {error}")),
+            run.adapter_waits_at = port.and_then(|port| u16::try_from(port).ok());
         }
     }
     if attaching.initialized_event_seen && !was_initialized {
@@ -248,7 +241,8 @@ pub(super) fn poll_attaching<'a>(
         Err(TryRecvError::Disconnected) if attaching.attach_done => {}
         Err(TryRecvError::Disconnected) => return Phase::Failed(CLOSED.to_string()),
     }
-    if attaching.initialized_event_seen && (attaching.attach_done || waiting_event.is_some()) {
+    let answers_attach_first = matches!(run.adapter.start, DebugAdapterStart::LanguageServer { .. });
+    if attaching.initialized_event_seen && (attaching.attach_done || !answers_attach_first) {
         return configuration_done(attaching.session);
     }
     Phase::Attaching(attaching)

@@ -151,6 +151,33 @@ fn a_dot_after_a_chain_offers_the_last_types_members() {
     assert_eq!(offered("shop.nothing"), None);
 }
 
+/// The anonymous class has no such method, nor does what it extends: it is the one
+/// around it that is called.
+#[test]
+fn a_dot_after_a_method_of_the_class_around_an_anonymous_one_offers_its_types_members() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, source) in [
+        ("Clerk.java", "class Clerk {\n    String badge;\n}\n"),
+        ("Base.java", "class Base {\n    Clerk inherited() { return null; }\n}\n"),
+        ("Task.java", "interface Task {\n    void run();\n}\n"),
+    ] {
+        std::fs::write(dir.path().join(name), source).unwrap();
+    }
+    let project = fg_core::Project::open(dir.path().to_path_buf()).unwrap();
+    let offered = |language, source: &str| {
+        let end = source.find(".x").unwrap();
+        let tree = if language == Language::Java { tree_of(source) } else { kotlin_tree_of(source) };
+        let items = dot_completion_candidates(language, &tree, source, end, ")", Some(&project));
+        items.map(|items| labels(&items).into_iter().collect::<Vec<String>>())
+    };
+    for call in ["clerk()", "inherited()"] {
+        let java = format!("class Till extends Base {{\n    Clerk clerk() {{ return null; }}\n    Task task() {{\n        return new Task() {{\n            public void run() {{ {call}.x; }}\n        }};\n    }}\n}}\n");
+        assert_eq!(offered(Language::Java, &java), Some(vec!["badge".to_string()]), "{call}");
+        let kotlin = format!("class Till : Base() {{\n    fun clerk(): Clerk = Clerk()\n    fun task() = object : Task {{\n        override fun run() {{\n            {call}.x\n        }}\n    }}\n}}\n");
+        assert_eq!(offered(Language::Kotlin, &kotlin), Some(vec!["badge".to_string()]), "{call}");
+    }
+}
+
 #[test]
 fn a_dot_asks_for_members_after_whatever_can_have_them() {
     for before in ["foo", "foo()", "foo[0]", "\"text\"", "foo?", "foo!!", "map { }", "foo()\n        ", "}\n    "] {

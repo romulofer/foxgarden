@@ -20,3 +20,9 @@ fn markup_answers_come_from_the_extension_that_owns_the_language() {
     assert!(closing_tag(&tree, java, Language::Java, after_generic).is_none());
     assert!(completion_site(&tree, java, Language::Java, after_generic).is_none());
 }
+
+#[test]
+fn what_an_accepted_item_needs_behind_it_comes_from_the_language() {
+    assert_eq!(completion_tail("{ \"module\" }", Language::new("json"), 10), Some(": "));
+    assert_eq!(completion_tail("{ \"module\" }", Language::Java, 10), None);
+}

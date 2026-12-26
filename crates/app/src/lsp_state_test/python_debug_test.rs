@@ -5,7 +5,7 @@
 //! `debugpy` and `pytest` in it, and run with `--ignored python_debug`.
 
 use super::*;
-use crate::debug_state::{DebugState, DebugStatus, Found, VariableEntry, Wanted};
+use crate::debug_state::{DebugState, DebugStatus, Found, ToDebug, VariableEntry, Wanted};
 use crate::panels::build_panel::BuildState;
 
 use std::time::{Duration, Instant};
@@ -116,7 +116,7 @@ impl Session {
     fn debug(&mut self, config: fg_core::RunConfig) {
         let languages = test_support::languages();
         let tool = languages.detect_build_tool(self.dir.path()).unwrap();
-        let port = self.debug.start(&mut self.lsp, languages, &tool, self.dir.path(), Vec::new(), noop_waker()).unwrap();
+        let port = self.debug.start(&mut self.lsp, languages, ToDebug { tool: &tool, root: self.dir.path(), files: Vec::new(), file: None, launcher: None, wake: noop_waker() }).unwrap();
         self.build.start_config(self.dir.path(), &tool, config, Some(port)).unwrap();
     }
 
@@ -373,4 +373,50 @@ fn python_debug_pauses_on_the_classes_of_exceptions_chosen() {
     session.exceptions.clear();
     session.frame();
     session.continue_to_the_end();
+}
+
+/// The function runs in a process of a pool, on 0-indexed line 5, started by a
+/// program that a third one starts.
+const POOL: &str = r#"import multiprocessing
+import subprocess
+import sys
+
+def double(number):
+    result = number * 2
+    return result
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["inner"]:
+        subprocess.run([sys.executable, __file__, "inner"], check=True)
+        print("outer done")
+    else:
+        with multiprocessing.get_context("spawn").Pool(2) as pool:
+            print("sum", sum(pool.map(double, [1, 2, 3], chunksize=1)))
+"#;
+
+#[test]
+#[ignore = "needs debugpy; set FOXGARDEN_PYTHON_VENV and run with --ignored"]
+fn python_debug_pauses_in_the_programs_that_the_debugged_one_starts() {
+    let mut session = Session::open("app.py", &[]);
+    let pool = session.dir.path().join("pool.py");
+    std::fs::write(&pool, POOL).unwrap();
+    session.doc = Document::open(pool, test_support::languages()).unwrap();
+    session.doc.breakpoints.insert(5, fg_core::Breakpoint::default());
+    let file = session.doc.path.display().to_string();
+    session.debug(fg_core::RunConfig { main_class: file, ..Default::default() });
+
+    let mut numbers = Vec::new();
+    for _ in 0..3 {
+        session.wait_for_pause_at(5);
+        assert!(session.debug.child_program().is_some());
+        numbers.push(session.evaluate("number").unwrap());
+        session.debug.step_over();
+        session.wait("the step", |s| s.debug.paused_location().is_some_and(|(_, line)| line == 6));
+        session.debug.continue_();
+    }
+    numbers.sort();
+    assert_eq!(numbers, ["1", "2", "3"]);
+    session.wait("the end of the session", |s| s.debug.status() == DebugStatus::Idle && !s.build.running());
+    let output = session.build.output().to_string();
+    assert!(output.contains("sum 12") && output.contains("outer done"), "{output}");
 }

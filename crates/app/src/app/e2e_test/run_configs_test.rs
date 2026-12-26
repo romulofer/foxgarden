@@ -315,7 +315,7 @@ fn a_file_that_is_no_program_says_so_and_its_tab_does_not_offer_to_run_it() {
     app.click_tree("seed.js");
     app.click_tab_secondary("seed.js");
     assert!(app.shows(t().tabs.run_file));
-    assert!(!app.shows(t().tabs.debug_file), "nothing debugs it");
+    assert!(app.shows(t().tabs.debug_file));
 }
 
 /// The task, and where it runs, of the last run. `npm` may be there or not: a
@@ -337,7 +337,7 @@ fn a_plain_run_of_a_node_project_runs_the_script_that_starts_it() {
     assert_eq!((tool_run(&app), task_run(&app)), (Some("node"), Some(("run dev".to_string(), None))));
 
     app.press(Modifiers::NONE, Key::F5);
-    assert_eq!(program_run(&app).as_deref(), Some("seed.js"), "a task is not debugged");
+    assert!(app.shows_containing(&msg::debugger_installing("vscode-js-debug")), "it is installed first");
 }
 
 #[test]
@@ -359,4 +359,19 @@ fn a_workspace_that_runs_two_programs_asks_for_a_configuration_and_the_dialog_of
     app.click(t().common.close);
     app.press(Modifiers::COMMAND, Key::F5);
     assert_eq!(task_run(&app), Some(("run start".to_string(), Some("apps/api".into()))));
+}
+
+#[test]
+fn a_targets_tests_become_a_configuration_picked_from_the_projects_tasks() {
+    let build = "plugins { kotlin(\"multiplatform\") }\nkotlin { jvm(\"desktop\"); linuxX64() }\n";
+    let mut app = E2e::launch(&[("settings.gradle.kts", ""), ("shared/build.gradle.kts", build)]);
+    app.menu(t().menu.run, t().menu.edit_configurations);
+    app.menu(t().run_configs.new, t().run_configs.task);
+    app.menu(t().run_configs.choose_tests, "Gradle: :shared:linuxX64Test");
+    app.click(t().common.close);
+
+    let saved = fg_core::parse_run_configs(&app.on_disk(FILE)).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!((saved[0].kind, saved[0].task.as_str(), &saved[0].working_dir), (RunConfigKind::Task, ":shared:linuxX64Test", &None));
+    assert_eq!(saved[0].name, "Gradle: :shared:linuxX64Test");
 }

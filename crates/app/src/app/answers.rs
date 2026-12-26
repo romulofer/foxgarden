@@ -249,6 +249,7 @@ impl FoxGardenApp {
                     &root,
                     run_configs::entry_points(&self.state, &self.parsers),
                     run_configs::run_tasks(&self.state),
+                    run_configs::task_choices(&self.state),
                     run_configs::test_choices(&self.state, &self.parsers),
                     self.state.chosen_run_configs.get(&root).map(String::as_str),
                 )
@@ -380,7 +381,7 @@ impl FoxGardenApp {
                 Some(profiler) if profiler.contribution.install.is_none() => {
                     crate::errors::report(&mut self.last_error, msg::profiler_unavailable(profiler.display_name()));
                 }
-                Some(profiler) => match self.profiler_state.manager.installed_launcher(&profiler) {
+                Some(profiler) => match self.archived_tools.installed_launcher(&profiler.archived_tool()) {
                     Some(launcher) => {
                         let secs = crate::profiler_state::DEFAULT_DURATION_SECS;
                         self.profiler_state
@@ -389,8 +390,8 @@ impl FoxGardenApp {
                     }
                     None => {
                         self.toasts.push(msg::profiler_installing(profiler.display_name()));
-                        if !self.profiler_state.manager.installing() {
-                            self.profiler_state.manager.install(profiler);
+                        if !self.archived_tools.installing() {
+                            self.archived_tools.install(profiler.archived_tool());
                         }
                     }
                 },
@@ -519,10 +520,17 @@ impl FoxGardenApp {
                 self.linting.check_again(&path);
                 crate::workspace_edit::rewrite_file(ui.ctx(), &path, &mut self.state, &mut self.parsers, change).map(|_| ())
             }
+            Some(QuickFix::AllOfLinter { path, command }) => {
+                if let Some(doc) = self.state.open_tabs.iter_mut().find(|doc| doc.path == path) {
+                    doc.format_request = Some(fg_core::FormatRequest::Fixes(command));
+                }
+                Ok(())
+            }
             Some(QuickFix::Project { fix, source_file }) => {
                 self.apply_project_fix(ui.ctx(), &fix, &source_file).map(|_| ())
             }
-            None => Ok(()),
+            // The picker's own.
+            Some(QuickFix::Search(_)) | None => Ok(()),
         };
         if let Err(err) = applied {
             crate::errors::report(&mut self.last_error, msg::failed_to_apply_code_action(&err));
@@ -571,7 +579,7 @@ impl FoxGardenApp {
             }
             if is_decompiled && let Some(doc) = self.state.open_tabs.iter_mut().find(|doc| doc.path() == path.as_path())
             {
-                doc.read_only = true;
+                crate::goto_definition::mark_virtual_document(doc);
             }
         }
     }

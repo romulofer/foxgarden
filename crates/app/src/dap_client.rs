@@ -127,7 +127,19 @@ fn classify(value: Value) -> IncomingMessage {
 /// fallback when the adapter didn't explain).
 pub type DapResult = Result<Value, String>;
 
-type PendingResponses = Arc<Mutex<HashMap<i64, Sender<DapResult>>>>;
+/// The requests without an answer yet; `None` once the adapter is gone.
+type PendingResponses = Arc<Mutex<Option<HashMap<i64, Sender<DapResult>>>>>;
+
+/// What an adapter sends of its own accord.
+enum Told {
+    Event(String, Value),
+    /// A request to the editor, still to be answered.
+    Asked { seq: i64, command: String, arguments: Value },
+}
+
+/// The one request of an adapter's that is granted: to open another session, for
+/// a program it has found.
+pub const START_DEBUGGING: &str = "startDebugging";
 
 /// A running debug-adapter connection: the background writer thread's send
 /// half, plus the background reader thread's parsed messages routed either
@@ -138,7 +150,7 @@ pub struct DapSession {
     writer_tx: Sender<Value>,
     next_seq: i64,
     pending: PendingResponses,
-    events_rx: Receiver<(String, Value)>,
+    events_rx: Receiver<Told>,
     process: Option<Process>,
 }
 
@@ -220,7 +232,7 @@ impl DapSession {
         ended: impl FnOnce() + Send + 'static,
         wake: Waker,
     ) -> Self {
-        let pending: PendingResponses = Arc::new(Mutex::new(HashMap::new()));
+        let pending: PendingResponses = Arc::new(Mutex::new(Some(HashMap::new())));
         let (events_tx, events_rx) = mpsc::channel();
         let pending_for_thread = Arc::clone(&pending);
 
@@ -235,7 +247,7 @@ impl DapSession {
                             body,
                             message,
                         } => {
-                            if let Some(tx) = pending_for_thread.lock().unwrap().remove(&request_seq) {
+                            if let Some(tx) = pending_for_thread.lock().unwrap().as_mut().and_then(|pending| pending.remove(&request_seq)) {
                                 let result = if success {
                                     Ok(body)
                                 } else {
@@ -245,14 +257,16 @@ impl DapSession {
                             }
                         }
                         IncomingMessage::Event { event, body } => {
-                            if events_tx.send((event, body)).is_err() {
+                            if events_tx.send(Told::Event(event, body)).is_err() {
                                 break; // DapSession (and its Receiver) dropped
                             }
                         }
-                        // No reply logic yet (this struct's own doc comment) —
-                        // dropped rather than left to stall a real adapter
-                        // waiting on one, same trade-off as `Unroutable`.
-                        IncomingMessage::ReverseRequest { .. } | IncomingMessage::Unroutable => {}
+                        IncomingMessage::ReverseRequest { seq, command, arguments } => {
+                            if events_tx.send(Told::Asked { seq, command, arguments }).is_err() {
+                                break;
+                            }
+                        }
+                        IncomingMessage::Unroutable => {}
                     },
                     Ok(None) => break, // the adapter closed the connection
                     Err(_) => break,
@@ -260,8 +274,9 @@ impl DapSession {
                 wake();
             }
             ended();
-            // Whoever waits for an answer learns that there will be none.
-            pending_for_thread.lock().unwrap().clear();
+            // Whoever waits for an answer learns that there will be none, and so
+            // does whoever asks from now on.
+            *pending_for_thread.lock().unwrap() = None;
             wake();
         });
 
@@ -303,10 +318,12 @@ impl DapSession {
         let seq = self.next_seq;
         self.next_seq += 1;
         let (tx, rx) = mpsc::channel();
-        self.pending.lock().unwrap().insert(seq, tx);
+        if let Some(pending) = self.pending.lock().unwrap().as_mut() {
+            pending.insert(seq, tx);
+        }
         let message = serde_json::json!({ "seq": seq, "type": "request", "command": command, "arguments": arguments });
         if self.writer_tx.send(message).is_err() {
-            self.pending.lock().unwrap().remove(&seq);
+            self.pending.lock().unwrap().as_mut().map(|pending| pending.remove(&seq));
             return Err(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
                 "debug adapter's writer thread has exited",
@@ -317,9 +334,23 @@ impl DapSession {
 
     /// Drains every event the adapter has sent since the last poll — called
     /// once a frame, same shape `LspSession::poll_server_messages` already
-    /// uses for its own per-frame drain.
-    pub fn poll_events(&self) -> Vec<(String, Value)> {
-        self.events_rx.try_iter().collect()
+    /// uses for its own per-frame drain. What it asked is answered: only
+    /// [`START_DEBUGGING`] is granted, and is then among the events.
+    pub fn poll_events(&mut self) -> Vec<(String, Value)> {
+        let told: Vec<Told> = self.events_rx.try_iter().collect();
+        let events = told.into_iter().filter_map(|told| match told {
+            Told::Event(event, body) => Some((event, body)),
+            Told::Asked { seq, command, arguments } => {
+                let is_granted = command == START_DEBUGGING;
+                let answer = serde_json::json!({
+                    "seq": self.next_seq, "type": "response", "request_seq": seq, "command": command, "success": is_granted, "body": {},
+                });
+                self.next_seq += 1;
+                let _ = self.writer_tx.send(answer);
+                is_granted.then_some((command, arguments))
+            }
+        });
+        events.collect()
     }
 }
 

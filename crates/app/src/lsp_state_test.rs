@@ -3,6 +3,9 @@ mod java_debug_test;
 #[cfg(unix)]
 #[path = "lsp_state_test/python_debug_test.rs"]
 mod python_debug_test;
+#[cfg(target_os = "linux")]
+#[path = "lsp_state_test/node_debug_test.rs"]
+mod node_debug_test;
 #[path = "lsp_state_test/led_server_test.rs"]
 pub(crate) mod led_server_test;
 #[path = "lsp_state_test/lombok_project_test.rs"]
@@ -67,6 +70,7 @@ pub(super) fn test_config(root: &Path) -> SessionConfig {
         canonical_root: root.to_path_buf(),
         binary: PathBuf::from("jdtls"),
         args: Vec::new(),
+        env: Vec::new(),
         initialization_options: None,
         settings: serde_json::Value::Null,
         restart_key: String::new(),
@@ -131,6 +135,7 @@ impl Extension for AlwaysOkExtension {
         Some(Ok(ResolvedServerStart {
             binary: PathBuf::from(ctx.configured_binary.trim()),
             args: Vec::new(),
+            env: Vec::new(),
             initialization_options: ctx.configured_binary.trim().contains("debug")
                 .then(|| r#"{"bundles":["/cache/java-debug-plugin.jar"]}"#.to_string()),
             restart_key: ctx.runtime_release.map(|r| r.to_string()).unwrap_or_default(),
@@ -205,7 +210,7 @@ read_message()
 write_message(b'{"jsonrpc":"2.0","id":0,"result":[{"label":"add(E e) : boolean","kind":2}]}')
 sys.stdin.buffer.read()
 "#;
-    let session = LspSession::spawn(Path::new("python3"), &["-c".to_string(), script.to_string()], None, serde_json::Value::Null, noop_waker())
+    let session = LspSession::spawn(Path::new("python3"), &["-c".to_string(), script.to_string()], &[], None, serde_json::Value::Null, noop_waker())
         .expect("python3 is always available");
     let (_dir, mut doc) = test_support::temp_document("Foo.java", "class Foo {}");
     let root = doc.path.parent().unwrap().to_path_buf();
@@ -240,6 +245,7 @@ sys.stdin.buffer.read()
         virtual_documents: HashMap::new(),
         pending_resolves: Default::default(),
         problems: ProjectProblems::default(),
+        analyzed: None,
         debugging: None,
         startable: HashSet::new(),
         uninstalled: HashSet::new(),
@@ -264,7 +270,7 @@ pub(crate) fn fake_server_sending(body: &str) -> LspSession {
         "printf 'Content-Length: %d\\r\\n\\r\\n%s' {} '{body}'; cat > /dev/null",
         body.len()
     );
-    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], None, serde_json::Value::Null, noop_waker()).expect("sh is always available")
+    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], &[], None, serde_json::Value::Null, noop_waker()).expect("sh is always available")
 }
 
 fn ready_slot_around(session: LspSession) -> Slot {
@@ -528,4 +534,20 @@ fn a_server_whose_program_is_missing_says_how_to_get_it_instead_of_the_os_error(
     assert!(message.contains("Jedi Language Server"), "{message}");
     assert!(message.contains("`foxgarden-no-such-language-server`"), "{message}");
     assert!(!message.contains("os error"), "{message}");
+}
+
+/// They are of a project, not of a server that starts and ends.
+#[test]
+fn an_analyzers_findings_are_listed_until_its_next_run_or_another_project() {
+    let mut state = LspState::default();
+    let problem = |message: &str| FileProblem { line: 0, column: 0, severity: fg_core::Severity::Error, message: message.to_string() };
+    let listed = |state: &LspState| state.problems().files().flat_map(|(_, problems)| problems.map(|p| p.message.clone()).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let root = PathBuf::from("/p");
+    state.set_analyzer_problems("tsc", root.clone(), vec![(root.join("a.ts"), problem("one")), (root.join("b.ts"), problem("two"))]);
+    state.set_analyzer_problems("tsc", root.clone(), vec![(root.join("b.ts"), problem("three")), (root.join("b.ts"), problem("four"))]);
+    let settings = LspSettings::default();
+    state.sync(&settings, Some(&root), &mut [], test_support::languages(), &noop_waker());
+    assert_eq!(listed(&state), ["three", "four"]);
+    state.sync(&settings, Some(Path::new("/other")), &mut [], test_support::languages(), &noop_waker());
+    assert!(listed(&state).is_empty());
 }

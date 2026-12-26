@@ -13,6 +13,7 @@ display_name = "INI"
 file_extensions = ["INI"]
 filename_patterns = [{ stem = "Cargo", match = "with_affix" }]
 line_comment = "#"
+interpreters = ["ini-run"]
 
 [[grammars]]
 language_id = "ini"
@@ -58,6 +59,7 @@ fn a_manifest_becomes_the_contributions_it_declares() {
 
     let language = &contributions.languages[0];
     assert_eq!(language.file_extensions, vec!["ini"], "extensions are matched lowercase");
+    assert_eq!(contributions.script_interpreters, [ScriptInterpreters::new("ini", &["ini-run"])]);
     assert!(language.filename_patterns[0].matches("Cargo.lock"));
     assert_eq!(language.comments, fg_extension::CommentTokens::line("#"));
 

@@ -3,8 +3,8 @@
 //! language server that serves it. Either works on the text it was given, off
 //! the UI thread; the answer is taken only while the file still says the same.
 
-use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
@@ -99,8 +99,12 @@ impl Formatting {
                 continue;
             }
             let asked = doc.buffer.to_string();
+            let formatter = match &request {
+                FormatRequest::Fixes(command) => Some(Ok(command.clone())),
+                _ => formatter,
+            };
             let answer = match formatter {
-                Some(Ok(command)) => Ok(Answer::Program(run_in_background(ctx, command, asked.clone(), request))),
+                Some(Ok(command)) => Ok(Answer::Program(run_in_background(ctx, command, asked.clone(), request.clone()))),
                 Some(Err(err)) => Err(msg::failed_to_format(&file_name(&doc.path), &err)),
                 None => match lsp.request_formatting(doc, indent.for_document(doc)) {
                     Some(rx) => Ok(Answer::Server(rx)),
@@ -112,11 +116,9 @@ impl Formatting {
             };
             match answer {
                 Ok(answer) => {
-                    let answer = match request {
-                        FormatRequest::Selection { first_line, last_line } => {
-                            keep_to_lines(ctx, answer, asked.clone(), first_line..=last_line, doc.language)
-                        }
-                        FormatRequest::Asked | FormatRequest::Saved => answer,
+                    let answer = match &request {
+                        FormatRequest::Selection(parts) => keep_to_lines(ctx, answer, asked.clone(), parts.clone(), doc.language),
+                        FormatRequest::Asked | FormatRequest::Saved | FormatRequest::Fixes(_) => answer,
                     };
                     self.running.retain(|running| running.path != doc.path);
                     self.running.push(Running { path: doc.path.clone(), request, asked, answer });
@@ -206,13 +208,16 @@ fn run_in_background(ctx: &egui::Context, command: CommandSpec, text: String, re
     rx
 }
 
-/// Of what `answer` makes of `asked`, only what becomes of its `lines`.
-fn keep_to_lines(ctx: &egui::Context, answer: Answer, asked: String, lines: RangeInclusive<usize>, language: Option<Language>) -> Answer {
+/// Of what `answer` makes of `asked`, only what becomes of the lines of its
+/// `parts` (`FormatRequest::Selection`).
+fn keep_to_lines(ctx: &egui::Context, answer: Answer, asked: String, parts: Vec<(usize, usize)>, language: Option<Language>) -> Answer {
     let (tx, rx) = channel();
     let ctx = ctx.clone();
     std::thread::spawn(move || {
         let result = answer.wait(&asked).and_then(|formatted| {
-            selected_lines::format_lines(&asked, &formatted, lines, language).ok_or_else(|| t().editor.only_the_whole_file_formats.to_string())
+            // From the bottom up: the lines above a part stay where they are.
+            let format_part = |text: String, (first, last): &(usize, usize)| selected_lines::format_lines(&text, &formatted, *first..=*last, language);
+            parts.iter().rev().try_fold(asked, format_part).ok_or_else(|| t().editor.only_the_whole_file_formats.to_string())
         });
         let _ = tx.send(result);
         ctx.request_repaint();
@@ -224,9 +229,9 @@ fn keep_to_lines(ctx: &egui::Context, answer: Answer, asked: String, lines: Rang
 /// says about what is wrong.
 fn run(command: &CommandSpec, text: String, request: FormatRequest, time_limit: Duration) -> Result<String, String> {
     let program = file_name(&command.program);
-    let output = piped_program::run(command, text.clone(), time_limit)?;
+    let output = piped_program::run(command, text.clone(), time_limit, &AtomicBool::new(false))?;
     let status = output.status;
-    if !status.success() {
+    if !status.success() && !status.code().is_some_and(|code| command.fine_exit_codes.contains(&code)) {
         // Biome gives the text back where the project has it leave the file
         // alone. A save goes on without a word then.
         if request == FormatRequest::Saved && !text.is_empty() && output.stdout == text.as_bytes() {
@@ -234,9 +239,10 @@ fn run(command: &CommandSpec, text: String, request: FormatRequest, time_limit: 
         }
         return Err(first_problem(&output.stderr_text()).unwrap_or_else(|| format!("{program}: {status}")));
     }
+    let stderr = output.stderr_text().into_owned();
     let formatted = String::from_utf8(output.stdout).map_err(|err| format!("{program}: {err}"))?;
     if !text.trim().is_empty() && formatted.trim().is_empty() {
-        return Err(format!("{program}: {status}"));
+        return Err(first_problem(&stderr).unwrap_or_else(|| format!("{program}: {status}")));
     }
     Ok(formatted)
 }

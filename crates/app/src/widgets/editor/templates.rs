@@ -49,12 +49,38 @@ impl UserTemplates {
 pub fn identifiers_in(text: &str) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     let mut result = Vec::new();
-    for word in text.split(|c: char| !c.is_alphanumeric() && c != '_') {
-        if !word.is_empty() && seen.insert(word) {
+    for (_, word) in words(text) {
+        if seen.insert(word) {
             result.push(word.to_string());
         }
     }
     result
+}
+
+/// Every run of letters, digits and underscores in `text`, with where it starts.
+/// Told by single bytes, where no other letters are near: the popup of a word
+/// goes through the whole file.
+pub fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let is_of_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        loop {
+            at += bytes[at..].iter().position(|&b| is_of_word(b) || !b.is_ascii())?;
+            let start = at;
+            at = bytes[at..].iter().position(|&b| !is_of_word(b)).map_or(bytes.len(), |length| at + length);
+            if bytes.get(at).is_none_or(u8::is_ascii) {
+                return Some((start, &text[start..at]));
+            }
+            let is_of_word = |c: char| c.is_alphanumeric() || c == '_';
+            at = text[start..].find(|c| !is_of_word(c)).map_or(text.len(), |length| start + length);
+            if at > start {
+                return Some((start, &text[start..at]));
+            }
+            // A character that is no letter.
+            at += text[at..].chars().next().map_or(0, char::len_utf8);
+        }
+    })
 }
 
 /// Every distinct name in `text` spelled with a `-` (`card-title`), for the

@@ -95,6 +95,12 @@ impl BuildToolHandle {
         self.extension.debug_command(self.id, project_root, target, port)
     }
 
+    /// Whether what its tasks start can be debugged
+    /// ([`crate::DebugTarget::Task`]).
+    pub fn debugs_tasks(&self, project_root: &Path) -> bool {
+        self.debug_command(project_root, crate::DebugTarget::Task(&[]), 1).is_some()
+    }
+
     /// Where a successful build leaves its compiled output — needed by
     /// anything that analyses compiled artifacts rather than sources.
     pub fn classes_dir(&self, project_root: &Path) -> Option<PathBuf> {

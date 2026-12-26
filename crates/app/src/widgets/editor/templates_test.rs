@@ -199,3 +199,13 @@ fn a_body_containing_a_literal_backslash_round_trips() {
 fn empty_input_parses_to_no_user_templates() {
     assert_eq!(parse_user_templates(""), vec![]);
 }
+
+#[test]
+fn words_are_the_runs_of_letters_digits_and_underscores() {
+    for text in ["", "a", " a_1  b ", "ação = é1→x;日本 語", "é", "→", "a→", "→a", "x\u{0301}y", "a.b(c)\r\n_d"] {
+        let by_character: Vec<&str> = text.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty()).collect();
+        let found: Vec<(usize, &str)> = words(text).collect();
+        assert_eq!(found.iter().map(|(_, word)| *word).collect::<Vec<_>>(), by_character, "{text:?}");
+        assert!(found.iter().all(|(start, word)| text[*start..].starts_with(word)), "{text:?}");
+    }
+}

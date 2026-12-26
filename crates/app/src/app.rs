@@ -441,6 +441,8 @@ pub struct FoxGardenApp {
     /// launched Run's JVM (`PLAN.md` Track 26 Phase 1) — see
     /// `profiler_state::ProfilerState`. Runtime-only, same as `build_state`.
     profiler_state: crate::profiler_state::ProfilerState,
+    /// Installs the profilers and the debug adapters that are downloaded.
+    archived_tools: crate::archived_tools::ArchivedTools,
     /// The Profiler panel's zoom/focus state (`PLAN.md` Track 26 Phase 2).
     /// Runtime-only: it has nothing worth persisting across a relaunch, the
     /// same as `build_state`. Whether the panel is *shown* lives on
@@ -621,6 +623,7 @@ impl FoxGardenApp {
             file_history: crate::panels::file_history::FileHistoryState::default(),
             build_state: build_panel::BuildState::waking(&cc.egui_ctx),
             profiler_state: crate::profiler_state::ProfilerState::default(),
+            archived_tools: crate::archived_tools::ArchivedTools::default(),
             flame_graph: crate::widgets::flame_graph::FlameGraphState::default(),
             debug_state: debug_state::DebugState::default(),
             expression_inputs: Default::default(),

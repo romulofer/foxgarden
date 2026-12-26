@@ -9,6 +9,7 @@ use super::evaluation::{Completions, Evaluated, EvaluatedFor, SlowWatch};
 use super::paused_frame::{
     Found, PausedFrame, SourceLocation, StackFrameSummary, VariableEntry, VariableGroup, Wanted,
 };
+use super::statics::Statics;
 use super::variables::{Children, VarFetch};
 use super::{DebugState, Phase};
 
@@ -80,6 +81,7 @@ impl DebugState {
         frame.outdated.clear();
         frame.asked = None;
         frame.looked_up.clear();
+        frame.statics = Statics::default();
         frame.to_complete = None;
         frame.completions = None;
         *var_fetch = VarFetch::Idle;
@@ -184,6 +186,13 @@ impl DebugState {
     pub fn load(&mut self, wanted: Wanted) {
         for variable in wanted.variables {
             self.load_children(variable);
+        }
+        if wanted.statics
+            && let Phase::Attached { paused: Some(frame), .. } = &mut self.phase
+            && matches!(frame.statics, Statics::Unknown)
+        {
+            // `list_statics` goes on from here.
+            frame.statics = Statics::Wanted;
         }
         if let Some(expression) = wanted.expression
             && let Phase::Attached { session, paused: Some(frame), var_fetch, .. } = &mut self.phase

@@ -12,6 +12,8 @@ use lsp_types::request::{
 };
 use serde_json::json;
 
+use fg_extension::VirtualDocuments;
+
 use super::document_sync::{serves_path, sync_one_document};
 use super::file_uri::file_uri;
 use super::positions::byte_to_utf16_position;
@@ -429,11 +431,11 @@ impl LspState {
             .ok()
     }
 
-    /// The file extension for documents under `scheme`, when a server
+    /// What the documents under `scheme` are like, when a server
     /// answers for that scheme — a definition pointing at one names no file
     /// on disk, so its text has to be fetched with `request_virtual_document`.
-    pub fn virtual_document_extension(&self, scheme: &str) -> Option<String> {
-        self.virtual_documents.get(scheme).map(|route| route.file_extension.clone())
+    pub fn virtual_documents_of(&self, scheme: &str) -> Option<VirtualDocuments> {
+        self.virtual_documents.get(scheme).map(|route| route.documents.clone())
     }
 
     /// Asks the server that serves `uri`'s scheme for the document's text
@@ -448,7 +450,7 @@ impl LspState {
         let Slot::Ready { session, .. } = self.servers.get_mut(key)? else {
             return None;
         };
-        session.send_request(&route.method, json!({ "uri": uri })).ok()
+        session.send_request(&route.documents.request_method, json!({ "uri": uri })).ok()
     }
 
     /// Starts the server of `language_id` at the next `sync`, if it does not

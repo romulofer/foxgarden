@@ -34,7 +34,7 @@ impl Fixture {
         let doc = &self.state.open_tabs[0];
         self.linting.checked.insert(doc.path.clone(), doc.saved_buffer.clone());
         let (path, asked) = (doc.path.clone(), doc.buffer.to_string());
-        self.linting.running.push(Running { path, asked, answers: rx });
+        self.linting.running.push(Running { path, asked, answers: rx, is_unwanted: Arc::default() });
         tx
     }
 
@@ -220,4 +220,28 @@ fn what_each_linter_found_is_marked_whatever_becomes_of_the_others() {
     f.update(true);
     assert_eq!(f.marked(), ["x", "y"]);
     assert_eq!(f.errors, Some(msg::linter_failed("Ruff", "bad config")));
+}
+
+#[test]
+fn a_changed_configuration_has_the_file_checked_again() {
+    let mut f = Fixture::new();
+    f.update(true);
+    let changed = |f: &mut Fixture, name: &str| f.linting.files_changed(&f.state.languages, [PathBuf::from("/p").join(name)].iter());
+    changed(&mut f, "B.java");
+    assert!(!f.linting.checked.is_empty());
+    changed(&mut f, "eslint.config.js");
+    assert!(f.linting.checked.is_empty());
+}
+
+#[test]
+fn a_linter_ends_with_its_file() {
+    let mut f = Fixture::new();
+    let _answer = f.start();
+    let is_unwanted = f.linting.running[0].is_unwanted.clone();
+    f.update(true);
+    assert!(!is_unwanted.load(Ordering::Relaxed));
+    f.state.open_tabs.clear();
+    f.state.active_tab = None;
+    f.update(true);
+    assert!(is_unwanted.load(Ordering::Relaxed) && f.linting.running.is_empty());
 }

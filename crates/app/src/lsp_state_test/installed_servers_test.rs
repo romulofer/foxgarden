@@ -84,3 +84,21 @@ fn an_installed_lua_server_completes_in_a_project_without_one() {
 fn an_installed_json_server_completes_in_a_project_without_one() {
     assert_offers("vscode-json-language-server", "package.json", "{ \"depend", "dependencies");
 }
+
+#[test]
+#[ignore = "installs a server from npm"]
+fn an_installed_bash_server_completes_a_scripts_functions() {
+    assert_offers("bash-language-server", "deploy", "#!/usr/bin/env bash\nbuild_image() {\n  ls\n}\nbuild_im", "build_image");
+}
+
+#[test]
+#[ignore = "downloads the Markdown server"]
+fn an_installed_marksman_completes_the_headings_a_link_may_lead_to() {
+    assert_offers("marksman", "notes.md", "# Some title\n\n## Sub part\n\nSee [it](#su", "Sub part");
+}
+
+#[test]
+#[ignore = "installs a server from npm"]
+fn an_installed_css_server_completes_in_a_less_file() {
+    assert_offers("vscode-css-language-server", "site.less", ".a { color: dark", "darken");
+}

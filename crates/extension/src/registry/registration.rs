@@ -258,8 +258,9 @@ impl Registry {
             .chain(&contributions.free_member_languages)
             .chain(&contributions.declared_type_languages)
             .chain(contributions.debug_adapters.iter().map(|adapter| &adapter.language_id))
-            .chain(contributions.debug_adapters.iter().flat_map(|adapter| &adapter.also_debugs))
+            .chain(contributions.debug_adapters.iter().flat_map(|adapter| adapter.also_debugs.iter().chain(&adapter.also_reads)))
             .chain(contributions.file_icons.iter().map(|icon| &icon.language_id))
+            .chain(contributions.script_interpreters.iter().map(|script| &script.language_id))
             .chain(contributions.injections.iter().map(|injection| &injection.language_id))
         {
             if !known(language_id) {
@@ -342,6 +343,7 @@ impl Registry {
                 self.http_route_languages.push(language_id);
             }
         }
+        self.script_interpreters.extend(contributions.script_interpreters);
         self.save_actions.extend(contributions.save_actions);
         self.project_settings.extend(contributions.project_settings);
         for command in contributions.workspace_edit_commands {

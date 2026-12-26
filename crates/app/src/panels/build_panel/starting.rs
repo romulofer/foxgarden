@@ -64,17 +64,21 @@ impl BuildState {
         match config.kind {
             RunConfigKind::Program => self.start_program(project_root, tool, config, debug_port),
             RunConfigKind::Tests => self.start_tests(project_root, tool, &config, debug_port),
-            RunConfigKind::Task => self.start_config_task(project_root, tool, &config),
+            RunConfigKind::Task => self.start_config_task(project_root, tool, &config, debug_port),
         }
     }
 
     /// The build tool with the configuration's own arguments. What it prints
     /// is read like a build's, relative paths against where it runs.
-    fn start_config_task(&mut self, project_root: &Path, tool: &BuildToolHandle, config: &RunConfig) -> std::io::Result<()> {
+    fn start_config_task(&mut self, project_root: &Path, tool: &BuildToolHandle, config: &RunConfig, debug_port: Option<u16>) -> std::io::Result<()> {
         self.reset();
-        let mut spec = tool
-            .task_command(project_root, &fg_extension::split_arguments(&config.task))
-            .ok_or_else(|| std::io::Error::other(format!("{} runs no tasks", tool.display_name)))?;
+        self.debugged = debug_port.is_some();
+        let arguments = fg_extension::split_arguments(&config.task);
+        let spec = match debug_port {
+            Some(port) => tool.debug_command(project_root, DebugTarget::Task(&arguments), port).unwrap_or_else(|| Err(cannot_debug(tool))),
+            None => tool.task_command(project_root, &arguments).ok_or_else(|| format!("{} runs no tasks", tool.display_name)),
+        };
+        let mut spec = spec.map_err(std::io::Error::other)?;
         if let Some(dir) = config.working_dir_in(project_root) {
             spec.cwd = dir;
         }
@@ -156,6 +160,8 @@ impl BuildState {
                 .ok_or_else(|| does_not_support(tool)),
         }
         .map_err(std::io::Error::other)?;
+        // First, for the arguments to be added to a variable set here.
+        spec = with_env(spec, config);
         let vm_args = fg_extension::split_arguments(&config.vm_args);
         if !vm_args.is_empty() {
             spec = tool
@@ -165,7 +171,7 @@ impl BuildState {
         }
         self.output_tool = Some(tool.clone());
         self.output_root = Some(project_root.to_path_buf());
-        self.spawn_process(with_env(spec, config).to_command())?;
+        self.spawn_process(spec.to_command())?;
         self.stage = Some(Stage::Test {
             project_root: project_root.to_path_buf(),
             tool: tool.clone(),

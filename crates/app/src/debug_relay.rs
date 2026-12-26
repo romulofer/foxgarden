@@ -9,14 +9,21 @@
 //!
 //! An adapter such as debugpy's waits for the program itself, at a port it
 //! tells only once it runs: the relay then connects to it for the program.
+//!
+//! Where both the adapter and the program listen, nothing is passed on: the
+//! program only says here where that is (`next_message`).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 /// How long an arrived program waits for the adapter before being let go.
 const ADAPTER_TIMEOUT: Duration = Duration::from_secs(30);
 const ADAPTER_POLL: Duration = Duration::from_millis(20);
+/// How long a program may take to say where it listens, and in how many bytes.
+const MESSAGE_TIMEOUT: Duration = Duration::from_secs(5);
+const MOST_OF_A_MESSAGE: u64 = 64 * 1024;
 
 pub struct DebugRelay {
     programs: TcpListener,
@@ -53,6 +60,26 @@ impl DebugRelay {
             }
         });
         Ok(true)
+    }
+
+    /// What the next program that connects has to say, one JSON object, if there is
+    /// one: it comes, or never does, on the receiver. `told` is called then. Never
+    /// blocks.
+    pub fn next_message(&self, told: impl Fn() + Send + 'static) -> std::io::Result<Option<Receiver<serde_json::Value>>> {
+        let Some(program) = self.next_program()? else { return Ok(None) };
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            // An accepted socket inherits the listener's mode on some systems.
+            let _ = program.set_nonblocking(false);
+            let _ = program.set_read_timeout(Some(MESSAGE_TIMEOUT));
+            let message = serde_json::Deserializer::from_reader(program.take(MOST_OF_A_MESSAGE)).into_iter().next();
+            if let Some(Ok(message)) = message {
+                let _ = tx.send(message);
+            }
+            drop(tx);
+            told();
+        });
+        Ok(Some(rx))
     }
 
     /// The port the adapter reaches the next waiting program on, once one has

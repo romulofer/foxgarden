@@ -36,7 +36,7 @@ pub use saving::{save_active_tab, save_all_dirty_tabs, save_all_tabs};
 fn reparse_from_scratch(doc: &mut Document, parser: &mut IncrementalParser) {
     let source = doc.buffer.to_string();
     parser.parse(&source);
-    doc.diagnostics = syntax::syntax_errors(parser.tree().expect("just parsed"));
+    doc.diagnostics = syntax::errors_to_mark(parser.tree().expect("just parsed"), &source, parser.language());
 }
 
 /// Builds a fresh parser for `doc` and populates its initial diagnostics, so
@@ -231,20 +231,20 @@ pub fn show(
                                     if let Some(marker) = crate::panels::run_configs::program_of_file(state, parsers, index) {
                                         let debuggable = doc.language.is_some_and(syntax::is_debuggable);
                                         if ui.button(t().tabs.run_file).clicked() {
-                                            *run_request = Some(editor::RunRequest { marker, debug: false });
+                                            *run_request = Some(editor::RunRequest { marker, file: doc.path().to_path_buf(), debug: false });
                                             ui.close();
                                         } else if debuggable && ui.button(t().tabs.debug_file).clicked() {
-                                            *run_request = Some(editor::RunRequest { marker, debug: true });
+                                            *run_request = Some(editor::RunRequest { marker, file: doc.path().to_path_buf(), debug: true });
                                             ui.close();
                                         }
                                     }
                                     if let Some(marker) = file_tests {
                                         let debuggable = doc.language.is_some_and(syntax::is_debuggable);
                                         if ui.button(t().tabs.run_file_tests).clicked() {
-                                            *run_request = Some(editor::RunRequest { marker, debug: false });
+                                            *run_request = Some(editor::RunRequest { marker, file: doc.path().to_path_buf(), debug: false });
                                             ui.close();
                                         } else if debuggable && ui.button(t().tabs.debug_file_tests).clicked() {
-                                            *run_request = Some(editor::RunRequest { marker, debug: true });
+                                            *run_request = Some(editor::RunRequest { marker, file: doc.path().to_path_buf(), debug: true });
                                             ui.close();
                                         }
                                     }

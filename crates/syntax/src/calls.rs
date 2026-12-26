@@ -16,6 +16,8 @@ pub struct CallArguments {
     pub start: usize,
     /// Which of them the caret is in, from 0.
     pub index: usize,
+    /// Where that one starts: after the parenthesis or a comma.
+    pub argument: usize,
 }
 
 /// The arguments `byte` is among, those of the innermost call. `None` too where
@@ -50,6 +52,8 @@ const VALUES_IN_BRACES: &[&str] =
 fn host_arguments(tree: &Tree, source: &str, byte: usize) -> Option<CallArguments> {
     let mut container = tree.root_node().descendant_for_byte_range(byte, byte)?;
     let mut index = 0;
+    // After the last comma before `byte`.
+    let mut argument = None;
     loop {
         let is_block = !VALUES_IN_BRACES.contains(&container.kind());
         let mut depth = 0usize;
@@ -58,13 +62,18 @@ fn host_arguments(tree: &Tree, source: &str, byte: usize) -> Option<CallArgument
                 ")" | "]" | "}" => depth += 1,
                 "(" | "[" | "{" if depth > 0 => depth -= 1,
                 _ if depth > 0 => {}
-                "," => index += 1,
-                "(" if is_called(tree, source, part) => return Some(CallArguments { start: part.end_byte(), index }),
+                "," => {
+                    index += 1;
+                    argument.get_or_insert(part.end_byte());
+                }
+                "(" if is_called(tree, source, part) => {
+                    return Some(CallArguments { start: part.end_byte(), index, argument: argument.unwrap_or(part.end_byte()) });
+                }
                 // The commas so far were between other brackets.
-                "(" | "[" => index = 0,
-                "<" if container.child(0) == Some(part) => index = 0,
+                "(" | "[" => (index, argument) = (0, None),
+                "<" if container.child(0) == Some(part) => (index, argument) = (0, None),
                 "{" if is_block => return None,
-                "{" => index = 0,
+                "{" => (index, argument) = (0, None),
                 ";" => return None,
                 _ => {}
             }
@@ -132,6 +141,12 @@ pub fn call_targets(tree: &Tree, source: &str, language: Language, start: usize)
         .map(|extension| extension.call_targets(language.id(), tree, source, start))
         .find(|targets| !targets.is_empty())
         .unwrap_or_default()
+}
+
+/// The parameter that the argument at the start of `argument` names
+/// (`Extension::argument_name`).
+pub fn argument_name(language: Language, argument: &str) -> Option<&str> {
+    providers().extensions.iter().find_map(|extension| extension.argument_name(language.id(), argument))
 }
 
 /// How `language` writes the parameters of `member` (`Extension::parameter_text`).

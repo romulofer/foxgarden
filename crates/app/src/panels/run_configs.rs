@@ -22,6 +22,8 @@ pub struct EntryPoint {
     pub main_class: String,
     /// The extension whose build tool launches it.
     pub extension_id: String,
+    /// The file it is in, from the project's folder, where one was read for it.
+    pub file: Option<PathBuf>,
 }
 
 impl EntryPoint {
@@ -30,6 +32,7 @@ impl EntryPoint {
         RunConfig {
             name: self.label.clone(),
             main_class: self.main_class.clone(),
+            file: self.file.clone(),
             ..RunConfig::default()
         }
     }
@@ -41,6 +44,7 @@ impl From<RunMarker> for EntryPoint {
             label: marker.target.label,
             main_class: marker.target.entry_point,
             extension_id: marker.extension_id.to_string(),
+            file: None,
         }
     }
 }
@@ -82,6 +86,8 @@ pub struct RunConfigsDialogState {
     entry_points: Vec<EntryPoint>,
     /// The build tool's tasks that run the project, for a new task.
     run_tasks: Vec<RunConfig>,
+    /// The tasks a configuration can run, by the names the command palette has.
+    task_choices: Vec<RunConfig>,
     /// The tests of the open files, when the dialog opened.
     test_choices: Vec<TestChoice>,
 }
@@ -96,12 +102,14 @@ impl RunConfigsDialogState {
         project_root: &Path,
         entry_points: Vec<EntryPoint>,
         run_tasks: Vec<RunConfig>,
+        task_choices: Vec<RunConfig>,
         test_choices: Vec<TestChoice>,
         chosen: Option<&str>,
     ) -> Result<(), String> {
         self.configs = fg_core::load_run_configs(project_root)?;
         self.entry_points = entry_points;
         self.run_tasks = run_tasks;
+        self.task_choices = task_choices;
         self.test_choices = test_choices;
         self.selected = fg_core::chosen_run_config(&self.configs, chosen).unwrap_or(0);
         self.new_env_key.clear();
@@ -250,16 +258,39 @@ pub fn run_tasks(state: &EditorState) -> Vec<RunConfig> {
         .collect()
 }
 
+/// Every task of the project's build tool that a configuration can be given:
+/// [`run_tasks`], then the extra ones an extension offers
+/// (`Registry::project_tasks`), such as each target's tests.
+pub fn task_choices(state: &EditorState) -> Vec<RunConfig> {
+    let mut choices = run_tasks(state);
+    let Some(root) = state.project.as_ref().map(|project| &project.root) else { return choices };
+    // What the tool is always started with is not the configuration's to say.
+    let Some(plain) = state.languages.detect_build_tool(root).and_then(|tool| tool.task_command(root, &[])) else { return choices };
+    let offered = state.languages.project_tasks(root).into_iter().map(|handle| handle.task);
+    choices.extend(offered.filter(|task| task.command.program == plain.program).map(|task| {
+        let own: Vec<&str> = task.command.args.iter().filter(|word| !plain.args.contains(word)).map(String::as_str).collect();
+        let cwd = &task.command.cwd;
+        RunConfig {
+            name: task.label,
+            kind: RunConfigKind::Task,
+            task: own.join(" "),
+            working_dir: (cwd != root).then(|| cwd.strip_prefix(root).unwrap_or(cwd).to_path_buf()),
+            ..RunConfig::default()
+        }
+    }));
+    choices
+}
+
 /// What a plain Run starts where no configuration says: the only task the
-/// project declares to run it, else its only program ([`only_entry_point`]).
-/// Under the debugger the program goes first, as a task is not debugged.
-pub fn only_run(state: &EditorState, parsers: &[Option<IncrementalParser>], debug: bool) -> Option<OnlyRun> {
+/// project declares to run it, else its only program ([`only_entry_point`]). The
+/// program goes first under a debugger that does not debug tasks.
+pub fn only_run(state: &EditorState, parsers: &[Option<IncrementalParser>], program_first: bool) -> Option<OnlyRun> {
     let task = || {
         let mut tasks = run_tasks(state);
         (tasks.len() == 1).then(|| OnlyRun::Task(tasks.remove(0)))
     };
     let program = || only_entry_point(state, parsers).map(OnlyRun::Program);
-    if debug { program().or_else(task) } else { task().or_else(program) }
+    if program_first { program().or_else(task) } else { task().or_else(program) }
 }
 
 /// What [`only_run`] found.
@@ -296,7 +327,7 @@ fn of_open_files(state: &EditorState, parsers: &[Option<IncrementalParser>]) -> 
     for (doc, parser) in open_files(state, parsers) {
         if let Some(tree) = parser.tree() {
             let source = doc.buffer.to_string();
-            push_mains(&mut found, syntax::main_entries(tree, &source, parser.language(), doc.path()));
+            push_mains(&mut found, state, doc.path(), syntax::main_entries(tree, &source, parser.language(), doc.path()));
         }
     }
     found
@@ -311,6 +342,7 @@ fn of_the_project(state: &EditorState) -> Vec<EntryPoint> {
             label: target.label,
             main_class: target.entry_point,
             extension_id: extension_id.to_string(),
+            file: None,
         })
         .collect()
 }
@@ -342,16 +374,19 @@ fn by_reading_files(state: &EditorState) -> Vec<EntryPoint> {
                 continue;
             };
             let tree = parser.parse(&source).clone();
-            push_mains(&mut found, syntax::main_entries(&tree, &source, language, &path));
+            push_mains(&mut found, state, &path, syntax::main_entries(&tree, &source, language, &path));
         }
     }
     found
 }
 
-fn push_mains(found: &mut Vec<EntryPoint>, markers: Vec<RunMarker>) {
+fn push_mains(found: &mut Vec<EntryPoint>, state: &EditorState, path: &Path, markers: Vec<RunMarker>) {
+    let root = state.project.as_ref().map(|project| project.root.as_path());
+    let file = root.and_then(|root| path.strip_prefix(root).ok()).map(Path::to_path_buf);
     for marker in markers {
-        if marker.target.kind == RunKind::Main && !found.iter().any(|e| e.main_class == marker.target.entry_point) {
-            found.push(EntryPoint::from(marker));
+        let is_found = found.iter().any(|e| e.main_class == marker.target.entry_point && e.file == file);
+        if marker.target.kind == RunKind::Main && !is_found {
+            found.push(EntryPoint { file: file.clone(), ..EntryPoint::from(marker) });
         }
     }
 }
@@ -487,6 +522,38 @@ fn show_test_choices<'a>(ui: &mut egui::Ui, choices: &'a [TestChoice]) -> Option
     picked
 }
 
+/// Has `config` run `choice`, and be called after it unless the user gave it a
+/// name of their own.
+fn choose_task(configs: &mut [RunConfig], selected: usize, choices: &[RunConfig], choice: &RunConfig) {
+    let config = &configs[selected];
+    let is_given = config.name.is_empty()
+        || config.name == config.task
+        || choices.iter().any(|other| config.name.strip_prefix(&other.name).is_some_and(|rest| rest.is_empty() || rest.starts_with(" (")));
+    let name = is_given.then(|| unique_name(configs, &choice.name));
+    let config = &mut configs[selected];
+    config.name = name.unwrap_or_else(|| std::mem::take(&mut config.name));
+    config.task = choice.task.clone();
+    config.working_dir = choice.working_dir.clone();
+}
+
+/// The menu of the project's tasks. Returns the one picked.
+fn show_task_choices<'a>(ui: &mut egui::Ui, choices: &'a [RunConfig]) -> Option<&'a RunConfig> {
+    let mut picked = None;
+    if !choices.is_empty() {
+        ui.menu_button(t().run_configs.choose_tests, |ui| {
+            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                for choice in choices {
+                    if ui.button(&choice.name).clicked() {
+                        picked = Some(choice);
+                        ui.close();
+                    }
+                }
+            });
+        });
+    }
+    picked
+}
+
 fn show_vm_args(ui: &mut egui::Ui, config: &mut RunConfig) {
     ui.label(t().run_configs.vm_args);
     ui.add(egui::TextEdit::singleline(&mut config.vm_args).hint_text(t().run_configs.vm_args_hint));
@@ -495,6 +562,7 @@ fn show_vm_args(ui: &mut egui::Ui, config: &mut RunConfig) {
 
 fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &mut RunConfigsDialogState) {
     let mut picked = None;
+    let mut picked_task = None;
     let Some(config) = state.configs.get_mut(state.selected) else {
         ui.weak(t().run_configs.empty_hint);
         return;
@@ -509,7 +577,11 @@ fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &m
             match config.kind {
                 RunConfigKind::Program => {
                     ui.label(t().run_configs.main_class);
-                    ui.add(egui::TextEdit::singleline(&mut config.main_class).hint_text(t().run_configs.main_class_hint));
+                    let typed = ui.add(egui::TextEdit::singleline(&mut config.main_class).hint_text(t().run_configs.main_class_hint));
+                    if typed.changed() {
+                        // Another class is in another file.
+                        config.file = None;
+                    }
                     ui.end_row();
 
                     show_vm_args(ui, config);
@@ -530,7 +602,10 @@ fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &m
                 }
                 RunConfigKind::Task => {
                     ui.label(t().run_configs.task);
-                    ui.add(egui::TextEdit::singleline(&mut config.task).hint_text(t().run_configs.task_hint));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut config.task).hint_text(t().run_configs.task_hint));
+                        picked_task = show_task_choices(ui, &state.task_choices);
+                    });
                     ui.end_row();
                 }
             }
@@ -606,6 +681,9 @@ fn show_selected_config_fields(ui: &mut egui::Ui, project_root: &Path, state: &m
     });
     if let Some(choice) = picked {
         choose_tests(&mut state.configs, state.selected, &state.test_choices, choice);
+    }
+    if let Some(choice) = picked_task {
+        choose_task(&mut state.configs, state.selected, &state.task_choices, choice);
     }
 }
 

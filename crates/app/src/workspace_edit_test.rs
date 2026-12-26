@@ -125,6 +125,24 @@ fn a_project_fix_writes_a_closed_file_once() {
 }
 
 #[test]
+fn a_project_fix_rewrites_every_file_it_names() {
+    test_support::install_grammars();
+    let dir = test_support::tempdir();
+    let build = test_support::write_file(dir.path(), "build.gradle.kts", "dependencies {\n    implementation(libs.a)\n}\n");
+    std::fs::create_dir_all(dir.path().join("gradle")).unwrap();
+    let catalog = test_support::write_file(dir.path(), "gradle/libs.versions.toml", "[libraries]\na = \"g:a:1\"\n");
+    let source = "import lombok.Data;\n";
+    let file = test_support::write_file(dir.path(), "Task.java", source);
+    let language = Document::open(file.clone(), test_support::languages()).unwrap().language.unwrap();
+    let fix = syntax::project_fixes(language, dir.path(), &file, source, 7).remove(0);
+
+    assert_eq!(fix_project(&mut EditorState::default(), &mut [], &fix), ProjectFixOutcome::Saved);
+
+    assert!(std::fs::read_to_string(catalog).unwrap().contains("lombok = { module = \"org.projectlombok:lombok\""));
+    assert!(std::fs::read_to_string(build).unwrap().contains("compileOnly(libs.lombok)"));
+}
+
+#[test]
 fn a_project_fix_saves_an_open_tab_only_when_it_had_no_other_edits() {
     for edited in [false, true] {
         let (_dir, pom, fix) = missing_lombok();

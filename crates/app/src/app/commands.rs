@@ -267,8 +267,8 @@ impl FoxGardenApp {
     /// The same for the selected lines, or the caret's.
     pub(super) fn format_selection(&mut self, ctx: &egui::Context) {
         let doc = self.state.active_tab.and_then(|active| self.state.open_tabs.get(active));
-        if let Some((first_line, last_line)) = doc.and_then(|doc| crate::widgets::editor::selected_lines(ctx, doc)) {
-            self.format(ctx, fg_core::FormatRequest::Selection { first_line, last_line });
+        if let Some(lines) = doc.and_then(|doc| crate::widgets::editor::selected_lines(ctx, doc)) {
+            self.format(ctx, fg_core::FormatRequest::Selection(lines));
         }
     }
 
@@ -299,10 +299,13 @@ impl FoxGardenApp {
     /// nothing.
     pub(super) fn run_analyzer(&mut self, analyzer: fg_extension::AnalyzerHandle, project_root: PathBuf) {
         let settings = self.external_tool_paths.get(analyzer.id()).cloned().unwrap_or_default();
-        let binary = settings.binary.trim();
+        let binary = match settings.binary.trim() {
+            "" => analyzer.in_project(&project_root).unwrap_or_default(),
+            binary => PathBuf::from(binary),
+        };
         let config = settings.config.trim();
         let needs_config = analyzer.contribution.config_label.is_some();
-        if binary.is_empty() || (needs_config && config.is_empty()) {
+        if binary.as_os_str().is_empty() || (needs_config && config.is_empty()) {
             let name = analyzer.display_name();
             crate::errors::report(
                 &mut self.last_error,
@@ -338,7 +341,7 @@ impl FoxGardenApp {
         };
 
         let run = fg_extension::AnalyzerRun {
-            binary: PathBuf::from(binary),
+            binary,
             config: config.to_string(),
             project_root,
             classes_dir,

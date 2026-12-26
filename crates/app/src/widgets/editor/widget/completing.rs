@@ -14,7 +14,7 @@ use crate::widgets::editor::text_offset::{byte_to_char, char_to_byte};
 use crate::widgets::editor::widget::buffer_edits::apply_edit;
 use crate::widgets::editor::widget::completion_sources::{
     completion_site_at, completion_word_start, dot_completion_candidates, ends_a_receiver, follow_names,
-    language_template_tables, markup_popup, with_a_member_named, word_popup,
+    language_template_tables, markup_popup, open_word_popup, with_a_member_named,
 };
 use crate::widgets::editor::widget::events::take_event;
 use crate::widgets::editor::widget::type_lookup::{KnownTypes, address_of};
@@ -65,10 +65,10 @@ pub(super) fn open_completion_on_request(
             .and_then(|site| markup_popup(doc, lsp, parser, old_text, site.word_start, cursor_byte))
             .or_else(|| {
                 let anchor_byte = completion_word_start(site, old_text, cursor_char);
-                let current_run = &old_text[anchor_byte..cursor_byte];
-                let mut state = word_popup(old_text, site, anchor_byte, current_run, doc.language, parser, custom_templates);
+                let mut state = open_word_popup(
+                    ui.ctx(), doc, parser, project, lsp, config_properties, old_text, site, anchor_byte, cursor_byte, custom_templates,
+                );
                 state.ask_server(doc, lsp, cursor_byte, crate::lsp_state::CompletionTrigger::Typing);
-                follow_names(&mut state, doc, parser, project, lsp, config_properties, old_text, cursor_byte);
                 Some(state)
             });
     }
@@ -240,7 +240,14 @@ pub(super) fn press_in_popup(
                             );
                         }
 
-                        if let Some((new_text, new_cursor_char)) = expansion {
+                        if let Some((mut new_text, mut new_cursor_char)) = expansion {
+                            let caret_byte = char_to_byte(&new_text, new_cursor_char);
+                            let tail = doc.language.and_then(|language| syntax::completion_tail(&new_text, language, caret_byte));
+                            if let Some(tail) = tail {
+                                new_text.insert_str(caret_byte, tail);
+                                new_cursor_char += tail.chars().count();
+                            }
+                            let asks_again = asks_again || tail.is_some();
                             apply_edit(ui.ctx(), widget_id, doc, parser, old_text, &new_text);
                             *manual_caret = Some(Caret::at(new_cursor_char));
                             *old_text = new_text;
@@ -316,6 +323,7 @@ pub(super) fn follow_popup(
     let ends_the_word = text_changed_this_frame
         && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if s == "." || s == "@")));
     if let Some(state) = completion.as_mut() {
+        state.poll_gathered();
         state.poll_lsp();
         let cursor_byte = shell_out.caret.map_or(0, |c| char_to_byte(old_text, c.primary));
         follow_names(state, doc, parser, project, lsp, config_properties, old_text, cursor_byte);
@@ -558,13 +566,14 @@ pub(super) fn open_for_word(
                 missed.anchor_byte == anchor_byte && missed.known == known && current_run.starts_with(&missed.word)
             });
             if current_run.chars().count() >= 2 && !is_missed {
-                let mut state = word_popup(old_text, site, anchor_byte, current_run, doc.language, parser, custom_templates);
+                let mut state = open_word_popup(
+                    ui.ctx(), doc, parser, project, lsp, config_properties, old_text, site, anchor_byte, cursor_byte, custom_templates,
+                );
                 // The server knows what the buffer does not: types and
                 // members from other files and libraries, each with the
-                // `import` it needs. Without one, `follow_names` finds the
-                // types.
+                // `import` it needs. Without one, `open_word_popup` finds
+                // the types.
                 state.ask_server(doc, lsp, cursor_byte, crate::lsp_state::CompletionTrigger::Typing);
-                follow_names(&mut state, doc, parser, project, lsp, config_properties, old_text, cursor_byte);
                 *completion = Some(state);
             }
         }

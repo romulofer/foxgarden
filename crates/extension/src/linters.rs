@@ -17,6 +17,10 @@ pub struct Linter {
     pub command: CommandSpec,
     /// It reads the file itself instead, and so finds only what is saved.
     pub reads_saved_file: bool,
+    /// Writes the text it is given with all mended that it mends by itself, for
+    /// a linter whose report does not tell which of its fixes those are
+    /// ([`LintFix::is_automatic`]).
+    pub fix_all: Option<CommandSpec>,
 }
 
 /// A problem a linter found. Ranges are in bytes of the text it was given.

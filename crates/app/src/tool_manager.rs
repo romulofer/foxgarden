@@ -125,13 +125,13 @@ fn unpack(
     let (placed, binary) = match packaging {
         AnalyzerPackaging::File { name } => {
             std::fs::write(staging.path.join(name), downloaded).map_err(|e| e.to_string())?;
-            let placed = staging.place(name, dir)?;
+            let placed = staging.place(name, dir, name)?;
             (placed.clone(), placed)
         }
         AnalyzerPackaging::Zip { dir_hint, launcher } => {
             let (name, script) =
                 extract_zip_and_locate_launcher(display_name, dir_hint, launcher, &staging.path, downloaded)?;
-            let placed = staging.place(&name, dir)?;
+            let placed = staging.place(&name, dir, &name)?;
             (placed.clone(), placed.join(script))
         }
     };

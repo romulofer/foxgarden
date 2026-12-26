@@ -265,7 +265,7 @@ impl EditorState {
 
     /// Every file's breakpoints a debugger should know of: each open tab's, none
     /// included, and those of the project's closed files.
-    pub fn breakpoints(&self) -> impl Iterator<Item = (&Path, &Breakpoints)> {
+    pub fn breakpoints(&self) -> impl Iterator<Item = (&Path, &Breakpoints)> + Clone {
         let root = self.project.as_ref().map(|project| project.root.as_path());
         let open = self.open_tabs.iter().map(|doc| (doc.path.as_path(), &doc.breakpoints));
         let closed = self.closed_breakpoints.iter().map(|(path, breakpoints)| (path.as_path(), breakpoints.current()));

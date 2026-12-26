@@ -15,7 +15,7 @@ mod java_expressions_test;
 mod kotlin_debug_test;
 
 use super::*;
-use crate::debug_state::{DebugState, DebugStatus, Found, VariableEntry, Wanted};
+use crate::debug_state::{DebugState, DebugStatus, Found, ToDebug, VariableEntry, Wanted};
 use crate::panels::build_panel::BuildState;
 
 use std::time::{Duration, Instant};
@@ -99,6 +99,8 @@ struct Session {
     settings: LspSettings,
     lsp: LspState,
     debug: DebugState,
+    /// The source file of the program, where a test says it.
+    file: Option<std::path::PathBuf>,
     build: BuildState,
     tool: fg_extension::BuildToolHandle,
 }
@@ -149,6 +151,7 @@ impl Session {
             settings,
             lsp,
             debug: DebugState::default(),
+            file: None,
             build: BuildState::default(),
             tool: test_support::languages().build_tool(tool).expect("the spring extension contributes it"),
         }
@@ -158,7 +161,7 @@ impl Session {
         let project = fg_core::Project::open(self.dir.path().to_path_buf()).expect("open the fixture");
         let files = crate::debug_state::files_to_stand_in_for(&project, test_support::languages(), &self.tool);
         self.debug
-            .start(&mut self.lsp, test_support::languages(), &self.tool, self.dir.path(), files, noop_waker())
+            .start(&mut self.lsp, test_support::languages(), ToDebug { tool: &self.tool, root: self.dir.path(), files, file: self.file.clone(), launcher: None, wake: noop_waker() })
             .expect("nothing else is debugged")
     }
 
@@ -171,6 +174,7 @@ impl Session {
         let filters = self.exceptions.iter().map(|filter| filter.to_string()).collect();
         let chosen = fg_extension::ExceptionChoice { filters, classes: self.exception_classes.iter().map(|class| class.to_string()).collect() };
         self.debug.pause_on(&mut self.lsp, test_support::languages(), chosen);
+        self.debug.list_statics(&mut self.lsp, test_support::languages());
         let closed = self.closed.iter().map(|(path, breakpoints)| (path.as_path(), breakpoints));
         let breakpoints = closed.chain([(self.doc.path.as_path(), &self.doc.breakpoints)]);
         self.debug.poll(test_support::languages(), breakpoints.clone());
@@ -565,15 +569,27 @@ fn java_debug_against_a_real_server_shows_a_librarys_source_and_what_a_list_hold
     session.debug.step_into();
     let (from_line, _) = session.library_source_paused_in();
     assert!(from_line.trim_start().starts_with("return size;"), "{from_line:.80}");
+    let (list, line) = session.debug.paused_location().map(|(path, line)| (path.to_path_buf(), line)).unwrap();
     session.debug.step_out();
     session.wait_for_pause_at(9);
     session.debug.step_into();
     let (_, decompiled) = session.library_source_paused_in();
     assert!(decompiled.contains("= times * 7;"), "{decompiled}");
+    let greeter = session.debug.paused_location().unwrap().0;
+    assert_eq!(crate::goto_definition::debuggable_uri(greeter), None);
 
     // The caller, a frame down, has its variables too.
     session.debug.select_frame(1);
     session.wait_for_variable("numbers");
+
+    // One in the library's source, which much else calls too.
+    session.closed = Some((list.clone(), [(line, fg_core::Breakpoint::default())].into()));
+    session.frame();
+    session.debug.continue_();
+    session.wait("the pause in the library", |s| s.debug.is_paused());
+    assert_eq!(session.debug.paused_location(), Some((list.as_path(), line)));
+    session.closed = Some((list, Default::default()));
+    session.frame();
     session.continue_to_the_end();
 }
 

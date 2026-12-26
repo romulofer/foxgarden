@@ -19,6 +19,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use directories::ProjectDirs;
 use fg_core::Document;
+use fg_extension::VirtualDocuments;
 use lsp_types::Uri;
 
 use crate::lsp_client::ResponseError;
@@ -51,9 +52,9 @@ enum Stage {
     FetchingSource {
         uri: String,
         range: lsp_types::Range,
-        /// The file extension the fetched text is saved under, so it opens
-        /// in the right language.
-        extension: String,
+        /// How the server gives such texts, among them the file extension it is
+        /// saved under, so it opens in the right language.
+        documents: VirtualDocuments,
         rx: Receiver<Result<serde_json::Value, ResponseError>>,
     },
 }
@@ -94,11 +95,11 @@ impl GotoDefinitionState {
     pub fn open_virtual_document(&mut self, uri: &str, line: usize, lsp: &mut LspState) {
         self.fallback = None;
         let start = lsp_types::Position { line: line as u32, character: 0 };
-        let extension = uri.split_once(':').and_then(|(scheme, _)| lsp.virtual_document_extension(scheme));
-        self.stage = extension.zip(lsp.request_virtual_document(uri)).map(|(extension, rx)| Stage::FetchingSource {
+        let documents = uri.split_once(':').and_then(|(scheme, _)| lsp.virtual_documents_of(scheme));
+        self.stage = documents.zip(lsp.request_virtual_document(uri)).map(|(documents, rx)| Stage::FetchingSource {
             uri: uri.to_string(),
             range: lsp_types::Range { start, end: start },
-            extension,
+            documents,
             rx,
         });
     }
@@ -143,11 +144,11 @@ impl GotoDefinitionState {
                     None
                 }
             },
-            Some(Stage::FetchingSource { uri, range, extension, rx }) => match rx.try_recv() {
-                Ok(Ok(value)) => handle_source(&uri, range, &extension, value),
+            Some(Stage::FetchingSource { uri, range, documents, rx }) => match rx.try_recv() {
+                Ok(Ok(value)) => handle_source(&uri, range, &documents, value),
                 Ok(Err(_)) | Err(TryRecvError::Disconnected) => None,
                 Err(TryRecvError::Empty) => {
-                    self.stage = Some(Stage::FetchingSource { uri, range, extension, rx });
+                    self.stage = Some(Stage::FetchingSource { uri, range, documents, rx });
                     None
                 }
             },
@@ -175,9 +176,9 @@ impl GotoDefinitionState {
     /// wrong.
     fn handle_location(&mut self, value: serde_json::Value, lsp: &mut LspState) -> Option<Target> {
         let (uri, range) = first_location(value)?;
-        if let Some(extension) = lsp.virtual_document_extension(uri.scheme()?.as_str()) {
+        if let Some(documents) = lsp.virtual_documents_of(uri.scheme()?.as_str()) {
             let rx = lsp.request_virtual_document(uri.as_str())?;
-            self.stage = Some(Stage::FetchingSource { uri: uri.as_str().to_string(), range, extension, rx });
+            self.stage = Some(Stage::FetchingSource { uri: uri.as_str().to_string(), range, documents, rx });
             None
         } else {
             Some(Target::File {
@@ -223,13 +224,15 @@ fn first_location(value: serde_json::Value) -> Option<(Uri, lsp_types::Range)> {
 /// text right here — unlike the `Target::File` case, there's no separate
 /// buffer to wait on, since the text this converts against *is* what gets
 /// written to disk.
-fn handle_source(uri: &str, range: lsp_types::Range, extension: &str, value: serde_json::Value) -> Option<Target> {
+fn handle_source(uri: &str, range: lsp_types::Range, documents: &VirtualDocuments, value: serde_json::Value) -> Option<Target> {
     let content = value.as_str()?;
-    let path = virtual_cache_path(uri, extension).ok()?;
+    let path = virtual_cache_path(uri, &documents.file_extension).ok()?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).ok()?;
     }
     std::fs::write(&path, content).ok()?;
+    let is_decompiled = !documents.decompiled_mark.is_empty() && content.trim_start().starts_with(&documents.decompiled_mark);
+    let _ = if is_decompiled { std::fs::remove_file(uri_file(&path)) } else { std::fs::write(uri_file(&path), uri) };
     let byte_offset = utf16_range_to_bytes(content, range).map_or(0, |range| range.start);
     Some(Target::Ready { path, byte_offset })
 }
@@ -242,6 +245,28 @@ fn virtual_cache_dir() -> Option<PathBuf> {
 /// it is only ever shown read-only.
 pub fn is_virtual_document(path: &Path) -> bool {
     virtual_cache_dir().is_some_and(|dir| path.starts_with(dir))
+}
+
+/// Where the URI of the virtual document saved at `path` is kept, if a debugger
+/// can be given breakpoints in it.
+fn uri_file(path: &Path) -> PathBuf {
+    path.with_extension("uri")
+}
+
+/// What a debugger has to be told of instead of `path` to set breakpoints in the
+/// virtual document saved there. `None` for any other file, and for one that a
+/// server decompiled.
+pub fn debuggable_uri(path: &Path) -> Option<String> {
+    is_virtual_document(path).then(|| std::fs::read_to_string(uri_file(path)).ok())?
+}
+
+/// Makes `doc` one that is only read, and that has breakpoints only if they can
+/// count, if it is a library's source.
+pub fn mark_virtual_document(doc: &mut Document) {
+    if is_virtual_document(doc.path()) {
+        doc.read_only = true;
+        doc.takes_breakpoints = debuggable_uri(doc.path()).is_some();
+    }
 }
 
 /// A stable filesystem path for `uri`'s decompiled source — the same URI

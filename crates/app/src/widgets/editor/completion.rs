@@ -146,6 +146,9 @@ pub struct CompletionState {
     /// Whether the word is the name of a new declaration, which the buffer's
     /// words fit only as they are typed: not `Order` for `Order order`.
     declares: bool,
+    /// The popup a thread makes of a long file's names (`open_for_later`), which
+    /// this one stands in for until it is there.
+    gathering: Option<Receiver<CompletionState>>,
     /// The latest server reply's items.
     lsp: Vec<LspCandidate>,
     /// Whether that reply said it was incomplete (`CompletionList::
@@ -190,6 +193,7 @@ impl CompletionState {
             values: HashSet::new(),
             names_of: None,
             declares: false,
+            gathering: None,
             lsp: Vec::new(),
             lsp_incomplete: false,
             selected: 0,
@@ -215,6 +219,47 @@ impl CompletionState {
     /// that another file declares.
     pub(super) fn open_for_a_new_name(anchor_byte: usize, candidates: Vec<CompletionItem>) -> Self {
         Self { declares: true, ..Self::open_for_a_word(anchor_byte, candidates) }
+    }
+
+    /// A popup for a word, empty until the one that `gather` makes on a thread is
+    /// there, of which `wake` tells.
+    pub(super) fn open_for_later(
+        anchor_byte: usize,
+        gather: impl FnOnce() -> CompletionState + Send + 'static,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // Nobody waits for that of a word that has ended.
+            if tx.send(gather()).is_ok() {
+                wake();
+            }
+        });
+        Self { gathering: Some(rx), ..Self::open_for_a_word(anchor_byte, Vec::new()) }
+    }
+
+    /// Whether a thread is still making its list.
+    pub(super) fn is_gathering(&self) -> bool {
+        self.gathering.is_some()
+    }
+
+    /// Takes over the list a thread has made, if it is there.
+    pub(super) fn poll_gathered(&mut self) {
+        let Some(rx) = &self.gathering else { return };
+        match rx.try_recv() {
+            Ok(found) => {
+                self.gathering = None;
+                (self.local, self.names, self.members, self.values) = (found.local, found.names, found.members, found.values);
+                (self.members_of, self.names_of, self.declares) = (found.members_of, found.names_of, found.declares);
+                if self.lsp.is_empty() {
+                    self.candidates = found.candidates;
+                } else {
+                    self.gather_candidates();
+                }
+            }
+            Err(TryRecvError::Disconnected) => self.gathering = None,
+            Err(TryRecvError::Empty) => {}
+        }
     }
 
     /// Takes what `find` gives for the word before `cursor_byte` and where it
@@ -294,6 +339,9 @@ impl CompletionState {
             // A tag or a CSS name holds more than identifier characters.
             return !word.contains(|c: char| c.is_whitespace() || "(){}[];,".contains(c));
         }
+        if self.is_gathering() {
+            return word.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+        }
         self.asked_of.is_some_and(|asked_of| {
             server.is_on_its_way() || server > asked_of || (server > CompletionServer::Absent && self.wants_lsp_refresh(cursor_byte))
         }) && word.chars().all(|c| c.is_alphanumeric() || c == '_')
@@ -302,7 +350,7 @@ impl CompletionState {
     /// Whether the popup only waits for its server to be ready, showing
     /// nothing for the word before `cursor_byte`: another may take its place.
     pub(super) fn is_only_waiting(&self, text: &str, cursor_byte: usize) -> bool {
-        self.pending_lsp.is_none() && self.visible(text, cursor_byte).is_empty()
+        self.pending_lsp.is_none() && !self.is_gathering() && self.visible(text, cursor_byte).is_empty()
     }
 
     /// Attaches an in-flight `textDocument/completion` request sent with the

@@ -45,18 +45,19 @@ fn parse_call_stack_is_empty_for_no_frames() {
 }
 
 #[test]
-fn parse_scopes_drops_expensive_and_empty_scopes() {
+fn parse_scopes_drops_empty_scopes_and_expensive_ones_that_are_nowhere_in_the_source() {
     let body = serde_json::json!({
         "scopes": [
             { "name": "Locals", "variablesReference": 100, "expensive": false },
             { "name": "Arguments", "variablesReference": 101, "expensive": false },
             { "name": "Static", "variablesReference": 102, "expensive": true },
             { "name": "Empty", "variablesReference": 0, "expensive": false },
+            { "name": "Module", "variablesReference": 103, "expensive": true, "line": 1, "endLine": 9 },
         ],
     });
     assert_eq!(
         parse_scopes(&body),
-        vec![("Locals".to_string(), 100), ("Arguments".to_string(), 101)]
+        vec![("Locals".to_string(), 100), ("Arguments".to_string(), 101), ("Module".to_string(), 103)]
     );
 }
 

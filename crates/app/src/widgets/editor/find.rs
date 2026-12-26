@@ -364,14 +364,30 @@ fn selection_of(ctx: &egui::Context, doc: &Document) -> Option<Range<usize>> {
 }
 
 /// The first and the last line of what is selected in `doc`'s editor, the
-/// caret's own where nothing is.
-pub fn selected_lines(ctx: &egui::Context, doc: &Document) -> Option<(usize, usize)> {
-    Some(lines_of(doc, selection_of(ctx, doc)?))
+/// caret's own where nothing is, for every caret there is.
+pub fn selected_lines(ctx: &egui::Context, doc: &Document) -> Option<Vec<(usize, usize)>> {
+    Some(lines_of_carets(doc, selection_of(ctx, doc)?))
+}
+
+/// The lines of `selection`, the first caret's, and of the other carets', from
+/// top to bottom. Those that meet are one.
+pub(super) fn lines_of_carets(doc: &Document, selection: Range<usize>) -> Vec<(usize, usize)> {
+    let selections = std::iter::once(selection).chain(doc.extra_selections.iter().cloned());
+    let mut all: Vec<(usize, usize)> = selections.map(|selection| lines_of(doc, selection)).collect();
+    all.sort_unstable();
+    let mut apart: Vec<(usize, usize)> = Vec::with_capacity(all.len());
+    for (first, last) in all {
+        match apart.last_mut() {
+            Some(before) if first <= before.1 + 1 => before.1 = before.1.max(last),
+            _ => apart.push((first, last)),
+        }
+    }
+    apart
 }
 
 /// The first and the last line of `selection`, in chars. One that ends where a
 /// line begins has nothing of that line.
-pub(super) fn lines_of(doc: &Document, selection: Range<usize>) -> (usize, usize) {
+fn lines_of(doc: &Document, selection: Range<usize>) -> (usize, usize) {
     let line_of = |offset: usize| doc.buffer.char_to_line(offset.min(doc.buffer.len_chars()));
     let first = line_of(selection.start);
     let last = if selection.is_empty() { first } else { line_of(selection.end - 1) };

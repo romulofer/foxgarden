@@ -137,7 +137,7 @@ impl E2e {
         let install = profiler.contribution.install.as_ref().expect("a build for this platform");
         let launcher = format!("{}/{}/{}", profiler.id(), install.dir_name, install.launcher);
         test_support::write_file(profilers, &launcher, "");
-        app.profiler_state.manager.profilers_dir = Some(profilers.to_path_buf());
+        app.archived_tools.dir_in_test = Some(profilers.to_path_buf());
     }
 
     /// Has the language servers be installed in `dir`, with `server_id` there

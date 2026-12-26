@@ -31,6 +31,8 @@ pub(super) struct Signature {
     label: String,
     /// Where each parameter is in `label`.
     parameters: Vec<Range<usize>>,
+    /// What each is called; empty for a server's, which goes by them itself.
+    names: Vec<String>,
     /// Whether the last one takes every argument from there on.
     is_variadic: bool,
 }
@@ -48,19 +50,24 @@ impl Signature {
             label.push_str(&text);
         }
         label.push(')');
-        Self { label, parameters, is_variadic: member.params.last().is_some_and(|(type_, _)| type_.ends_with("...")) }
+        let names = member.params.iter().map(|(_, name)| name.clone()).collect();
+        Self { label, parameters, names, is_variadic: member.params.last().is_some_and(|(type_, _)| type_.ends_with("...")) }
     }
 
-    /// The parameter that the argument `index` is for.
-    fn parameter_of(&self, index: usize) -> Option<usize> {
+    /// The parameter that the argument `index`, or the one that names its
+    /// parameter `name`, is for.
+    fn parameter_of(&self, index: usize, name: Option<&str>) -> Option<usize> {
+        if let Some(name) = name.filter(|_| !self.names.is_empty()) {
+            return self.names.iter().position(|known| known == name);
+        }
         let last = self.parameters.len().checked_sub(1)?;
         if self.is_variadic { Some(index.min(last)) } else { (index <= last).then_some(index) }
     }
 
     /// Whether a call can have the argument `index`. Before anything is written
     /// it may have none.
-    fn takes(&self, index: usize) -> bool {
-        index == 0 || self.parameter_of(index).is_some()
+    fn takes(&self, index: usize, name: Option<&str>) -> bool {
+        (index == 0 && name.is_none()) || self.parameter_of(index, name).is_some()
     }
 }
 
@@ -89,6 +96,8 @@ struct Shown {
     /// The buffer's revision and the caret `call` was told from.
     at: (u64, usize),
     call: CallArguments,
+    /// The parameter that the argument at the caret names.
+    name: Option<String>,
     source: Source,
 }
 
@@ -150,7 +159,8 @@ impl ParameterInfoState {
                 Some((source, _)) if !opens || !source.is_nothing() => source,
                 _ => Source::ask(Answer::default(), call, caret, doc, lsp),
             };
-            self.shown = Some(Shown { editor: caret.editor, at, call, source });
+            let name = syntax::argument_name(caret.language, &caret.text[call.argument..]).map(str::to_string);
+            self.shown = Some(Shown { editor: caret.editor, at, call, name, source });
         }
         if let Some(shown) = &mut self.shown {
             shown.source.poll();
@@ -268,7 +278,7 @@ impl Shown {
 
     /// Those that can have the argument at the caret first.
     fn rows(&self) -> Vec<Row<'_>> {
-        let index = self.call.index;
+        let (index, name) = (self.call.index, self.name.as_deref());
         let (meant, active): (Option<usize>, &[Option<usize>]) = match &self.source {
             Source::Server { index: asked, answer, .. } if *asked == index => (Some(answer.meant), &answer.active),
             _ => (None, &[]),
@@ -277,9 +287,9 @@ impl Shown {
             .signatures()
             .iter()
             .enumerate()
-            .map(|(at, signature)| (at, (signature, active.get(at).copied().flatten().or_else(|| signature.parameter_of(index)))))
+            .map(|(at, signature)| (at, (signature, active.get(at).copied().flatten().or_else(|| signature.parameter_of(index, name)))))
             .collect();
-        rows.sort_by_key(|(at, (signature, _))| (Some(*at) != meant, !signature.takes(index)));
+        rows.sort_by_key(|(at, (signature, _))| (Some(*at) != meant, !signature.takes(index, name)));
         rows.into_iter().map(|(_, row)| row).collect()
     }
 }
@@ -325,7 +335,7 @@ fn answer_from(reply: &Value) -> Option<Answer> {
     let mut answer = Answer { meant: number(reply.get("activeSignature")).unwrap_or(0), ..Answer::default() };
     for told in reply.get("signatures")?.as_array()? {
         let Some(label) = told.get("label").and_then(Value::as_str) else { continue };
-        let mut signature = Signature { label: label.to_string(), parameters: Vec::new(), is_variadic: false };
+        let mut signature = Signature { label: label.to_string(), parameters: Vec::new(), names: Vec::new(), is_variadic: false };
         // Of a parameter given by its text, the one after the last.
         let mut end = label.find('(').map_or(0, |open| open + 1);
         for parameter in told.get("parameters").and_then(Value::as_array).into_iter().flatten() {

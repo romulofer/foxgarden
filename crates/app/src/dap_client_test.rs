@@ -156,7 +156,7 @@ fn send_request_against_a_real_fake_adapter_receives_its_failure_message() {
 
 #[test]
 fn poll_events_receives_a_real_event_from_a_real_socket() {
-    let (session, _handle) = fake_adapter_returning(r#"{"seq":1,"type":"event","event":"initialized"}"#);
+    let (mut session, _handle) = fake_adapter_returning(r#"{"seq":1,"type":"event","event":"initialized"}"#);
     loop {
         let events = session.poll_events();
         if let Some((event, body)) = events.into_iter().next() {
@@ -164,6 +164,37 @@ fn poll_events_receives_a_real_event_from_a_real_socket() {
             assert_eq!(body, Value::Null);
             break;
         }
+    }
+}
+
+/// Of what an adapter may ask only another session is granted, but all of it is
+/// answered: it waits.
+#[test]
+fn what_the_adapter_asks_is_answered_and_a_session_is_handed_on() {
+    for (command, is_granted) in [("startDebugging", true), ("runInTerminal", false)] {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("binding a loopback port always succeeds");
+        let port = listener.local_addr().unwrap().port();
+        let asking = serde_json::json!({ "seq": 7, "type": "request", "command": command, "arguments": { "request": "attach" } }).to_string();
+        let adapter = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("the client connects");
+            write!(socket, "Content-Length: {}\r\n\r\n{asking}", asking.len()).unwrap();
+            let mut received = Vec::new();
+            let _ = socket.read_to_end(&mut received);
+            String::from_utf8_lossy(&received).into_owned()
+        });
+        let mut session = DapSession::connect(&crate::debug_state::debug_state_test::attaching_test::at(port), std::sync::Arc::new(|| ())).unwrap();
+        // The one that is not granted is told of nowhere: the answer is all there is.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        let mut events = Vec::new();
+        while events.is_empty() && std::time::Instant::now() < deadline {
+            events = session.poll_events();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        drop(session);
+        let answer = adapter.join().unwrap();
+        assert!(answer.contains("\"request_seq\":7") && answer.contains(&format!("\"success\":{is_granted}")), "{answer}");
+        let expected = is_granted.then(|| ("startDebugging".to_string(), serde_json::json!({ "request": "attach" })));
+        assert_eq!(events, Vec::from_iter(expected));
     }
 }
 

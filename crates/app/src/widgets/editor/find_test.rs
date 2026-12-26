@@ -186,3 +186,10 @@ fn a_literal_replacement_takes_dollars_and_backslashes_as_typed() {
     let (out, _) = replace_matches("price", &[0..5], "price", o(true, false), r"$1\n");
     assert_eq!(out, r"$1\n");
 }
+
+#[test]
+fn the_lines_of_all_carets_are_joined_where_they_meet() {
+    let (_dir, mut doc) = test_support::temp_document("A.java", "a\nb\nc\nd\ne\nf\n");
+    doc.extra_selections = vec![10..10, 2..4, 0..0];
+    assert_eq!(lines_of_carets(&doc, 4..5), [(0, 2), (5, 5)]);
+}

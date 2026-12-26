@@ -58,6 +58,7 @@ impl FoxGardenApp {
         self.lsp.files_changed_on_disk(&file_events.changed);
         self.config_properties.free_members.files_changed(file_events.changed.keys());
         self.config_properties.type_library.files_changed(file_events.changed.keys());
+        self.linting.files_changed(&self.state.languages, file_events.changed.keys());
         // Rebuilding the tree is a full directory walk, and a single
         // external action (a `git checkout`, an unzip) arrives as a burst
         // of individual create/delete events — so the rebuild is deferred
@@ -154,7 +155,7 @@ impl FoxGardenApp {
     /// Takes in an installed profiler and a finished recording.
     pub(super) fn poll_profiler(&mut self) {
         // The profiler's background install finishing (Track 26 Phase 1).
-        if let Some(result) = self.profiler_state.manager.poll_install() {
+        if let Some(result) = self.archived_tools.poll_install() {
             match result {
                 Ok(installed) => self.toasts.push(msg::profiler_installed(&installed.name, &installed.version)),
                 Err(err) => crate::errors::report(&mut self.last_error, err),
@@ -182,7 +183,10 @@ impl FoxGardenApp {
     pub(super) fn poll_background_work(&mut self, ui: &mut egui::Ui, diff_root: &Option<PathBuf>) {
         for (analyzer_id, result) in self.static_analysis.poll() {
             match result {
-                Ok(diagnostics) => static_analysis::apply_results(&mut self.state, &analyzer_id, &diagnostics),
+                Ok(scan) => {
+                    static_analysis::apply_results(&mut self.state, &analyzer_id, &scan.diagnostics);
+                    self.lsp.set_analyzer_problems(&analyzer_id, scan.project_root, scan.problems);
+                }
                 Err(err) => {
                     let name = self.analyzer_name(&analyzer_id);
                     crate::errors::report(&mut self.last_error, msg::analyzer_failed(&name, &err));
@@ -198,6 +202,7 @@ impl FoxGardenApp {
         if let Some(adapter) = self.debug_state.adapter() {
             let chosen = exception_filters::chosen(&self.state, adapter);
             self.debug_state.pause_on(&mut self.lsp, &self.state.languages, chosen);
+            self.debug_state.list_statics(&mut self.lsp, &self.state.languages);
         }
         self.debug_state.poll(&self.state.languages, self.state.breakpoints());
         if !self.build_state.is_debug_running() {
@@ -234,7 +239,7 @@ impl FoxGardenApp {
                 crate::errors::report(&mut self.last_error, msg::language_server_removal_failed(&name, &err));
             }
         }
-        if let Some((name, err)) = self.profiler_state.manager.poll_removal() {
+        if let Some((name, err)) = self.archived_tools.poll_removal() {
             crate::errors::report(&mut self.last_error, msg::language_server_removal_failed(&name, &err));
         }
         for (analyzer_id, result) in self.static_analysis.tool_manager.poll_checks() {
@@ -293,8 +298,8 @@ impl FoxGardenApp {
         // background thread (`PLAN.md` Track 26 Phase 1), the same "no input
         // event will wake us, so ask for a timed repaint" shape the language-
         // server installer above uses.
-        if self.profiler_state.manager.installing()
-            || self.profiler_state.manager.removing()
+        if self.archived_tools.installing()
+            || self.archived_tools.removing()
             || self.profiler_state.is_capturing()
             || self.static_analysis.tool_manager.busy()
         {

@@ -115,7 +115,7 @@ fn an_answer_to_an_older_text_is_dropped() {
 #[test]
 fn a_selection_is_not_formatted_anew_after_typing() {
     let mut f = Fixture::new();
-    let answer = f.start(FormatRequest::Selection { first_line: 0, last_line: 0 });
+    let answer = f.start(FormatRequest::Selection(vec![(0, 0)]));
     f.doc().buffer.replace(ropey::Rope::from_str("class B {}\n"));
     answer.send(Ok(TIDY.to_string())).unwrap();
     f.poll();
@@ -129,7 +129,7 @@ fn an_answer_is_cut_down_to_the_selected_lines() {
     let cut_down = |result: Result<String, String>| {
         let (tx, rx) = channel();
         tx.send(result).unwrap();
-        keep_to_lines(&egui::Context::default(), Answer::Program(rx), asked.to_string(), 1..=1, None).wait(asked)
+        keep_to_lines(&egui::Context::default(), Answer::Program(rx), asked.to_string(), vec![(1, 1)], None).wait(asked)
     };
     assert_eq!(cut_down(Ok("a b\nc d\n".to_string())), Ok("a  b\nc d\n".to_string()));
     assert_eq!(cut_down(Err("no".to_string())), Err("no".to_string()));
@@ -139,7 +139,7 @@ fn an_answer_is_cut_down_to_the_selected_lines() {
     let at = |line: u32, character: u32| serde_json::json!({ "line": line, "character": character });
     let edit = |line: u32| serde_json::json!({ "range": { "start": at(line, 1), "end": at(line, 3) }, "newText": " " });
     tx.send(Ok(serde_json::json!([edit(0), edit(1)]))).unwrap();
-    let answer = keep_to_lines(&egui::Context::default(), Answer::Server(rx), asked.to_string(), 0..=0, None);
+    let answer = keep_to_lines(&egui::Context::default(), Answer::Server(rx), asked.to_string(), vec![(0, 0)], None);
     assert_eq!(answer.wait(asked), Ok("a b\nc  d\n".to_string()), "a server's as well");
 }
 
@@ -153,7 +153,7 @@ fn a_failure_is_told_unless_code_that_is_not_finished_was_saved() {
     ] {
         let mut f = Fixture::new();
         f.doc().diagnostics = if unfinished { vec![problem.clone()] } else { Vec::new() };
-        f.start(request).send(Err("'}' expected".to_string())).unwrap();
+        f.start(request.clone()).send(Err("'}' expected".to_string())).unwrap();
         f.poll();
         assert_eq!(f.errors.is_some_and(|error| error.contains("A.java") && error.contains("'}' expected")), told, "{request:?} {unfinished}");
     }
@@ -258,4 +258,25 @@ mod programs {
         let command = CommandSpec::new("/nowhere/prettier", "/");
         assert!(run(&command, String::new(), FormatRequest::Asked, TIME_LIMIT).unwrap_err().starts_with("prettier: "));
     }
+}
+
+#[test]
+fn the_lines_of_every_caret_are_formatted_and_no_other() {
+    let asked = "a  b\nc  d\ne  f\ng  h\n";
+    let formatted = "a b\n\nc d\ne f\ng h\n";
+    let (tx, rx) = channel();
+    tx.send(Ok(formatted.to_string())).unwrap();
+    let kept = keep_to_lines(&egui::Context::default(), Answer::Program(rx), asked.to_string(), vec![(0, 0), (3, 3)], None);
+    assert_eq!(kept.wait(asked), Ok("a b\nc  d\ne  f\ng h\n".to_string()));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_fine_exit_code_is_no_failure() {
+    let command = |script: &str| CommandSpec::new("sh", "/").args(["-c", script]);
+    let of = |command: CommandSpec| run(&command, "a".to_string(), FormatRequest::Asked, TIME_LIMIT);
+    let script = "cat >/dev/null; echo b; echo 'error: a name is wrong' >&2; exit 1";
+    assert_eq!(of(command(script)), Err("a name is wrong".to_string()));
+    assert_eq!(of(command(script).fine_exit_code(1)), Ok("b\n".to_string()));
+    assert_eq!(of(command("echo 'no Java' >&2; exit 1").fine_exit_code(1)), Err("no Java".to_string()), "nothing was written");
 }

@@ -6,6 +6,8 @@ mod breakpoints_test;
 mod evaluating_test;
 #[path = "debug_state_test/exceptions_test.rs"]
 mod exceptions_test;
+#[path = "debug_state_test/programs_test.rs"]
+mod programs_test;
 #[path = "debug_state_test/replies_test.rs"]
 mod replies_test;
 #[path = "debug_state_test/variables_test.rs"]
@@ -239,7 +241,7 @@ fn look(state: &mut DebugState, path: &DebugVariablePath) -> (Option<(String, St
 }
 
 fn step(names: &[&str], written: &str) -> DebugVariableStep {
-    DebugVariableStep { names: names.iter().map(|name| name.to_string()).collect(), written: written.to_string(), unless_beside: None }
+    DebugVariableStep { names: names.iter().map(|name| name.to_string()).collect(), written: written.to_string(), unless_beside: Vec::new() }
 }
 
 /// A session paused at `line` of a Kotlin file of 5 lines, known by the name of
@@ -279,6 +281,7 @@ fn a_step_goes_on_through_inlined_code_to_a_line_of_the_file() {
 fn variables_in_such_a_file_have_the_names_of_its_language() {
     let group = |names: &[&str]| VariableGroup {
         name: "Local".to_string(),
+        reference: 1,
         variables: parse_variables(&json!({ "variables": names.iter().map(|name| json!({ "name": name })).collect::<Vec<_>>() })),
     };
     let mut groups = vec![group(&["$i$f$map", "$this$toDto", "order"])];

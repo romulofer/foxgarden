@@ -446,7 +446,7 @@ impl FoxGardenApp {
             self.go_to_counterpart_at(line);
         }
         if let Some(request) = run_request.take() {
-            self.run_marker(ui.ctx(), &request.marker, request.debug);
+            self.run_marker(ui.ctx(), &request.marker, &request.file, request.debug);
         }
     }
 
@@ -511,8 +511,9 @@ impl FoxGardenApp {
             &mut self.static_analysis,
             &mut self.external_tool_paths,
             &self.state.languages.analyzers(),
-            &mut self.profiler_state,
-            &self.state.languages.profilers(),
+            &mut self.archived_tools,
+            &self.state.languages.archived_tools(),
+            self.profiler_state.is_capturing() || self.debug_state.is_running(),
         );
         let uninstalled = lsp_servers::show_settings(ui, &mut self.lsp_servers, &mut self.lsp_settings);
         self.lsp.note_uninstalled(uninstalled);

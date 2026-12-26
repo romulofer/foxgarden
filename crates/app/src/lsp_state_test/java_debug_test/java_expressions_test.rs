@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{POM, Session};
+use super::{LOOP, POM, Session};
 use crate::debug_state::SlowWatch;
 
 /// 0-indexed line 9 is in the loop.
@@ -348,4 +348,28 @@ fn java_debug_against_a_real_server_completes_an_expression() {
     session.wait_for_variable("once");
     let offered = session.completions("o", "");
     assert!(!offered.is_empty() && offered.iter().all(|target| target.text != "once"), "{:?}", offered.first());
+}
+
+/// java-debug has to know which one's class path an expression is of.
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_evaluates_in_a_class_that_two_modules_have() {
+    let module = |name: &str| {
+        POM.replace("<artifactId>not-the-folder-name</artifactId>", &format!("<artifactId>{name}</artifactId>"))
+    };
+    let parent = "<project><modelVersion>4.0.0</modelVersion><groupId>com.example</groupId><artifactId>parent</artifactId>\
+                  <version>1</version><packaging>pom</packaging><modules><module>one</module><module>two</module></modules></project>";
+    let (one, two) = (module("one"), module("two"));
+    let file = "two/src/main/java/com/example/Main.java";
+    let files = [("pom.xml", parent), ("one/pom.xml", &one), ("two/pom.xml", &two), (file, LOOP), ("one/src/main/java/com/example/Main.java", LOOP)];
+    let mut session = Session::open("maven", &files, file, 4);
+    // The one that comes second is run.
+    session.file = Some(session.dir.path().join(file));
+    let port = session.debug_port();
+    let config = fg_core::RunConfig { main_class: "com.example.Main".to_string(), file: Some(file.into()), ..Default::default() };
+    session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
+    session.wait_for_pause_at(4);
+    assert_eq!(session.evaluate("i + 40").map(|value| value.value), Ok("40".to_string()));
+    session.doc.breakpoints.clear();
+    session.continue_to_the_end();
 }

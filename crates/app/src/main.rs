@@ -1,4 +1,5 @@
 mod app;
+mod archived_tools;
 mod auto_save;
 mod completion_resolve;
 mod dap_client;
@@ -23,7 +24,6 @@ mod pinned_download;
 mod piped_program;
 mod installed_copies;
 mod process_memory;
-mod profiler_manager;
 mod profiler_state;
 mod project_search;
 mod pty_session;

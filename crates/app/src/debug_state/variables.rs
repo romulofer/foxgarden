@@ -60,6 +60,7 @@ pub(super) enum VarFetch {
     },
     AwaitingVariables {
         name: String,
+        reference: i64,
         remaining: Vec<(String, i64)>,
         rx: Receiver<DapResult>,
         collected: Vec<VariableGroup>,
@@ -106,6 +107,7 @@ pub(super) fn poll_var_fetch(session: &mut DapSession, var_fetch: VarFetch, fram
         },
         VarFetch::AwaitingVariables {
             name,
+            reference,
             remaining,
             rx,
             mut collected,
@@ -113,6 +115,7 @@ pub(super) fn poll_var_fetch(session: &mut DapSession, var_fetch: VarFetch, fram
             Ok(Ok(body)) => {
                 collected.push(VariableGroup {
                     name,
+                    reference,
                     variables: parse_variables(&body),
                 });
                 advance_variables_fetch(session, frame, remaining, collected)
@@ -120,6 +123,7 @@ pub(super) fn poll_var_fetch(session: &mut DapSession, var_fetch: VarFetch, fram
             Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
                 collected.push(VariableGroup {
                     name,
+                    reference,
                     variables: Vec::new(),
                 });
                 frame.variables = collected;
@@ -128,6 +132,7 @@ pub(super) fn poll_var_fetch(session: &mut DapSession, var_fetch: VarFetch, fram
             }
             Err(TryRecvError::Empty) => VarFetch::AwaitingVariables {
                 name,
+                reference,
                 remaining,
                 rx,
                 collected,
@@ -166,10 +171,11 @@ fn advance_variables_fetch(
         frame.variables_fetched = true;
         return VarFetch::Idle;
     }
-    let (name, variables_reference) = remaining.remove(0);
-    match session.send_request("variables", json!({ "variablesReference": variables_reference })) {
+    let (name, reference) = remaining.remove(0);
+    match session.send_request("variables", json!({ "variablesReference": reference })) {
         Ok(rx) => VarFetch::AwaitingVariables {
             name,
+            reference,
             remaining,
             rx,
             collected,

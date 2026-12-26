@@ -8,6 +8,7 @@
 //! editor runs, so a download that does not hash to the pin is refused.
 
 use std::io::Read;
+use std::path::Path;
 
 /// Lowercase hex SHA-256 of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -29,6 +30,19 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// The most a page read by [`fetch_text`] may hold.
+const MAX_TEXT: u64 = 16 * 1024 * 1024;
+
+/// The text at `url`, for an extension's search ([`syntax::found_libraries`]).
+pub fn fetch_text(url: &str) -> Result<String, String> {
+    if !url.starts_with("https://") {
+        return Err(format!("not an https address: {url}"));
+    }
+    let timeout = Some(std::time::Duration::from_secs(45));
+    let mut response = ureq::get(url).config().timeout_global(timeout).build().call().map_err(|err| err.to_string())?;
+    response.body_mut().with_config().limit(MAX_TEXT).read_to_string().map_err(|err| err.to_string())
+}
+
 /// Refuses `downloaded` unless it hashes to `sha256` (lowercase hex; an
 /// uppercase pin is accepted too). `name` says what was downloaded, for the
 /// message.
@@ -47,6 +61,19 @@ pub fn fetch_verified(name: &str, url: &str, sha256: &str) -> Result<Vec<u8>, St
     let bytes = download(url)?;
     verify(name, sha256, &bytes)?;
     Ok(bytes)
+}
+
+/// Writes a download that is a program, not an archive, to `path`, for the user
+/// to run.
+pub fn write_program(downloaded: &[u8], path: &Path) -> Result<(), String> {
+    let write = || {
+        path.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+        std::fs::write(path, downloaded)?;
+        #[cfg(unix)]
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        Ok(())
+    };
+    write().map_err(|error: std::io::Error| format!("couldn't write {}: {error}", path.display()))
 }
 
 #[cfg(test)]

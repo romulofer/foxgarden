@@ -35,7 +35,7 @@ fn an_install_replaces_the_copy_there_and_leaves_no_staging_folder() {
         let staging = Staging::new(dir.path(), "tool").unwrap();
         std::fs::create_dir(staging.path.join("tool-1")).unwrap();
         std::fs::write(staging.path.join("tool-1/new"), "").unwrap();
-        assert_eq!(staging.place("tool-1", dir.path()), Ok(dir.path().join("tool-1")));
+        assert_eq!(staging.place("tool-1", dir.path(), "tool-1"), Ok(dir.path().join("tool-1")));
     }
     assert!(dir.path().join("tool-1/new").exists());
     assert!(!dir.path().join("tool-1/old").exists());

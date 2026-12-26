@@ -5,8 +5,7 @@
 
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
-
-use ropey::Rope;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Identifies "which text is this?" for a cache key, without hashing the
 /// whole document to find out.
@@ -15,14 +14,13 @@ use ropey::Rope;
 /// tracks a revision that changes on every mutation, so an unchanged
 /// document is recognized by comparing two integers. The exception is a
 /// buffer built *inside* one frame from just-edited text (`shell::show`'s
-/// post-edit reshape), which has no revision of its own — that one falls
-/// back to hashing, which is affordable precisely because it only happens
-/// on frames where the user actually typed something, not on the idle
-/// blink frames the revision path exists to make free.
+/// post-edit reshape), which has no revision of its own: it gets a number no
+/// other text has, as the next frame knows it by the revision it has by then.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ContentKey {
     revision: u64,
-    edited_hash: u64,
+    /// 0 for the buffer itself.
+    edit: u64,
 }
 
 impl ContentKey {
@@ -30,30 +28,15 @@ impl ContentKey {
     pub fn revision(revision: u64) -> Self {
         Self {
             revision,
-            edited_hash: 0,
+            edit: 0,
         }
     }
 
-    /// For a within-frame edited copy of the buffer at `revision` — hashed
-    /// so it can't collide with the un-edited text at that same revision.
-    pub fn edited(revision: u64, buffer: &Rope) -> Self {
-        Self {
-            revision,
-            edited_hash: hash_rope_content(buffer) | 1,
-        }
+    /// For a within-frame edited copy of the buffer at `revision`.
+    pub fn edited(revision: u64) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self { revision, edit: NEXT.fetch_add(1, Ordering::Relaxed) }
     }
-}
-
-pub fn hash_rope_content(buffer: &Rope) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    // Hashes each chunk of the rope's own internal representation rather
-    // than `buffer.to_string()` first, so cache-checking (the common,
-    // nothing-changed case too) never pays for a whole-buffer string
-    // allocation just to throw it away.
-    for chunk in buffer.chunks() {
-        chunk.hash(&mut hasher);
-    }
-    hasher.finish()
 }
 
 pub fn hash_hidden(hidden: &[Range<usize>]) -> u64 {

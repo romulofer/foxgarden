@@ -17,6 +17,9 @@ pub struct CommandSpec {
     /// own cwd is never the right answer for a build.
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    /// With which it ends besides 0 where it did what it was asked to: a
+    /// formatter that also tells what it cannot put right.
+    pub fine_exit_codes: Vec<i32>,
 }
 
 impl CommandSpec {
@@ -26,7 +29,13 @@ impl CommandSpec {
             args: Vec::new(),
             cwd: cwd.into(),
             env: Vec::new(),
+            fine_exit_codes: Vec::new(),
         }
+    }
+
+    pub fn fine_exit_code(mut self, code: i32) -> Self {
+        self.fine_exit_codes.push(code);
+        self
     }
 
     pub fn arg(mut self, arg: impl Into<String>) -> Self {
@@ -79,6 +88,9 @@ pub struct RunSpec {
     pub env: Vec<(String, String)>,
     /// `None` means the project root.
     pub working_dir: Option<PathBuf>,
+    /// The source file the entry point is in, where that is known: a project's
+    /// modules may each have one of that name.
+    pub file: Option<PathBuf>,
 }
 
 impl RunSpec {

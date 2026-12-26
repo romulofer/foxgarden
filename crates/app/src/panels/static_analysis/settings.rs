@@ -1,25 +1,27 @@
 //! Settings > External Tools…: the paths of the analyzers, and installing and
-//! uninstalling them and the profilers.
+//! uninstalling them, the profilers and the debuggers.
 
-use fg_extension::{AnalyzerHandle, ProfilerHandle};
+use fg_extension::{AnalyzerHandle, ArchivedTool};
 use fg_i18n::{msg, t};
 
 use super::{ExternalToolPaths, StaticAnalysisState};
-use crate::profiler_state::ProfilerState;
+use crate::archived_tools::ArchivedTools;
 use crate::widgets::modal::show_modal;
 
 /// The dialog: one section per analyzer (a binary path field, a configuration
 /// field when the analyzer takes one, and an Install/Update row backed by
 /// `crate::tool_manager` when the extension says how to fetch it), then one per
-/// profiler. A tool doesn't have to already be on the user's
+/// profiler and debugger. A tool doesn't have to already be on the user's
 /// system for these fields to get filled in.
 pub fn show_settings(
     ui: &egui::Ui,
     state: &mut StaticAnalysisState,
     tools: &mut ExternalToolPaths,
     analyzers: &[AnalyzerHandle],
-    profiler_state: &mut ProfilerState,
-    profilers: &[ProfilerHandle],
+    manager: &mut ArchivedTools,
+    archived: &[ArchivedTool],
+    // One of `archived` may be running.
+    in_use: bool,
 ) {
     let outcome = show_modal(
         ui,
@@ -53,10 +55,10 @@ pub fn show_settings(
                 }
             }
 
-            for profiler in profilers {
+            for tool in archived {
                 ui.add_space(8.0);
-                ui.strong(profiler.display_name());
-                show_profiler_row(ui, state, profiler_state, profiler);
+                ui.strong(&tool.display_name);
+                show_archived_row(ui, state, manager, tool, in_use);
             }
 
             ui.separator();
@@ -70,7 +72,7 @@ pub fn show_settings(
     {
         state.settings_open = false;
     }
-    show_uninstall_confirm(ui, state, tools, analyzers, profiler_state, profilers);
+    show_uninstall_confirm(ui, state, tools, analyzers, manager, archived);
 }
 
 /// Asks whether to uninstall what its button was clicked on, and does so.
@@ -79,15 +81,15 @@ fn show_uninstall_confirm(
     state: &mut StaticAnalysisState,
     tools: &mut ExternalToolPaths,
     analyzers: &[AnalyzerHandle],
-    profiler_state: &mut ProfilerState,
-    profilers: &[ProfilerHandle],
+    manager: &mut ArchivedTools,
+    archived: &[ArchivedTool],
 ) {
     let Some(id) = state.confirm_uninstall.clone() else {
         return;
     };
     let analyzer = analyzers.iter().find(|analyzer| analyzer.id() == id);
-    let profiler = profilers.iter().find(|profiler| profiler.id() == id);
-    let name = analyzer.map(AnalyzerHandle::display_name).or(profiler.map(ProfilerHandle::display_name));
+    let archived = archived.iter().find(|tool| tool.id == id);
+    let name = analyzer.map(AnalyzerHandle::display_name).or(archived.map(|tool| tool.display_name.as_str()));
     let outcome = show_modal(ui, "external_tool_uninstall_confirm", name, |ui, name| {
         ui.heading(msg::uninstall_extension(name));
         ui.label(t().lsp.uninstall_body);
@@ -113,35 +115,35 @@ fn show_uninstall_confirm(
         let copies = state.tool_manager.installed_copies(install);
         tools.forget_installed(analyzer, &copies);
         state.tool_manager.remove(&id, copies);
-    } else if let Some(profiler) = profiler {
-        profiler_state.manager.remove(profiler);
+    } else if let Some(tool) = archived {
+        manager.remove(tool);
     }
 }
 
-/// Whether a profiler is installed, and its Install and Uninstall… buttons.
-fn show_profiler_row(ui: &mut egui::Ui, state: &mut StaticAnalysisState, profilers: &mut ProfilerState, profiler: &ProfilerHandle) {
-    let Some(install) = &profiler.contribution.install else {
-        ui.label(egui::RichText::new(msg::profiler_unavailable(profiler.display_name())).weak());
+/// Whether `tool` is installed, and its Install and Uninstall… buttons.
+fn show_archived_row(ui: &mut egui::Ui, state: &mut StaticAnalysisState, manager: &mut ArchivedTools, tool: &ArchivedTool, in_use: bool) {
+    let Some(install) = &tool.install else {
+        ui.label(egui::RichText::new(msg::profiler_unavailable(&tool.display_name)).weak());
         return;
     };
-    let is_installed = !profilers.manager.installed_copies(profiler).is_empty();
-    let is_current = profilers.manager.installed_launcher(profiler).is_some();
-    let is_free = !profilers.manager.installing() && !profilers.manager.removing() && !profilers.is_capturing();
+    let is_installed = !manager.installed_copies(tool).is_empty();
+    let is_current = manager.installed_launcher(tool).is_some();
+    let is_free = !manager.installing() && !manager.removing() && !in_use;
     ui.horizontal(|ui| {
         if is_current {
             ui.label(msg::installed_version(&install.version));
         } else if !is_installed {
             ui.label(egui::RichText::new(t().common.not_installed).weak());
         }
-        let label = match (profilers.manager.installing(), is_current) {
+        let label = match (manager.installing(), is_current) {
             (true, _) => t().install.installing,
             (false, true) => t().install.reinstall,
             (false, false) => t().install.install,
         };
         if ui.add_enabled(is_free, egui::Button::new(label)).clicked() {
-            profilers.manager.install(profiler.clone());
+            manager.install(tool.clone());
         }
-        show_uninstall(ui, state, profiler.id(), is_installed, is_free, profilers.manager.removing());
+        show_uninstall(ui, state, &tool.id, is_installed, is_free, manager.removing());
     });
 }
 

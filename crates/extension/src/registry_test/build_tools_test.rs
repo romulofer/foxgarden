@@ -185,8 +185,9 @@ pub(super) fn adapter(language_id: &str) -> DebugAdapterContribution {
     DebugAdapterContribution {
         language_id: language_id.to_string(),
         adapter_id: format!("{language_id}-dap"),
-        start: DebugAdapterStart::LanguageServer { command: format!("{language_id}.startDebugging"), arguments: Vec::new() },
+        start: DebugAdapterStart::LanguageServer { command: format!("{language_id}.startDebugging"), arguments: Vec::new(), projects: None },
         also_debugs: Vec::new(),
+        also_reads: Vec::new(),
         exception_filters: Vec::new(),
         pauses_by_class: false,
         known_exceptions: Vec::new(),
@@ -216,7 +217,7 @@ fn a_tools_programs_are_debugged_by_its_extensions_adapter_whose_owner_writes_th
                 ..Default::default()
             }
         }
-        fn debug_adapter_command(&self, adapter_id: &str, project_root: &Path) -> Option<Result<CommandSpec, String>> {
+        fn debug_adapter_command(&self, adapter_id: &str, project_root: &Path, _launcher: Option<&Path>) -> Option<Result<CommandSpec, String>> {
             (adapter_id == "elvish-dap").then(|| Ok(CommandSpec::new("elv-dap", project_root)))
         }
         fn debug_attach_arguments(&self, adapter_id: &str, attach: &DebugAttach) -> Option<String> {
@@ -242,7 +243,7 @@ fn a_tools_programs_are_debugged_by_its_extensions_adapter_whose_owner_writes_th
         .register(Box::new(FakeExtension::new("orcs", || Contributions { build_tools: vec![tool("smash", "smash")], ..Default::default() })))
         .unwrap();
     registry.register(Box::new(Launcher)).unwrap();
-    let attach = DebugAttach { host: "127.0.0.1".to_string(), port: 5005, source_roots: Vec::new() };
+    let attach = DebugAttach { host: "127.0.0.1".to_string(), port: 5005, project: None, source_roots: Vec::new() };
 
     assert_eq!(registry.debug_adapter_of("forge").unwrap().adapter_id, "elvish-dap");
     assert!(registry.debug_adapter_of("smash").is_none(), "no other extension's adapter knows what it runs");
@@ -253,9 +254,9 @@ fn a_tools_programs_are_debugged_by_its_extensions_adapter_whose_owner_writes_th
     let lost = ExceptionChoice { filters: Vec::new(), classes: vec!["lost".to_string()] };
     assert_eq!(registry.debug_exception_arguments("elvish-dap", &lost).as_deref(), Some("lost"));
     assert_eq!(registry.debug_exception_arguments("dwarvish-dap", &lost), None);
-    let command = registry.debug_adapter_command("elvish-dap", Path::new("/forge")).unwrap().unwrap();
+    let command = registry.debug_adapter_command("elvish-dap", Path::new("/forge"), None).unwrap().unwrap();
     assert_eq!((command.program.as_path(), command.cwd.as_path()), (Path::new("elv-dap"), Path::new("/forge")));
-    assert!(registry.debug_adapter_command("dwarvish-dap", Path::new("/forge")).is_none());
+    assert!(registry.debug_adapter_command("dwarvish-dap", Path::new("/forge"), None).is_none());
     assert_eq!(registry.debug_attach_arguments("elvish-dap", &attach).as_deref(), Some("{\"port\":5005}"));
     assert!(registry.debug_attach_arguments("other", &attach).is_none());
     let address = |answer: &str| registry.debug_adapter_address("elvish-dap", answer);
@@ -266,6 +267,28 @@ fn a_tools_programs_are_debugged_by_its_extensions_adapter_whose_owner_writes_th
         assert_eq!(address(unusable), None, "{unusable}");
     }
     assert_eq!(registry.debug_log_message("elvish-dap", "i is {i}"), "i is {i}", "unchanged unless it says otherwise");
+}
+
+/// An adapter may read several languages, and be a program to download, which is
+/// then listed with the profilers.
+#[test]
+fn a_downloaded_debug_adapter_is_a_tool_and_reads_each_of_its_languages() {
+    let mut registry = Registry::new();
+    let extension = FakeExtension::new("elves", || {
+        let tool = crate::ArchivedTool { id: "elf-debug".to_string(), display_name: "Elf Debug".to_string(), install: None };
+        let adapter = DebugAdapterContribution {
+            also_reads: vec!["dwarvish".to_string()],
+            also_debugs: vec!["orcish".to_string()],
+            start: crate::DebugAdapterStart::Server { tool },
+            ..adapter("elvish")
+        };
+        Contributions { languages: vec![lang("elvish", &["elf"]), lang("dwarvish", &["dwf"]), lang("orcish", &["orc"])], debug_adapters: vec![adapter], ..Default::default() }
+    });
+    registry.register(Box::new(extension)).unwrap();
+    let known = |id: &str| (registry.is_debuggable(id), registry.is_read_by_debugger(id));
+    assert_eq!([known("elvish"), known("dwarvish"), known("orcish"), known("other")], [(true, true), (true, true), (true, false), (false, false)]);
+    let tools: Vec<String> = registry.archived_tools().into_iter().map(|tool| tool.id).collect();
+    assert_eq!(tools, ["elf-debug"]);
 }
 
 fn runtime_setting() -> Contributions {

@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::{
+    ScriptInterpreters, script_interpreter,
     AnalyzerContribution, AnalyzerHandle, BuildToolContribution, BuildToolHandle, DebugAdapterContribution,
     DebugAttach, Extension, ExtensionHandle, ExtensionManifest, GrammarContribution, InstalledRuntime, LanguageId,
     LanguageIndex, LanguageServerContribution, ProfilerContribution, ProfilerHandle, ProjectRelease,
@@ -77,6 +78,7 @@ pub struct Registry {
     scaffolds: Vec<(ScaffoldContribution, usize)>,
     /// Languages at least one extension finds HTTP routes in, each once.
     http_route_languages: Vec<LanguageId>,
+    script_interpreters: Vec<ScriptInterpreters>,
     type_library_languages: Vec<LanguageId>,
     type_library_files: Vec<String>,
     free_member_languages: Vec<LanguageId>,
@@ -148,6 +150,7 @@ impl Registry {
         Some(Ok(ResolvedServerStart {
             binary,
             args: server.args.clone(),
+            env: Vec::new(),
             initialization_options: server.initialization_options.clone(),
             restart_key: String::new(),
         }))
@@ -214,6 +217,16 @@ impl Registry {
             })
     }
 
+    /// The language of the file at `path`, which holds `source`: by its name,
+    /// else, where that has no extension, by its `#!` line.
+    pub fn language_of(&self, path: &Path, source: &str) -> Option<&RegisteredLanguage> {
+        self.language_for_path(path).or_else(|| {
+            let interpreter = script_interpreter(source).filter(|_| path.extension().is_none())?;
+            let known = self.script_interpreters.iter().find(|known| known.names.iter().any(|name| name == interpreter))?;
+            self.languages.get(&known.language_id)
+        })
+    }
+
     /// Whether any extension finds HTTP routes in `language_id` — what
     /// decides which files a project-wide route scan parses at all.
     pub fn has_http_routes(&self, language_id: &str) -> bool {
@@ -246,14 +259,13 @@ impl Registry {
     /// Whether any extension can debug `language_id` — what decides which
     /// files get a breakpoint gutter.
     pub fn is_debuggable(&self, language_id: &str) -> bool {
-        self.is_read_by_debugger(language_id)
-            || self.debug_adapters.iter().any(|(adapter, _)| adapter.also_debugs.iter().any(|id| id == language_id))
+        self.debug_adapters.iter().any(|(adapter, _)| adapter.debugs(language_id))
     }
 
     /// Whether a debug adapter reads `language_id` itself, and so evaluates
     /// expressions in it: what a condition or a log point takes.
     pub fn is_read_by_debugger(&self, language_id: &str) -> bool {
-        self.debug_adapters.iter().any(|(adapter, _)| adapter.language_id == language_id)
+        self.debug_adapters.iter().any(|(adapter, _)| adapter.reads(language_id))
     }
 
     /// Every save action, in registration order: what Settings lists.
@@ -295,6 +307,11 @@ impl Registry {
             .iter()
             .filter(|extension| extension.capabilities().contains(&crate::Capability::ProcessExec))
             .find_map(|extension| extension.formatter(language_id, project_root, file))
+    }
+
+    /// Whether some linter reads its configuration from `file`.
+    pub fn is_linter_config(&self, file: &Path) -> bool {
+        self.extensions.iter().any(|extension| extension.is_linter_config(file))
     }
 
     /// What the project at `project_root` checks `file` with, by every extension
@@ -340,9 +357,16 @@ impl Registry {
 
     /// The process of `adapter_id` for the project at `project_root`, from the
     /// extension that owns it.
-    pub fn debug_adapter_command(&self, adapter_id: &str, project_root: &Path) -> Option<Result<crate::CommandSpec, String>> {
+    pub fn debug_adapter_command(&self, adapter_id: &str, project_root: &Path, launcher: Option<&Path>) -> Option<Result<crate::CommandSpec, String>> {
         let (_, owner) = self.debug_adapters.iter().find(|(adapter, _)| adapter.adapter_id == adapter_id)?;
-        self.extensions[*owner].debug_adapter_command(adapter_id, project_root)
+        self.extensions[*owner].debug_adapter_command(adapter_id, project_root, launcher)
+    }
+
+    /// What the language server that runs `adapter_id` calls the project `file` is
+    /// in, by its `answer`, according to the extension that owns the adapter.
+    pub fn debug_project_of(&self, adapter_id: &str, answer: &str, file: &Path) -> Option<String> {
+        let (_, owner) = self.debug_adapters.iter().find(|(adapter, _)| adapter.adapter_id == adapter_id)?;
+        self.extensions[*owner].debug_project_of(adapter_id, answer, file)
     }
 
     /// Where `adapter_id` listens, by the `answer` to the command that starts
@@ -369,6 +393,13 @@ impl Registry {
     pub fn debug_exception_settings(&self, adapter_id: &str, chosen: &crate::ExceptionChoice) -> Option<crate::ServerCommand> {
         let (_, owner) = self.debug_adapters.iter().find(|(adapter, _)| adapter.adapter_id == adapter_id)?;
         self.extensions[*owner].debug_exception_settings(adapter_id, chosen)
+    }
+
+    /// What that server is told for `adapter_id` to list `static` fields too, or
+    /// no longer.
+    pub fn debug_static_settings(&self, adapter_id: &str, chosen: &crate::ExceptionChoice, shown: bool) -> Option<crate::ServerCommand> {
+        let (_, owner) = self.debug_adapters.iter().find(|(adapter, _)| adapter.adapter_id == adapter_id)?;
+        self.extensions[*owner].debug_static_settings(adapter_id, chosen, shown)
     }
 
     /// The arguments of `setExceptionBreakpoints` that have `adapter_id` pause
@@ -425,6 +456,14 @@ impl Registry {
             .iter()
             .map(|(analyzer, idx)| AnalyzerHandle::new(analyzer.clone(), self.extensions[*idx].clone()))
             .collect()
+    }
+
+    /// Every program the editor downloads for an extension's own use: the
+    /// profilers and the debug adapters.
+    pub fn archived_tools(&self) -> Vec<crate::ArchivedTool> {
+        let profilers = self.profilers.iter().map(|(profiler, _)| profiler.archived_tool());
+        let adapters = self.debug_adapters.iter().filter_map(|(adapter, _)| adapter.archived_tool().cloned());
+        profilers.chain(adapters).collect()
     }
 
     /// Every registered profiler, in registration order.
@@ -517,6 +556,32 @@ impl Registry {
                 .file_task(project_root, file)
                 .map(|task| crate::ProjectTaskHandle::new(task, extension.clone()))
         })
+    }
+
+    /// The task that a ▶ on `target` in `file` runs, of the first extension that
+    /// has one ([`crate::Extension::target_task`]). A task is only its own
+    /// extension's to run, `extension_id`.
+    pub fn target_task(
+        &self,
+        project_root: &Path,
+        file: &Path,
+        target: &crate::RunTarget,
+        extension_id: &str,
+    ) -> Option<crate::ProjectTaskHandle> {
+        self.extensions
+            .iter()
+            .zip(&self.manifests)
+            .filter(|(_, manifest)| target.kind != crate::RunKind::Task || manifest.id == extension_id)
+            .find_map(|(extension, _)| {
+                let task = extension.target_task(project_root, file, target)?;
+                Some(crate::ProjectTaskHandle::new(task, extension.clone()))
+            })
+    }
+
+    /// `command` as the project's settings have it run
+    /// ([`crate::Extension::with_project_settings`]).
+    pub fn with_project_settings(&self, project_root: &Path, command: crate::CommandSpec) -> crate::CommandSpec {
+        self.extensions.iter().fold(command, |command, extension| extension.with_project_settings(project_root, command))
     }
 
     /// Every registered build tool, in registration order — what a UI that

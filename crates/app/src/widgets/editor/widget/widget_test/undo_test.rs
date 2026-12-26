@@ -60,3 +60,25 @@ fn a_pane_that_never_showed_the_path_records_nothing() {
     assert!(text_area::peek_caret(&ctx, editor_id(&doc.path, 0)).is_some());
     assert!(text_area::peek_caret(&ctx, editor_id(&doc.path, 1)).is_none());
 }
+
+/// Formatting changes how the file is indented, and undoing it changes that
+/// back: the next Tab has to fit the code there is.
+#[test]
+fn an_undo_brings_the_indentation_back() {
+    let wide = "class A {\n    int x;\n    int y;\n}\n";
+    let narrow = "class A {\n  int x;\n  int y;\n}\n";
+    let (_dir, mut doc) = open_fixture(wide, "A.java");
+    let mut parser = parsed(Language::Java, wide);
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    frame(&ctx, &mut doc, &mut parser, Vec::new());
+    record_undo_step(&ctx, &doc.path, wide);
+    doc.buffer.replace(Rope::from_str(narrow));
+    doc.detected_indent = fg_core::detect_indent(narrow);
+    frame(&ctx, &mut doc, &mut parser, Vec::new());
+    assert_eq!(doc.detected_indent.map(|indent| indent.width), Some(2));
+
+    frame(&ctx, &mut doc, &mut parser, vec![command_key_event(egui::Key::Z)]);
+    assert_eq!(doc.buffer.to_string(), wide);
+    assert_eq!(doc.detected_indent.map(|indent| indent.width), Some(4));
+}

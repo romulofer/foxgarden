@@ -158,6 +158,8 @@ pub struct Menu {
     pub fix_all_linter_problems: &'static str,
     /// Why such a fix was not applied.
     pub fix_no_longer_fits: &'static str,
+    /// In the quick fixes, while a library is searched for.
+    pub searching_library: &'static str,
     pub language: &'static str,
     /// Settings > Accessibility… — the low-vision settings dialog
     /// (`panels::menu_bar::show_accessibility_settings`).
@@ -427,7 +429,7 @@ pub struct RunConfigs {
     pub task_hint: &'static str,
     /// Nothing named: every test, also as a new configuration's name.
     pub all_tests: &'static str,
-    /// Lists the tests of the open files.
+    /// Lists the tests of the open files, or the project's tasks.
     pub choose_tests: &'static str,
     pub no_tests_open: &'static str,
     pub duplicate: &'static str,

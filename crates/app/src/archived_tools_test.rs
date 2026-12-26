@@ -1,11 +1,12 @@
 use super::*;
 
-fn install(archive: ArchiveKind) -> ProfilerInstall {
-    ProfilerInstall {
+fn install(archive: ArchiveKind) -> ArchiveInstall {
+    ArchiveInstall {
         version: "1.0".to_string(),
         download_url: "https://example.invalid/prof.tar.gz".to_string(),
         sha256: String::new(),
         archive,
+        top_folder: "prof-1.0".to_string(),
         dir_name: "prof-1.0".to_string(),
         launcher: "bin/launch".to_string(),
     }
@@ -74,7 +75,7 @@ fn extract_and_locate_reads_a_zip_when_the_extension_says_zip() {
 
 #[test]
 fn state_starts_idle() {
-    let state = ProfilerManagerState::default();
+    let state = ArchivedTools::default();
     assert!(!state.installing());
 }
 
@@ -91,4 +92,12 @@ fn an_install_replaces_the_version_before_it() {
     let copies = copies_in(dir.path(), &install(ArchiveKind::TarGz));
     assert_eq!(copies, [dir.path().join("prof-1.0")]);
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2, "and nothing else goes or stays");
+}
+
+#[test]
+fn a_folder_without_a_version_gets_one_when_installed() {
+    let dir = test_support::tempdir();
+    let unversioned = ArchiveInstall { top_folder: "prof".to_string(), ..install(ArchiveKind::TarGz) };
+    let launcher = unpack(&unversioned, dir.path(), &tarball(&[("prof/bin/launch", b"#!/bin/sh\n")])).unwrap();
+    assert_eq!(launcher, dir.path().join("prof-1.0").join("bin/launch"));
 }

@@ -75,6 +75,8 @@ pub struct Document {
     /// The user asked for the file to be formatted, or saved it with
     /// `SaveOptions::format_on_save` on; the app starts the formatter.
     pub format_request: Option<FormatRequest>,
+    /// By linter, what mends all it can of the file (`fg_extension::Linter::fix_all`).
+    pub lint_fixers: Vec<(String, fg_extension::CommandSpec)>,
     /// Per-line added/removed/modified marks from an externally-run `git
     /// diff` (`fg_core::git_diff_hunks`, `PLAN.md` Track 9 Phase 1) — a
     /// batch result refreshed wholesale on open/save/reload, the same
@@ -110,6 +112,9 @@ pub struct Document {
     /// `zen_mode`. Blocks every edit path in `widgets::editor::show`, not
     /// just direct typing; see that function's `strip_mutating_events`.
     pub read_only: bool,
+    /// Whether a line of it is one that a debugger could pause at, as far as the
+    /// text goes: not in what a server decompiled.
+    pub takes_breakpoints: bool,
     /// The `syntax::FoldRange::marker_line`s currently collapsed — session-
     /// only, same as `read_only` (a fresh open always starts fully
     /// expanded). Membership, not the ranges themselves: `syntax::
@@ -159,10 +164,6 @@ impl Document {
     /// normally with `language: None`, exactly as an unrecognized
     /// extension always did.
     pub fn open(path: PathBuf, languages: &Registry) -> Result<Self, OpenDocumentError> {
-        let language = languages
-            .language_for_path(&path)
-            .map(|registered| Language::new(registered.static_id));
-
         // The side panel lets any file in the tree be clicked — including
         // build artifacts (`target/*.class`, jars) and binary assets, since
         // there's no ignore list — and doesn't guess from the extension
@@ -182,6 +183,7 @@ impl Document {
             Ok(contents) => contents,
             Err(e) => return Err(OpenDocumentError::Io(path, e)),
         };
+        let language = languages.language_of(&path, &contents).map(|registered| Language::new(registered.static_id));
         let buffer = Rope::from_str(&contents);
         let saved_buffer = buffer.clone();
         let detected_indent = crate::detect_indent(&contents);
@@ -200,11 +202,13 @@ impl Document {
             lsp_sync_pending: false,
             lsp_save_pending: false,
             format_request: None,
+            lint_fixers: Vec::new(),
             diff_hunks: Vec::new(),
             blame: Vec::new(),
             extra_selections: Vec::new(),
             detected_indent,
             read_only: false,
+            takes_breakpoints: true,
             folded_lines: HashSet::new(),
             coverage_lines: Vec::new(),
             breakpoints: crate::Breakpoints::new(),
@@ -300,13 +304,16 @@ pub struct OfferedFix {
 }
 
 /// Why a file is to be formatted (`Document::format_request`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormatRequest {
     /// The user asked for it: what comes of it stays unsaved, and why nothing
     /// does is told.
     Asked,
-    /// The same for these lines alone, 0-based and both included.
-    Selection { first_line: usize, last_line: usize },
+    /// The same for these lines alone: the first and the last of each part,
+    /// 0-based, in their order and apart from one another.
+    Selection(Vec<(usize, usize)>),
+    /// Not laid out, but mended by a linter (`Document::lint_fixers`).
+    Fixes(fg_extension::CommandSpec),
     /// It was just saved.
     Saved,
 }

@@ -171,7 +171,12 @@ fn missing(tree: &Tree, text: &str, language: Language, path: &Path, names: &All
         let name = &text[used.range.clone()];
         let (is_missing, is_a_function) = *told.entry(name).or_insert_with(|| {
             let is_known = site.has(name) || is_in_reach(name, &site, &whole, &project, &**library);
-            if is_known { (false, false) } else { names.types_to_import(name, language, &site) }
+            if is_known {
+                return (false, false);
+            }
+            let (is_missing, is_a_function) = names.types_to_import(name, language, &site);
+            let of_package = || if site.package.is_empty() { name.to_string() } else { format!("{}.{name}", site.package) };
+            (is_missing && !syntax::is_made_by_the_build(path, language, &of_package()), is_a_function)
         });
         if !is_missing || (used.is_called && is_a_function) {
             continue;

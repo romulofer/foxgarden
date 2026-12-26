@@ -99,16 +99,11 @@ impl Drop for KeyboardStash {
 /// Undo/redo shortcuts, pastes and IME commits — edits whose text was not
 /// typed one character at a time.
 pub(super) fn is_restoring_or_pasting_event(event: &Event) -> bool {
-    match event {
-        Event::Key {
-            key: Key::Z | Key::Y,
-            pressed: true,
-            modifiers,
-            ..
-        } => modifiers.command,
-        Event::Paste(_) | Event::Ime(_) => true,
-        _ => false,
-    }
+    is_undo_or_redo(event) || matches!(event, Event::Paste(_) | Event::Ime(_))
+}
+
+pub(super) fn is_undo_or_redo(event: &Event) -> bool {
+    matches!(event, Event::Key { key: Key::Z | Key::Y, pressed: true, modifiers, .. } if modifiers.command)
 }
 
 fn is_keyboard_event(event: &Event) -> bool {

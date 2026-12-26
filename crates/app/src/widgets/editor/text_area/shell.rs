@@ -19,6 +19,7 @@ use std::ops::Range;
 
 use egui::{Color32, FontId, Id};
 use ropey::Rope;
+use super::edited_rope::edited_rope;
 use super::input::{BlockSelection, Caret, LineIndex, clamp_out_of_hidden, column_of};
 use super::render::{
     ContentKey, HighlightSpan, TextAreaOutput, cached_row_counts, layout_visible, layout_visible_wrapped, paint_rows,
@@ -291,7 +292,7 @@ pub fn show(
     // one if an event just produced one, else the original — is what both
     // painting and the IME anchor rect below need to agree on, so it's
     // resolved once rather than re-derived at each call site.
-    let post_buffer = new_text.as_ref().map(|t| Rope::from_str(t));
+    let post_buffer = new_text.as_ref().map(|new| edited_rope(buffer, text, new, &syntax::diff_edit(text, new)));
     let (final_out, final_buffer): (TextAreaOutput, &Rope) = match &post_buffer {
         Some(post_buffer) => {
             // The same *logical lines* `pre` already shaped, re-derived from
@@ -402,7 +403,7 @@ pub fn show(
             // it is *not* the text `content` names — see `ContentKey::
             // edited`, which keeps the two from sharing a cache entry.
             let final_content = match &post_buffer {
-                Some(edited) => ContentKey::edited(content_revision, edited),
+                Some(_) => ContentKey::edited(content_revision),
                 None => content,
             };
             let counts = cached_row_counts(ui, id, final_content, &font_id, wrap_width, hidden, total_lines);

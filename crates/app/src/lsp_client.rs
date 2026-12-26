@@ -265,10 +265,18 @@ impl LspSession {
     ///
     /// `settings` is what its `workspace/configuration` requests are answered
     /// from, an object by section or `null`.
-    pub fn spawn(binary: &Path, args: &[String], cwd: Option<&Path>, settings: Value, wake: Waker) -> std::io::Result<Self> {
+    pub fn spawn(
+        binary: &Path,
+        args: &[String],
+        env: &[(String, String)],
+        cwd: Option<&Path>,
+        settings: Value,
+        wake: Waker,
+    ) -> std::io::Result<Self> {
         let mut command = Command::new(binary);
         command
             .args(args)
+            .envs(env.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());

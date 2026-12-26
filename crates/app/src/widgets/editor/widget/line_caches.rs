@@ -72,7 +72,8 @@ struct CachedMainEntries {
     entries: Arc<Vec<syntax::RunMarker>>,
 }
 
-/// Cache-checking wrapper around `syntax::main_entries`, keyed on the
+/// Cache-checking wrapper around `syntax::main_entries` and
+/// `syntax::task_markers`, keyed on the
 /// buffer revision alone — same shape and same reason as
 /// `foldable_ranges_for` above: it's a whole-tree walk, its answer only
 /// changes when the text does, and it's read on every frame the gutter is
@@ -95,12 +96,13 @@ pub(super) fn main_entries_for(
 
     // The path, not the text, says what a file compiles into (a Kotlin
     // top-level `main` in `Main.kt` is `MainKt`) and what to run.
-    let entries = parser
+    let mut entries = parser
         .and_then(|p| {
             p.tree()
                 .map(|tree| syntax::main_entries(tree, source, p.language(), path))
         })
         .unwrap_or_default();
+    entries.extend(syntax::task_markers(source, path));
     let entries = Arc::new(entries);
     ui.ctx().data_mut(|d| {
         d.insert_temp(

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use super::LanguageId;
+use crate::ArchivedTool;
 use crate::tooling::{LocalizedText, RunSpec};
 
 /// A debugger for one language. It debugs what the build tools of the extension
@@ -19,6 +20,8 @@ pub struct DebugAdapterContribution {
     /// with breakpoints, and evaluates no expression of theirs, so they have no
     /// conditions and no log points.
     pub also_debugs: Vec<LanguageId>,
+    /// Further languages that it reads as it does `language_id`.
+    pub also_reads: Vec<LanguageId>,
     /// The exceptions it can pause on, for the user to choose from.
     pub exception_filters: Vec<ExceptionFilter>,
     /// Whether it can pause on the exceptions of chosen classes alone
@@ -28,6 +31,26 @@ pub struct DebugAdapterContribution {
     /// ([`Extension::declared_types`]) and those of its libraries
     /// ([`Extension::type_library`]).
     pub known_exceptions: Vec<String>,
+}
+
+impl DebugAdapterContribution {
+    /// Whether it reads files in `language_id`, and so evaluates expressions there.
+    pub fn reads(&self, language_id: &str) -> bool {
+        self.language_id == language_id || self.also_reads.iter().any(|id| id == language_id)
+    }
+
+    /// Whether a program of its can be paused in a file in `language_id`.
+    pub fn debugs(&self, language_id: &str) -> bool {
+        self.reads(language_id) || self.also_debugs.iter().any(|id| id == language_id)
+    }
+
+    /// What has to be downloaded for it.
+    pub fn archived_tool(&self) -> Option<&ArchivedTool> {
+        match &self.start {
+            DebugAdapterStart::Server { tool } => Some(tool),
+            DebugAdapterStart::LanguageServer { .. } | DebugAdapterStart::Process { .. } => None,
+        }
+    }
 }
 
 /// The exceptions the user has a debug adapter pause on.
@@ -72,13 +95,29 @@ pub enum DebugAdapterStart {
         command: String,
         /// Unparsed JSON, one for each argument.
         arguments: Vec<String>,
+        /// What it is asked for the names of its projects, where the adapter may
+        /// need the program's ([`Extension::debug_project_of`]).
+        projects: Option<crate::ServerCommand>,
     },
+    /// A process of its own ([`Extension::debug_adapter_command`]) that takes a
+    /// session for each connection, and is installed from the archive of `tool`.
+    /// It says where it listens in a line of its output
+    /// ([`Extension::debug_adapter_address`]). It connects to the program, which
+    /// listens too: once there, that connects to the editor and says where, in one
+    /// JSON object (`port`, `name`), and waits. It may ask for further sessions
+    /// (DAP's `startDebugging`).
+    Server { tool: ArchivedTool },
     /// A process of its own ([`Extension::debug_adapter_command`]) that speaks
     /// DAP on its standard input and output, one for each session.
     Process {
         /// The event whose body's `port` is where the adapter waits for the
         /// program to connect.
         waiting_event: String,
+        /// The event it tells of a program with that the debugged one started: its
+        /// body is what to attach with, and `connect.port` there is where the
+        /// adapter takes the session for it. The program itself connects where the
+        /// first one did.
+        child_event: Option<String>,
         /// How the user installs it (`pip install debugpy`), told when it does
         /// not start.
         install: String,
@@ -103,6 +142,8 @@ pub enum DebugTarget<'a> {
     Tests(&'a str),
     /// All of the project's tests, as [`BuildTask::Test`] runs them.
     AllTests,
+    /// The build tool with these arguments, as [`Extension::task_command`] runs it.
+    Task(&'a [String]),
 }
 
 /// Where a debug adapter reaches a program that is waiting for it. One that
@@ -115,4 +156,7 @@ pub struct DebugAttach {
     /// Folders where the adapter finds the names of
     /// [`Extension::debug_source_names`], for the files it does not read.
     pub source_roots: Vec<PathBuf>,
+    /// What the adapter's language server calls the project that the debugged
+    /// program is of (`Extension::debug_project_of`), where that is known.
+    pub project: Option<String>,
 }

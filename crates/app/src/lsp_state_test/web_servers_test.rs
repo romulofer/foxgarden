@@ -352,3 +352,31 @@ fn a_real_json_server_knows_the_schemas_of_the_files_the_extension_names() {
     let problems = json_problems(dir.path(), "package.json", "{ \"name\": 1 }");
     assert_eq!(problems, [(Severity::Warning, "1".to_string())]);
 }
+
+/// `json.schemas` of the project's own `.vscode/settings.json`.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an npm install of the web language servers; set FOXGARDEN_NODE_MODULES and run with --ignored"]
+fn a_real_json_server_checks_a_file_against_the_schema_the_project_names() {
+    let dir = project_with_node_modules();
+    test_support::write_file(dir.path(), "schemas/my app.json", SCHEMA);
+    let own = r#"{ "json.schemas": [{ "fileMatch": ["conf/*.json"], "url": "./schemas/my app.json" }] }"#;
+    test_support::write_file(dir.path(), ".vscode/settings.json", own);
+    let problems = json_problems(dir.path(), "conf/app.json", "{ \"port\": \"80\" }\n");
+    assert_eq!(problems, [(Severity::Warning, "\"80\"".to_string())]);
+}
+
+/// A schema that cannot be downloaded is no mark; one of the project's own that
+/// is missing is.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs an npm install of the web language servers; set FOXGARDEN_NODE_MODULES and run with --ignored"]
+fn a_real_json_servers_failed_download_is_not_marked() {
+    test_support::install_grammars();
+    let dir = project_with_node_modules();
+    let unreachable = "{ \"$schema\": \"http://127.0.0.1:9/x.json\", }\n";
+    let problems = json_problems(dir.path(), "a.json", unreachable);
+    assert!(problems.iter().all(|(_, text)| !text.contains("schema") && !text.contains("127")), "{problems:?}");
+    let missing = json_problems(dir.path(), "b.json", "{ \"$schema\": \"./gone.json\" }\n");
+    assert_eq!(missing.len(), 1, "{missing:?}");
+}

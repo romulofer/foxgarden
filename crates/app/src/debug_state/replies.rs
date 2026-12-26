@@ -88,14 +88,16 @@ fn virtual_document_path(uri: &str, registry: &Registry) -> Option<PathBuf> {
 /// "Static Variables" scope this way, matching the real `vscode-java-debug`
 /// extension's own "Locals panel skips expensive scopes" behavior) — a
 /// static-fields dump is rarely what "local variables" means to a user
-/// stepping through code, and can legitimately be large.
+/// stepping through code, and can legitimately be large. One that says where in
+/// the source it is (js-debug's "Module", but not its "Global") holds the
+/// variables written there, however many the adapter fears there are.
 pub(super) fn parse_scopes(body: &Value) -> Vec<(String, i64)> {
     let Some(scopes) = body.get("scopes").and_then(Value::as_array) else {
         return Vec::new();
     };
     scopes
         .iter()
-        .filter(|scope| !scope.get("expensive").and_then(Value::as_bool).unwrap_or(false))
+        .filter(|scope| !scope.get("expensive").and_then(Value::as_bool).unwrap_or(false) || scope.get("line").is_some())
         .filter_map(|scope| {
             let name = scope.get("name")?.as_str()?.to_string();
             let variables_reference = scope.get("variablesReference")?.as_i64()?;

@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
 
 use fg_core::Language;
-use fg_extension::DebugVariablePath;
+use fg_extension::{DebugVariablePath, DebugVariableStart};
 use serde_json::json;
 
 use super::Thrown;
 use super::attaching::CLOSED;
 use super::evaluation::{Completing, Completions, Evaluated, EvaluatedFor, Evaluation, last_line, names_in};
 use super::replies::{parse_completions, parse_evaluated};
+use super::statics::Statics;
 use super::variables::{Children, VarFetch};
 use crate::dap_client::DapSession;
 
@@ -47,6 +48,8 @@ pub(super) struct PausedFrame {
     /// What no scope lists, by the expression that gives it (`load`); `None`
     /// until its turn has come and it is there.
     pub(super) looked_up: HashMap<String, Option<Evaluated>>,
+    /// The `static` fields of the class the selected frame's code is in.
+    pub(super) statics: Statics,
     /// The expression being typed, up to the caret and after it, whose
     /// completions are still to be asked for.
     pub(super) to_complete: Option<(String, String)>,
@@ -73,6 +76,7 @@ impl PausedFrame {
             asked: None,
             evaluating: None,
             looked_up: HashMap::new(),
+            statics: Statics::default(),
             to_complete: None,
             completing: None,
             completions: None,
@@ -87,6 +91,7 @@ impl PausedFrame {
     /// until all it was asked for before is over.
     pub(super) fn is_asking(&self, var_fetch: &VarFetch) -> bool {
         self.evaluating.is_some()
+            || self.statics.is_asking()
             || self.thrown.as_ref().is_some_and(|thrown| thrown.rx.is_some())
             || self.completing.is_some()
             || !matches!(var_fetch, VarFetch::Idle)
@@ -169,22 +174,38 @@ impl PausedFrame {
     /// `runs_code`, the value of a lazy one is asked for too.
     pub(super) fn find_variable(&self, path: &DebugVariablePath, language: Language, wanted: &mut Wanted, runs_code: bool) -> Option<Found> {
         let (first, fields) = path.steps.split_first()?;
-        let mut variable = if path.is_evaluated {
-            let expression = first.names.first()?;
-            match self.looked_up.get(expression) {
-                Some(Some(value)) => value.as_ref().ok()?,
-                is_wanted => {
-                    wanted.expression = is_wanted.is_none().then(|| expression.clone());
-                    return Some(Found::Loading(None));
+        let listed = self.variables.iter().flat_map(|group| &group.variables);
+        if named(listed.clone(), &first.unless_beside).is_some() {
+            return None;
+        }
+        let mut variable = match path.start {
+            DebugVariableStart::Listed => named(listed, &first.names)?,
+            DebugVariableStart::Evaluated => {
+                let expression = first.names.first()?;
+                match self.looked_up.get(expression) {
+                    Some(Some(value)) => value.as_ref().ok()?,
+                    is_wanted => {
+                        wanted.expression = is_wanted.is_none().then(|| expression.clone());
+                        return Some(Found::Loading(None));
+                    }
                 }
             }
-        } else {
-            named(self.variables.iter().flat_map(|group| &group.variables), &first.names)?
+            // Which class that is, and of which object, the variables tell.
+            DebugVariableStart::Static if !self.variables_fetched => return Some(Found::Loading(None)),
+            DebugVariableStart::Static => match &self.statics {
+                Statics::Known(fields) => named(fields, &first.names)?,
+                _ => {
+                    wanted.statics = true;
+                    return Some(Found::Loading(None));
+                }
+            },
         };
         let mut written = &first.written;
         let mut fields = fields.iter();
         loop {
             let shown = |variable: &VariableEntry| VariableEntry { name: written.clone(), ..variable.clone() };
+            let held = syntax::debug_held_field(&variable.kind, language).filter(|_| variable.reference != 0);
+            let runs_code = runs_code || held.as_ref().is_some_and(|held| held.is_plain);
             if variable.lazy {
                 match self.children.get(&variable.reference) {
                     Some(value) if !value.entries.is_empty() => variable = &value.entries[0],
@@ -196,6 +217,13 @@ impl PausedFrame {
                     _ => return Some(Found::Variable(shown(variable))),
                 }
             }
+            if let Some(held) = held {
+                match self.children_of(variable, wanted) {
+                    Some(children) => variable = children.iter().find(|child| child.name == held.name)?,
+                    None => return Some(Found::Loading(None)),
+                }
+                continue;
+            }
             let Some(field) = fields.next() else { return Some(Found::Variable(shown(variable))) };
             if fields.len() == 0
                 && let Some(kind) = syntax::debug_element_count(language, &variable.kind, variable.indexed, &field.written)
@@ -206,19 +234,24 @@ impl PausedFrame {
             if variable.reference == 0 {
                 return None;
             }
-            let children = self.children.get(&variable.reference);
-            if children.is_none() {
-                wanted.variables.push(variable.clone());
-            }
-            let Some(children) = children.filter(|children| !children.is_loading()) else {
+            let Some(children) = self.children_of(variable, wanted) else {
                 return Some(Found::Loading(Some(shown(variable))));
             };
-            if field.unless_beside.as_ref().is_some_and(|other| children.entries.iter().any(|child| child.name == *other)) {
+            if named(children, &field.unless_beside).is_some() {
                 return None;
             }
-            variable = named(&children.entries, &field.names)?;
+            variable = named(children, &field.names)?;
             written = &field.written;
         }
+    }
+
+    /// What `variable` holds; `None` until that is there, asked for in `wanted`.
+    fn children_of(&self, variable: &VariableEntry, wanted: &mut Wanted) -> Option<&[VariableEntry]> {
+        let children = self.children.get(&variable.reference);
+        if children.is_none() {
+            wanted.variables.push(variable.clone());
+        }
+        children.filter(|children| !children.is_loading()).map(|children| children.entries.as_slice())
     }
 
     /// What `expression` comes to in a frame whose language the adapter does not
@@ -348,6 +381,8 @@ pub struct StackFrameSummary {
 /// real `variables` response fetched for it (`PLAN.md` Track 23 Phase 3).
 pub struct VariableGroup {
     pub name: String,
+    /// What to ask for its variables with.
+    pub reference: i64,
     pub variables: Vec<VariableEntry>,
 }
 
@@ -389,6 +424,8 @@ pub struct Wanted {
     pub variables: Vec<VariableEntry>,
     /// What to evaluate, for a variable that no scope lists.
     pub expression: Option<String>,
+    /// The `static` fields of the class the frame's code is in.
+    pub statics: bool,
 }
 
 /// The first of `variables` called one of `names`, in the order of these.

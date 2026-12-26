@@ -42,6 +42,11 @@ pub fn abbreviation(tree: &Tree, source: &str, language: Language, byte: usize) 
         .find_map(|extension| extension.abbreviation(language.id(), tree, source, byte))
 }
 
+/// What the completion item accepted right before `byte` needs behind it.
+pub fn completion_tail(source: &str, language: Language, byte: usize) -> Option<&'static str> {
+    providers().extensions.iter().find_map(|extension| extension.completion_tail(language.id(), source, byte))
+}
+
 /// The quotes the attribute whose `=` was just typed before `byte` takes.
 pub fn attribute_quotes(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<AttributeQuotes> {
     providers()

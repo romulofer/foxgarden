@@ -66,6 +66,8 @@ fn tracked_with_offers(offers: Vec<Offer>) -> CodeActionGutter {
             selected: 0,
             name: None,
             is_looking: false,
+            searching: None,
+            notice: None,
         }),
         confirmed: None,
     }
@@ -242,7 +244,7 @@ fn a_dependency_comes_after_the_servers_import_of_a_namesake() {
 fn picked_import(gutter: &mut CodeActionGutter) -> Option<String> {
     match gutter.take_confirmed()? {
         QuickFix::Project { fix, .. } => fix.import,
-        QuickFix::Edit(_) | QuickFix::Text { .. } => None,
+        QuickFix::Edit(_) | QuickFix::Text { .. } | QuickFix::AllOfLinter { .. } | QuickFix::Search(_) => None,
     }
 }
 
@@ -291,4 +293,64 @@ fn the_picker_for_imports_goes_with_escape_an_edit_or_nothing_found() {
     doc.lsp_version += 1;
     gutter.update(&mut doc, 0, &mut LspState::default());
     assert!(!gutter.is_picking());
+}
+
+/// `document_missing_lombok`, importing a class no installed extension knows.
+fn document_missing_jsoup() -> (tempfile::TempDir, Document) {
+    let (dir, mut doc) = document_missing_lombok(fg_core::Severity::Error);
+    doc.buffer.replace(ropey::Rope::from_str("import org.jsoup.Jsoup;\nclass Task {}\n"));
+    (dir, doc)
+}
+
+/// Updates `gutter` until its search is over.
+fn wait_for_search(gutter: &mut CodeActionGutter, doc: &mut Document) {
+    let start = std::time::Instant::now();
+    while gutter.tracked.as_ref().unwrap().searching.is_some() {
+        assert!(start.elapsed().as_secs() < 10, "the search ends");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        gutter.update(doc, 0, &mut LspState::default());
+    }
+}
+
+#[test]
+fn a_library_is_searched_for_only_once_picked() {
+    let (_dir, mut doc) = document_missing_jsoup();
+    let mut gutter = CodeActionGutter::default();
+    gutter.update(&mut doc, 0, &mut LspState::default());
+    let tracked = gutter.tracked.as_mut().unwrap();
+    assert_eq!(tracked.offers.len(), 1);
+    assert!(matches!(tracked.offers[0].fix, QuickFix::Search(_)));
+    assert!(tracked.searching.is_none());
+
+    tracked.open = true;
+    let picked = tracked.pick(0, |url| {
+        let is_search = url.contains("solrsearch");
+        let found = r#"{"response":{"docs":[{"g":"org.jsoup","a":"jsoup","v":"1.0"}]}}"#;
+        Ok(if is_search { found } else { "<release>1.0</release>" }.to_string())
+    });
+    assert!(picked.is_none(), "nothing to apply yet");
+    assert!(tracked.notice.is_some());
+    assert!(gutter.wants_repaint());
+    wait_for_search(&mut gutter, &mut doc);
+
+    assert!(gutter.is_picking(), "it stays for what was found");
+    gutter.press(egui::Key::Enter);
+    let Some(QuickFix::Project { fix, .. }) = gutter.take_confirmed() else { panic!("a fix is picked") };
+    assert!(fix.title[0].text.contains("org.jsoup:jsoup"));
+}
+
+#[test]
+fn a_search_without_a_result_says_so_and_picks_nothing() {
+    for fetch in [(|_| Ok(r#"{"response":{"docs":[]}}"#.to_string())) as Fetch, |_| Err("offline".to_string())] {
+        let (_dir, mut doc) = document_missing_jsoup();
+        let mut gutter = CodeActionGutter::default();
+        gutter.update(&mut doc, 0, &mut LspState::default());
+        gutter.tracked.as_mut().unwrap().open = true;
+        gutter.tracked.as_mut().unwrap().pick(0, fetch);
+        wait_for_search(&mut gutter, &mut doc);
+        let notice = gutter.tracked.as_ref().unwrap().notice.clone().unwrap();
+        assert!(notice.contains("org.jsoup.Jsoup") || notice.contains("offline"), "{notice}");
+        gutter.press(egui::Key::Enter);
+        assert!(gutter.take_confirmed().is_none());
+    }
 }

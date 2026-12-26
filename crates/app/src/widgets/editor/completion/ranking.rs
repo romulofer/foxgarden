@@ -5,25 +5,21 @@ use std::collections::HashSet;
 use fg_extension::{NameMatch, match_name};
 
 use super::{CompletionItem, CompletionKind};
+use crate::widgets::editor::templates::words;
 
 /// The words of `text` that stand for a value somewhere: neither called nor
 /// written after a `.` or a `::`.
 pub(super) fn words_naming_values(text: &str) -> HashSet<String> {
-    let is_of_word = |c: char| c.is_alphanumeric() || c == '_';
-    let mut words = HashSet::new();
-    let mut rest = text;
-    let mut before = None;
-    while let Some(start) = rest.find(is_of_word) {
-        let before_word = rest[..start].chars().next_back().or(before);
-        let (word, after) = rest[start..].split_at(rest[start..].find(|c| !is_of_word(c)).unwrap_or(rest.len() - start));
-        let is_called = after.trim_start_matches(' ').starts_with(['(', '{', '<']);
-        if !is_called && !matches!(before_word, Some('.' | ':')) && !words.contains(word) {
-            words.insert(word.to_string());
+    let bytes = text.as_bytes();
+    let mut found = HashSet::new();
+    for (start, word) in words(text) {
+        let is_member = start > 0 && matches!(bytes[start - 1], b'.' | b':');
+        let mut after = bytes[start + word.len()..].iter().skip_while(|&&b| b == b' ');
+        if !is_member && !matches!(after.next(), Some(b'(' | b'{' | b'<')) && !found.contains(word) {
+            found.insert(word.to_string());
         }
-        before = word.chars().next_back();
-        rest = after;
     }
-    words
+    found
 }
 
 /// Whether the server's `item` is the annotation the popup already has as

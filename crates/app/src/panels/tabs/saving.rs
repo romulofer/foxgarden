@@ -55,7 +55,7 @@ pub(crate) fn save_document(
         let edit = syntax::diff_edit(&old_text, &new_text);
         crate::widgets::editor::move_breakpoints(doc, &old_text, &new_text, &edit);
         parser.reparse(&new_text, edit);
-        doc.diagnostics = syntax::syntax_errors(parser.tree().expect("just reparsed"));
+        doc.diagnostics = syntax::errors_to_mark(parser.tree().expect("just reparsed"), &new_text, parser.language());
     }
 }
 

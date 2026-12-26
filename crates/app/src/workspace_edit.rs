@@ -155,7 +155,7 @@ pub(crate) enum ProjectFixOutcome {
     LeftUnsaved,
 }
 
-/// Applies an extension's quick fix to the project file it names (a
+/// Applies an extension's quick fix to the project files it names (a
 /// dependency added to `pom.xml`). The build and the servers read that file
 /// from disk, so an open tab without other edits is saved as well.
 pub(crate) fn apply_project_fix(
@@ -169,6 +169,12 @@ pub(crate) fn apply_project_fix(
     let Some(file) = &fix.file else {
         return Ok(ProjectFixOutcome::Unchanged);
     };
+    let mut left_unsaved = false;
+    for also in &fix.also {
+        let part = syntax::ProjectFix { file: Some(also.clone()), also: Vec::new(), ..fix.clone() };
+        let outcome = apply_project_fix(ctx, &part, state, parsers, last_error, save_options)?;
+        left_unsaved |= outcome == ProjectFixOutcome::LeftUnsaved;
+    }
     let open = state.find_tab(file);
     let had_edits = open.is_some_and(|index| state.open_tabs[index].is_dirty());
     let changed = rewrite_file(ctx, file, state, parsers, |text| {
@@ -183,7 +189,7 @@ pub(crate) fn apply_project_fix(
     if !had_edits {
         tabs::save_document(ctx, &mut state.open_tabs[index], &mut parsers[index], last_error, save_options);
     }
-    Ok(if state.open_tabs[index].is_dirty() {
+    Ok(if left_unsaved || state.open_tabs[index].is_dirty() {
         ProjectFixOutcome::LeftUnsaved
     } else {
         ProjectFixOutcome::Saved

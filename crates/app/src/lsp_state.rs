@@ -25,7 +25,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use fg_core::Document;
-use fg_extension::{Registry, ServerStartContext};
+use fg_extension::{Registry, ServerStartContext, VirtualDocuments};
 use lsp_types::notification::Notification as _;
 use lsp_types::notification::DidChangeWatchedFiles;
 
@@ -58,6 +58,9 @@ fn slot_display_name(slot: &Slot) -> &str {
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// What the key of an analyzer's findings starts with, among the servers' ids.
+const ANALYZER_MARK: &str = "analyzer: ";
+
 #[derive(Clone, PartialEq, Eq)]
 struct SessionConfig {
     root: PathBuf,
@@ -67,6 +70,7 @@ struct SessionConfig {
     canonical_root: PathBuf,
     binary: PathBuf,
     args: Vec<String>,
+    env: Vec<(String, String)>,
     /// Pre-built `initializationOptions` JSON string from the extension.
     initialization_options: Option<String>,
     /// What every extension tells this server of the project, joined; `null` for
@@ -167,8 +171,7 @@ enum Slot {
 /// and the extension their text is saved under.
 struct VirtualDocumentRoute {
     server_id: String,
-    method: String,
-    file_extension: String,
+    documents: VirtualDocuments,
 }
 
 /// One session per registered server for FoxGarden's one project, or one for
@@ -195,6 +198,8 @@ pub struct LspState {
     pending_resolves: PendingResolves,
     /// What the servers published, for the files no tab has open.
     problems: ProjectProblems,
+    /// The project the analyzers' findings among them are of.
+    analyzed: Option<PathBuf>,
     /// The language whose server debugs the project last debugged, and that
     /// project's root: it runs without a tab in its language too, and stays for
     /// the next session.
@@ -284,8 +289,7 @@ impl LspState {
                     documents.uri_scheme.clone(),
                     VirtualDocumentRoute {
                         server_id: server.id.clone(),
-                        method: documents.request_method.clone(),
-                        file_extension: documents.file_extension.clone(),
+                        documents: documents.clone(),
                     },
                 );
             }
@@ -370,6 +374,10 @@ impl LspState {
                 }
             }
         }
+        if self.analyzed.as_deref().is_some_and(|root| Some(root) != project_root) {
+            self.problems.forget_servers(|key| key.starts_with(ANALYZER_MARK));
+            self.analyzed = None;
+        }
         // Those on a root that was taken from their server.
         let is_stale = |key: &String| key.contains(ROOT_MARK) && !wanted.contains(key.as_str());
         let stale: Vec<String> = self.servers.keys().filter(|key| is_stale(key)).cloned().collect();
@@ -450,6 +458,21 @@ impl LspState {
     pub fn tree_marks(&mut self, project_root: &Path, registry: &Registry) -> (&ServerRoots, &ProjectProblems) {
         self.server_root.refresh(project_root, registry);
         (&self.server_root.view, &self.problems)
+    }
+
+    /// Lists what an analyzer found in the project at `root` beside what the
+    /// servers say of the files no tab has open, in place of its last findings.
+    pub fn set_analyzer_problems(&mut self, analyzer_id: &str, root: PathBuf, problems: Vec<(PathBuf, FileProblem)>) {
+        let key = format!("{ANALYZER_MARK}{analyzer_id}");
+        self.problems.forget_server(&key);
+        let mut by_file: HashMap<PathBuf, Vec<FileProblem>> = HashMap::new();
+        for (path, problem) in problems {
+            by_file.entry(path).or_default().push(problem);
+        }
+        for (path, problems) in by_file {
+            self.problems.set(&key, path, problems);
+        }
+        self.analyzed = Some(root);
     }
 
     pub fn problems(&self) -> &ProjectProblems {

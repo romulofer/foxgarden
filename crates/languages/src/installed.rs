@@ -31,7 +31,7 @@ use std::time::SystemTime;
 use fg_extension::{
     AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerRun, BuildProblem, BuildTask, BuildToolContribution, Capability, CommandSpec, CommentTokens, ProblemSeverity,
     Contributions, Extension, ExtensionManifest, FileIcon, FilenamePattern, GrammarContribution, GrammarSource,
-    InjectionContribution, LanguageContribution, LanguageServerContribution, NodeKinds, RunSpec, Snippet, TestCase, TestOutcome,
+    InjectionContribution, LanguageContribution, LanguageServerContribution, NodeKinds, RunSpec, ScriptInterpreters, Snippet, TestCase, TestOutcome,
 };
 use serde::Deserialize;
 
@@ -126,6 +126,10 @@ struct LanguageTable {
     /// `block_comment = ["<!--", "-->"]`, used by Ctrl+/ when there is no
     /// `line_comment`.
     block_comment: Option<(String, String)>,
+    /// `interpreters = ["fish"]`: a file without an extension whose `#!` line
+    /// names one of them is in this language.
+    #[serde(default)]
+    interpreters: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -223,6 +227,7 @@ struct KeywordTable {
 pub struct InstalledExtension {
     manifest: ExtensionManifest,
     languages: Vec<LanguageContribution>,
+    script_interpreters: Vec<ScriptInterpreters>,
     grammars: Vec<GrammarContribution>,
     language_servers: Vec<LanguageServerContribution>,
     analyzers: Vec<AnalyzerContribution>,
@@ -255,6 +260,9 @@ impl InstalledExtension {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
+        let with_interpreters = manifest.languages.iter().filter(|l| !l.interpreters.is_empty());
+        let script_interpreters =
+            with_interpreters.map(|l| ScriptInterpreters { language_id: l.id.clone(), names: l.interpreters.clone() }).collect();
         let languages = manifest
             .languages
             .into_iter()
@@ -412,6 +420,7 @@ impl InstalledExtension {
                 schema_version: manifest.schema_version,
             },
             languages,
+            script_interpreters,
             grammars,
             language_servers,
             analyzers,
@@ -462,6 +471,7 @@ impl CommandReply {
             args: self.args,
             cwd: self.cwd.unwrap_or_else(|| project_root.to_path_buf()),
             env: self.env,
+            fine_exit_codes: Vec::new(),
         }
     }
 }
@@ -541,6 +551,7 @@ impl Extension for InstalledExtension {
     fn contributions(&self) -> Contributions {
         Contributions {
             languages: self.languages.clone(),
+            script_interpreters: self.script_interpreters.clone(),
             grammars: self.grammars.clone(),
             language_servers: self.language_servers.clone(),
             analyzers: self.analyzers.clone(),

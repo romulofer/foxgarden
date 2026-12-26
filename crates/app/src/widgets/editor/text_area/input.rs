@@ -11,6 +11,7 @@
 //! moment a `&str` is sliced.
 
 use crate::widgets::editor::multi_cursor::{MultiEditOp, apply_multi_edit};
+use crate::widgets::editor::text_offset::char_count;
 
 /// A single caret and its selection anchor, in char offsets. Collapsed (no
 /// selection) when `primary == anchor`. `primary` is the moving end (where the
@@ -287,17 +288,20 @@ pub(super) struct LineIndex {
 
 impl LineIndex {
     pub(super) fn build(text: &str) -> Self {
+        let ends = memchr::memchr_iter(b'\n', text.as_bytes());
         let mut starts = vec![(0usize, 0usize)];
-        let mut total_chars = 0;
-        let mut total_bytes = 0;
-        for line in text.split_inclusive('\n') {
-            total_chars += line.chars().count();
-            total_bytes += line.len();
-            if line.ends_with('\n') {
-                starts.push((total_chars, total_bytes));
-            }
+        // A character is a byte in most files.
+        if text.is_ascii() {
+            starts.extend(ends.map(|end| (end + 1, end + 1)));
+            return Self { starts, total_chars: text.len() };
         }
-        Self { starts, total_chars }
+        let (mut chars, mut bytes) = (0, 0);
+        for end in ends {
+            chars += char_count(&text.as_bytes()[bytes..=end]);
+            bytes = end + 1;
+            starts.push((chars, bytes));
+        }
+        Self { starts, total_chars: chars + char_count(&text.as_bytes()[bytes..]) }
     }
 
     pub(super) fn char_len(&self) -> usize {

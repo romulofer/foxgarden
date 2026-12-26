@@ -37,6 +37,14 @@ msg! {
 }
 
 msg! {
+    /// The run gutter's ▶ tooltip on a task that a build file declares.
+    run_task(name: &str) {
+        pt: "Executar a tarefa {name}",
+        en: "Run task {name}",
+    }
+}
+
+msg! {
     /// The run gutter's right-click menu, on a test class.
     debug_test_class(class: &str) {
         pt: "Depurar os testes de {class}",
@@ -66,6 +74,40 @@ msg! {
     debug_still_evaluating(expression: &str) {
         pt: "O programa só continua quando \"{expression}\" terminar de ser avaliada. Se isso nunca acontecer, pare a depuração.",
         en: "The program goes on only once \"{expression}\" has been evaluated. If that never ends, stop debugging.",
+    }
+}
+
+msg! {
+    /// The debugger is a program of its own that the editor downloads.
+    debugger_not_installed(name: &str) {
+        pt: "O {name} não está instalado. Instale-o em Configurações > Ferramentas Externas…",
+        en: "{name} is not installed. Install it in Settings > External Tools…",
+    }
+}
+
+msg! {
+    /// The debugger is being downloaded, asked for by Debug.
+    debugger_installing(name: &str) {
+        pt: "baixando o {name}… tente Depurar de novo quando terminar",
+        en: "downloading {name}… try Debug again once it finishes",
+    }
+}
+
+msg! {
+    /// The debugger's own program did not start, or ended before anything was
+    /// debugged. `error` is the last it said.
+    debug_adapter_ended(error: &str) {
+        pt: "O depurador não iniciou: {error}",
+        en: "The debugger did not start: {error}",
+    }
+}
+
+msg! {
+    /// Beside the stack of the paused program that is shown: how many other
+    /// programs of the same run wait too.
+    debug_others_paused(count: usize) {
+        pt: "(outros parados: {count})",
+        en: "(others paused: {count})",
     }
 }
 

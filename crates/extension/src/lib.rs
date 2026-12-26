@@ -42,11 +42,13 @@ mod languages;
 mod linters;
 mod markup;
 mod name_match;
+mod archived_tools;
 mod profilers;
 mod project_settings;
 mod registry;
 mod runtimes;
 mod save_actions;
+mod scripts;
 mod servers;
 mod tooling;
 mod tree_walk;
@@ -61,7 +63,7 @@ pub use code_model::{
     CallTarget, CodeGeneration, FreeMember, GivenValue, LambdaParameter, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, StepKind, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember,
     Visibility, split_name,
 };
-pub use debug_path::{DebugVariablePath, DebugVariableStep};
+pub use debug_path::{DebugHeldField, DebugVariablePath, DebugVariableStart, DebugVariableStep};
 pub use editing::{AttributeQuotes, CompletionSite, MarkupName, MarkupNames, ModulePathFolder, ModulePathName, ModulePathSite, ModulePathTargets, Snippet, TagClose};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
 pub use info::ExtensionInfo;
@@ -69,19 +71,21 @@ pub use json_comments::strip_json_comments;
 pub use linters::{LintFinding, LintFix, Linter, LinterHandle};
 pub use markup::{TagBraces, TagKinds, TagPart, TagPartKind, abbreviation_at, end_typed, entity_names, entity_start, is_in_tag, names_of_part, tag_part_at};
 pub use name_match::{NameMatch, match_name, may_skip_letters};
-pub use profilers::{ProfileEvent, ProfileRequest, ProfilerContribution, ProfilerHandle, ProfilerInstall};
+pub use profilers::{ProfileEvent, ProfileRequest, ProfilerContribution, ProfilerHandle};
+pub use archived_tools::{ArchiveInstall, ArchivedTool};
 pub use project_settings::{
     PROJECT_CONFIG_FILE, PROJECT_SETTINGS_KEY, ProjectSettingContribution, ProjectSettingKind, ProjectSettingOption,
 };
 pub use registry::{RegisterError, Registry};
 pub use runtimes::{RuntimeContribution, RuntimeHandle, RuntimeInstall};
 pub use save_actions::{SaveActionContribution, SaveEdit, apply_save_edits};
+pub use scripts::{ScriptInterpreters, interpreter_of_file, script_interpreter};
 pub use servers::{ArchiveKind, CompanionFile, InstallFile, InstallMethod, LatestVersionSource, ServerInstall, ServerInstallHandle};
 pub use tree_walk::{Walk, walk_tree};
 pub use type_library::TypeLibrary;
 pub use tooling::{
     AnalyzerHandle, BuildProblem, BuildTask, BuildToolContribution, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty,
-    CoverageReport, Counterpart, ExtensionHandle, FileDiagnostic, HttpRoute, ProjectFix, ProjectTask, ProjectTaskHandle, RunTask, TaskTestResult, ProjectRelease, LocalizedText, RunKind, RunTarget, ScaffoldContribution, ScaffoldSpec,
+    CoverageReport, Counterpart, ExtensionHandle, FetchText, FileDiagnostic, HttpRoute, LibrarySearch, ProjectFix, ProjectTask, ProjectTaskHandle, RunTask, TaskTestResult, ProjectRelease, LocalizedText, RunKind, RunTarget, ScaffoldContribution, ScaffoldSpec,
     CoverageStatus, LineCoverage, ProblemSeverity, RunSpec, TestCase, TestFailureLocation, TestOutcome, TestSummary,
     summarize,
 };
@@ -162,6 +166,8 @@ pub const OLDEST_SUPPORTED_SCHEMA_VERSION: u32 = 0;
 pub struct Contributions {
     pub languages: Vec<LanguageContribution>,
     pub grammars: Vec<GrammarContribution>,
+    /// What tells the language of a file whose name does not: its `#!` line.
+    pub script_interpreters: Vec<ScriptInterpreters>,
     pub language_servers: Vec<LanguageServerContribution>,
     pub build_tools: Vec<BuildToolContribution>,
     /// External static-analysis tools (`Extension::run_analyzer`).

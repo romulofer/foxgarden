@@ -19,12 +19,15 @@
 //! indexing a real project, a build and a program starting all take real
 //! wall-clock time no UI thread should ever wait on directly.
 
+mod adapter_server;
 mod attached;
 mod attaching;
 mod evaluation;
 mod inspection;
 mod paused_frame;
+mod programs;
 mod replies;
+mod statics;
 mod variables;
 
 use std::collections::{HashMap, HashSet};
@@ -33,7 +36,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use fg_core::{Breakpoints, Language};
-use fg_extension::{BuildToolHandle, DebugAdapterAddress, DebugAdapterContribution, DebugAdapterStart, ExceptionChoice, Registry};
+use fg_extension::{BuildToolHandle, DebugAdapterAddress, DebugAdapterContribution, DebugAdapterStart, DebugAttach, ExceptionChoice, Registry};
 use serde_json::{Value, json};
 
 use crate::dap_client::{DapResult, DapSession};
@@ -42,6 +45,7 @@ use crate::debug_stand_ins::StandIns;
 use crate::lsp_client::{ResponseError, Waker};
 use crate::lsp_state::{DebugServer, LspState};
 
+use adapter_server::AdapterServer;
 use attached::{Told, poll_attached};
 pub use attaching::files_to_stand_in_for;
 use attaching::{
@@ -51,6 +55,7 @@ use attaching::{
 pub use evaluation::{CompletionTarget, Evaluated, SlowWatch};
 use evaluation::{EvaluatedFor, Evaluation};
 use paused_frame::PausedFrame;
+use programs::{Child, Program};
 pub use paused_frame::{Found, SourceLocation, VariableEntry, Wanted};
 use replies::parse_exception;
 use variables::VarFetch;
@@ -179,9 +184,6 @@ struct Attaching {
     attach_rx: Receiver<DapResult>,
     attach_done: bool,
     initialized_event_seen: bool,
-    /// The port the adapter waits for the program on, from when it says so
-    /// until the program is there.
-    program_expected_at: Option<u16>,
 }
 
 /// The step the user asked for last, while it has not ended on a line to show.
@@ -206,6 +208,8 @@ const SERVER_GRACE: Duration = Duration::from_secs(1);
 struct Run {
     relay: DebugRelay,
     adapter: DebugAdapterContribution,
+    /// The adapter's process, for one that takes many sessions.
+    server: Option<AdapterServer>,
     /// Whether an adapter that runs in a language server has answered.
     adapter_answered: bool,
     /// Where it listens and since when, until a program is attached to there.
@@ -215,8 +219,20 @@ struct Run {
     making_stand_ins: Option<Receiver<std::io::Result<StandIns>>>,
     /// Called when the adapter sends something, for `poll` to be.
     wake: Waker,
+    /// The port on which an adapter that is a process of its own waits for the
+    /// program, and for those that one starts, from when it says so.
+    adapter_waits_at: Option<u16>,
     /// The project's folder.
     root: PathBuf,
+    /// The source file of the program, where that is known.
+    file: Option<PathBuf>,
+    /// What the server calls the project that `file` is in, once it is asked.
+    project: Option<ProjectOfFile>,
+}
+
+enum ProjectOfFile {
+    Asked(Receiver<Result<Value, ResponseError>>),
+    Known(Option<String>),
 }
 
 /// What the adapter of the program being debugged was told.
@@ -244,8 +260,31 @@ struct ServerTold {
     rx: Option<Receiver<Result<Value, ResponseError>>>,
 }
 
+/// What `DebugState::start` is to debug.
+pub struct ToDebug<'a> {
+    pub tool: &'a BuildToolHandle,
+    /// The project's folder.
+    pub root: &'a Path,
+    /// The project's files in the languages of
+    /// `DebugAdapterContribution::also_debugs`.
+    pub files: Vec<(PathBuf, Language)>,
+    /// The source file of the program, where that is known.
+    pub file: Option<PathBuf>,
+    /// The adapter's own program, for one that is downloaded
+    /// (`DebugAdapterContribution::archived_tool`).
+    pub launcher: Option<PathBuf>,
+    /// Called whenever `poll` has something new to read.
+    pub wake: Waker,
+}
+
+/// The session of one program, the run's first or one that it started, and what
+/// belongs to the run. `others` are the sessions of the other programs: the
+/// fields here are always those of the program that is shown (`programs.rs`).
 pub struct DebugState {
     phase: Phase,
+    /// The name of a program that another one started.
+    child: Option<Child>,
+    others: Vec<Program>,
     /// `Some` from `start` until the session ends.
     run: Option<Run>,
     sent: Sent,
@@ -253,6 +292,9 @@ pub struct DebugState {
     /// The exceptions to pause on (`pause_on`).
     exceptions: ExceptionChoice,
     server_told: Option<ServerTold>,
+    /// The adapter was told to list `static` fields and not yet told back
+    /// (`list_statics`).
+    lists_statics: bool,
     /// What the adapter asked to tell the user, until `take_notices`.
     notices: Vec<String>,
     /// The lines log points printed, until `take_output`.
@@ -270,11 +312,14 @@ impl Default for DebugState {
     fn default() -> Self {
         Self {
             phase: Phase::Idle,
+            child: None,
+            others: Vec::new(),
             run: None,
             sent: Sent::default(),
             capabilities: Capabilities::default(),
             exceptions: ExceptionChoice::default(),
             server_told: None,
+            lists_statics: false,
             notices: Vec::new(),
             output: Vec::new(),
             left_running: None,
@@ -326,6 +371,8 @@ impl DebugState {
         match std::mem::replace(&mut self.phase, Phase::Idle) {
             Phase::Failed(message) => {
                 self.end_run();
+                self.others.clear();
+                self.child = None;
                 Some(message)
             }
             other => {
@@ -370,20 +417,11 @@ impl DebugState {
 
     /// Kicks off a new debug session and returns the port the program to debug
     /// must connect to (`Extension::debug_command`), which the caller then has
-    /// `tool` start. The language server that has the adapter is started for the
+    /// the tool start. The language server that has the adapter is started for the
     /// project at `root` if it does not run (`reach_server`), or the adapter's own
-    /// process; an error, before anything is built, when it cannot. `files` are the
-    /// project's in the languages of `DebugAdapterContribution::also_debugs`.
-    /// `wake` is called whenever `poll` has something new to read.
-    pub fn start(
-        &mut self,
-        lsp: &mut LspState,
-        registry: &Registry,
-        tool: &BuildToolHandle,
-        root: &Path,
-        files: Vec<(PathBuf, Language)>,
-        wake: Waker,
-    ) -> Result<u16, String> {
+    /// process; an error, before anything is built, when it cannot.
+    pub fn start(&mut self, lsp: &mut LspState, registry: &Registry, what: ToDebug) -> Result<u16, String> {
+        let ToDebug { tool, root, files, file, launcher, wake } = what;
         if !self.can_start() {
             return Err("a debug session is already starting or running".to_string());
         }
@@ -399,8 +437,19 @@ impl DebugState {
         let phase = if is_in_server {
             lsp.start_to_debug(&adapter.language_id, root);
             Phase::AwaitingServer { since: Instant::now() }
+        } else if matches!(adapter.start, DebugAdapterStart::Server { .. }) {
+            Phase::AwaitingProgram
         } else {
             start_adapter(registry, &adapter, root, wake.clone())?
+        };
+        let server = match &adapter.start {
+            DebugAdapterStart::Server { tool } => {
+                let missing = || fg_i18n::msg::debugger_not_installed(&tool.display_name);
+                let command = registry.debug_adapter_command(&adapter.adapter_id, root, Some(launcher.as_deref().ok_or_else(missing)?));
+                let command = command.unwrap_or_else(|| Err(missing()))?.to_command();
+                Some(AdapterServer::start(command, wake.clone()).map_err(|error| fg_i18n::msg::debug_adapter_ended(&error.to_string()))?)
+            }
+            DebugAdapterStart::LanguageServer { .. } | DebugAdapterStart::Process { .. } => None,
         };
         let making_stand_ins = (!files.is_empty()).then(|| {
             let (tx, rx) = std::sync::mpsc::channel();
@@ -414,7 +463,8 @@ impl DebugState {
         let port = relay.port();
         self.sent = Sent::default();
         self.server_told = None;
-        self.run = Some(Run { relay, adapter, adapter_answered: false, adapter_address: None, stand_ins: StandIns::default(), making_stand_ins, wake, root: root.to_path_buf() });
+        self.lists_statics = false;
+        self.run = Some(Run { relay, adapter, server, adapter_answered: false, adapter_address: None, stand_ins: StandIns::default(), making_stand_ins, wake, adapter_waits_at: None, root: root.to_path_buf(), file, project: None });
         self.phase = phase;
         self.reach_server(lsp);
         Ok(port)
@@ -430,11 +480,17 @@ impl DebugState {
             Phase::ProgramArrived { port } => (Instant::now(), Some(*port)),
             _ => return,
         };
-        let Some(Run { adapter, .. }) = &self.run else { return };
-        let DebugAdapterStart::LanguageServer { command, arguments } = &adapter.start else { return };
+        let Some(Run { adapter, file, project, .. }) = &mut self.run else { return };
+        let DebugAdapterStart::LanguageServer { command, arguments, projects } = &adapter.start else { return };
         match lsp.debug_server(&adapter.language_id) {
             DebugServer::Ready => {
                 let start = fg_extension::ServerCommand { command: command.clone(), arguments: arguments.clone() };
+                // By then the server has had the time of a build to learn of the
+                // projects there are.
+                if program.is_some() && file.is_some() && project.is_none() {
+                    let rx = projects.as_ref().and_then(|projects| lsp.request_command(&adapter.language_id, projects));
+                    *project = rx.map(ProjectOfFile::Asked);
+                }
                 if let Some(rx) = lsp.request_command(&adapter.language_id, &start) {
                     self.phase = Phase::RequestingPort { rx, command: command.clone(), program };
                 }
@@ -467,6 +523,12 @@ impl DebugState {
     /// behind even if the adapter never answers.
     pub fn stop(&mut self) {
         self.end_run();
+        self.for_each_program(|state| state.disconnect());
+        self.others.clear();
+        self.child = None;
+    }
+
+    fn disconnect(&mut self) {
         self.left_running = None;
         self.stepping = None;
         if let Phase::Attached { mut session, .. }
@@ -482,14 +544,30 @@ impl DebugState {
     /// same "poll everything non-blocking" shape `LspState::sync` already
     /// uses for its own handshakes. `breakpoints` are those a program that just
     /// arrived starts with, by file (`EditorState::breakpoints`).
-    pub fn poll<'a>(&mut self, registry: &Registry, breakpoints: impl Iterator<Item = (&'a Path, &'a Breakpoints)>) {
+    pub fn poll<'a>(&mut self, registry: &Registry, breakpoints: impl Iterator<Item = (&'a Path, &'a Breakpoints)> + Clone) {
+        self.hand_programs_over();
+        self.attach_to_arrived(registry);
+        let mut started = Vec::new();
+        self.for_each_program(|state| {
+            let mut asked_for = Vec::new();
+            state.poll_program(registry, breakpoints.clone(), &mut asked_for);
+            started.extend(asked_for.into_iter().map(|attach_args| (state.child.clone(), attach_args)));
+        });
+        for (parent, attach_args) in started {
+            self.open_child(parent.as_ref(), attach_args);
+        }
+        self.show_what_paused();
+    }
+
+    /// `poll` for the program shown. What it starts goes to `started`.
+    fn poll_program<'a>(&mut self, registry: &Registry, breakpoints: impl Iterator<Item = (&'a Path, &'a Breakpoints)>, started: &mut Vec<Value>) {
         self.phase = match std::mem::replace(&mut self.phase, Phase::Idle) {
             Phase::RequestingPort { rx, command, program } => self.poll_requesting_port(rx, command, program, registry),
             Phase::AwaitingProgram => self.poll_awaiting_program(registry),
             Phase::AwaitingInitializeResponse { session, rx, attach_args } => {
                 poll_awaiting_initialize(session, rx, attach_args, &mut self.capabilities, &self.run)
             }
-            Phase::Attaching(attaching) => match &self.run {
+            Phase::Attaching(attaching) => match &mut self.run {
                 Some(run) => poll_attaching(attaching, breakpoints, &self.exceptions, &mut self.sent, run, registry),
                 None => Phase::Idle,
             },
@@ -507,6 +585,7 @@ impl DebugState {
                     stepping: &mut self.stepping,
                     run: self.run.as_ref(),
                     explains_exceptions: self.capabilities.exception_info,
+                    children: started,
                 };
                 poll_attached(registry, session, paused, stack_trace_rx, var_fetch, told)
             }
@@ -546,6 +625,18 @@ impl DebugState {
         program: Option<u16>,
         registry: &Registry,
     ) -> Phase {
+        if let Some(Run { adapter, file: Some(file), project: project @ Some(ProjectOfFile::Asked(_)), .. }) = &mut self.run
+            && let Some(ProjectOfFile::Asked(answer)) = project
+        {
+            match answer.try_recv() {
+                Err(TryRecvError::Empty) => return Phase::RequestingPort { rx, command, program },
+                answer => {
+                    let answer = answer.ok().and_then(Result::ok);
+                    let found = answer.and_then(|answer| registry.debug_project_of(&adapter.adapter_id, &answer.to_string(), file));
+                    *project = Some(ProjectOfFile::Known(found));
+                }
+            }
+        }
         match rx.try_recv() {
             Ok(Ok(body)) => {
                 let Some(run) = &mut self.run else { return Phase::Idle };
@@ -573,16 +664,18 @@ impl DebugState {
 
     /// Attaches to the next program that has connected to the relay, if any.
     fn poll_awaiting_program(&mut self, registry: &Registry) -> Phase {
-        let Some(Run { relay, adapter, adapter_address, stand_ins, making_stand_ins, .. }) = &mut self.run else {
+        let Some(Run { relay, adapter, adapter_address, stand_ins, making_stand_ins, file, project, .. }) = &mut self.run else {
             return Phase::Idle;
         };
+        let has_projects = matches!(&adapter.start, DebugAdapterStart::LanguageServer { projects: Some(_), .. });
+        let asks_for_project = has_projects && file.is_some() && project.is_none();
         // Otherwise it could pause on what is to be passed over.
         if self.server_told.as_ref().is_some_and(|told| told.rx.is_some()) {
             return Phase::AwaitingProgram;
         }
-        // An adapter that is its own process has debugged its program: only the
-        // end of the run is still to come.
-        if matches!(adapter.start, DebugAdapterStart::Process { .. }) {
+        // An adapter that is its own process has debugged its program, or has a
+        // session for each: only the end of the run is still to come.
+        if !matches!(adapter.start, DebugAdapterStart::LanguageServer { .. }) {
             return Phase::AwaitingProgram;
         }
         match making_stand_ins.as_ref().map(Receiver::try_recv) {
@@ -599,7 +692,8 @@ impl DebugState {
             Ok(None) => return Phase::AwaitingProgram,
             Err(error) => return Phase::Failed(format!("lost the program to debug: {error}")),
         };
-        match adapter_address.take().filter(|(_, since)| since.elapsed() < ADDRESS_LIFETIME) {
+        let address = adapter_address.take().filter(|(_, since)| since.elapsed() < ADDRESS_LIFETIME);
+        match address.filter(|_| !asks_for_project) {
             Some((address, _)) => self.attach_to(port, &address, registry),
             None => Phase::ProgramArrived { port },
         }
@@ -607,10 +701,15 @@ impl DebugState {
 
     /// Opens a session at `address` for the program on the relay's `port`.
     fn attach_to(&mut self, port: u16, address: &DebugAdapterAddress, registry: &Registry) -> Phase {
-        let Some(Run { adapter, stand_ins, wake, .. }) = &self.run else { return Phase::Idle };
+        let Some(Run { adapter, stand_ins, wake, project, .. }) = &self.run else { return Phase::Idle };
         // This program's adapter session has been told nothing yet.
         self.sent = Sent::default();
-        let attach_args = match attach_arguments(registry, adapter, port, stand_ins.roots().to_vec()) {
+        let project = match project {
+            Some(ProjectOfFile::Known(project)) => project.clone(),
+            _ => None,
+        };
+        let attach = DebugAttach { host: "127.0.0.1".to_string(), port, source_roots: stand_ins.roots().to_vec(), project };
+        let attach_args = match attach_arguments(registry, adapter, &attach) {
             Ok(attach_args) => attach_args,
             Err(error) => return Phase::Failed(error),
         };
@@ -684,8 +783,12 @@ impl DebugState {
     pub fn sync_breakpoints<'a>(
         &mut self,
         registry: &Registry,
-        current: impl Iterator<Item = (&'a Path, &'a Breakpoints)>,
+        current: impl Iterator<Item = (&'a Path, &'a Breakpoints)> + Clone,
     ) {
+        self.for_each_program(|state| state.sync_breakpoints_of_program(registry, current.clone()));
+    }
+
+    fn sync_breakpoints_of_program<'a>(&mut self, registry: &Registry, current: impl Iterator<Item = (&'a Path, &'a Breakpoints)>) {
         let (Phase::Attached { session, .. }, Some(run)) = (&mut self.phase, &self.run) else {
             return;
         };
@@ -717,10 +820,12 @@ impl DebugState {
         {
             told.rx = None;
         }
-        if let Phase::Attached { session, .. } = &mut self.phase
-            && self.server_told.as_ref().is_none_or(|told| told.rx.is_none())
-        {
-            send_exceptions(session, registry, &run.adapter, &self.exceptions, &mut self.sent);
+        if self.server_told.as_ref().is_none_or(|told| told.rx.is_none()) {
+            self.for_each_program(|state| {
+                if let (Phase::Attached { session, .. }, Some(run)) = (&mut state.phase, &state.run) {
+                    send_exceptions(session, registry, &run.adapter, &state.exceptions, &mut state.sent);
+                }
+            });
         }
     }
 }

@@ -216,3 +216,83 @@ fn java_debug_against_a_real_server_finds_kotlins_captured_and_outer_variables()
     assert_eq!(session.point_at("this@Shop.name").as_deref(), Some("name: \"tea\""));
     session.continue_to_the_end();
 }
+
+/// It pauses at the 0-indexed lines 10, in a lambda compiled into its function,
+/// 13, in one that became a function of its own, 17, in one with a `this`, 24, in
+/// an object, 30, in a function of the file, and 34, in the companion's class.
+const KOTLIN_STATIC: &str = r#"package com.example
+
+var total = 3
+
+class Shop(val name: String) {
+    companion object { var count = 5 }
+
+    fun sell(sizes: List<Int>) {
+        var sum = 0
+        sizes.forEach {
+            sum += it
+        }
+        val later = Runnable {
+            sum += name.length
+        }
+        later.run()
+        "tea".apply {
+            println(this + length)
+        }
+    }
+}
+
+object Config {
+    var port = 80
+    fun show() = println(port)
+}
+
+fun main() {
+    val shop = Shop("tea")
+    shop.sell(listOf(1, 2))
+    println(total)
+    Config.show()
+}
+"#;
+
+#[test]
+#[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
+fn java_debug_against_a_real_server_finds_kotlins_static_and_shared_variables_and_a_lambdas_this() {
+    let main = "src/main/kotlin/Main.kt";
+    let mut session = Session::open("maven", &[("pom.xml", KOTLIN_POM), (main, KOTLIN_STATIC)], main, 10);
+    for line in [13, 17, 24, 30] {
+        session.doc.breakpoints.insert(line, fg_core::Breakpoint::default());
+    }
+    session.debug_kotlin();
+    session.wait_for_pause_at(10);
+    session.wait_for_variable("this");
+    assert_eq!(session.point_at("            sum").as_deref(), Some("sum: 0"));
+    assert_eq!(session.point_at("var count").as_deref(), Some("count: 5"));
+    let shop = session.debug.variables().iter().flat_map(|group| &group.variables).find(|variable| variable.name == "this").unwrap().clone();
+    let fields: Vec<String> = session.children_of(&shop).into_iter().map(|field| field.name).collect();
+    assert_eq!(fields, ["name"], "static fields are listed for the pointer alone");
+    session.debug.continue_();
+    session.wait_for_pause_at(10);
+    session.debug.continue_();
+
+    session.wait_for_pause_at(13);
+    session.wait_for_variable("sum");
+    assert_eq!(session.point_at("Runnable {\n            sum").as_deref(), Some("sum: 3"));
+    assert_eq!(session.point_at("sum += name").as_deref(), Some("name: \"tea\""));
+    session.debug.continue_();
+
+    session.wait_for_pause_at(17);
+    session.wait_for_variable("this");
+    assert_eq!(session.point_at("println(this").as_deref(), Some("this: \"tea\""));
+    assert_eq!(session.point_at("this + length"), None, "it may be of either");
+    session.debug.continue_();
+
+    session.wait_for_pause_at(30);
+    assert_eq!(session.point_at("println(total").as_deref(), Some("total: 3"));
+    session.debug.continue_();
+
+    session.wait_for_pause_at(24);
+    session.wait_for_variable("this");
+    assert_eq!(session.point_at("println(port").as_deref(), Some("port: 80"));
+    session.continue_to_the_end();
+}

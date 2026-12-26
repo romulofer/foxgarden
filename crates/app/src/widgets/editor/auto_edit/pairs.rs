@@ -35,6 +35,19 @@ pub(in crate::widgets::editor) fn is_pairable(c: char) -> bool {
     closing_char(c).is_some()
 }
 
+/// Where `text` has a character that `old_text` lacks, with the cursor right
+/// behind it, and which one. `None` where that is not all they differ in.
+/// Compares bytes, as every keystroke asks, in files of any size.
+pub(super) fn typed_character(old_text: &str, text: &str, cursor_char: Option<usize>) -> Option<(usize, char)> {
+    let length = text.len().checked_sub(old_text.len()).filter(|length| (1..=4).contains(length))?;
+    let start = char_to_byte(text, cursor_char?.checked_sub(1)?);
+    let typed = text[start..].chars().next().filter(|typed| typed.len_utf8() == length)?;
+    let is_all = old_text.is_char_boundary(start)
+        && old_text.as_bytes()[..start] == text.as_bytes()[..start]
+        && old_text.as_bytes()[start..] == text.as_bytes()[start + length..];
+    is_all.then_some((start, typed))
+}
+
 /// Auto-closes brackets/quotes: typing an opener (`{`, `(`, `[`, `<`, `"`,
 /// `'`) inserts its matching closer right after the cursor, and typing a
 /// closer that's already sitting right there just types over it instead of
@@ -50,27 +63,11 @@ pub(in crate::widgets::editor) fn is_pairable(c: char) -> bool {
 /// pure text diffing, from appending a new `)` at the end. Only the real
 /// cursor position disambiguates it.
 pub(in crate::widgets::editor) fn apply_auto_pair(old_text: &str, text: &str, cursor_char: Option<usize>) -> String {
-    // Same O(1) way out as `apply_auto_indent`'s, before counting anything.
-    if !(1..=4).contains(&(text.len() as isize - old_text.len() as isize)) {
-        return text.to_string();
-    }
-    let old_chars = old_text.chars().count();
-    let new_chars = text.chars().count();
-    if new_chars != old_chars + 1 {
-        return text.to_string();
-    }
-    let Some(cursor_char) = cursor_char.filter(|&c| c > 0 && c <= new_chars) else {
+    let Some((inserted_start, inserted)) = typed_character(old_text, text, cursor_char) else {
         return text.to_string();
     };
-
-    let inserted_start = char_to_byte(text, cursor_char - 1);
-    let inserted_end = char_to_byte(text, cursor_char);
-    let inserted = text[inserted_start..inserted_end]
-        .chars()
-        .next()
-        .expect("cursor_char > 0 guarantees a preceding char");
-
-    let old_char_at_same_pos = old_text.chars().nth(cursor_char - 1);
+    let inserted_end = inserted_start + inserted.len_utf8();
+    let old_char_at_same_pos = old_text[inserted_start..].chars().next();
 
     match inserted {
         '{' | '(' | '[' | '<' => {
@@ -105,35 +102,20 @@ pub(in crate::widgets::editor) fn apply_auto_pair(old_text: &str, text: &str, cu
 /// the same reason: text-diffing alone can't disambiguate this from an
 /// unrelated single-char deletion elsewhere in the buffer.
 pub(in crate::widgets::editor) fn apply_auto_pair_delete(old_text: &str, text: &str, cursor_char: Option<usize>) -> String {
-    // One deleted character is 1-4 bytes less.
-    if !(1..=4).contains(&(old_text.len() as isize - text.len() as isize)) {
-        return text.to_string();
-    }
-    let old_chars = old_text.chars().count();
-    let new_chars = text.chars().count();
-    if new_chars + 1 != old_chars {
-        return text.to_string();
-    }
-    let Some(cursor_char) = cursor_char else {
-        return text.to_string();
-    };
-
-    // The char now at `cursor_char` in `old_text` is exactly the one that
-    // just got deleted, regardless of which key did it: a Backspace moves
-    // the cursor back by one to land there, a forward Delete never moves it
-    // at all since it was already there.
-    let Some(deleted) = old_text.chars().nth(cursor_char) else {
+    // Deleting a character is typing it the other way around, with the cursor
+    // before it: whichever key did it, a Backspace moves the cursor back to
+    // there, and a forward Delete never moves it.
+    let Some((closer_start, deleted)) = typed_character(text, old_text, cursor_char.map(|cursor| cursor + 1)) else {
         return text.to_string();
     };
     let Some(expected_closer) = closing_char(deleted) else {
         return text.to_string();
     };
-    if old_text.chars().nth(cursor_char + 1) != Some(expected_closer) {
+    if !text[closer_start..].starts_with(expected_closer) {
         return text.to_string();
     }
 
-    let closer_start = char_to_byte(text, cursor_char);
-    let closer_end = char_to_byte(text, cursor_char + 1);
+    let closer_end = closer_start + expected_closer.len_utf8();
     format!("{}{}", &text[..closer_start], &text[closer_end..])
 }
 

@@ -191,6 +191,12 @@ pub fn declared_types(path: &std::path::Path, source: &str, language: Language) 
         .unwrap_or_default()
 }
 
+/// Where the libraries of the project at `project_root` have their sources
+/// (`Extension::library_folders`).
+pub fn library_folders(language: Language, project_root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    providers().extensions.iter().flat_map(|extension| extension.library_folders(language.id(), project_root)).collect()
+}
+
 /// The function a server describes with a completion
 /// (`Extension::described_function`).
 pub fn described_function(language: Language, described: &str) -> Option<TypeMember> {
@@ -229,6 +235,12 @@ pub fn types_in_use(tree: &Tree, source: &str, language: Language) -> Vec<TypeIn
         .map(|extension| extension.types_in_use(language.id(), tree, source))
         .find(|used| !used.is_empty())
         .unwrap_or_default()
+}
+
+/// Whether the build of the file at `path` makes the type `qualified_name`
+/// (`Extension::is_made_by_the_build`).
+pub fn is_made_by_the_build(path: &std::path::Path, language: Language, qualified_name: &str) -> bool {
+    providers().extensions.iter().any(|extension| extension.is_made_by_the_build(language.id(), path, qualified_name))
 }
 
 /// What `this` is in the function that starts at byte `at`
@@ -390,6 +402,12 @@ pub fn debug_stand_in(path: &Path, source: &str, language: Language) -> Option<S
 pub fn debug_variable_name(name: String, language: Language) -> Option<String> {
     let shown = providers().extensions.iter().find_map(|extension| extension.debug_variable_name(language.id(), &name));
     Some(shown.unwrap_or(name)).filter(|name| !name.is_empty())
+}
+
+/// The field that has the value of a variable of the type `kind`, where the
+/// compiler of `language` put it into an object of its own.
+pub fn debug_held_field(kind: &str, language: Language) -> Option<fg_extension::DebugHeldField> {
+    providers().extensions.iter().find_map(|extension| extension.debug_held_field(language.id(), kind))
 }
 
 /// Whether an extension treats directories named `name` as source roots.

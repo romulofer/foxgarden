@@ -1,12 +1,16 @@
 //! Where the items of the completion popup come from without a language server.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use fg_core::{Document, Language, Project};
+use fg_extension::TypeLibrary;
 use syntax::{IncrementalParser, MemberView, Tree};
 
 use super::type_lookup::{KnownTypes, ParsedFile, TypeLookup, address_of};
+use crate::free_members::FreeMembers;
 use crate::widgets::editor::completion::{CompletionItem, CompletionKind, CompletionState};
 use crate::widgets::editor::name_completion::Names;
 use crate::widgets::editor::templates;
@@ -35,19 +39,18 @@ pub(super) fn language_template_tables(
 /// it names something new, the names its type suggests come first and no
 /// template fits. `site` is what the language's extension says of the place,
 /// where names may be spelled with `-`.
-pub(super) fn word_popup(
+fn word_popup(
     text: &str,
     site: Option<fg_extension::CompletionSite>,
     anchor_byte: usize,
     current_run: &str,
     language: Option<Language>,
-    parser: &Option<IncrementalParser>,
+    tree: Option<&Tree>,
     custom_templates: &UserTemplates,
 ) -> CompletionState {
     let mut candidates = word_completion_candidates(text, current_run, language, custom_templates);
     let dashed_names = site.map(|_| templates::dashed_names_in(text)).unwrap_or_default();
     candidates.extend(dashed_names.into_iter().filter(|name| name != current_run).map(|label| CompletionItem::named(label, CompletionKind::Word)));
-    let tree = parser.as_ref().and_then(|parser| parser.tree());
     let new_names = tree.zip(language).and_then(|(tree, language)| syntax::declared_names(tree, text, language, anchor_byte));
     let Some(new_names) = new_names else { return CompletionState::open_for_a_word(anchor_byte, candidates) };
     candidates.retain(|item| item.kind != CompletionKind::Template && !new_names.contains(&item.label));
@@ -92,6 +95,46 @@ pub(super) fn word_completion_candidates(
     candidates
 }
 
+/// How long a file is, in bytes, whose words and members take longer to gather
+/// than a frame may: some 9,000 lines.
+const LONG_FILE: usize = 256 * 1024;
+
+/// The popup for the word before `cursor_byte`, which starts at `anchor_byte`,
+/// with all that it may name. In a long file it is empty until a thread has
+/// gathered that, so that typing does not wait for it.
+#[expect(clippy::too_many_arguments, reason = "all of it is `show`'s own state, asked when a popup opens")]
+pub(super) fn open_word_popup(
+    ctx: &egui::Context,
+    doc: &Document,
+    parser: &Option<IncrementalParser>,
+    project: Option<&Project>,
+    lsp: &crate::lsp_state::LspState,
+    config_properties: &crate::panels::config_properties::ConfigPropertiesState,
+    text: &str,
+    site: Option<fg_extension::CompletionSite>,
+    anchor_byte: usize,
+    cursor_byte: usize,
+    custom_templates: &UserTemplates,
+) -> CompletionState {
+    let tree = parser.as_ref().and_then(|parser| parser.tree());
+    if text.len() < LONG_FILE {
+        let mut state = word_popup(text, site, anchor_byte, &text[anchor_byte..cursor_byte], doc.language, tree, custom_templates);
+        follow_names(&mut state, doc, parser, project, lsp, config_properties, text, cursor_byte);
+        return state;
+    }
+    let sources = NameSources::of(doc, lsp, config_properties);
+    let (project, tree) = (project.cloned(), tree.cloned());
+    let (language, text, custom_templates, ctx) = (doc.language, text.to_string(), custom_templates.clone(), ctx.clone());
+    CompletionState::open_for_later(anchor_byte, move || {
+        let word = &text[anchor_byte..cursor_byte];
+        let mut state = word_popup(&text, site, anchor_byte, word, language, tree.as_ref(), &custom_templates);
+        if let (Some(sources), Some(tree)) = (sources, &tree) {
+            sources.add_to(&mut state, project.as_ref(), tree, &text, cursor_byte);
+        }
+        state
+    }, move || ctx.request_repaint())
+}
+
 /// Has `state`, the popup of a word, show the members it may name and what
 /// other files declare that starts like it, unless a language server tells of
 /// them.
@@ -106,19 +149,47 @@ pub(super) fn follow_names(
     text: &str,
     cursor_byte: usize,
 ) {
+    if state.is_gathering() {
+        return;
+    }
     let Some(tree) = parser.as_ref().and_then(|parser| parser.tree()) else { return };
-    let Some(language) = doc.language.filter(|_| !lsp.completion_server(doc).knows_the_project()) else { return };
-    let library = config_properties.type_library.library();
-    state.follow_members(text, library.as_ref().map(address_of), |byte| {
-        let free_members = config_properties.free_members.found();
-        let known = KnownTypes { project, library: library.as_deref(), free_members: &free_members, path: &doc.path };
-        implicit_members(language, tree, text, byte, known)
-    });
-    state.follow_names(text, cursor_byte, |word, byte| {
-        let free_members = config_properties.free_members.found();
-        let names = Names { free_members: &free_members, library: library.as_deref(), path: &doc.path };
-        names.fitting(word, tree, text, language, byte)
-    });
+    let Some(sources) = NameSources::of(doc, lsp, config_properties) else { return };
+    sources.add_to(state, project, tree, text, cursor_byte);
+}
+
+/// Where the names a word may stand for come from while no server knows them.
+struct NameSources {
+    language: Language,
+    path: PathBuf,
+    library: Option<Arc<dyn TypeLibrary>>,
+    free_members: Arc<FreeMembers>,
+}
+
+impl NameSources {
+    /// Those of `doc`. `None` where its server tells of them.
+    fn of(
+        doc: &Document,
+        lsp: &crate::lsp_state::LspState,
+        config_properties: &crate::panels::config_properties::ConfigPropertiesState,
+    ) -> Option<Self> {
+        let language = doc.language.filter(|_| !lsp.completion_server(doc).knows_the_project())?;
+        let (library, free_members) = (config_properties.type_library.library(), config_properties.free_members.found());
+        Some(Self { language, path: doc.path.clone(), library, free_members })
+    }
+
+    /// Has `state` follow the word before `cursor_byte` of `text`, whose tree is
+    /// `tree`.
+    fn add_to(&self, state: &mut CompletionState, project: Option<&Project>, tree: &Tree, text: &str, cursor_byte: usize) {
+        let library = self.library.as_deref();
+        state.follow_members(text, self.library.as_ref().map(address_of), |byte| {
+            let known = KnownTypes { project, library, free_members: &self.free_members, path: &self.path };
+            implicit_members(self.language, tree, text, byte, known)
+        });
+        state.follow_names(text, cursor_byte, |word, byte| {
+            let names = Names { free_members: &self.free_members, library, path: &self.path };
+            names.fitting(word, tree, text, self.language, byte)
+        });
+    }
 }
 
 /// How the language's extension wants completion to work at `byte`, if the

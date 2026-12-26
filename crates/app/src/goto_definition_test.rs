@@ -77,12 +77,27 @@ fn handle_source_writes_the_reply_text_and_resolves_the_byte_offset() {
         end: lsp_types::Position { line: 0, character: 6 },
     };
     let value = serde_json::json!("class String {}");
-    let target = handle_source(uri, range, "java", value).expect("decodes a plain string reply");
+    let documents = VirtualDocuments {
+        uri_scheme: "jdt".to_string(),
+        request_method: "java/classFileContents".to_string(),
+        file_extension: "java".to_string(),
+        decompiled_mark: "// made up".to_string(),
+    };
+    let target = handle_source(uri, range, &documents, value).expect("decodes a plain string reply");
     let Target::Ready { path, byte_offset } = target else {
         panic!("expected Target::Ready")
     };
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "class String {}");
     assert_eq!(byte_offset, 6);
+    assert_eq!(debuggable_uri(&path).as_deref(), Some(uri));
+    let mut doc = fg_core::Document::open(path.clone(), test_support::languages()).unwrap();
+    mark_virtual_document(&mut doc);
+    assert!(doc.read_only && doc.takes_breakpoints);
+
+    handle_source(uri, range, &documents, serde_json::json!("\n// made up from bytes\nclass String {}")).unwrap();
+    assert_eq!(debuggable_uri(&path), None, "its lines are not the program's");
+    mark_virtual_document(&mut doc);
+    assert!(doc.read_only && !doc.takes_breakpoints);
     let _ = std::fs::remove_file(&path);
 }
 

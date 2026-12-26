@@ -4,8 +4,9 @@
 use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::process::{ExitStatus, Stdio};
-use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
 
 use fg_extension::CommandSpec;
 use fg_i18n::msg;
@@ -28,9 +29,13 @@ impl Output {
     }
 }
 
+/// How often a run looks whether its answer is still wanted.
+const LOOK_EVERY: Duration = Duration::from_millis(100);
+
 /// What `command` writes when it is given `text`. `Err` when it cannot be
-/// started, or is not done within `time_limit`, which ends it.
-pub fn run(command: &CommandSpec, text: String, time_limit: Duration) -> Result<Output, String> {
+/// started, or is not done within `time_limit`, which ends it; so does
+/// `is_unwanted` once it is set.
+pub fn run(command: &CommandSpec, text: String, time_limit: Duration, is_unwanted: &AtomicBool) -> Result<Output, String> {
     let program = command.program.file_name().unwrap_or(command.program.as_os_str()).to_string_lossy();
     let mut process = command.to_command();
     process.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -43,7 +48,7 @@ pub fn run(command: &CommandSpec, text: String, time_limit: Duration) -> Result<
     }
     let output = child.stdout.take().map(read_in_background);
     let errors = child.stderr.take().map(read_in_background);
-    let Some(stdout) = output.and_then(|rx| rx.recv_timeout(time_limit).ok()) else {
+    let Some(stdout) = output.and_then(|rx| wait_for(&rx, time_limit, is_unwanted)) else {
         let _ = child.kill_tree();
         let _ = child.wait();
         return Err(msg::program_timed_out(&program));
@@ -51,6 +56,18 @@ pub fn run(command: &CommandSpec, text: String, time_limit: Duration) -> Result<
     let status = child.wait().map_err(|err| format!("{program}: {err}"))?;
     let stderr = errors.and_then(|rx| rx.recv_timeout(Duration::from_secs(1)).ok()).unwrap_or_default();
     Ok(Output { status, stdout, stderr })
+}
+
+fn wait_for(rx: &Receiver<Vec<u8>>, time_limit: Duration, is_unwanted: &AtomicBool) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + time_limit;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left.min(LOOK_EVERY)) {
+            Ok(bytes) => return Some(bytes),
+            Err(RecvTimeoutError::Timeout) if !left.is_zero() && !is_unwanted.load(Ordering::Relaxed) => {}
+            Err(_) => return None,
+        }
+    }
 }
 
 fn read_in_background(mut pipe: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
@@ -62,3 +79,7 @@ fn read_in_background(mut pipe: impl Read + Send + 'static) -> Receiver<Vec<u8>>
     });
     rx
 }
+
+#[cfg(test)]
+#[path = "piped_program_test.rs"]
+mod piped_program_test;

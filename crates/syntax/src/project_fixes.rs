@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use fg_core::Language;
-use fg_extension::ProjectFix;
+use fg_extension::{FetchText, LibrarySearch, ProjectFix};
 
 use crate::providers::providers;
 
@@ -18,6 +18,25 @@ pub fn project_fixes(language: Language, project_root: &Path, file: &Path, sourc
         .iter()
         .flat_map(|extension| extension.project_fixes(language.id(), project_root, file, source, byte))
         .collect()
+}
+
+/// A search for the library of the name at `byte`, of the first extension that
+/// has one.
+pub fn library_search(language: Language, project_root: &Path, file: &Path, source: &str, byte: usize) -> Option<LibrarySearch> {
+    let providers = providers();
+    let mut extensions = providers.extensions.iter();
+    extensions.find_map(|extension| extension.library_search(language.id(), project_root, file, source, byte))
+}
+
+/// Runs `search`. Uses the network through `fetch`, so not for the UI thread.
+pub fn found_libraries(search: &LibrarySearch, fetch: &FetchText) -> Result<Vec<ProjectFix>, String> {
+    for extension in &providers().extensions {
+        let found = extension.found_libraries(search, fetch)?;
+        if !found.is_empty() {
+            return Ok(found);
+        }
+    }
+    Ok(Vec::new())
 }
 
 /// `text`, the current text of `fix.file`, with `fix` applied; `None` when it
