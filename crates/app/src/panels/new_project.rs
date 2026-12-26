@@ -260,7 +260,7 @@ pub fn show(ui: &egui::Ui, state: &mut NewProjectWizardState, editor_state: &mut
 
     let mut created = false;
     let outcome = show_modal(ui, "new_project_wizard", state.open.then_some(()), |ui, ()| {
-        ui.set_min_width(480.0);
+        ui.set_width(560.0);
         ui.heading(t().new_project.heading);
         ui.label(egui::RichText::new(t().new_project.description).weak());
         ui.separator();
@@ -275,7 +275,8 @@ pub fn show(ui: &egui::Ui, state: &mut NewProjectWizardState, editor_state: &mut
                     ui.end_row();
                 }
 
-                ui.label(t().new_project.artifact_id);
+                // What Maven and Gradle call it goes with the group above.
+                ui.label(if has_namespace { t().new_project.artifact_id } else { t().new_project.name });
                 ui.add(egui::TextEdit::singleline(&mut state.artifact_id).hint_text(t().new_project.artifact_id_hint));
                 ui.end_row();
 

@@ -386,10 +386,10 @@ impl FoxGardenApp {
                         let secs = crate::profiler_state::DEFAULT_DURATION_SECS;
                         self.profiler_state
                             .start_capture(profiler, launcher, pid, fg_extension::ProfileEvent::Cpu, secs);
-                        self.toasts.push(msg::profiling_pid(pid, secs));
+                        self.toasts.push_progress(msg::profiling_pid(pid, secs));
                     }
                     None => {
-                        self.toasts.push(msg::profiler_installing(profiler.display_name()));
+                        self.toasts.push_progress(msg::profiler_installing(profiler.display_name()));
                         if !self.archived_tools.installing() {
                             self.archived_tools.install(profiler.archived_tool());
                         }

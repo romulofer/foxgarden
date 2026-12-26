@@ -42,7 +42,7 @@ pub(super) fn parse_call_stack(body: &Value, registry: &Registry) -> Vec<StackFr
             Some(StackFrameSummary {
                 id,
                 name,
-                source_name: source("name").or_else(|| source("path").and_then(file_name)).unwrap_or_default().to_string(),
+                source_name: source("name").or_else(|| source("path")).map(file_name).unwrap_or_default().to_string(),
                 location,
                 language: None,
                 is_inlined: false,
@@ -52,9 +52,10 @@ pub(super) fn parse_call_stack(body: &Value, registry: &Registry) -> Vec<StackFr
         .collect()
 }
 
-/// The last part of `path`, for an adapter that names no source (debugpy).
-fn file_name(path: &str) -> Option<&str> {
-    Path::new(path).file_name()?.to_str()
+/// The last part of `path`: debugpy names no source and js-debug names it by its
+/// whole path.
+fn file_name(path: &str) -> &str {
+    Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path)
 }
 
 /// Puts `frame` in the file it is in, if that is one of `stand_ins`.

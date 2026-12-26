@@ -337,7 +337,9 @@ fn a_plain_run_of_a_node_project_runs_the_script_that_starts_it() {
     assert_eq!((tool_run(&app), task_run(&app)), (Some("node"), Some(("run dev".to_string(), None))));
 
     app.press(Modifiers::NONE, Key::F5);
-    assert!(app.shows_containing(&msg::debugger_installing("vscode-js-debug")), "it is installed first");
+    // A test has no folder to install into, which takes the first notice away.
+    let is_asked_for = app.shows_containing(&msg::debugger_installing("vscode-js-debug")) || app.shows_containing("cache directory");
+    assert!(is_asked_for, "it is installed first");
 }
 
 #[test]

@@ -1,0 +1,95 @@
+name: Tests
+
+# The test suites of the app and of every extension on Linux, Windows and
+# macOS, and the installs of the language servers, which only such a machine can
+# try. Runs on each push to main, or by hand from the Actions tab.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+
+    env:
+      # One folder for all the workspaces: they share most dependencies.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      # Their symbols would take several times the space of the code.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      # The extension repos are path dependencies (`../spring-foxgarden`, ...).
+      - uses: actions/checkout@v4
+        with:
+          path: foxgarden
+      - name: Check out the extensions side by side
+        run: |
+          for name in spring kmp python ts svelte lua love2d; do
+            git clone --depth 1 "https://github.com/${{ github.repository_owner }}/$name-foxgarden.git"
+          done
+
+      # See `release.yml` for these two.
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxkbcommon-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxcb-render0-dev
+      - name: Compile C with clang-cl on Windows
+        if: runner.os == 'Windows'
+        run: echo "CC_x86_64_pc_windows_msvc=clang-cl" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: foxgarden -> ../target
+
+      - name: Test the app
+        working-directory: foxgarden
+        run: cargo test --workspace --no-fail-fast
+
+      - name: Test the extensions
+        if: ${{ !cancelled() }}
+        run: |
+          failed=
+          for name in spring kmp python ts svelte lua love2d; do
+            echo "::group::$name"
+            (cd "$name-foxgarden" && cargo test --workspace --no-fail-fast) || failed="$failed $name"
+            echo "::endgroup::"
+          done
+          [ -z "$failed" ] || { echo "::error::failed:$failed"; exit 1; }
+
+      # Downloads each pinned server, or installs it with npm or pip, and
+      # completes something with it.
+      - name: Install the language servers for real
+        if: ${{ !cancelled() }}
+        working-directory: foxgarden
+        run: cargo test -p foxgarden -- --ignored --test-threads 2 installed_servers_test pinned_downloads

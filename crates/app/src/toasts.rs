@@ -11,6 +11,9 @@
 //! long enough for a message the user glanced away from), can be dismissed
 //! individually, and stacks oldest-first so a burst of failures doesn't
 //! hide the first — usually most explanatory — one.
+//!
+//! What is under way is told here too (`push_progress`), without the error icon,
+//! and only until the next word on it.
 
 use fg_i18n::t;
 
@@ -21,11 +24,20 @@ use crate::style::icons;
 /// what's hidden is shown instead.
 const MAX_VISIBLE: usize = 4;
 
+/// What a toast tells, by the icon it gets.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Failure,
+    Done,
+    /// Neither: how things stand.
+    News,
+    /// Something under way, until the next `push_progress` or `end_progress`.
+    Progress,
+}
+
 #[derive(Default)]
 pub struct Toasts {
-    messages: Vec<String>,
-    /// Those of `messages` that report something done, not a failure.
-    done: std::collections::HashSet<String>,
+    messages: Vec<(Kind, String)>,
 }
 
 impl Toasts {
@@ -33,16 +45,34 @@ impl Toasts {
     /// re-reported every frame (a server that stays down) should read as
     /// one problem, not hundreds.
     pub fn push(&mut self, message: String) {
-        if self.messages.contains(&message) {
-            return;
+        self.add(Kind::Failure, message);
+    }
+
+    fn add(&mut self, kind: Kind, message: String) {
+        if !self.messages.iter().any(|(_, shown)| *shown == message) {
+            self.messages.push((kind, message));
         }
-        self.messages.push(message);
     }
 
     /// Adds a message saying something was done, shown without the error icon.
     pub fn push_done(&mut self, message: String) {
-        self.done.insert(message.clone());
-        self.push(message);
+        self.add(Kind::Done, message);
+    }
+
+    /// Adds a message that is no failure, such as a search without a result.
+    pub fn push_news(&mut self, message: String) {
+        self.add(Kind::News, message);
+    }
+
+    /// Tells what is under way, in place of what was told so before.
+    pub fn push_progress(&mut self, message: String) {
+        self.end_progress();
+        self.add(Kind::Progress, message);
+    }
+
+    /// Takes away what was told to be under way: it is over.
+    pub fn end_progress(&mut self) {
+        self.messages.retain(|(kind, _)| *kind != Kind::Progress);
     }
 
     /// Draws the stack over the bottom-right of `ui`'s own area. Called
@@ -62,15 +92,15 @@ impl Toasts {
                     if hidden > 0 {
                         ui.weak(format!("+{hidden}"));
                     }
-                    for (index, message) in self.messages.iter().enumerate().take(MAX_VISIBLE) {
+                    for (index, (kind, message)) in self.messages.iter().enumerate().take(MAX_VISIBLE) {
                         egui::Frame::popup(ui.style()).show(ui, |ui| {
                             ui.set_max_width(420.0);
                             ui.horizontal(|ui| {
-                                if self.done.contains(message) {
-                                    ui.label(icons::CHECK.to_string());
-                                } else {
-                                    ui.colored_label(ui.visuals().error_fg_color, icons::ERROR.to_string());
-                                }
+                                match kind {
+                                    Kind::Failure => ui.colored_label(ui.visuals().error_fg_color, icons::ERROR.to_string()),
+                                    Kind::Done => ui.label(icons::CHECK.to_string()),
+                                    Kind::News | Kind::Progress => ui.label(icons::INFO.to_string()),
+                                };
                                 // A label in a horizontal row never wraps on its
                                 // own; without this a long message ignores the
                                 // max width and runs off the window's left edge.

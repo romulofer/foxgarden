@@ -118,6 +118,7 @@ pub(crate) fn with_embedded(
         let visible = content.start.max(byte_range.start)..content.end.min(byte_range.end);
         let inner = host_spans(&embedded_tree, source, embedded, visible, with_punctuation, depth + 1);
         spans.retain(|(span, _)| !(content.start <= span.start && span.end <= content.end));
+        crate::highlight::cut_out(&mut spans, std::slice::from_ref(&content));
         spans.extend(inner);
     }
     spans.sort_by_key(|(range, _)| (range.start, range.end));

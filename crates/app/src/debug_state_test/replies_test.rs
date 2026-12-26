@@ -21,20 +21,23 @@ fn parse_stopped_thread_id_is_none_without_one() {
 
 #[test]
 fn parse_call_stack_keeps_every_frame_including_ones_without_a_file() {
+    let main = test_support::absolute("/projects/demo-app/src/main/java/com/example/Main.java");
     let body = serde_json::json!({
         "stackFrames": [
-            { "id": 1, "name": "main", "line": 12, "column": 1, "source": { "name": "Main.java", "path": "/projects/demo-app/src/main/java/com/example/Main.java" } },
+            { "id": 1, "name": "main", "line": 12, "column": 1, "source": { "name": "Main.java", "path": main } },
             { "id": 2, "name": "decompiled", "line": 3, "column": 1, "source": { "name": "Foo.class", "sourceReference": 42 } },
             { "id": 3, "name": "<module>", "line": 1, "column": 1, "source": { "path": "/projects/app.py", "sourceReference": 0 } },
+            { "id": 4, "name": "priceOf", "line": 3, "column": 1, "source": { "name": "/projects/src/price.js", "path": "/projects/src/price.js" } },
         ],
     });
     let stack = parse_call_stack(&body, test_support::languages());
-    assert_eq!(stack.len(), 3);
+    assert_eq!(stack.len(), 4);
     assert_eq!(stack[2].source_name, "app.py", "as its file is, where the adapter does not say");
+    assert_eq!(stack[3].source_name, "price.js", "js-debug says the whole path");
     assert_eq!(stack[0].id, 1);
     assert_eq!(stack[0].name, "main");
     assert_eq!(stack[0].source_name, "Main.java");
-    assert_eq!(stack[0].location, Some(on_disk(Path::new("/projects/demo-app/src/main/java/com/example/Main.java"), 11)));
+    assert_eq!(stack[0].location, Some(on_disk(Path::new(&main), 11)));
     assert_eq!(stack[1].id, 2);
     assert_eq!(stack[1].location, None);
 }

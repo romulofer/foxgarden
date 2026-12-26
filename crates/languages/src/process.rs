@@ -146,10 +146,10 @@ fn read_reply<R: DeserializeOwned>(method: &str, reply: &str) -> Result<R, Strin
 /// manifest is someone else's text, and `../../etc/passwd` or an absolute
 /// path is not a file the extension has any business naming.
 pub fn inside(dir: &Path, relative: &Path) -> Result<PathBuf, String> {
-    let escapes = relative.is_absolute()
-        || relative
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir | std::path::Component::Prefix(_)));
+    use std::path::Component;
+    // Not `is_absolute`: on Windows `/usr/lib` is not, for want of a drive, yet
+    // joining it leaves `dir`.
+    let escapes = relative.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir));
     if escapes {
         return Err(format!("{} must be a path inside the extension directory", relative.display()));
     }

@@ -5,6 +5,7 @@ use std::sync::mpsc::Receiver;
 
 use fg_extension::ExceptionChoice;
 use serde_json::Value;
+use test_support::absolute;
 
 use super::attaching_test::awaiting_program;
 use super::{agreeable_adapter, paused_and_asked, paused_in, poll_until, settle};
@@ -26,14 +27,14 @@ fn names_of(asked: &Receiver<(String, Value)>) -> Vec<String> {
 
 #[test]
 fn a_thrown_exception_is_told_and_shown_where_the_projects_code_met_it() {
-    let frame = |id: i64, path: &str| json!({ "id": id, "name": "f", "line": 4, "thrown": true, "source": { "path": path } });
+    let frame = |id: i64, path: &str| json!({ "id": id, "name": "f", "line": 4, "thrown": true, "source": { "path": absolute(path) } });
     let frames = json!([frame(1, "/usr/lib/a.py"), frame(2, "/p/.venv/lib/b.py"), frame(3, "/p/src/c.py"), frame(4, "/p/d.py")]);
     let (mut state, _program, asked) = paused_and_asked(frames);
     assert_eq!(state.exception(), Some(""), "not known yet");
     settle(&mut state, &[]);
 
     assert_eq!(state.exception(), Some("a.Lost: no order"));
-    assert_eq!(state.paused_location(), Some((Path::new("/p/src/c.py"), 3)));
+    assert_eq!(state.paused_location(), Some((Path::new(&absolute("/p/src/c.py")), 3)));
     assert_eq!(state.selected_frame(), 2);
     assert_eq!(state.variables()[0].variables[0].name, "in_frame_3");
     // java-debug runs the exception's `toString()`, after which it has to look
@@ -43,16 +44,16 @@ fn a_thrown_exception_is_told_and_shown_where_the_projects_code_met_it() {
     assert!(at("exceptionInfo") < at("scopes"), "{names:?}");
 
     state.select_frame(0);
-    assert_eq!(state.paused_location(), Some((Path::new("/p/src/c.py"), 3)), "it is still paused there");
+    assert_eq!(state.paused_location(), Some((Path::new(&absolute("/p/src/c.py")), 3)), "it is still paused there");
 }
 
 #[test]
 fn an_exception_outside_of_the_project_is_shown_where_it_was_thrown_and_a_breakpoint_tells_of_none() {
-    let thrown = json!([{ "id": 1, "name": "f", "line": 4, "thrown": true, "source": { "path": "/usr/lib/a.py" } }]);
+    let thrown = json!([{ "id": 1, "name": "f", "line": 4, "thrown": true, "source": { "path": absolute("/usr/lib/a.py") } }]);
     let (state, _program) = paused_in(thrown);
-    assert_eq!(state.paused_location(), Some((Path::new("/usr/lib/a.py"), 3)));
+    assert_eq!(state.paused_location(), Some((Path::new(&absolute("/usr/lib/a.py")), 3)));
 
-    let (state, _program) = paused_in(json!([{ "id": 1, "name": "f", "line": 4, "source": { "path": "/usr/lib/a.py" } }]));
+    let (state, _program) = paused_in(json!([{ "id": 1, "name": "f", "line": 4, "source": { "path": absolute("/usr/lib/a.py") } }]));
     assert_eq!(state.exception(), None);
 }
 

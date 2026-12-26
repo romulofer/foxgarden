@@ -58,5 +58,13 @@ fn a_download_that_is_a_program_is_written_for_the_user_to_run() {
     write_program(b"#!/bin/sh\necho hi\n", &path).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"#!/bin/sh\necho hi\n");
     #[cfg(unix)]
-    assert_eq!(std::process::Command::new(&path).output().unwrap().stdout, b"hi\n");
+    {
+        // Busy while a process that another test starts at this moment still
+        // holds what this one had open.
+        let run = || std::process::Command::new(&path).output();
+        let output = std::iter::repeat_with(run)
+            .inspect(|_| std::thread::sleep(std::time::Duration::from_millis(5)))
+            .find(|run| !run.as_ref().is_err_and(|error| error.kind() == std::io::ErrorKind::ExecutableFileBusy));
+        assert_eq!(output.unwrap().unwrap().stdout, b"hi\n");
+    }
 }

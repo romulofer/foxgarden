@@ -121,12 +121,7 @@ pub(super) fn show_diagnostics(
     // cursor-blink frames included), and a `Diagnostic` owns its message
     // `String`, so cloning meant allocating one string per diagnostic per
     // frame purely to hand the painter something it only ever reads.
-    let mut all_diagnostics: Vec<&Diagnostic> = doc
-        .diagnostics
-        .iter()
-        .chain(doc.analyzer_diagnostics.values().flatten())
-        .chain(doc.lsp_diagnostics.iter())
-        .collect();
+    let mut all_diagnostics: Vec<&Diagnostic> = doc.all_diagnostics().collect();
     // What is painted last covers the rest, so an error must come after any
     // warning on the same text.
     all_diagnostics.sort_by_key(|diagnostic| diagnostic.severity == fg_core::Severity::Error);

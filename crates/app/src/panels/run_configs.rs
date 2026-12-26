@@ -5,7 +5,7 @@ use fg_core::{EditorState, FileKind, FileNode, RunConfig, RunConfigKind};
 use fg_extension::RunKind;
 use syntax::{IncrementalParser, RunMarker};
 
-use crate::widgets::modal::show_modal;
+use crate::widgets::modal::show_wide_modal;
 
 /// Files read when no open tab has an entry point: enough for an ordinary
 /// project's sources, few enough that opening the dialog stays instant on a
@@ -134,8 +134,9 @@ pub fn show(
 ) -> Option<String> {
     let mut close_clicked = false;
 
-    let outcome = show_modal(ui, "run_configs_dialog", state.open.then_some(()), |ui, ()| {
+    let outcome = show_wide_modal(ui, "run_configs_dialog", state.open.then_some(()), |ui, ()| {
         ui.set_min_width(560.0);
+        ui.set_max_width(MAX_WIDTH.min(ui.available_width()));
         ui.heading(t().run_configs.heading);
 
         ui.horizontal(|ui| {
@@ -179,6 +180,10 @@ fn name_the_unnamed(configs: &mut [RunConfig]) {
         }
     }
 }
+
+/// Of the whole dialog, where the window has as much: the list and a form with a
+/// variable's name and value in a row.
+const MAX_WIDTH: f32 = 860.0;
 
 /// Widths of an environment variable's key and value fields. egui's default
 /// (`text_edit_width`, 280) made each row two full-width fields side by side,

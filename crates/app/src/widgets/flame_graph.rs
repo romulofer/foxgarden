@@ -180,7 +180,7 @@ pub fn show(ui: &mut egui::Ui, root: &FlameNode, state: &mut FlameGraphState) {
     }
     let focus_path = valid_focus;
 
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    egui::ScrollArea::vertical().id_salt("flame_graph").auto_shrink([false, false]).show(ui, |ui| {
         let width = ui.available_width();
         // Re-borrow the focus node inside the closure against the resolved
         // path (kept as an index path, not a borrow, to avoid holding a borrow

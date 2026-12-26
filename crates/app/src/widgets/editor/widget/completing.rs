@@ -6,6 +6,7 @@ use fg_core::{Document, Language, Project};
 use syntax::IncrementalParser;
 
 use crate::keymap::{self, Action};
+use crate::lsp_state::CompletionTrigger;
 use crate::style::indent::IndentSettings;
 use crate::widgets::editor::completion::{CompletionItem, CompletionKind, CompletionState, insert_completion};
 use crate::widgets::editor::templates::{UserTemplates, expand, find_expansion, word_before_cursor};
@@ -658,6 +659,47 @@ pub(super) fn open_for_config_key(
     }
 }
 
+/// The `.` whose members were not known because the libraries were still being
+/// opened, as they are from a file's first edit on.
+#[derive(Clone, Copy)]
+struct AwaitedMembers {
+    /// Behind the `.`.
+    anchor_byte: usize,
+    /// The library they were looked up in, by its address.
+    library: Option<usize>,
+}
+
+fn awaited_id(path: &std::path::Path) -> egui::Id {
+    egui::Id::new(("awaited_members", path))
+}
+
+/// Where the name at `cursor_byte` begins, if that is behind a `.`. A slow frame
+/// takes in what was typed after the `.` with it.
+fn behind_the_dot(text: &str, cursor_byte: usize) -> Option<usize> {
+    let before = text[..cursor_byte].trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+    before.ends_with('.').then_some(before.len())
+}
+
+/// The end of a `.` typed before the libraries were open, once there is another
+/// one to look in. Forgotten when the caret is no longer at the name after it.
+fn awaited_members(
+    ui: &egui::Ui,
+    doc: &Document,
+    old_text: &str,
+    cursor_byte: usize,
+    type_library: &crate::type_library::TypeLibraryState,
+) -> Option<usize> {
+    let id = awaited_id(&doc.path);
+    let awaited = ui.data(|data| data.get_temp::<AwaitedMembers>(id))?;
+    let anchor_byte = awaited.anchor_byte;
+    let is_at_name = old_text.get(anchor_byte..cursor_byte).is_some_and(|name| name.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        && old_text[..anchor_byte].ends_with('.');
+    if !is_at_name || !type_library.loading() {
+        ui.data_mut(|data| data.remove::<AwaitedMembers>(id));
+    }
+    (is_at_name && awaited.library != type_library.library().as_ref().map(address_of)).then_some(anchor_byte)
+}
+
 /// A dot after something that has members.
 #[expect(clippy::too_many_arguments, reason = "the state `show` threads through, as `show` itself takes it")]
 pub(super) fn open_for_members(
@@ -689,35 +731,53 @@ pub(super) fn open_for_members(
     // `Ready`, non-Java/Kotlin, *and* no local candidates) does the popup
     // stay closed, same "degrade gracefully" fallback to word-completion's
     // own trigger above already documents.
-    if completion.is_none() {
-        let typed_dot = ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if s == ".")));
-        if typed_dot
-            && let Some(cursor_char) = shell_out.caret.map(|c| c.primary)
-            // Where the server alone completes, a `.` is part of the name.
-            && completion_site_at(doc.language, parser, old_text, char_to_byte(old_text, cursor_char))
-                .is_none_or(|site| !site.server_only)
-            && let Some(language) = doc.language
-            && let Some(parser) = parser.as_mut()
-        {
-            let anchor_byte = char_to_byte(old_text, cursor_char);
-            let receiver_end = anchor_byte.saturating_sub(1);
-            if ends_a_receiver(&old_text[..receiver_end]) {
-                let word_range = word_before_cursor(old_text, cursor_char.saturating_sub(1));
-                let receiver = old_text[char_to_byte(old_text, word_range.start)..receiver_end].to_string();
-                let (tree, completed) = with_a_member_named(parser, old_text, anchor_byte);
-                let has_no_server = lsp.completion_server(doc) == crate::lsp_state::CompletionServer::Absent;
-                config_properties.type_library.refresh(language, has_no_server);
-                let library = config_properties.type_library.library();
-                let free_members = config_properties.free_members.found();
-                let known = KnownTypes { project, library: library.as_deref(), free_members: &free_members, path: &doc.path };
-                let local_candidates = dot_completion_candidates(language, &tree, &completed, receiver_end, &receiver, known);
-                let has_local_candidates = local_candidates.is_some();
-                let mut state = CompletionState::open(anchor_byte, local_candidates.unwrap_or_default());
-                state.ask_server(doc, lsp, anchor_byte, crate::lsp_state::CompletionTrigger::Character("."));
-                // A server still starting is waited for.
-                if has_local_candidates || state.may_still_fill(old_text, anchor_byte, lsp.completion_server(doc)) {
-                    *completion = Some(state);
-                }
+    let typed_dot = ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(s) if s == ".")));
+    // Nothing to do in most frames, so not even the caret's byte is looked for.
+    if !typed_dot && ui.data(|data| data.get_temp::<AwaitedMembers>(awaited_id(&doc.path))).is_none() {
+        return;
+    }
+    let Some(cursor_byte) = shell_out.caret.map(|c| char_to_byte(old_text, c.primary)) else { return };
+    let awaited = awaited_members(ui, doc, old_text, cursor_byte, &config_properties.type_library);
+    let anchor_byte = awaited.or_else(|| if typed_dot { behind_the_dot(old_text, cursor_byte) } else { None });
+    // The words of the file may be listed for that name already.
+    let lists_words = |state: &CompletionState| state.is_of_a_word() && Some(state.anchor_byte()) == anchor_byte;
+    if completion.as_ref().is_none_or(lists_words)
+        && let Some(anchor_byte) = anchor_byte
+        // Where the server alone completes, a `.` is part of the name.
+        && completion_site_at(doc.language, parser, old_text, anchor_byte)
+            .is_none_or(|site| !site.server_only)
+        && let Some(language) = doc.language
+        && let Some(parser) = parser.as_mut()
+    {
+        let receiver_end = anchor_byte.saturating_sub(1);
+        if ends_a_receiver(&old_text[..receiver_end]) {
+            let word_range = word_before_cursor(old_text, byte_to_char(old_text, receiver_end));
+            let receiver = old_text[char_to_byte(old_text, word_range.start)..receiver_end].to_string();
+            let (tree, completed) = with_a_member_named(parser, old_text, anchor_byte);
+            let has_no_server = lsp.completion_server(doc) == crate::lsp_state::CompletionServer::Absent;
+            config_properties.type_library.refresh(language, has_no_server);
+            let library = config_properties.type_library.library();
+            let free_members = config_properties.free_members.found();
+            let known = KnownTypes { project, library: library.as_deref(), free_members: &free_members, path: &doc.path };
+            let local_candidates = dot_completion_candidates(language, &tree, &completed, receiver_end, &receiver, known);
+            let has_local_candidates = local_candidates.is_some();
+            let awaited_id = awaited_id(&doc.path);
+            if has_local_candidates {
+                ui.data_mut(|data| data.remove::<AwaitedMembers>(awaited_id));
+            } else if config_properties.type_library.loading() {
+                let awaited = AwaitedMembers { anchor_byte, library: library.as_ref().map(address_of) };
+                ui.data_mut(|data| data.insert_temp(awaited_id, awaited));
+            }
+            if (awaited.is_some() || completion.is_some()) && !has_local_candidates {
+                return;
+            }
+            let mut state = CompletionState::open(anchor_byte, local_candidates.unwrap_or_default());
+            let is_at_dot = cursor_byte == anchor_byte;
+            let trigger = if is_at_dot { CompletionTrigger::Character(".") } else { CompletionTrigger::Typing };
+            state.ask_server(doc, lsp, cursor_byte, trigger);
+            // A server still starting is waited for.
+            if has_local_candidates || state.may_still_fill(old_text, anchor_byte, lsp.completion_server(doc)) {
+                *completion = Some(state);
             }
         }
     }

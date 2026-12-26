@@ -48,7 +48,7 @@ impl RowLayout {
 /// what was clicked.
 pub(super) fn show(ui: &mut egui::Ui, rows: &[BuildRow], dropped: usize, layout: &mut RowLayout) -> Option<BuildPanelAction> {
     let mut clicked = None;
-    egui::ScrollArea::vertical().auto_shrink([false, true]).stick_to_bottom(true).show_viewport(ui, |ui, viewport| {
+    egui::ScrollArea::vertical().id_salt("build_output").auto_shrink([false, true]).stick_to_bottom(true).show_viewport(ui, |ui, viewport| {
         layout.measure(ui, rows);
         ui.set_height(layout.height());
         let first = layout.bottoms.partition_point(|bottom| *bottom <= viewport.top());

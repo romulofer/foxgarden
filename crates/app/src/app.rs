@@ -777,6 +777,9 @@ impl eframe::App for FoxGardenApp {
         let diff_root = self.state.project.as_ref().map(|p| p.root.clone());
 
         self.follow_project(ui, now, &diff_root);
+        // Before the dock is painted: a recording that is over opens its tab, and
+        // no later frame is asked for.
+        self.poll_profiler();
 
         if auto_save_fired {
             // A file that changed may be in conflict too, once it is read.
@@ -841,7 +844,6 @@ impl eframe::App for FoxGardenApp {
 
         let rebuild_request = self.answer_panels(ui, asked, &menu_outcome, now, &diff_root);
         self.answer_run_requests(ui, &mut menu_outcome, rebuild_request);
-        self.poll_profiler();
         self.answer_debug_toolbar(&debug_toolbar_outcome);
         self.answer_settings_requests(ui.ctx(), &menu_outcome);
         self.poll_background_work(ui, &diff_root);

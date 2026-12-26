@@ -156,19 +156,19 @@ impl FoxGardenApp {
     pub(super) fn poll_profiler(&mut self) {
         // The profiler's background install finishing (Track 26 Phase 1).
         if let Some(result) = self.archived_tools.poll_install() {
+            self.toasts.end_progress();
             match result {
-                Ok(installed) => self.toasts.push(msg::profiler_installed(&installed.name, &installed.version)),
+                Ok(installed) => self.toasts.push_done(msg::profiler_installed(&installed.name, &installed.version)),
                 Err(err) => crate::errors::report(&mut self.last_error, err),
             }
         }
 
-        // A capture finishing: surface a one-line summary (Track 26 Phase 1);
-        // the parsed tree is retained in `profiler_state.last_profile` for
-        // Phase 2's flame-graph widget.
+        // A capture finishing. The panel that opens says how much it holds; the
+        // parsed tree is retained in `profiler_state.last_profile`.
         if let Some(result) = self.profiler_state.poll_capture() {
+            self.toasts.end_progress();
             match result {
-                Ok(tree) => {
-                    self.toasts.push(msg::profile_captured(tree.total));
+                Ok(_) => {
                     // A fresh capture replaces the tree the old zoom pointed
                     // into, so drop any stale focus and dock the panel open.
                     self.flame_graph.reset();
@@ -177,6 +177,16 @@ impl FoxGardenApp {
                 Err(err) => crate::errors::report(&mut self.last_error, err),
             }
         }
+    }
+
+    /// Whether something is installed, deleted, looked up or recorded on a thread
+    /// that wakes nobody: no input will bring a frame, so one is asked for.
+    fn has_background_tools(&self) -> bool {
+        self.lsp_servers.manager.busy()
+            || self.archived_tools.installing()
+            || self.archived_tools.removing()
+            || self.profiler_state.is_capturing()
+            || self.static_analysis.tool_manager.busy()
     }
 
     /// Takes in what was done off the UI thread since the last frame.
@@ -224,6 +234,7 @@ impl FoxGardenApp {
             self.stop_debugging();
             crate::errors::report(&mut self.last_error, err);
         }
+        let was_working = self.has_background_tools();
         for (analyzer_id, result) in self.static_analysis.tool_manager.poll_installs() {
             match result {
                 Ok(installed) => self.external_tool_paths.apply_installed(&installed),
@@ -291,18 +302,8 @@ impl FoxGardenApp {
             // modal error over the dialog the user just opened would be noise.
             self.lsp_servers.record_runtime_detection(server_id, found.is_some());
         }
-        if self.lsp_servers.manager.busy() {
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-        }
-        // Keep polling while an async-profiler download or capture runs on a
-        // background thread (`PLAN.md` Track 26 Phase 1), the same "no input
-        // event will wake us, so ask for a timed repaint" shape the language-
-        // server installer above uses.
-        if self.archived_tools.installing()
-            || self.archived_tools.removing()
-            || self.profiler_state.is_capturing()
-            || self.static_analysis.tool_manager.busy()
-        {
+        // The one that ended in this frame is still painted as running.
+        if was_working || self.has_background_tools() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
         self.diff.poll(&mut self.state);

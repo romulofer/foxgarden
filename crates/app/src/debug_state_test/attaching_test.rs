@@ -27,7 +27,7 @@ pub(super) fn awaiting_program(adapter_port: u16) -> DebugState {
     let adapter = test_support::languages().debug_adapter_of("maven").unwrap().clone();
     DebugState {
         phase: Phase::AwaitingProgram,
-        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter, server: None, adapter_answered: true, adapter_waits_at: None, file: None, project: None, adapter_address: Some((at(adapter_port), Instant::now())), stand_ins: StandIns::default(), making_stand_ins: None, wake: std::sync::Arc::new(|| ()), root: PathBuf::from("/p") }),
+        run: Some(Run { relay: DebugRelay::listen().unwrap(), adapter, server: None, adapter_answered: true, adapter_waits_at: None, file: None, project: None, adapter_address: Some((at(adapter_port), Instant::now())), stand_ins: StandIns::default(), making_stand_ins: None, wake: std::sync::Arc::new(|| ()), root: test_support::absolute("/p").into() }),
         ..DebugState::default()
     }
 }

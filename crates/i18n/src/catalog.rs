@@ -486,6 +486,8 @@ pub struct NewProject {
     /// coordinate, not a default that gets submitted.
     pub group_id_hint: &'static str,
     pub artifact_id: &'static str,
+    /// The same field, for a build tool that knows no group.
+    pub name: &'static str,
     pub artifact_id_hint: &'static str,
     pub location: &'static str,
     pub location_hint: &'static str,

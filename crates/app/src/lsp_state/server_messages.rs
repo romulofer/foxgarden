@@ -7,7 +7,7 @@ use lsp_types::Uri;
 use lsp_types::notification::{Notification as _, PublishDiagnostics};
 use lsp_types::request::{Request as _, WorkspaceDiagnosticRefresh};
 
-use super::file_uri::{file_uri, uri_to_path};
+use super::file_uri::{file_uri, is_same_file, uri_to_path};
 use super::positions::utf16_range_to_bytes;
 use super::{SessionConfig, Slot};
 use crate::lsp_state::project_problems::FileProblem;
@@ -152,7 +152,7 @@ pub(super) fn apply_server_messages(
                 };
                 let doc = documents
                     .iter_mut()
-                    .find(|doc| file_uri(&doc.path).ok().as_ref() == Some(&published.uri));
+                    .find(|doc| file_uri(&doc.path).is_ok_and(|uri| is_same_file(&uri, &published.uri)));
                 if let Some(doc) = &doc
                     && published.version.is_some_and(|version| version < doc.lsp_version)
                 {

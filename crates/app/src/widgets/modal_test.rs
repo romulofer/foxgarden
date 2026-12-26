@@ -112,3 +112,28 @@ fn a_menu_opened_in_a_modal_shown_again_is_above_it() {
         frame(false, vec![]);
     }
 }
+
+#[test]
+fn a_dialog_with_a_separator_is_no_wider_than_a_form_needs() {
+    let width = |is_wide: bool| {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::empty());
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(2000.0, 1000.0));
+        let mut width = 0.0;
+        for _ in 0..3 {
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let _ = ctx.run_ui(input, |ui| {
+                let body = |ui: &mut egui::Ui, (): &()| ui.separator().rect.width();
+                let shown = if is_wide {
+                    show_wide_modal(ui, "test_modal", Some(()), body)
+                } else {
+                    show_modal(ui, "test_modal", Some(()), body)
+                };
+                width = shown.unwrap().0;
+            });
+        }
+        width
+    };
+    assert_eq!(width(false), MAX_WIDTH);
+    assert!(width(true) > 1500.0);
+}

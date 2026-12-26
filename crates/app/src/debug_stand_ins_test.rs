@@ -51,6 +51,32 @@ fn files_of_one_name_in_two_modules_are_kept_apart() {
     assert_eq!(found.find("MainKt.main()", Some(&second), 0).unwrap().path, dir.path().join("b/Main.kt"));
 }
 
+/// jdt.ls copies them to its output folder and finds them there; the history has
+/// a folder called like each file.
+#[test]
+fn a_copy_the_debugger_came_upon_stands_for_the_file_it_was_made_from() {
+    const MAIN: &str = "package app\n\nfun main() {}\n";
+    let (dir, found) = stand_ins(&[("a/src/Main.kt", MAIN), ("b/src/Main.kt", MAIN)]);
+    let find = |path: &str| found.find("MainKt.main()", Some(&dir.path().join(path)), 2).map(|found| found.path);
+    assert_eq!(find("a/bin/main/app/Main.kt"), Some(dir.path().join("a/src/Main.kt")));
+    assert_eq!(find("b/bin/main/app/Main.kt"), Some(dir.path().join("b/src/Main.kt")));
+    assert_eq!(find("b/bin/main/app/MainKt.java"), None, "a file of the debugger's own language");
+    assert_eq!(find("b/bin/main/other/Main.kt"), None);
+}
+
+#[test]
+fn a_copy_that_is_in_the_projects_tree_is_none_of_its_sources() {
+    const MAIN: &str = "package app\n\nfun main() {}\n";
+    let source = "kotlin/shop/src/main/kotlin/app/Main.kt";
+    let copy = "kotlin/shop/bin/main/app/Main.kt";
+    for files in [[(source, MAIN), (copy, MAIN)], [(copy, MAIN), (source, MAIN)]] {
+        let (dir, found) = stand_ins(&files);
+        let copy = dir.path().join(copy);
+        assert_eq!(found.find("MainKt.main()", Some(&copy), 2).unwrap().path, dir.path().join(source));
+        assert_eq!(found.to_send(&copy), copy);
+    }
+}
+
 #[test]
 fn code_in_no_named_class_is_found_by_the_class_around_it_unless_two_files_have_one() {
     let (dir, found) = stand_ins(&[

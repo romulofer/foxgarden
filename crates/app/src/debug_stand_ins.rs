@@ -30,6 +30,9 @@ pub struct StandIns {
     sources: HashMap<PathBuf, Source>,
     /// The file each path under `roots` is for.
     real: HashMap<PathBuf, PathBuf>,
+    /// The files with each name that the adapter may look for: more than one where
+    /// several modules have it.
+    by_name: HashMap<PathBuf, Vec<PathBuf>>,
     /// The file with each class, by its name alone; `None` when several have it.
     by_class: HashMap<String, Option<PathBuf>>,
 }
@@ -53,9 +56,23 @@ impl StandIns {
         }
         let folder = new_folder()?;
         found.folder = Some(folder.clone());
+        let mut read = Vec::new();
         for (path, language) in files {
             let Ok(source) = std::fs::read_to_string(&path) else { continue };
             let names = syntax::debug_source_names(&path, &source, language);
+            read.push((path, language, source, names));
+        }
+        let mut called: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        for (path, _, _, names) in &read {
+            called.entry(names.first().cloned().unwrap_or_default()).or_default().push(path.clone());
+        }
+        for (path, language, source, names) in read {
+            let is_copy = names.first().is_some_and(|name| {
+                path.ends_with(name) && called[name].iter().any(|other| is_the_source_of(other, &path))
+            });
+            if is_copy {
+                continue;
+            }
             for (index, name) in names.iter().enumerate() {
                 let stand_in = found.add_name(&folder, name, &path)?;
                 if index == 0 {
@@ -85,6 +102,7 @@ impl StandIns {
                     std::fs::create_dir_all(stand_in.parent().unwrap_or(folder))?;
                     std::fs::write(&stand_in, "")?;
                     free.insert(path.to_path_buf());
+                    self.by_name.entry(PathBuf::from(name)).or_default().push(path.to_path_buf());
                     return Ok(stand_in);
                 }
             }
@@ -115,7 +133,8 @@ impl StandIns {
     /// of that name.
     pub fn find(&self, name: &str, path: Option<&Path>, line: usize) -> Option<Found> {
         let path = match path {
-            Some(path) => self.real.get(path).map_or(path, PathBuf::as_path),
+            Some(path) if self.sources.contains_key(path) => path,
+            Some(path) => self.real.get(path).map(PathBuf::as_path).or_else(|| self.copied_from(path))?,
             None => {
                 let (class, _) = name.split('(').next()?.rsplit_once('.')?;
                 self.by_class.get(class.split_once('$')?.0)?.as_deref()?
@@ -123,6 +142,20 @@ impl StandIns {
         };
         let source = self.sources.get(path)?;
         Some(Found { path: path.to_path_buf(), language: source.language, is_inlined: line >= source.lines })
+    }
+
+    /// The file that `path` is a copy of. An adapter may come upon one before our
+    /// own files: jdt.ls copies what it does not compile to its output folder, and
+    /// the history has folders called like the files.
+    fn copied_from(&self, path: &Path) -> Option<&Path> {
+        let parts: Vec<_> = path.components().collect();
+        let files = (1..parts.len()).find_map(|from| self.by_name.get(&parts[from..].iter().collect::<PathBuf>()))?;
+        let in_common = |file: &&PathBuf| {
+            let same = |(one, other): &(_, _)| one == other;
+            let from_the_start = file.components().zip(path.components()).take_while(same).count();
+            from_the_start + file.components().rev().zip(path.components().rev()).take_while(same).count()
+        };
+        files.iter().filter(|file| file.extension() == path.extension()).max_by_key(in_common).map(PathBuf::as_path)
     }
 }
 
@@ -144,19 +177,39 @@ impl Drop for StandIns {
     }
 }
 
+/// Whether `other`, a file of the same name, is in a source folder (`src/main/kotlin`)
+/// and `path` is not, as what jdt.ls copies to `bin` is. The folders both are in
+/// tell nothing: the project itself may be in one called `kotlin`.
+fn is_the_source_of(other: &Path, path: &Path) -> bool {
+    let shared = other.components().zip(path.components()).take_while(|(one, other)| one == other).count();
+    let in_source_folder = |file: &Path| {
+        file.components().skip(shared).any(|part| part.as_os_str().to_str().is_some_and(syntax::is_source_root_dir))
+    };
+    in_source_folder(other) && !in_source_folder(path)
+}
+
 /// A folder of this user's alone that did not exist.
 fn new_folder() -> io::Result<PathBuf> {
     static MADE: AtomicUsize = AtomicUsize::new(0);
     // The adapter answers with the path it is given, links and all.
-    let temp = std::env::temp_dir().canonicalize()?;
+    let temp = fg_extension::real_path(&std::env::temp_dir())?;
     let nanos = std::time::UNIX_EPOCH.elapsed().map_or(0, |since| since.as_nanos());
     let number = MADE.fetch_add(1, Ordering::Relaxed);
     let folder = temp.join(format!("foxgarden-debug-{}-{nanos}-{number}", std::process::id()));
-    let mut builder = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(&folder)?;
+    create_private(&folder)?;
     Ok(folder)
+}
+
+#[cfg(unix)]
+fn create_private(folder: &std::path::Path) -> io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(folder)
+}
+
+/// A user's temporary folder on Windows is theirs alone already.
+#[cfg(not(unix))]
+fn create_private(folder: &std::path::Path) -> io::Result<()> {
+    std::fs::create_dir(folder)
 }
 
 #[cfg(test)]

@@ -330,7 +330,7 @@ impl FoxGardenApp {
             let launcher = match self.debugger_of(tool) {
                 Ok(launcher) => launcher,
                 Err(tool) => {
-                    self.toasts.push(msg::debugger_installing(&tool.display_name));
+                    self.toasts.push_progress(msg::debugger_installing(&tool.display_name));
                     if !self.archived_tools.installing() {
                         self.archived_tools.install(*tool);
                     }

@@ -166,7 +166,7 @@ impl ServerRootCache {
                 ServedRoot {
                     key: if index == 0 { server.id.clone() } else { format!("{}{ROOT_MARK}{relative}", server.id) },
                     label: has_several.then_some(relative),
-                    canonical: path.canonicalize().unwrap_or_else(|_| path.clone()),
+                    canonical: fg_extension::real_path(path).unwrap_or_else(|_| path.clone()),
                     path: path.clone(),
                 }
             };

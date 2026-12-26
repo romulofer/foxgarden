@@ -9,7 +9,7 @@ pub(super) const KOTLIN_POM: &str = r#"<project xmlns="http://maven.apache.org/P
   <version>1.0.0</version>
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
-    <kotlin.version>2.0.21</kotlin.version>
+    <kotlin.version>2.4.21</kotlin.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>
   <dependencies>

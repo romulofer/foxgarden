@@ -22,7 +22,7 @@ fn uri_to_path_round_trips_through_file_uri_including_a_percent_encoded_space() 
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("project with space");
     std::fs::create_dir_all(&root).unwrap();
-    let canonical = root.canonicalize().unwrap();
+    let canonical = fg_extension::real_path(&root).unwrap();
     let uri = file_uri(&root).unwrap();
     assert_eq!(uri_to_path(&uri).unwrap(), canonical);
 }

@@ -273,10 +273,11 @@ pub const PT_BR: Strings = Strings {
     },
     new_project: NewProject {
         heading: "Novo Projeto",
-        description: "Cria um novo projeto Java ou Kotlin e o abre.",
+        description: "Cria um novo projeto e o abre.",
         group_id: "Group ID",
         group_id_hint: "com.exemplo",
         artifact_id: "Artifact ID",
+        name: "Nome",
         artifact_id_hint: "minha-app",
         location: "Local",
         location_hint: "~/projetos",

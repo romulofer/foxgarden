@@ -39,7 +39,7 @@ pub use fg_extension::{
 };
 pub use grammars::{GrammarError, install as install_grammars};
 mod injection;
-pub use highlight::{Scope, highlight_spans, highlight_spans_in};
+pub use highlight::{Scope, highlight_spans, highlight_spans_in, painted_spans};
 pub use components::components;
 pub use http_routes::http_routes;
 pub use imports::{annotation_candidates, annotation_meant, doc_stub, import_edit, module_path_site, module_path_targets};

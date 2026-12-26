@@ -17,7 +17,7 @@ use fg_i18n::{msg, t};
 use fg_languages::{InstalledEntry, LoadError, ManageError};
 
 use crate::folder_picker::FolderPicker;
-use crate::widgets::modal::show_modal;
+use crate::widgets::modal::{show_modal, show_wide_modal};
 
 /// Storage key for the newline-joined ids of disabled extensions.
 const DISABLED_KEY: &str = "disabled_extensions";
@@ -273,7 +273,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut ExtensionsState) {
         // The answer arrives on another thread; look for it without waiting for input.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
     }
-    let outcome = show_modal(ui, "extensions_dialog", state.open.then_some(()), |ui, ()| {
+    let outcome = show_wide_modal(ui, "extensions_dialog", state.open.then_some(()), |ui, ()| {
         ui.heading(t().extensions.heading);
         ui.label(t().extensions.intro);
         ui.separator();

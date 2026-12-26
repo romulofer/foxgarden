@@ -108,6 +108,18 @@ pub fn languages() -> &'static fg_extension::Registry {
     LANGUAGES.get_or_init(fg_languages::builtin_registry)
 }
 
+/// `path` (`/p/src/a.py`) as an absolute path of this system: on Windows one
+/// without a drive is not. For tests that only name a file.
+pub fn absolute(path: &str) -> String {
+    if cfg!(windows) { format!("C:{path}") } else { path.to_string() }
+}
+
+/// The `file:` address of `path`, which has nothing in it to encode.
+pub fn address(path: &Path) -> String {
+    let path = path.display().to_string().replace('\\', "/");
+    format!("file://{}{path}", if path.starts_with('/') { "" } else { "/" })
+}
+
 /// A fresh temp directory containing `name`, written with placeholder
 /// content shaped like a (not necessarily syntactically valid — a `name`
 /// like `"A.java"` produces `class A.java {}`, an illegal class name) Java

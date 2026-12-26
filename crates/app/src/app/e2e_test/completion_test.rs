@@ -489,6 +489,40 @@ fn a_dot_after_a_string_offers_what_the_jdk_gives_it() {
     assert!(app.active_tab_text().contains("name.concat(name).concat"), "{}", app.active_tab_text());
 }
 
+/// A file's first edit has the JDK's types opened, which takes longer than the
+/// next letters.
+#[test]
+fn a_dot_typed_before_the_library_was_open_offers_the_members_once_it_is() {
+    let before = "class Shop {\n    private String name;\n    void run() {\n        ";
+    let mut app = E2e::launch(&[("Shop.java", &format!("{before}\n        conduct();\n    }}\n}}\n"))]);
+    let opening = app.set_loading_type_library();
+    app.click_tree("Shop.java");
+
+    app.type_into_active_tab(before.chars().count(), "name.con");
+    assert!(app.shows_containing("conduct") && !app.shows_containing("concat"), "a word of the file");
+
+    opening.send(std::sync::Arc::new(Strings)).unwrap();
+    drop(opening);
+    app.settle();
+    assert!(app.shows_containing("concat"));
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("name.concat"), "{}", app.active_tab_text());
+}
+
+#[test]
+fn letters_that_a_slow_frame_takes_in_with_the_dot_narrow_its_members_down() {
+    let before = "class Shop {\n    private String name;\n    void run() {\n        ";
+    let mut app = E2e::launch(&[("Shop.java", &format!("{before}\n    }}\n}}\n"))]);
+    app.set_type_library(std::sync::Arc::new(Strings));
+    app.click_tree("Shop.java");
+    app.type_into_active_tab(before.chars().count(), "name");
+
+    app.type_in_one_frame(".con");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.active_tab_text().contains("name.concat"), "{}", app.active_tab_text());
+}
+
 #[test]
 fn a_dot_after_a_variable_set_to_a_string_offers_its_members() {
     let before = "class Shop {\n    void run() {\n        ";

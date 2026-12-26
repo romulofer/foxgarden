@@ -178,6 +178,63 @@ pub fn highlight_spans_in(
     host_spans(tree, source, language, byte_range, with_punctuation, 0)
 }
 
+/// Leaves each of `contents`, which are in the order of the text, out of the spans
+/// around it, such as that of the string it is in.
+pub(crate) fn cut_out(spans: &mut Vec<(Range<usize>, Scope)>, contents: &[Range<usize>]) {
+    for index in 0..spans.len() {
+        let (span, scope) = spans[index].clone();
+        let mut from = span.start;
+        let inside = contents.partition_point(|content| content.start <= span.start);
+        for content in contents[inside..].iter().take_while(|content| content.start < span.end) {
+            // One in another is out already.
+            if content.end >= span.end || content.start < from {
+                continue;
+            }
+            if from == span.start {
+                spans[index].0.end = content.start;
+            } else if from < content.start {
+                spans.push((from..content.start, scope));
+            }
+            from = content.end;
+        }
+        if from > span.start {
+            spans.push((from..span.end, scope));
+        }
+    }
+}
+
+/// `spans` without overlaps, in the order of the text: where one is inside another,
+/// as what a template string's `${}` holds is, its own scope counts.
+pub fn painted_spans(mut spans: Vec<(Range<usize>, Scope)>) -> Vec<(Range<usize>, Scope)> {
+    spans.sort_by_key(|(range, _)| (range.start, std::cmp::Reverse(range.end)));
+    let mut painted: Vec<(Range<usize>, Scope)> = Vec::with_capacity(spans.len());
+    // Those that go on after what is painted so far, the innermost last.
+    let mut open: Vec<(usize, Scope)> = Vec::new();
+    let mut at = 0;
+    let mut paint = |from: usize, to: usize, scope: Scope| {
+        if from < to {
+            painted.push((from..to, scope));
+        }
+    };
+    for (range, scope) in spans {
+        while let Some(&(end, around)) = open.last() {
+            paint(at, end.min(range.start), around);
+            at = at.max(end.min(range.start));
+            if end > range.start {
+                break;
+            }
+            open.pop();
+        }
+        at = at.max(range.start);
+        open.push((range.end, scope));
+    }
+    while let Some((end, scope)) = open.pop() {
+        paint(at, end, scope);
+        at = at.max(end);
+    }
+    painted
+}
+
 /// `highlight_spans_in` at embedding depth `depth`: the language's own
 /// highlights, with the languages it embeds highlighted in place.
 pub(crate) fn host_spans(
@@ -214,6 +271,9 @@ fn own_spans(
         spans.extend(found.into_iter().map(|range| (range, Scope::Punctuation)));
     }
 
+    // What a string holds in its `${}`: plain names in it have no scope, and are
+    // no part of the string.
+    let mut code: Vec<Range<usize>> = Vec::new();
     let mut cursor = QueryCursor::new();
     cursor.set_byte_range(byte_range);
     let mut captures = cursor.captures(query, tree.root_node(), source.as_bytes());
@@ -223,14 +283,16 @@ fn own_spans(
         let name = capture_names[capture.index as usize];
         if let Some(scope) = scope_for_capture(name) {
             spans.push((capture.node.byte_range(), scope));
+        } else if name == "embedded" {
+            code.push(capture.node.byte_range());
         }
     }
+    code.sort_by_key(|code| code.start);
+    cut_out(&mut spans, &code);
 
-    // Ordered by start, then by end: the renderer gives each byte to the
-    // first span that reaches it, so of two captures starting at the same
-    // byte the narrower (more specific) one wins its bytes and the wider
-    // one colors the rest. The sort is stable, so captures of one range stay
-    // in the order they came and the last of them is the one to keep.
+    // Ordered by start, then by end. The sort is stable, so captures of one
+    // range stay in the order they came and the last of them is the one to
+    // keep.
     spans.sort_by_key(|(range, _)| (range.start, range.end));
     spans.dedup_by(|next, kept| {
         let same_range = next.0 == kept.0;

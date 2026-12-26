@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use fg_extension::real_path;
 use lsp_types::Uri;
 
 /// Memo table for `file_uri` — every successful `path -> Uri` resolution,
@@ -44,13 +45,12 @@ pub(super) fn file_uri(path: &Path) -> Result<Uri, String> {
 /// `file_uri` would, its own name is taken as it is. Not memoized, so a large
 /// checkout does not push the open documents out of `FILE_URI_CACHE`.
 pub(super) fn changed_file_uri(path: &Path) -> Option<Uri> {
-    let folder = path.parent()?.canonicalize().ok()?;
+    let folder = real_path(path.parent()?).ok()?;
     encode_file_uri(&folder.join(path.file_name()?)).ok()
 }
 
 fn resolve_file_uri(path: &Path) -> Result<Uri, String> {
-    let path = path
-        .canonicalize()
+    let path = real_path(path)
         .map_err(|error| format!("cannot resolve LSP project root {}: {error}", path.display()))?;
     encode_file_uri(&path)
 }
@@ -88,12 +88,24 @@ pub(super) fn encode_file_uri(path: &Path) -> Result<Uri, String> {
 pub(crate) fn uri_to_path(uri: &Uri) -> Option<PathBuf> {
     let text = uri.as_str();
     let rest = text.strip_prefix("file://")?;
-    let rest = if cfg!(windows) {
-        rest.strip_prefix('/').unwrap_or(rest)
-    } else {
-        rest
-    };
-    Some(PathBuf::from(percent_decode(rest)))
+    let path = percent_decode(rest);
+    Some(PathBuf::from(if cfg!(windows) { windows_path(&path) } else { path }))
+}
+
+/// `C:\work` of `/c:/work`: servers write the drive in either case.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_path(path: &str) -> String {
+    let mut path = path.strip_prefix('/').unwrap_or(path).replace('/', "\\");
+    if path.as_bytes().get(1) == Some(&b':') {
+        path[..1].make_ascii_uppercase();
+    }
+    path
+}
+
+/// Whether both name one file, however each is spelled: a server may leave
+/// `(` as it is or write a drive as `c%3A`.
+pub(super) fn is_same_file(a: &Uri, b: &Uri) -> bool {
+    a == b || uri_to_path(a).is_some_and(|path| Some(path) == uri_to_path(b))
 }
 
 /// `file_uri`'s own percent-*encode* step, reversed. Malformed `%XX`
@@ -119,3 +131,7 @@ pub(super) fn percent_decode(text: &str) -> String {
     }
     String::from_utf8_lossy(&out).into_owned()
 }
+
+#[cfg(test)]
+#[path = "file_uri_test.rs"]
+mod file_uri_test;

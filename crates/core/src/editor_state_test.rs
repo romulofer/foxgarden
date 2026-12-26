@@ -423,7 +423,7 @@ fn closed_files_breakpoints_follow_a_rename_and_go_with_a_deletion() {
     for path in ["/p/a/A.java", "/p/a/B.java", "/p/ab/C.java"] {
         state.closed_breakpoints.insert(PathBuf::from(path), ClosedBreakpoints::without_text(breakpoint_on(1)));
     }
-    let paths = |state: &EditorState| state.closed_breakpoints.keys().map(|p| p.display().to_string()).collect::<Vec<_>>();
+    let paths = |state: &EditorState| state.closed_breakpoints.keys().map(|p| p.display().to_string().replace('\\', "/")).collect::<Vec<_>>();
 
     state.move_closed_breakpoints(Path::new("/p/a"), Some(Path::new("/p/z")));
     assert_eq!(paths(&state), ["/p/ab/C.java", "/p/z/A.java", "/p/z/B.java"]);

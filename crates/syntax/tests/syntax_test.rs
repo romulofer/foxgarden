@@ -1,5 +1,5 @@
 use fg_core::Language;
-use syntax::{IncrementalParser, InputEdit, Scope, byte_to_point, highlight_spans, highlight_spans_in, syntax_errors};
+use syntax::{IncrementalParser, InputEdit, Scope, byte_to_point, highlight_spans, highlight_spans_in, painted_spans, syntax_errors};
 
 /// A parser for `language`, with this build's shipped grammars installed
 /// first.
@@ -880,6 +880,34 @@ fn a_comment_names_the_language_of_a_template() {
     assert_eq!(scope("color", "css */ "), Some(Scope::Property));
     assert_eq!(scope("const", "js */ "), Some(Scope::Keyword));
     assert_eq!(scope("const", "note */ "), None);
+}
+
+/// What each part of `source` is painted as; the parts without a scope are left out.
+fn painted<'a>(source: &'a str, language: &'static str) -> Vec<(&'a str, Scope)> {
+    let language = Language::new(language);
+    let mut parser = parser(language);
+    let spans = painted_spans(highlight_spans(parser.parse(source), source, language));
+    spans.into_iter().map(|(range, scope)| (&source[range], scope)).collect()
+}
+
+#[test]
+fn what_a_string_holds_is_not_painted_as_the_string() {
+    let has = |painted: &[(&str, Scope)], text: &str, scope: Scope| painted.iter().any(|(part, found)| part.contains(text) && *found == scope);
+
+    let styled = painted("const a = /* css */ `\n  .row { color: red; }\n`;\n", "typescript");
+    assert!(has(&styled, "color", Scope::Property), "{styled:?}");
+    assert!(!has(&styled, "{", Scope::String), "{styled:?}");
+    assert_eq!(styled.iter().filter(|(part, _)| *part == "`").count(), 2, "{styled:?}");
+
+    for (source, language) in [
+        ("const a = `one ${order.name} two ${price}`;\n", "typescript"),
+        ("val a = \"one ${order.name} two $price\"\n", "kotlin"),
+        ("a = f\"one {order.name} two {price}\"\n", "python"),
+    ] {
+        let painted = painted(source, language);
+        assert!(has(&painted, "one", Scope::String) && has(&painted, " two ", Scope::String), "{painted:?}");
+        assert!(!has(&painted, "order", Scope::String) && !has(&painted, "price", Scope::String), "{painted:?}");
+    }
 }
 
 #[test]

@@ -15,7 +15,19 @@ fn distinct_messages_stack_in_arrival_order() {
     let mut toasts = Toasts::default();
     toasts.push("first".to_string());
     toasts.push("second".to_string());
-    assert_eq!(toasts.messages, ["first", "second"]);
+    let shown: Vec<&str> = toasts.messages.iter().map(|(_, message)| message.as_str()).collect();
+    assert_eq!(shown, ["first", "second"]);
+}
+
+#[test]
+fn what_is_under_way_is_told_until_the_next_word_on_it() {
+    let mut toasts = Toasts::default();
+    toasts.push("a failure".to_string());
+    toasts.push_progress("downloading".to_string());
+    toasts.push_progress("recording".to_string());
+    assert_eq!(toasts.messages, [(Kind::Failure, "a failure".to_string()), (Kind::Progress, "recording".to_string())]);
+    toasts.end_progress();
+    assert_eq!(toasts.messages, [(Kind::Failure, "a failure".to_string())]);
 }
 
 /// A long message wraps inside the toast instead of growing it leftward past

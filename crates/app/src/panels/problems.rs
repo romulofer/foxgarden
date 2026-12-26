@@ -88,13 +88,6 @@ enum Row<'a> {
     Closed(&'a Path, &'a FileProblem),
 }
 
-fn diagnostics(doc: &Document) -> impl Iterator<Item = &Diagnostic> {
-    doc.diagnostics
-        .iter()
-        .chain(doc.analyzer_diagnostics.values().flatten())
-        .chain(doc.lsp_diagnostics.iter())
-}
-
 /// The rows `panel` shows and how many problems there are in all, the hidden
 /// ones too.
 fn rows<'a>(panel: &ProblemsPanelState, open: &'a [Document], problems: &'a ProjectProblems) -> (Vec<Row<'a>>, Counts) {
@@ -112,7 +105,7 @@ fn rows<'a>(panel: &ProblemsPanelState, open: &'a [Document], problems: &'a Proj
         rows.extend(items);
     };
     for doc in open {
-        let mut found: Vec<&Diagnostic> = diagnostics(doc).collect();
+        let mut found: Vec<&Diagnostic> = doc.all_diagnostics().collect();
         found.sort_by_key(|diagnostic| diagnostic.range.start);
         let counts = Counts::of(found.iter().map(|diagnostic| diagnostic.severity));
         let shown = found.into_iter().filter(|diagnostic| panel.shows(diagnostic.severity));
@@ -150,7 +143,7 @@ pub fn show(
     let root = state.project.as_ref().map(|project| project.root.as_path());
     let row_height = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
     let mut clicked = None;
-    egui::ScrollArea::vertical()
+    egui::ScrollArea::vertical().id_salt("problems")
         .auto_shrink([false, false])
         .show_rows(ui, row_height, rows.len(), |ui, range| {
             for row in &rows[range] {

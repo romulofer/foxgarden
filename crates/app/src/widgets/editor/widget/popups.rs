@@ -128,7 +128,7 @@ pub(super) fn show_hover(
     // time over whatever identifier it's currently sitting on and fires a
     // `textDocument/hover` request once it's rested there long enough (see
     // `hover::HoverState::update`'s own doc comment). Skipped entirely
-    // while the completion popup shows something — the two would otherwise
+    // while the completion popup or the quick fixes show — the two would otherwise
     // visually collide over the same screen area for no useful combination,
     // the same reasoning that never has both a completion popup and a
     // hover tooltip open at once for any real editor. `hover_pos()` (not

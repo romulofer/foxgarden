@@ -216,6 +216,19 @@ impl Document {
         })
     }
 
+    /// Everything known to be wrong with the file, each thing once: what an analyzer
+    /// found and the language server says as well (TypeScript's compiler puts the
+    /// error's number before the same words) is left to the server, which follows
+    /// the edits.
+    pub fn all_diagnostics(&self) -> impl Iterator<Item = &Diagnostic> {
+        let is_told_by_server = |found: &Diagnostic| {
+            let says_it = |told: &Diagnostic| told.range.start == found.range.start && found.message.ends_with(&told.message);
+            self.lsp_diagnostics.iter().any(says_it)
+        };
+        let analyzers = self.analyzer_diagnostics.values().flatten().filter(move |found| !is_told_by_server(found));
+        self.diagnostics.iter().chain(analyzers).chain(&self.lsp_diagnostics)
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.buffer != self.saved_buffer
     }

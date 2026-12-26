@@ -46,6 +46,7 @@ mod name_match;
 mod archived_tools;
 mod profilers;
 mod project_settings;
+mod real_path;
 mod registry;
 mod runtimes;
 mod save_actions;
@@ -59,6 +60,7 @@ pub use analyzers::{
     AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerInstall, AnalyzerPackaging, AnalyzerRun, LatestRelease,
 };
 pub use arguments::split_arguments;
+pub use real_path::real_path;
 pub use components::{
     Component, ComponentMap, ComponentMapContribution, ComponentNeed, DeclaredType, FileComponents, NamedType,
 };

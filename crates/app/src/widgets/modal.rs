@@ -1,3 +1,7 @@
+/// How wide a dialog gets at most: a separator or a wrapped line takes all the
+/// width on offer, which would stretch a small form across the window.
+const MAX_WIDTH: f32 = 640.0;
+
 /// Shows a modal with `id` if `guard` is `Some`, calling `body` with the
 /// guard's contents to draw the label/buttons. Returns `Some((result,
 /// escape_pressed))`, so callers can signal outcomes (a dismissal, a
@@ -22,6 +26,27 @@ pub fn show_modal<T, R>(
     guard: Option<T>,
     body: impl FnOnce(&mut egui::Ui, &T) -> R,
 ) -> Option<(R, bool)> {
+    show_at_most(ui, id, MAX_WIDTH, guard, body)
+}
+
+/// `show_modal` for what has use for the whole window's width: a list next to its
+/// details.
+pub fn show_wide_modal<T, R>(
+    ui: &egui::Ui,
+    id: &str,
+    guard: Option<T>,
+    body: impl FnOnce(&mut egui::Ui, &T) -> R,
+) -> Option<(R, bool)> {
+    show_at_most(ui, id, f32::INFINITY, guard, body)
+}
+
+fn show_at_most<T, R>(
+    ui: &egui::Ui,
+    id: &str,
+    width: f32,
+    guard: Option<T>,
+    body: impl FnOnce(&mut egui::Ui, &T) -> R,
+) -> Option<(R, bool)> {
     let data = guard?;
     let ctx = ui.ctx().clone();
     // Capped to the window and scrollable inside that cap. A modal sizes
@@ -33,7 +58,7 @@ pub fn show_modal<T, R>(
     // that caused it was then unreachable. Every modal gets the same
     // treatment because every modal has the same failure mode.
     let screen = ctx.content_rect();
-    let max_size = egui::vec2(screen.width() * 0.9, screen.height() * 0.85);
+    let max_size = egui::vec2((screen.width() * 0.9).min(width), screen.height() * 0.85);
     let layers = |ctx: &egui::Context| ctx.memory(|memory| memory.areas().visible_layer_ids());
     let before = layers(&ctx);
     let response = egui::Modal::new(egui::Id::new(id)).show(&ctx, |ui| {

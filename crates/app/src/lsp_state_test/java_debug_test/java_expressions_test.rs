@@ -147,6 +147,7 @@ fn java_debug_against_a_real_server_finds_the_variable_under_the_pointer() {
     session.children_of(&order);
     assert_eq!(session.point_at("order.id").as_deref(), Some("id: 42"));
     session.doc.breakpoints.clear();
+    session.frame();
     session.continue_to_the_end();
     let output = session.build.output();
     assert_eq!(output.matches("toString ran").count(), 1, "only the click's: {output}");
@@ -371,5 +372,6 @@ fn java_debug_against_a_real_server_evaluates_in_a_class_that_two_modules_have()
     session.wait_for_pause_at(4);
     assert_eq!(session.evaluate("i + 40").map(|value| value.value), Ok("40".to_string()));
     session.doc.breakpoints.clear();
+    session.frame();
     session.continue_to_the_end();
 }

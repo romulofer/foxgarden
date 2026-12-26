@@ -52,6 +52,7 @@ pub const REPLACE_ALL: char = '\u{eb3c}';
 
 /// Status-bar diagnostics counters.
 pub const ERROR: char = '\u{f057}';
+pub const INFO: char = '\u{f05a}';
 pub const WARNING: char = '\u{f071}';
 
 /// The icon for `path`: the one its language's extension contributed, else

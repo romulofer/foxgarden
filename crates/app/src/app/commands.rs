@@ -85,7 +85,7 @@ impl FoxGardenApp {
         };
         let found = syntax::counterparts(&root, &doc.path, &doc.buffer.to_string(), byte);
         match found.len() {
-            0 => self.toasts.push(t().palettes.no_counterpart.to_string()),
+            0 => self.toasts.push_news(t().palettes.no_counterpart.to_string()),
             1 => self.open_counterpart(root, found[0].path.clone(), found[0].byte_offset),
             _ => self.counterparts.open(&root, found),
         }
@@ -357,13 +357,8 @@ impl FoxGardenApp {
         let line = doc.buffer.char_to_line(offset);
         let column = offset - doc.buffer.line_to_char(line);
 
-        let diagnostics = doc
-            .diagnostics
-            .iter()
-            .chain(doc.analyzer_diagnostics.values().flatten())
-            .chain(doc.lsp_diagnostics.iter());
         let (mut errors, mut warnings) = (0, 0);
-        for diagnostic in diagnostics {
+        for diagnostic in doc.all_diagnostics() {
             match diagnostic.severity {
                 fg_core::Severity::Error => errors += 1,
                 fg_core::Severity::Warning => warnings += 1,

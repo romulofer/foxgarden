@@ -384,7 +384,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut SearchPanelState, state: &EditorState
     let mut replace_one: Option<(usize, Option<(usize, usize)>)> = None;
     let row_buttons = panel.replace_open && panel.can_replace();
     let row_height = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
-    egui::ScrollArea::vertical()
+    egui::ScrollArea::vertical().id_salt("search_results")
         .auto_shrink([false, false])
         .show_rows(ui, row_height, panel.rows.len(), |ui, range| {
             for row in &panel.rows[range] {

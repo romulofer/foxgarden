@@ -160,6 +160,10 @@ impl E2e {
         self.harness.state_mut().config_properties.type_library.set_library(library);
     }
 
+    pub(super) fn set_loading_type_library(&mut self) -> std::sync::mpsc::Sender<std::sync::Arc<dyn fg_extension::TypeLibrary>> {
+        self.harness.state_mut().config_properties.type_library.set_loading()
+    }
+
     /// Runs frames until nothing more is requested. `run_ok` rather than
     /// `run`: a frame that leaves an animation or a background poll running
     /// (the caret blink, an in-flight `git diff`) would make `run` panic on
@@ -476,6 +480,13 @@ impl E2e {
         for ch in text.chars() {
             self.harness.event(egui::Event::Text(ch.to_string()));
         }
+        self.settle();
+    }
+
+    /// Types into the focused editor as if the frame before had taken long.
+    pub(super) fn type_in_one_frame(&mut self, text: &str) {
+        let events = text.chars().map(|ch| egui::Event::Text(ch.to_string()));
+        self.harness.input_mut().events.extend(events);
         self.settle();
     }
 

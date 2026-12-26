@@ -211,3 +211,16 @@ fn binary_file_is_rejected_without_reading_it_fully() {
     let result = Document::open(path.clone(), test_support::languages());
     assert!(matches!(result, Err(OpenDocumentError::Binary(p)) if p == path));
 }
+
+#[test]
+fn what_an_analyzer_and_the_server_both_say_is_listed_once() {
+    let (_dir, path) = test_support::temp_file("a.ts", "import a from \"a\";");
+    let mut doc = Document::open(path, test_support::languages()).unwrap();
+    let problem = |at: usize, message: &str| Diagnostic { range: at..at + 1, message: message.to_string(), severity: crate::Severity::Error, server: None };
+    doc.lsp_diagnostics = vec![problem(14, "Cannot find module.")];
+    let found = vec![problem(14, "TS2307: Cannot find module."), problem(3, "TS2307: Cannot find module."), problem(14, "Other.")];
+    doc.analyzer_diagnostics.insert("tsc".to_string(), found);
+
+    let all: Vec<_> = doc.all_diagnostics().map(|found| (found.range.start, found.message.as_str())).collect();
+    assert_eq!(all, [(3, "TS2307: Cannot find module."), (14, "Other."), (14, "Cannot find module.")]);
+}

@@ -181,6 +181,14 @@ impl TypeLibraryState {
         self.library = Some(library);
         self.dependencies = self.stamp().or_else(|| Some(Vec::new()));
     }
+
+    /// As if a thread were opening it, which hands over what is sent there.
+    #[cfg(test)]
+    pub fn set_loading(&mut self) -> std::sync::mpsc::Sender<Arc<dyn TypeLibrary>> {
+        let (tx, rx) = channel();
+        self.loading = Some(rx);
+        tx
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,8 @@
 use lsp_types::FileChangeType;
 use serde_json::json;
 
+use test_support::absolute;
+
 use super::*;
 
 fn registration(id: &str, watchers: serde_json::Value) -> serde_json::Value {
@@ -34,16 +36,18 @@ fn registered_watchers_say_which_changes_are_wanted_until_unregistered() {
 
 #[test]
 fn a_relative_pattern_matches_below_its_base() {
+    let folder = |path: &str| test_support::address(Path::new(&absolute(path)));
+    let is_wanted = |watchers: &FileWatchers, path: &str| watchers.wants(Path::new(&absolute(path)), FileChangeType::CHANGED);
     let mut watchers = FileWatchers::default();
     watchers.register(&registration(
         "rel",
         json!([
-            { "globPattern": { "baseUri": "file:///work/web", "pattern": "*.ts" } },
-            { "globPattern": { "baseUri": { "uri": "file:///work/api", "name": "api" }, "pattern": "**/*.py" } },
+            { "globPattern": { "baseUri": folder("/work/web"), "pattern": "*.ts" } },
+            { "globPattern": { "baseUri": { "uri": folder("/work/api"), "name": "api" }, "pattern": "**/*.py" } },
         ]),
     ));
-    assert!(watchers.wants(Path::new("/work/web/main.ts"), FileChangeType::CHANGED));
-    assert!(!watchers.wants(Path::new("/work/web/deep/main.ts"), FileChangeType::CHANGED));
-    assert!(!watchers.wants(Path::new("/work/other/main.ts"), FileChangeType::CHANGED));
-    assert!(watchers.wants(Path::new("/work/api/pkg/app.py"), FileChangeType::CHANGED));
+    assert!(is_wanted(&watchers, "/work/web/main.ts"));
+    assert!(!is_wanted(&watchers, "/work/web/deep/main.ts"));
+    assert!(!is_wanted(&watchers, "/work/other/main.ts"));
+    assert!(is_wanted(&watchers, "/work/api/pkg/app.py"));
 }

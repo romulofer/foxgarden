@@ -81,7 +81,8 @@ fn compute_highlight_spans(
     let Some((tree, language)) = parser.and_then(|p| p.tree().map(|t| (t, p.language()))) else {
         return Vec::new();
     };
-    syntax::highlight_spans_in(tree, source, language, key.byte_range.clone(), key.with_punctuation)
+    let spans = syntax::highlight_spans_in(tree, source, language, key.byte_range.clone(), key.with_punctuation);
+    syntax::painted_spans(spans)
         .into_iter()
         .map(|(range, scope)| HighlightSpan {
             range,

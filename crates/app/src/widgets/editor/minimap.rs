@@ -287,7 +287,7 @@ impl Minimap {
                     let bytes = rope.line_to_byte(lines.start.min(rope.len_lines()))..rope.line_to_byte(lines.end);
                     let spans = parsed
                         .as_ref()
-                        .map(|(tree, language)| syntax::highlight_spans_in(tree, &text, *language, bytes.clone(), false))
+                        .map(|(tree, language)| syntax::painted_spans(syntax::highlight_spans_in(tree, &text, *language, bytes.clone(), false)))
                         .unwrap_or_default();
                     let spans = spans.into_iter().map(|(range, scope)| (range, theme::color_for_scope(scope, from.dark_mode)));
                     let image = image_of(&text[bytes.clone()], bytes.start, spans, theme::default_text(from.dark_mode));

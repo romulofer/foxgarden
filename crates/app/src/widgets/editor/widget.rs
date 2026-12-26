@@ -597,7 +597,8 @@ pub fn show(
 
     super::missing_imports::mark(ui.ctx(), doc, parser.as_ref(), project, lsp, config_properties, &old_text);
 
-    if may_complete && !in_module_path {
+    // Without a key too: what a `.` was typed after may be known only now.
+    if !multi_cursor_active_at_start && !doc.read_only && !in_module_path {
         open_for_members(
             ui,
             doc,
@@ -740,7 +741,7 @@ pub fn show(
         lsp,
         debug_state,
         pane_rect,
-        completion_id.is_some(),
+        completion_id.is_some() || code_action_gutter.is_picking(),
     );
 
     offer_quick_fixes(

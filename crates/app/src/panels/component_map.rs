@@ -16,7 +16,7 @@ use fg_i18n::{lang, msg, t};
 
 use crate::file_scan::{ScanCache, files_in, scan};
 use crate::panels::go_to_file::fuzzy_score;
-use crate::widgets::modal::show_modal;
+use crate::widgets::modal::show_wide_modal;
 use graph::Neighborhood;
 
 const LIST_WIDTH: f32 = 300.0;
@@ -112,7 +112,7 @@ pub fn show(ui: &egui::Ui, state: &mut ComponentMapState) -> Option<(PathBuf, us
     }
     state.poll();
     let mut goes_to = None;
-    let outcome = show_modal(ui, "component_map", Some(()), |ui, ()| {
+    let outcome = show_wide_modal(ui, "component_map", Some(()), |ui, ()| {
         let screen = ui.ctx().content_rect().size();
         let size = egui::vec2(screen.x * 0.85, screen.y * 0.8);
         ui.set_min_size(size);

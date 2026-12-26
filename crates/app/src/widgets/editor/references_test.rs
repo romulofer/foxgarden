@@ -15,7 +15,7 @@ fn decode_references_a_null_result_is_empty() {
 #[test]
 fn decode_references_reads_the_current_docs_own_live_buffer_for_a_same_file_hit() {
     let d = doc("Foo.java", "class Foo {\n    int x;\n}\n");
-    let uri = format!("file://{}", d.path.display());
+    let uri = test_support::address(&d.path);
     let value = serde_json::json!([{
         "uri": uri,
         "range": { "start": { "line": 1, "character": 4 }, "end": { "line": 1, "character": 5 } }
@@ -39,7 +39,7 @@ fn decode_references_drops_a_location_whose_file_cant_be_read() {
 #[test]
 fn decode_references_reads_multiple_hits_in_source_order() {
     let d = doc("Foo.java", "class Foo {\n    void a() {}\n    void b() {}\n}\n");
-    let uri = format!("file://{}", d.path.display());
+    let uri = test_support::address(&d.path);
     let value = serde_json::json!([
         { "uri": uri, "range": { "start": { "line": 1, "character": 9 }, "end": { "line": 1, "character": 10 } } },
         { "uri": uri, "range": { "start": { "line": 2, "character": 9 }, "end": { "line": 2, "character": 10 } } },
