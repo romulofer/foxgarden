@@ -3,6 +3,7 @@
 
 use egui::{Event, Key};
 
+use crate::keymap::{self, Action};
 use crate::widgets::editor::auto_edit::is_pairable;
 use crate::widgets::editor::multi_cursor::MultiEditOp;
 
@@ -27,7 +28,13 @@ use crate::widgets::editor::multi_cursor::MultiEditOp;
 /// before `TextEdit::show()` ever sees it (regardless of `doc.read_only`,
 /// the same as `Ctrl+D` staying available on a read-only file), so it never
 /// reaches egui's mutating handling to strip in the first place.
+///
+/// A key that stands for a command goes by what that one does, whichever key
+/// it is.
 pub(super) fn is_mutating_event(event: &Event) -> bool {
+    if let Some(action) = keymap::action_of(event) {
+        return action.edits();
+    }
     match event {
         Event::Text(_) | Event::Paste(_) | Event::Cut => true,
         Event::Key {
@@ -103,7 +110,7 @@ pub(super) fn is_restoring_or_pasting_event(event: &Event) -> bool {
 }
 
 pub(super) fn is_undo_or_redo(event: &Event) -> bool {
-    matches!(event, Event::Key { key: Key::Z | Key::Y, pressed: true, modifiers, .. } if modifiers.command)
+    keymap::is_press(event, Action::Undo) || keymap::is_press(event, Action::Redo)
 }
 
 fn is_keyboard_event(event: &Event) -> bool {
@@ -144,7 +151,7 @@ pub(super) fn is_multi_edit_event(event: &Event) -> bool {
                 pressed: true,
                 ..
             }
-    )
+    ) && keymap::action_of(event).is_none()
 }
 
 pub(super) fn multi_edit_op_from_events(events: &[Event]) -> MultiEditOp {

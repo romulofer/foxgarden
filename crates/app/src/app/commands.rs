@@ -7,6 +7,7 @@ use fg_i18n::{msg, t};
 
 use super::FoxGardenApp;
 use super::files::open_path;
+use crate::keymap;
 use crate::panels::bottom_dock::BottomTab;
 use crate::panels::{menu_bar, status_bar, tabs};
 use crate::pty_session::PtySession;
@@ -219,14 +220,8 @@ impl FoxGardenApp {
             Command::GoToFile => self.go_to_file.toggle(),
             Command::RecentFiles => self.quick_switcher.toggle(),
             // The editor owns diagnostic navigation (it needs the caret),
-            // so this arrives as the same key event pressing F8 does.
-            Command::NextDiagnostic => self.pending_editor_input.push(egui::Event::Key {
-                key: egui::Key::F8,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }),
+            // so this arrives as a press of its key does.
+            Command::NextDiagnostic => self.pending_editor_input.push(keymap::press_of(command.into())),
             Command::GoToCounterpart => self.go_to_counterpart(ctx),
             Command::RunSourceSetTests => self.run_source_set_tests(ctx),
             Command::ToggleSidePanel => self.side_panel_visible = !self.side_panel_visible,
@@ -253,6 +248,12 @@ impl FoxGardenApp {
             Command::FindInFiles => menu_outcome.find_in_files_request = true,
             Command::FormatDocument => menu_outcome.format_document_request = true,
             Command::FormatSelection => menu_outcome.format_selection_request = true,
+            Command::ShowComponents => self.component_map.open(ctx, &self.state),
+            Command::MoveToWindow => {
+                if let Some(active) = self.state.active_tab {
+                    tabs::toggle_window(ctx, &mut self.state, active);
+                }
+            }
             Command::SortLines => menu_outcome.sort_lines_request = true,
             Command::UniqueLines => menu_outcome.unique_lines_request = true,
         }

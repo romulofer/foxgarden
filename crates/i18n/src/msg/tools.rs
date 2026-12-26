@@ -252,3 +252,28 @@ msg! {
         en: "Language server root of: {names}",
     }
 }
+
+msg! {
+    /// In Settings > Keyboard Shortcuts…: `others` are the commands with the
+    /// same keys.
+    shortcut_conflict(keys: &str, others: &str) {
+        pt: "{keys} também é de: {others}",
+        en: "{keys} is also used by: {others}",
+    }
+}
+
+msg! {
+    /// In the component map: which of `names` goes to `label` cannot be told.
+    several_components_fit(label: &str, type_name: &str, names: &str) {
+        pt: "{label} ({type_name}): vários servem: {names}",
+        en: "{label} ({type_name}): several fit: {names}",
+    }
+}
+
+msg! {
+    /// In the component map, for those a column leaves out.
+    more_components(count: usize) {
+        pt: "mais {count}",
+        en: "{count} more",
+    }
+}

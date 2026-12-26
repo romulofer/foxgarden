@@ -145,6 +145,7 @@ pub(super) fn desired_config(
         was_uninstalled: false,
         is_optional: false,
         memory_limit_mb: settings.memory_limit_mb,
+        cores: settings.cores,
     })
 }
 
@@ -195,6 +196,7 @@ fn configs_equivalent(a: &SessionConfig, b: &SessionConfig) -> bool {
         && a.restart_key == b.restart_key
         && a.initialization_options == b.initialization_options
         && a.settings == b.settings
+        && a.cores == b.cores
 }
 
 pub(super) fn poll_slot(slot: &mut Slot, errors: &mut Vec<String>) {
@@ -292,7 +294,7 @@ pub(super) fn start_session(
     wake: &Waker,
 ) -> Result<RunningSession, Option<String>> {
     let _ = server_id;
-    let mut session = LspSession::spawn(&config.binary, &config.args, &config.env, Some(&config.root), config.settings.clone(), Arc::clone(wake))
+    let mut session = LspSession::spawn(&config.binary, &config.args, &config.env, Some(&config.root), config.settings.clone(), config.cores, Arc::clone(wake))
         .map_err(|error| {
             let is_no_news = config.was_uninstalled || config.is_optional;
             let is_told = !(is_no_news && error.kind() == std::io::ErrorKind::NotFound);

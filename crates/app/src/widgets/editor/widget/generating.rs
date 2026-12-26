@@ -2,12 +2,11 @@
 
 use std::rc::Rc;
 
-use egui::Key;
 use fg_core::{Document, Project};
 use fg_i18n::{msg, t};
 use syntax::IncrementalParser;
 
-use crate::shortcut;
+use crate::keymap::{self, Action};
 use crate::style::indent::IndentSettings;
 use crate::widgets::editor::codegen::{
     AccessorKind, GenerateAccessorsDialog, GenerateMethodDialog, GenerateMethodKind, OverrideMethodDialog,
@@ -45,7 +44,7 @@ pub(super) fn add_accessors(
     // picks which class (then which fields) — see
     // `codegen::GenerateAccessorsDialog`.
     let keyboard_requested_accessors =
-        ui.input(|i| shortcut::pressed(i, Key::G, |held| held.command && held.shift)).then_some(AccessorKind::Both);
+        ui.input(|i| keymap::pressed(i, Action::GenerateAccessors)).then_some(AccessorKind::Both);
     if let Some(kind) = generate_request.or(keyboard_requested_accessors) {
         let language = doc.language.filter(|&language| syntax::generates_code(language));
         if let Some(language) = language

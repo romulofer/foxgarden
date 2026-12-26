@@ -29,13 +29,13 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use fg_extension::{
-    AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerRun, BuildProblem, BuildTask, BuildToolContribution, Capability, CommandSpec, CommentTokens, ProblemSeverity,
+    AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerRun, BuildProblem, BuildTask, BuildToolContribution, Capability, CommandSpec, CommentTokens, CompletionQuestion, OfferedCompletion, OfferedKind, ProblemSeverity,
     Contributions, Extension, ExtensionManifest, FileIcon, FilenamePattern, GrammarContribution, GrammarSource,
     InjectionContribution, LanguageContribution, LanguageServerContribution, NodeKinds, RunSpec, ScriptInterpreters, Snippet, TestCase, TestOutcome,
 };
 use serde::Deserialize;
 
-use crate::process::{ProcessCommand, inside};
+use crate::process::{PersistentProcess, ProcessCommand, inside};
 
 /// The manifest file name inside an extension directory.
 pub const MANIFEST_FILE: &str = "extension.toml";
@@ -187,6 +187,15 @@ struct ProcessTable {
     command: PathBuf,
     #[serde(default)]
     args: Vec<String>,
+    /// The program reads one request after the other until its input ends, and
+    /// writes a line for each. What is asked as the user types goes to one that
+    /// stays; everything else is still asked of one of its own.
+    #[serde(default)]
+    persistent: bool,
+    /// The languages it answers `completions` in, its own or others'. Takes a
+    /// `persistent` one.
+    #[serde(default)]
+    completions: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -232,6 +241,8 @@ pub struct InstalledExtension {
     language_servers: Vec<LanguageServerContribution>,
     analyzers: Vec<AnalyzerContribution>,
     process: Option<ProcessCommand>,
+    /// The one that stays, and the languages it completes in.
+    completer: Option<(PersistentProcess, Vec<String>)>,
     file_icons: Vec<FileIcon>,
     capabilities: Vec<Capability>,
     snippets: Vec<(String, Snippet)>,
@@ -333,9 +344,14 @@ impl InstalledExtension {
                 host_runtime: None,
             })
             .collect();
+        let mut completion_languages = Vec::new();
         let process = manifest
             .process
             .map(|p| {
+                if !p.completions.is_empty() && !p.persistent {
+                    return Err(fail("process: completions are asked for as one types, which needs persistent = true".to_string()));
+                }
+                completion_languages = p.completions;
                 let program = inside(dir, &p.command).map_err(|e| fail(format!("process: {e}")))?;
                 if !program.is_file() {
                     return Err(fail(format!("process: {} is not a file", program.display())));
@@ -424,6 +440,7 @@ impl InstalledExtension {
             grammars,
             language_servers,
             analyzers,
+            completer: process.clone().filter(|_| !completion_languages.is_empty()).map(|process| (PersistentProcess::new(process), completion_languages)),
             process,
             file_icons,
             capabilities,
@@ -504,6 +521,30 @@ impl TestCaseReply {
     }
 }
 
+/// One completion as an extension's process spells it.
+#[derive(Deserialize)]
+struct CompletionReply {
+    label: String,
+    detail: Option<String>,
+    /// What goes in instead of the label.
+    insert: Option<String>,
+    /// `function`, `field` or `keyword`; anything else is a word.
+    #[serde(default)]
+    kind: String,
+}
+
+impl From<CompletionReply> for OfferedCompletion {
+    fn from(reply: CompletionReply) -> Self {
+        let kind = match reply.kind.as_str() {
+            "function" => OfferedKind::Function,
+            "field" => OfferedKind::Field,
+            "keyword" => OfferedKind::Keyword,
+            _ => OfferedKind::Word,
+        };
+        Self { label: reply.label, detail: reply.detail, written: reply.insert, kind }
+    }
+}
+
 /// One finding as an extension's process spells it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -558,6 +599,7 @@ impl Extension for InstalledExtension {
             file_icons: self.file_icons.clone(),
             injections: self.injections.clone(),
             build_tools: self.build_tools.clone(),
+            completion_languages: self.completer.as_ref().map(|(_, languages)| languages.clone()).unwrap_or_default(),
             ..Default::default()
         }
     }
@@ -732,6 +774,24 @@ impl Extension for InstalledExtension {
             .collect()
     }
 
+    fn completions(&self, question: &CompletionQuestion) -> Result<Vec<OfferedCompletion>, String> {
+        let Some((process, _)) = self
+            .completer
+            .as_ref()
+            .filter(|(_, languages)| languages.iter().any(|id| id == question.language_id) && self.capabilities.contains(&Capability::ProcessExec))
+        else {
+            return Ok(Vec::new());
+        };
+        let params = serde_json::json!({
+            "language": question.language_id,
+            "file": question.file,
+            "source": question.source,
+            "byte": question.byte,
+        });
+        let offered: Vec<CompletionReply> = process.call("completions", &params)?;
+        Ok(offered.into_iter().map(OfferedCompletion::from).collect())
+    }
+
     fn keywords(&self, language_id: &str) -> Vec<String> {
         self.keywords
             .iter()
@@ -769,6 +829,8 @@ pub fn load_each(root: &Path) -> Vec<(PathBuf, Result<InstalledExtension, LoadEr
     let mut dirs: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
+        // One with a leading dot is an install that was cut short.
+        .filter(|p| !p.file_name().is_some_and(|name| name.to_string_lossy().starts_with('.')))
         .filter(|p| p.join(MANIFEST_FILE).is_file())
         .collect();
     dirs.sort();

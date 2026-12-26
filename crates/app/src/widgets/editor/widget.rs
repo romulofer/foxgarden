@@ -27,10 +27,9 @@ use super::codegen::{
 };
 use super::completion::CompletionState;
 use super::context_menu;
-#[cfg(test)]
-use super::context_menu::synthetic_shortcut;
 use super::folding;
 use super::hover::HoverState;
+use super::minimap;
 use super::parameter_info::ParameterInfoState;
 use super::painting::paint_paused_line_highlight;
 use super::peek::PeekState;
@@ -40,6 +39,7 @@ use super::run_gutter::RunRequest;
 use super::templates::UserTemplates;
 use super::text_area;
 use super::text_area::Caret;
+use crate::keymap::{self, Action};
 use crate::shortcut;
 use crate::goto_definition::GotoDefinitionState;
 use crate::style::fonts::EditorFont;
@@ -50,7 +50,7 @@ use crate::style::view::ViewSettings;
 pub(in crate::widgets::editor) use buffer_edits::apply_edit;
 pub use buffer_edits::record_undo_step;
 use events::{KeyboardStash, strip_mutating_events, take_event};
-use highlighting::{highlight_spans_for, highlight_window};
+use highlighting::{HighlightSpansKey, highlight_spans_for, highlight_window};
 use line_caches::foldable_ranges_for;
 pub(in crate::widgets::editor) use navigation::editor_id;
 use navigation::editor_id_salt;
@@ -318,7 +318,7 @@ pub fn show(
         parameter_info.clear();
     }
     let mut opens_parameter_info =
-        !multi_cursor_active_at_start && ui.input(|i| shortcut::pressed(i, Key::Space, |held| held.command && held.shift));
+        !multi_cursor_active_at_start && ui.input(|i| keymap::pressed(i, Action::ParameterInfo));
 
     // The keys of the open quick-fix picker, before anything else sees them.
     if code_action_gutter.is_picking() {
@@ -437,12 +437,22 @@ pub fn show(
         ui,
         widget_id,
         parser.as_ref(),
-        doc.buffer.revision(),
         &old_text,
-        highlight_range,
-        dark_mode,
+        HighlightSpansKey {
+            revision: doc.buffer.revision(),
+            byte_range: highlight_range,
+            dark_mode,
+            with_punctuation: view_settings.color_punctuation,
+        },
     );
     let text_color = theme::default_text(dark_mode);
+    if view_settings.show_minimap {
+        let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font_id));
+        let (ctx, lines) = (ui.ctx().clone(), doc.buffer.len_lines());
+        minimap::follow(ui, widget_id, row_height, |line| {
+            text_area::rows_above(&ctx, widget_id, view_settings.word_wrap, &hidden, lines, line)
+        });
+    }
 
     // Alt+Click adds a bare secondary cursor at the click position without
     // disturbing the primary one — captured here, *before* the widget's own
@@ -478,25 +488,7 @@ pub fn show(
     // caret line actually has an offer to show is decided later, once
     // `code_action_gutter.update` has run — the same one-frame lifecycle the
     // lightbulb itself has; the popup is opened there (`open_picker`).
-    let alt_enter_quickfix = ui.input_mut(|i| {
-        if !i.modifiers.alt {
-            return false;
-        }
-        let Some(pos) = i.events.iter().position(|e| {
-            matches!(
-                e,
-                Event::Key {
-                    key: Key::Enter,
-                    pressed: true,
-                    ..
-                }
-            )
-        }) else {
-            return false;
-        };
-        i.events.remove(pos);
-        true
-    });
+    let alt_enter_quickfix = keymap::take(ui, Action::QuickFix);
 
     let horizontal_response = ui.horizontal(|ui| {
         let gutter_left = ui.cursor().left();
@@ -529,6 +521,13 @@ pub fn show(
     // the screen in a long one.
     let pane_rect = ui.clip_rect();
     let (mut shell_out, gutter_left) = horizontal_response.inner;
+
+    if view_settings.show_minimap
+        && let Some((first, _)) = shell_out.base.row_galleys.first()
+        && let Some((last, _)) = shell_out.base.row_galleys.last()
+    {
+        minimap::report_shown(ui.ctx(), widget_id, *first..last + 1);
+    }
 
     let text_changed_this_frame = shell_out.new_text.is_some();
     if let Some(raw_new_text) = shell_out.new_text.take() {
@@ -632,8 +631,9 @@ pub fn show(
         add_caret_at_click(ui, doc, &mut manual_caret, &shell_out, prior_primary);
     }
 
-    let ctrl_d_pressed = ui.input(|i| shortcut::pressed(i, Key::D, |held| held.command));
-    if ctrl_d_pressed {
+    let selects_next = [Action::SelectNextOccurrence, Action::SelectNextOccurrenceMatchingCase];
+    let selects_next = ui.input(|i| selects_next.into_iter().any(|action| keymap::pressed(i, action)));
+    if selects_next {
         select_next_occurrence(ui, doc, &mut manual_caret, &shell_out);
     }
 
@@ -701,7 +701,7 @@ pub fn show(
         save_options,
     );
 
-    if !doc.extra_selections.is_empty() && !ctrl_d_pressed {
+    if !doc.extra_selections.is_empty() && !selects_next {
         end_multi_cursor(ui, doc, editor_rect, collapse_after_click);
     }
 

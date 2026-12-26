@@ -541,7 +541,7 @@ fn highlight_spans_in_returns_only_captures_inside_the_requested_range() {
     let tree = parser.parse(source);
 
     let second_class_start = source.find("class B").unwrap();
-    let windowed = highlight_spans_in(tree, source, Language::Java, second_class_start..source.len());
+    let windowed = highlight_spans_in(tree, source, Language::Java, second_class_start..source.len(), false);
 
     assert!(
         windowed.iter().all(|(range, _)| range.end > second_class_start),
@@ -648,7 +648,7 @@ fn only_embedded_text_in_the_requested_window_is_highlighted() {
     let mut parser = parser(svelte);
     let tree = parser.parse(SVELTE_COMPONENT);
     let style_start = SVELTE_COMPONENT.find("<style>").unwrap();
-    let spans = highlight_spans_in(tree, SVELTE_COMPONENT, svelte, style_start..SVELTE_COMPONENT.len());
+    let spans = highlight_spans_in(tree, SVELTE_COMPONENT, svelte, style_start..SVELTE_COMPONENT.len(), false);
 
     assert!(scopes_over(&spans, SVELTE_COMPONENT, "color").contains(&Scope::Property));
     assert!(spans.iter().all(|(range, _)| range.end > style_start), "a span from before the window: {spans:?}");
@@ -900,4 +900,37 @@ fn markdown_is_colored_inside_its_paragraphs_and_its_fences() {
     has("const", Scope::Keyword);
     has("class B {}\n", Scope::String);
     assert!(spans.iter().any(|(range, scope)| source[range.clone()].starts_with("# A heading") && *scope == Scope::Keyword), "{spans:?}");
+}
+
+/// The punctuation of `source`, as text.
+fn punctuation(source: &str, language: Language, range: std::ops::Range<usize>) -> Vec<&str> {
+    let mut parser = parser(language);
+    let spans = highlight_spans_in(parser.parse(source), source, language, range, true);
+    spans.into_iter().filter(|(_, scope)| *scope == Scope::Punctuation).map(|(range, _)| &source[range]).collect()
+}
+
+#[test]
+fn punctuation_is_told_in_any_language_only_when_asked_for() {
+    let java = "class A { List<String> b(int a) { return c.d(a < 1, \";\"); } }";
+    assert_eq!(
+        punctuation(java, Language::Java, 0..java.len()),
+        ["{", "<", ">", "(", ")", "{", ".", "(", ",", ")", ";", "}", "}"],
+        "neither a comparison nor what a string holds"
+    );
+    let kotlin = "fun a(b: Int) = b.c";
+    assert_eq!(punctuation(kotlin, Language::Kotlin, 0..kotlin.len()), ["(", ":", ")", "."]);
+    let mut parser = parser(Language::Java);
+    let without = highlight_spans(parser.parse(java), java, Language::Java);
+    assert!(without.iter().all(|(_, scope)| *scope != Scope::Punctuation));
+}
+
+#[test]
+fn punctuation_is_told_only_inside_the_range_and_in_embedded_code() {
+    let java = "class A { void b() { } void c() { } }";
+    let second = java.find("void c").unwrap();
+    assert_eq!(punctuation(java, Language::Java, second..java.len()), ["(", ")", "{", "}", "}"]);
+
+    let html = "<style>a { b: c; }</style>";
+    let found = punctuation(html, Language::new("html"), 0..html.len());
+    assert!(found.contains(&";") && found.contains(&"{"), "{found:?}");
 }

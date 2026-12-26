@@ -47,7 +47,7 @@ pub(super) fn close_all_except(
 ) {
     let keep_path = state.open_tabs[keep].path().to_path_buf();
     for index in (0..state.open_tabs.len()).rev() {
-        if state.open_tabs[index].path() != keep_path {
+        if state.open_tabs[index].path() != keep_path && !state.has_own_window(index) {
             request_close_tab(state, parsers, pending_close, index);
         }
     }
@@ -60,7 +60,9 @@ pub(super) fn close_all_after(
     after: usize,
 ) {
     for index in ((after + 1)..state.open_tabs.len()).rev() {
-        request_close_tab(state, parsers, pending_close, index);
+        if !state.has_own_window(index) {
+            request_close_tab(state, parsers, pending_close, index);
+        }
     }
 }
 

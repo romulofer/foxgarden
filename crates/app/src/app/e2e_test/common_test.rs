@@ -623,6 +623,22 @@ impl E2e {
             .cursor_rect
     }
 
+    /// The lines of the active tab on screen, as its minimap marks them.
+    pub(super) fn lines_on_minimap(&self) -> Option<std::ops::Range<usize>> {
+        let state = &self.harness.state().state;
+        let active = state.active_tab.expect("a tab must be active");
+        crate::widgets::editor::minimap::shown_lines(&self.harness.ctx, &state.open_tabs[active].path)
+    }
+
+    /// The file the minimap at `place` is of (see `minimap::show`).
+    pub(super) fn file_on_minimap(&self, place: usize) -> Option<PathBuf> {
+        crate::widgets::editor::minimap::file_at(&self.harness.ctx, place)
+    }
+
+    pub(super) fn screen(&self) -> egui::Rect {
+        self.harness.ctx.content_rect()
+    }
+
     /// The active tab's completion popup on screen, if one was drawn.
     pub(super) fn completion_popup_rect(&self) -> Option<egui::Rect> {
         let state = &self.harness.state().state;

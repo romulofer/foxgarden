@@ -3,6 +3,7 @@
 use egui::{Event, Key};
 
 use super::state::ShellState;
+use crate::keymap::{self, Action};
 use crate::widgets::editor::text_area::history::{EditKind, Snapshot};
 use crate::widgets::editor::text_area::input::{
     Caret, LineIndex, backspace, block_backspace, block_delete_forward, block_paste, block_selection_text, column_of,
@@ -31,7 +32,10 @@ pub(super) fn process_events(
     let events = ui.input(|i| i.events.clone());
 
     for event in &events {
+        let action = keymap::action_of(event);
         match event {
+            // Another command's key, which only it answers.
+            Event::Key { .. } if action.is_some_and(|action| !action.is_the_text_areas()) => {}
             Event::Key {
                 key: Key::ArrowLeft,
                 pressed: true,
@@ -112,12 +116,7 @@ pub(super) fn process_events(
                 state.preferred_col = Some(column_of(index, state.caret.primary));
                 state.history.break_run();
             }
-            Event::Key {
-                key: Key::A,
-                pressed: true,
-                modifiers,
-                ..
-            } if modifiers.command => {
+            _ if action == Some(Action::SelectAll) => {
                 state.caret = Caret {
                     primary: index.char_len(),
                     anchor: 0,
@@ -125,12 +124,7 @@ pub(super) fn process_events(
                 state.history.break_run();
             }
 
-            Event::Key {
-                key: Key::Z,
-                pressed: true,
-                modifiers,
-                ..
-            } if modifiers.command && !modifiers.shift && !read_only => {
+            _ if action == Some(Action::Undo) && !read_only => {
                 if let Some(restored) = state.history.undo(Snapshot {
                     text: current.clone(),
                     caret: state.caret,
@@ -141,15 +135,7 @@ pub(super) fn process_events(
                     changed = true;
                 }
             }
-            Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } if modifiers.command
-                && ((modifiers.shift && *key == Key::Z) || (!modifiers.shift && *key == Key::Y))
-                && !read_only =>
-            {
+            _ if action == Some(Action::Redo) && !read_only => {
                 if let Some(restored) = state.history.redo(Snapshot {
                     text: current.clone(),
                     caret: state.caret,

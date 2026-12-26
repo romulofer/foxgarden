@@ -67,5 +67,8 @@ pub fn required(contributions: &Contributions) -> Vec<(Capability, &'static str)
     if contributions.language_servers.iter().any(|s| s.install.is_some()) {
         needed.push((Capability::DownloadFile, "a language server install"));
     }
+    if !contributions.completion_languages.is_empty() {
+        needed.push((Capability::ProcessExec, "completions of its own"));
+    }
     needed
 }

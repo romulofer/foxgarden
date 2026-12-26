@@ -28,6 +28,7 @@ mod analyzers;
 mod arguments;
 mod capability;
 mod code_model;
+mod components;
 mod debug_path;
 mod debugging;
 mod editing;
@@ -58,13 +59,16 @@ pub use analyzers::{
     AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerInstall, AnalyzerPackaging, AnalyzerRun, LatestRelease,
 };
 pub use arguments::split_arguments;
+pub use components::{
+    Component, ComponentMap, ComponentMapContribution, ComponentNeed, DeclaredType, FileComponents, NamedType,
+};
 pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
     CallTarget, CodeGeneration, FreeMember, GivenValue, LambdaParameter, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, StepKind, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember,
     Visibility, split_name,
 };
 pub use debug_path::{DebugHeldField, DebugVariablePath, DebugVariableStart, DebugVariableStep};
-pub use editing::{AttributeQuotes, CompletionSite, MarkupName, MarkupNames, ModulePathFolder, ModulePathName, ModulePathSite, ModulePathTargets, Snippet, TagClose};
+pub use editing::{AttributeQuotes, CompletionQuestion, CompletionSite, MarkupName, MarkupNames, ModulePathFolder, ModulePathName, ModulePathSite, ModulePathTargets, OfferedCompletion, OfferedKind, Snippet, TagClose};
 pub use imports::{DocStub, ImportCandidate, ImportEdit};
 pub use info::ExtensionInfo;
 pub use json_comments::strip_json_comments;
@@ -184,6 +188,9 @@ pub struct Contributions {
     /// has a grammar for. Several extensions may name the same language —
     /// two web frameworks on one language is ordinary — and each is asked.
     pub http_route_languages: Vec<LanguageId>,
+    /// The languages this extension finds a framework's components in
+    /// (`Extension::components`), and what they are called.
+    pub component_maps: Vec<ComponentMapContribution>,
     /// Languages whose library types this extension tells the members of
     /// (`Extension::type_library`), which only a project with files in one of
     /// them has opened.
@@ -197,6 +204,9 @@ pub struct Contributions {
     /// Languages whose files are read for the types they declare
     /// (`Extension::declared_types`), which completion offers in other files.
     pub declared_type_languages: Vec<LanguageId>,
+    /// Languages in whose files `Extension::completions` has words of its own to
+    /// offer, where no language server does.
+    pub completion_languages: Vec<LanguageId>,
     /// How the editor debugs a language — what decides which files get a
     /// breakpoint gutter and how a session is started.
     pub debug_adapters: Vec<DebugAdapterContribution>,

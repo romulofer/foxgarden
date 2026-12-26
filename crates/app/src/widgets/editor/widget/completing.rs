@@ -5,7 +5,7 @@ use egui::{Event, Key};
 use fg_core::{Document, Language, Project};
 use syntax::IncrementalParser;
 
-use crate::shortcut;
+use crate::keymap::{self, Action};
 use crate::style::indent::IndentSettings;
 use crate::widgets::editor::completion::{CompletionItem, CompletionKind, CompletionState, insert_completion};
 use crate::widgets::editor::templates::{UserTemplates, expand, find_expansion, word_before_cursor};
@@ -34,14 +34,14 @@ pub(super) fn open_completion_on_request(
     old_text: &str,
     custom_templates: &UserTemplates,
 ) {
-    // `Ctrl+Space` force-opens word-completion regardless of how many
+    // The Complete key (Ctrl+Space) force-opens word-completion regardless of how many
     // identifier characters are already typed — for
     // suggestions after just one character, or after moving the cursor back
     // into an existing word. Anchored at `word_before_cursor`'s *start*,
     // not the raw cursor position, so whatever's already been typed of the
     // current word still acts as the initial filter prefix instead of every
     // candidate showing unfiltered.
-    let ctrl_space_pressed = ui.input(|i| shortcut::pressed(i, Key::Space, |held| held.command && !held.shift));
+    let ctrl_space_pressed = ui.input(|i| keymap::pressed(i, Action::Complete));
     let ctrl_space_caret = ctrl_space_pressed
         .then(|| text_area::peek_caret(ui.ctx(), widget_id).map(|c| c.primary))
         .flatten()

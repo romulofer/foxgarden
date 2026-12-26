@@ -254,9 +254,11 @@ impl Registry {
         for language_id in contributions
             .http_route_languages
             .iter()
+            .chain(contributions.component_maps.iter().flat_map(|map| &map.language_ids))
             .chain(&contributions.type_library_languages)
             .chain(&contributions.free_member_languages)
             .chain(&contributions.declared_type_languages)
+            .chain(&contributions.completion_languages)
             .chain(contributions.debug_adapters.iter().map(|adapter| &adapter.language_id))
             .chain(contributions.debug_adapters.iter().flat_map(|adapter| adapter.also_debugs.iter().chain(&adapter.also_reads)))
             .chain(contributions.file_icons.iter().map(|icon| &icon.language_id))
@@ -328,6 +330,11 @@ impl Registry {
                 self.type_library_languages.push(language_id);
             }
         }
+        for language_id in contributions.completion_languages {
+            if !self.completion_languages.contains(&language_id) {
+                self.completion_languages.push(language_id);
+            }
+        }
         for language_id in contributions.declared_type_languages {
             if !self.declared_type_languages.contains(&language_id) {
                 self.declared_type_languages.push(language_id);
@@ -343,6 +350,7 @@ impl Registry {
                 self.http_route_languages.push(language_id);
             }
         }
+        self.component_maps.extend(contributions.component_maps);
         self.script_interpreters.extend(contributions.script_interpreters);
         self.save_actions.extend(contributions.save_actions);
         self.project_settings.extend(contributions.project_settings);

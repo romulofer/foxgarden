@@ -25,6 +25,7 @@ mod find;
 mod folding;
 mod function_types;
 mod hover;
+pub mod minimap;
 mod missing_imports;
 mod multi_cursor;
 mod name_completion;

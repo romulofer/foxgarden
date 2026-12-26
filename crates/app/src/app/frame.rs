@@ -420,6 +420,7 @@ impl FoxGardenApp {
                 &mut run_request,
                 &mut counterpart_request,
                 &recent_to_offer,
+                &mut self.editor_windows,
             );
             if welcome.open_folder {
                 self.side_panel
@@ -452,6 +453,7 @@ impl FoxGardenApp {
 
     /// The dialogs and pickers over everything else.
     pub(super) fn show_dialogs(&mut self, ui: &mut egui::Ui, diff_root: &Option<PathBuf>) {
+        self.keyboard_shortcuts.show(ui);
         if let Some(path) = quick_switcher::show(ui, &self.state, &mut self.quick_switcher) {
             open_path(
                 &mut self.state,
@@ -488,6 +490,11 @@ impl FoxGardenApp {
             );
             let handler_byte = http_routes::handler_byte_in_open_buffer(&self.state, &path, &route);
             self.pending_navigation = Some((path, handler_byte));
+        }
+        if let Some((path, byte)) = crate::panels::component_map::show(ui, &mut self.component_map)
+            && let Some(root) = diff_root.clone()
+        {
+            self.open_counterpart(root, path, byte);
         }
         exception_classes::show(ui, &mut self.state, &mut self.exception_classes, &mut self.config_properties);
         if let Some(root) = self.state.project.as_ref().map(|p| p.root.clone()) {

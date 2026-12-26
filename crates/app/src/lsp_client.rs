@@ -264,13 +264,15 @@ impl LspSession {
     /// inspect it.
     ///
     /// `settings` is what its `workspace/configuration` requests are answered
-    /// from, an object by section or `null`.
+    /// from, an object by section or `null`; `cores` how many processor cores it
+    /// may use, 0 for all.
     pub fn spawn(
         binary: &Path,
         args: &[String],
         env: &[(String, String)],
         cwd: Option<&Path>,
         settings: Value,
+        cores: u32,
         wake: Waker,
     ) -> std::io::Result<Self> {
         let mut command = Command::new(binary);
@@ -283,7 +285,7 @@ impl LspSession {
         if let Some(cwd) = cwd {
             command.current_dir(cwd);
         }
-        let mut child = crate::tied_child::spawn_tied(command)?;
+        let mut child = crate::tied_child::spawn_tied_on(command, cores)?;
         let mut stdin = child.stdin.take().expect("stdin was piped");
         let stdout = child.stdout.take().expect("stdout was piped");
 

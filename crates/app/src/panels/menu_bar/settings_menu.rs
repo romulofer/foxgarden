@@ -66,6 +66,10 @@ pub(super) fn show_settings_menu(
         menu.font_settings_open = true;
         ui.close();
     }
+    if ui.button(t().menu.keyboard_shortcuts).clicked() {
+        outcome.keyboard_shortcuts_request = true;
+        ui.close();
+    }
     if ui.button(t().menu.accessibility).clicked() {
         menu.accessibility_open = true;
         ui.close();

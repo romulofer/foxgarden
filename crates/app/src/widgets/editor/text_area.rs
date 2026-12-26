@@ -201,6 +201,24 @@ impl<'a> FoldMap<'a> {
 #[cfg(test)]
 mod text_area_test;
 
+/// How many visual rows are above `line`, as best as is known before it was
+/// ever laid out.
+pub(super) fn rows_above(
+    ctx: &egui::Context,
+    id: egui::Id,
+    word_wrap: bool,
+    hidden: &[Range<usize>],
+    total_lines: usize,
+    line: usize,
+) -> usize {
+    let counts = if word_wrap {
+        render::peek_row_counts(ctx, id, hidden, total_lines)
+    } else {
+        std::sync::Arc::new(render::default_row_counts(total_lines, hidden))
+    };
+    counts.iter().take(line).sum()
+}
+
 /// The logical lines the editor is about to paint, as best as can be known
 /// *before* the text area lays itself out — used by `widget.rs` to run
 /// syntax highlighting over the visible window instead of the whole file.
@@ -233,7 +251,7 @@ pub(super) fn visible_line_window(
     let scroll_y = (clip.top() - ui.cursor().top()).max(0.0);
 
     if word_wrap {
-        let counts = render::peek_row_counts(ui, id, hidden, total_lines);
+        let counts = render::peek_row_counts(ui.ctx(), id, hidden, total_lines);
         let prefix = prefix_rows(&counts);
         let lines = visible_lines(scroll_y, clip.height(), row_height, &prefix);
         (!lines.is_empty()).then_some(lines)

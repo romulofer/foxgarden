@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::{
+    ComponentMapContribution,
     ScriptInterpreters, script_interpreter,
     AnalyzerContribution, AnalyzerHandle, BuildToolContribution, BuildToolHandle, DebugAdapterContribution,
     DebugAttach, Extension, ExtensionHandle, ExtensionManifest, GrammarContribution, InstalledRuntime, LanguageId,
@@ -78,11 +79,13 @@ pub struct Registry {
     scaffolds: Vec<(ScaffoldContribution, usize)>,
     /// Languages at least one extension finds HTTP routes in, each once.
     http_route_languages: Vec<LanguageId>,
+    component_maps: Vec<ComponentMapContribution>,
     script_interpreters: Vec<ScriptInterpreters>,
     type_library_languages: Vec<LanguageId>,
     type_library_files: Vec<String>,
     free_member_languages: Vec<LanguageId>,
     declared_type_languages: Vec<LanguageId>,
+    completion_languages: Vec<LanguageId>,
     /// Debug adapters with the index of the extension that owns each; a
     /// language is listed once, the first registration winning.
     debug_adapters: Vec<(DebugAdapterContribution, usize)>,
@@ -233,6 +236,16 @@ impl Registry {
         self.http_route_languages.iter().any(|id| id == language_id)
     }
 
+    /// The kinds of components extensions find, each with its languages.
+    pub fn component_maps(&self) -> &[ComponentMapContribution] {
+        &self.component_maps
+    }
+
+    /// Whether any extension finds components in `language_id`.
+    pub fn has_components(&self, language_id: &str) -> bool {
+        self.component_maps.iter().any(|map| map.language_ids.iter().any(|id| id == language_id))
+    }
+
     /// Whether any extension tells of the library types of `language_id`.
     pub fn has_type_library(&self, language_id: &str) -> bool {
         self.type_library_languages.iter().any(|id| id == language_id)
@@ -254,6 +267,12 @@ impl Registry {
     /// (`Contributions::declared_type_languages`).
     pub fn has_declared_types(&self, language_id: &str) -> bool {
         self.declared_type_languages.iter().any(|id| id == language_id)
+    }
+
+    /// Whether some extension has completions of its own in `language_id` files
+    /// (`Contributions::completion_languages`).
+    pub fn has_completions(&self, language_id: &str) -> bool {
+        self.completion_languages.iter().any(|id| id == language_id)
     }
 
     /// Whether any extension can debug `language_id` — what decides which

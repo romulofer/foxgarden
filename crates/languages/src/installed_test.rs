@@ -396,6 +396,65 @@ file_extensions = ["toy"]
         assert_eq!(extension.new_file_template("toy", Path::new("/p"), Path::new("/p/a.toy")), None);
     }
 
+    const COMPLETING_MANIFEST: &str = r#"
+id = "words-ext"
+name = "Words"
+version = "0.1.0"
+schema_version = 1
+capabilities = ["process_exec"]
+
+[process]
+command = "run.sh"
+persistent = true
+completions = ["toy"]
+
+[[languages]]
+id = "toy"
+display_name = "Toy"
+file_extensions = ["toy"]
+"#;
+
+    fn install_words(root: &Path, manifest: &str) -> PathBuf {
+        let dir = install(root, "words-ext", manifest);
+        let program = dir.join("run.sh");
+        let reply = r#"{"result":[{"label":"spin","detail":"spin(speed)","kind":"function"},{"label":"spam","insert":"SPAM"}]}"#;
+        let script = format!("#!/bin/sh\nwhile read -r line; do\n  case \"$line\" in *'\"byte\":2'*) echo '{reply}' ;; *) echo '{{\"result\":[]}}' ;; esac\ndone\n");
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        dir
+    }
+
+    #[test]
+    fn completions_come_from_the_process_that_stays_for_its_languages_only() {
+        let root = tempfile::tempdir().unwrap();
+        let extension = InstalledExtension::load(&install_words(root.path(), COMPLETING_MANIFEST)).unwrap();
+        assert_eq!(extension.contributions().completion_languages, ["toy"]);
+
+        let ask = |language_id| {
+            extension.completions(&CompletionQuestion { language_id, file: Path::new("/p/a.toy"), source: "sp", byte: 2 }).unwrap()
+        };
+        let offered = ask("toy");
+        assert_eq!(offered.len(), 2);
+        assert_eq!((offered[0].label.as_str(), offered[0].detail.as_deref(), offered[0].kind), ("spin", Some("spin(speed)"), OfferedKind::Function));
+        assert_eq!((offered[1].written.as_deref(), offered[1].kind), (Some("SPAM"), OfferedKind::Word));
+        assert!(ask("java").is_empty());
+    }
+
+    #[test]
+    fn completions_take_a_process_that_stays_and_process_exec() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = install_words(root.path(), &COMPLETING_MANIFEST.replace("persistent = true\n", ""));
+        let error = InstalledExtension::load(&dir).err().unwrap();
+        assert!(error.message.contains("persistent = true"), "{error}");
+
+        let root = tempfile::tempdir().unwrap();
+        install_words(root.path(), &COMPLETING_MANIFEST.replace("capabilities = [\"process_exec\"]", ""));
+        let mut registry = Registry::new();
+        let problems = crate::register_installed(&mut registry, root.path(), &[]);
+        assert!(!registry.has_completions("toy"));
+        assert!(problems.iter().any(|problem| problem.message.contains("completions of its own")), "{problems:?}");
+    }
+
     #[test]
     fn the_analyzer_registers_only_with_process_exec() {
         let root = tempfile::tempdir().unwrap();

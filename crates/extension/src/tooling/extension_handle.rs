@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::build_tool_handle::BuildToolHandle;
 use super::{ConfigProperty, Counterpart, FetchText, FileDiagnostic, HttpRoute, LibrarySearch, ProjectFix, ProjectRelease, RunTarget};
 use crate::{
-    Capability, CodeGeneration, Extension, LanguageId, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields,
+    Capability, CodeGeneration, Extension, FileComponents, LanguageId, MemberStep, MemberView, ReceiverType, TypeDeclaration, TypeFields,
     TypeMember,
 };
 
@@ -121,6 +121,10 @@ impl ExtensionHandle {
     }
 
     /// Every HTTP route declared in an already-parsed file.
+    pub fn components(&self, language_id: &str, path: &Path, tree: &tree_sitter::Tree, source: &str) -> FileComponents {
+        self.extension.components(language_id, path, tree, source)
+    }
+
     pub fn http_routes(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str) -> Vec<HttpRoute> {
         self.extension.http_routes(language_id, tree, source)
     }
@@ -517,6 +521,10 @@ impl ExtensionHandle {
     /// What a module path that is not relative to `file` may go on with.
     pub fn module_path_targets(&self, language_id: &str, file: &Path, typed: &str) -> crate::ModulePathTargets {
         self.extension.module_path_targets(language_id, file, typed)
+    }
+
+    pub fn completions(&self, question: &crate::CompletionQuestion) -> Result<Vec<crate::OfferedCompletion>, String> {
+        self.extension.completions(question)
     }
 
     /// How completion works at `byte`, where the plain word rule does not fit.

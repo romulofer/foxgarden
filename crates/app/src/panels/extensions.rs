@@ -1,12 +1,14 @@
 //! Extensions > Manage Extensions… — lists the extensions this build ships
 //! with and the ones installed into the data folder, shows what the selected
 //! one contributes, and lets the user switch extensions off, install one from
-//! a folder and uninstall one.
+//! a folder or from an index (`offered.rs`) and uninstall one.
 //!
 //! The registry is built once at startup and grammars are installed into a
 //! process-global store, so every change applies on the next launch. The
 //! dialog says so, and offers the restart, rather than pretending to
 //! hot-reload.
+
+mod offered;
 
 use std::path::{Path, PathBuf};
 
@@ -27,7 +29,7 @@ const DETAILS_SIZE: egui::Vec2 = egui::vec2(420.0, 340.0);
 /// Room the heading, intro and button rows take around the panes. A small
 /// window shortens the panes rather than pushing the buttons out of view
 /// (the modal caps itself to 85% of the window and scrolls the rest).
-const CHROME_HEIGHT: f32 = 200.0;
+const CHROME_HEIGHT: f32 = 230.0;
 
 /// Read before the registry is built, so it takes the raw storage.
 pub fn stored_disabled(storage: Option<&dyn eframe::Storage>) -> Vec<String> {
@@ -132,6 +134,8 @@ pub struct ExtensionsState {
     confirm_uninstall: Option<usize>,
     /// The last install, uninstall or folder failure, until the next attempt.
     notice: Option<String>,
+    /// What an index offers.
+    offered: offered::Offered,
 }
 
 impl ExtensionsState {
@@ -166,6 +170,7 @@ impl ExtensionsState {
             picker: FolderPicker::default(),
             confirm_uninstall: None,
             notice: None,
+            offered: offered::Offered::default(),
         }
     }
 
@@ -204,17 +209,24 @@ impl ExtensionsState {
             return;
         };
         match fg_languages::install_from(source, &root) {
-            Ok(installed) => {
-                let mut entry = ExtensionEntry::installed(installed);
-                entry.pending_install = true;
-                self.entries.push(entry);
-                self.selected = Some(self.entries.len() - 1);
-                self.query.clear();
-                self.disk_changed = true;
-                self.notice = None;
-            }
+            Ok(installed) => self.add_installed(installed),
             Err(error) => self.notice = Some(describe(&error)),
         }
+    }
+
+    /// Lists and selects what was just installed, in place of the version
+    /// before it.
+    fn add_installed(&mut self, installed: InstalledEntry) {
+        let mut entry = ExtensionEntry::installed(installed);
+        entry.pending_install = true;
+        let id = entry.id();
+        let index = self.entries.iter().position(|entry| entry.id() == id).unwrap_or(self.entries.len());
+        self.entries.splice(index..(index + 1).min(self.entries.len()), [entry]);
+        self.selected = Some(index);
+        self.offered.selected = None;
+        self.query.clear();
+        self.disk_changed = true;
+        self.notice = None;
     }
 
     /// Deletes the folder of the installed extension at `index`.
@@ -256,6 +268,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut ExtensionsState) {
     if let Some(source) = state.picker.poll() {
         state.install(&source);
     }
+    state.poll_offered();
     if state.picker.is_open() {
         // The answer arrives on another thread; look for it without waiting for input.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
@@ -275,6 +288,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut ExtensionsState) {
             pane(ui, egui::vec2(details_width, height), |ui| details(ui, state));
         });
         ui.separator();
+        offered::address_row(ui, state, LIST_SIZE.x + details_width);
         if let Some(notice) = &state.notice {
             ui.colored_label(ui.visuals().error_fg_color, notice);
         }
@@ -340,15 +354,21 @@ fn list(ui: &mut egui::Ui, state: &mut ExtensionsState) {
             }
             any = true;
             ui.horizontal(|ui| {
-                if ui.selectable_label(state.selected == Some(index), entry.name()).clicked() {
+                let is_selected = state.selected == Some(index) && state.offered.selected.is_none();
+                if ui.selectable_label(is_selected, entry.name()).clicked() {
                     clicked = Some(index);
                 }
                 badges(ui, entry, state.is_enabled(&entry.id()));
+                if state.installable(&entry.id()).is_some() {
+                    ui.label(egui::RichText::new(t().extensions.update).small().color(ui.visuals().warn_fg_color));
+                }
             });
         }
         if clicked.is_some() {
             state.selected = clicked;
+            state.offered.selected = None;
         }
+        any |= offered::rows(ui, state, &query);
         if !any {
             ui.weak(t().extensions.no_matches);
         }
@@ -371,6 +391,9 @@ fn badges(ui: &mut egui::Ui, entry: &ExtensionEntry, enabled: bool) {
 }
 
 fn details(ui: &mut egui::Ui, state: &mut ExtensionsState) {
+    if offered::details(ui, state) {
+        return;
+    }
     let Some(index) = state.selected.filter(|&index| index < state.entries.len()) else {
         ui.weak(t().extensions.no_selection);
         return;
@@ -419,6 +442,7 @@ fn details(ui: &mut egui::Ui, state: &mut ExtensionsState) {
             }
         }
         if matches!(entry.origin, Origin::Installed(_)) {
+            offered::update_button(ui, state, &entry.id());
             ui.add_space(6.0);
             if ui.button(t().extensions.uninstall).clicked() {
                 state.confirm_uninstall = Some(index);

@@ -2,11 +2,11 @@
 
 use std::ops::Range;
 
-use egui::{Event, Key};
+use egui::Event;
 use fg_core::Document;
 use syntax::IncrementalParser;
 
-use crate::shortcut;
+use crate::keymap::{self, Action};
 use crate::widgets::editor::auto_edit::current_line_range;
 use crate::widgets::editor::text_area::Caret;
 use crate::widgets::editor::text_offset::{byte_to_char, char_to_byte};
@@ -60,16 +60,9 @@ pub(super) fn expand_or_shrink_selection(
     // sort/unique lines above this isn't gated on `doc.read_only` beyond
     // that: it's pure navigation, the same as Ctrl+D staying available on
     // a read-only file.
-    let w_pressed = ui.input(|i| shortcut::pressed(i, Key::W, |held| held.command));
-
-    if w_pressed {
-        let shrink = ui.input(|i| shortcut::pressed(i, Key::W, |held| held.command && held.shift));
-        take_event(
-            ui,
-            |e| matches!(e, Event::Key { key: Key::W, pressed: true, modifiers, .. } if modifiers.command),
-        );
-
-        if let Some(tree) = parser.as_ref().and_then(|p| p.tree())
+    let shrink = keymap::take(ui, Action::ShrinkSelection);
+    if (shrink || keymap::take(ui, Action::ExpandSelection))
+        && let Some(tree) = parser.as_ref().and_then(|p| p.tree())
             && let Some(prior_range) = text_area::peek_caret(ui.ctx(), widget_id).map(|c| c.range())
         {
             let history_id = egui::Id::new(("selection_expand_history", id_salt));
@@ -117,7 +110,6 @@ pub(super) fn expand_or_shrink_selection(
 
             ui.ctx().data_mut(|d| d.insert_temp(history_id, expand_state));
         }
-    }
 }
 
 /// Alt+click: one more caret there.
@@ -188,7 +180,7 @@ pub(super) fn select_next_occurrence(
             let mut claimed = doc.extra_selections.clone();
             claimed.push(needle_range.clone());
 
-            let case_sensitive = ui.input(|i| shortcut::pressed(i, Key::D, |held| held.command && held.shift));
+            let case_sensitive = ui.input(|i| keymap::pressed(i, Action::SelectNextOccurrenceMatchingCase));
             if let Some(found) = multi_cursor::find_next_unclaimed_occurrence(
                 &text_now,
                 &needle,

@@ -48,6 +48,9 @@ pub enum Scope {
     Operator,
     Label,
     DocComment,
+    /// Brackets and separators: only where they are asked for, as every one of
+    /// them is one more piece of text to lay out (`highlight_spans_in`).
+    Punctuation,
 }
 
 fn scope_for_capture(name: &str) -> Option<Scope> {
@@ -151,7 +154,7 @@ fn cached_query(language: Language) -> Option<&'static Query> {
 /// makes `@property` correctly win over `@string` for a YAML/properties key
 /// instead of losing to whichever one happens to sort first.
 pub fn highlight_spans(tree: &Tree, source: &str, language: Language) -> Vec<(Range<usize>, Scope)> {
-    highlight_spans_in(tree, source, language, 0..source.len())
+    highlight_spans_in(tree, source, language, 0..source.len(), false)
 }
 
 /// `highlight_spans` restricted to `byte_range` — the query only visits
@@ -162,13 +165,17 @@ pub fn highlight_spans(tree: &Tree, source: &str, language: Language) -> Vec<(Ra
 /// document means matching (and sorting, and allocating) tens of thousands
 /// of captures for a few dozen visible lines, on every edit. A range query
 /// scales with what's on screen instead of with file size.
+///
+/// `with_punctuation` adds the brackets and separators that nothing else
+/// captures.
 pub fn highlight_spans_in(
     tree: &Tree,
     source: &str,
     language: Language,
     byte_range: Range<usize>,
+    with_punctuation: bool,
 ) -> Vec<(Range<usize>, Scope)> {
-    host_spans(tree, source, language, byte_range, 0)
+    host_spans(tree, source, language, byte_range, with_punctuation, 0)
 }
 
 /// `highlight_spans_in` at embedding depth `depth`: the language's own
@@ -178,13 +185,20 @@ pub(crate) fn host_spans(
     source: &str,
     language: Language,
     byte_range: Range<usize>,
+    with_punctuation: bool,
     depth: usize,
 ) -> Vec<(Range<usize>, Scope)> {
-    let spans = own_spans(tree, source, language, byte_range.clone());
-    crate::injection::with_embedded(spans, tree, source, language, byte_range, depth)
+    let spans = own_spans(tree, source, language, byte_range.clone(), with_punctuation);
+    crate::injection::with_embedded(spans, tree, source, language, byte_range, with_punctuation, depth)
 }
 
-fn own_spans(tree: &Tree, source: &str, language: Language, byte_range: Range<usize>) -> Vec<(Range<usize>, Scope)> {
+fn own_spans(
+    tree: &Tree,
+    source: &str,
+    language: Language,
+    byte_range: Range<usize>,
+    with_punctuation: bool,
+) -> Vec<(Range<usize>, Scope)> {
     // No grammar or no query for this language means nothing to highlight
     // — the file still opens and edits, it just paints plain, exactly as
     // an unrecognized file always has.
@@ -193,11 +207,17 @@ fn own_spans(tree: &Tree, source: &str, language: Language, byte_range: Range<us
     };
     let capture_names = query.capture_names();
 
+    // First, so that what the query says of the same token wins below.
+    let mut spans: Vec<(Range<usize>, Scope)> = Vec::new();
+    if with_punctuation {
+        let found = crate::punctuation::punctuation_in(tree, source, &byte_range);
+        spans.extend(found.into_iter().map(|range| (range, Scope::Punctuation)));
+    }
+
     let mut cursor = QueryCursor::new();
     cursor.set_byte_range(byte_range);
     let mut captures = cursor.captures(query, tree.root_node(), source.as_bytes());
 
-    let mut spans: Vec<(Range<usize>, Scope)> = Vec::new();
     while let Some((query_match, capture_index)) = captures.next() {
         let capture = query_match.captures[*capture_index];
         let name = capture_names[capture.index as usize];

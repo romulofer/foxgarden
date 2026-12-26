@@ -1,11 +1,10 @@
 //! Commands on whole lines, and on what is selected of them.
 
-use egui::{Event, Key};
 use fg_core::Document;
 use fg_i18n::t;
 use syntax::IncrementalParser;
 
-use crate::shortcut;
+use crate::keymap::{self, Action};
 use crate::widgets::editor::auto_edit::{
     CaseConversion, convert_selection_case, duplicate_line, join_lines, move_lines_down, move_lines_up, sort_lines,
     toggle_line_comments, unique_lines,
@@ -15,7 +14,6 @@ use crate::widgets::editor::text_area;
 use crate::widgets::editor::text_area::Caret;
 use crate::widgets::editor::text_offset::char_to_byte;
 use crate::widgets::editor::widget::buffer_edits::apply_edit;
-use crate::widgets::editor::widget::events::take_event;
 
 /// Alt+Up and Alt+Down, with Shift for a copy.
 pub(super) fn move_or_duplicate_lines(
@@ -33,46 +31,25 @@ pub(super) fn move_or_duplicate_lines(
     // own `TextEdit` would otherwise also move/extend-select the cursor
     // via its native arrow-key handling this same frame, competing with
     // this transform.
-    let alt_arrow = ui.input(|i| {
-        i.events.iter().find_map(|e| match e {
-            Event::Key {
-                key: key @ (Key::ArrowUp | Key::ArrowDown),
-                pressed: true,
-                modifiers,
-                ..
-            } if modifiers.alt => Some((*key, modifiers.shift)),
-            _ => None,
-        })
-    });
-
-    if let Some((key, shift)) = alt_arrow
-        && let Some(Caret { primary, anchor }) = text_area::peek_caret(ui.ctx(), widget_id)
-    {
-        let removed = take_event(
-            ui,
-            |e| matches!(e, Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && modifiers.alt && modifiers.shift == shift),
-        );
-
-        if removed.is_some() {
-            let outcome = match (key, shift) {
-                (Key::ArrowUp, false) => move_lines_up(old_text, anchor, primary),
-                (Key::ArrowDown, false) => move_lines_down(old_text, anchor, primary),
-                (Key::ArrowUp, true) => {
-                    let (duplicated, _) = duplicate_line(old_text, primary);
-                    Some((duplicated, primary, primary))
-                }
-                (Key::ArrowDown, true) => {
-                    let (duplicated, cursor_on_duplicate) = duplicate_line(old_text, primary);
-                    Some((duplicated, cursor_on_duplicate, cursor_on_duplicate))
-                }
-                _ => None,
-            };
-            if let Some((new_full_text, anchor, primary)) = outcome {
-                apply_edit(ui.ctx(), widget_id, doc, parser, old_text, &new_full_text);
-                *manual_caret = Some(Caret { primary, anchor });
-                *old_text = new_full_text;
-            }
-        }
+    let [up, down, copy_up, copy_down] =
+        [Action::MoveLinesUp, Action::MoveLinesDown, Action::DuplicateLineUp, Action::DuplicateLineDown];
+    let Some(Caret { primary, anchor }) = text_area::peek_caret(ui.ctx(), widget_id) else { return };
+    let Some(action) = [up, down, copy_up, copy_down].into_iter().find(|action| keymap::take(ui, *action)) else {
+        return;
+    };
+    let outcome = if action == up {
+        move_lines_up(old_text, anchor, primary)
+    } else if action == down {
+        move_lines_down(old_text, anchor, primary)
+    } else {
+        let (duplicated, on_duplicate) = duplicate_line(old_text, primary);
+        let caret = if action == copy_down { on_duplicate } else { primary };
+        Some((duplicated, caret, caret))
+    };
+    if let Some((new_full_text, anchor, primary)) = outcome {
+        apply_edit(ui.ctx(), widget_id, doc, parser, old_text, &new_full_text);
+        *manual_caret = Some(Caret { primary, anchor });
+        *old_text = new_full_text;
     }
 }
 
@@ -96,33 +73,17 @@ pub(super) fn toggle_comments(
     // shortcuts like Ctrl+D/Ctrl+J read) doesn't reliably agree with it —
     // the same class of caveat `focused_frame_with_selection`'s doc comment
     // already documents for a different case.
-    let ctrl_slash_pressed = ui.input(|i| {
-        i.events
-            .iter()
-            .any(|e| matches!(e, Event::Key { key: Key::Slash, pressed: true, modifiers, .. } if modifiers.command))
-    });
-
-    if ctrl_slash_pressed {
-        let prior_selection = text_area::peek_caret(ui.ctx(), widget_id).map(|c| c.range());
-
-        if let Some(range) = prior_selection {
-            let removed = take_event(
-                ui,
-                |e| matches!(e, Event::Key { key: Key::Slash, pressed: true, modifiers, .. } if modifiers.command),
-            );
-
-            let comments = parser.as_ref().map(|p| syntax::comment_tokens(p.language())).unwrap_or_default();
-            if removed.is_some()
-                && let Some((toggled, sel_start, sel_end)) =
-                    toggle_line_comments(old_text, range.start, range.end, &comments)
-            {
-                apply_edit(ui.ctx(), widget_id, doc, parser, old_text, &toggled);
-                *manual_caret = Some(Caret {
-                    primary: sel_end,
-                    anchor: sel_start,
-                });
-                *old_text = toggled;
-            }
+    let Some(caret) = text_area::peek_caret(ui.ctx(), widget_id) else { return };
+    if keymap::take(ui, Action::ToggleLineComment) {
+        let range = caret.range();
+        let comments = parser.as_ref().map(|p| syntax::comment_tokens(p.language())).unwrap_or_default();
+        if let Some((toggled, sel_start, sel_end)) = toggle_line_comments(old_text, range.start, range.end, &comments) {
+            apply_edit(ui.ctx(), widget_id, doc, parser, old_text, &toggled);
+            *manual_caret = Some(Caret {
+                primary: sel_end,
+                anchor: sel_start,
+            });
+            *old_text = toggled;
         }
     }
 }
@@ -148,10 +109,9 @@ pub(super) fn convert_case(
     // actual selection — so a request with nothing (or an empty range)
     // selected reports that through `last_error` instead of silently
     // doing nothing.
-    let command_shift = |key| ui.input(|i| shortcut::pressed(i, key, |held| held.command && held.shift));
-    let keyboard_case_request = if command_shift(Key::U) {
+    let keyboard_case_request = if keymap::take(ui, Action::ToUppercase) {
         Some(CaseConversion::Upper)
-    } else if command_shift(Key::L) {
+    } else if keymap::take(ui, Action::ToLowercase) {
         Some(CaseConversion::Lower)
     } else {
         None
@@ -162,14 +122,6 @@ pub(super) fn convert_case(
 
         match prior_selection {
             Some(range) if !range.is_empty() => {
-                if let Some(key) =
-                    keyboard_case_request.map(|_| if case == CaseConversion::Upper { Key::U } else { Key::L })
-                {
-                    take_event(
-                        ui,
-                        |e| matches!(e, Event::Key { key: k, pressed: true, modifiers, .. } if *k == key && modifiers.command && modifiers.shift),
-                    );
-                }
                 if let Some((converted, sel_start, sel_end)) =
                     convert_selection_case(old_text, range.start, range.end, case)
                 {
@@ -278,7 +230,7 @@ pub(super) fn join_with_next_line(
     manual_caret: &mut Option<Caret>,
     shell_out: &text_area::ShellOutput,
 ) {
-    let ctrl_j_pressed = ui.input(|i| shortcut::pressed(i, Key::J, |held| held.command));
+    let ctrl_j_pressed = ui.input(|i| keymap::pressed(i, Action::JoinLines));
     if ctrl_j_pressed && let Some(primary_caret) = shell_out.caret {
         let text_now = doc.buffer.to_string();
         if let Some((joined, new_cursor)) = join_lines(&text_now, primary_caret.primary) {

@@ -1,10 +1,11 @@
 //! What is painted on the text besides its colors.
 
-use egui::{FontId, Key};
+use egui::FontId;
 use fg_core::{Diagnostic, Document};
 use syntax::IncrementalParser;
 
-use crate::shortcut;
+use crate::keymap::{self, Action};
+use crate::panels::command_palette::Command;
 use crate::style::fonts::EditorFont;
 use crate::style::indent::IndentSettings;
 use crate::style::view::ViewSettings;
@@ -133,8 +134,8 @@ pub(super) fn show_diagnostics(
     // at the ends. Before this, reaching a problem meant scrolling until a
     // squiggle appeared — which is only possible for someone who already
     // knows there is one and roughly where.
-    let next_diagnostic = ui.input(|i| shortcut::pressed(i, Key::F8, |held| !held.shift));
-    let previous_diagnostic = ui.input(|i| shortcut::pressed(i, Key::F8, |held| held.shift));
+    let next_diagnostic = ui.input(|i| keymap::pressed(i, Command::NextDiagnostic.into()));
+    let previous_diagnostic = ui.input(|i| keymap::pressed(i, Action::PreviousDiagnostic));
     if (next_diagnostic || previous_diagnostic) && !all_diagnostics.is_empty() {
         let caret = text_area::peek_caret(ui.ctx(), widget_id).map_or(0, |caret| caret.primary);
         let caret_byte = char_to_byte(old_text, caret);

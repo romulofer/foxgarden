@@ -24,7 +24,7 @@ use fg_extension::{
 };
 
 use crate::piped_program;
-use crate::pinned_download::{fetch_verified, write_program};
+use crate::pinned_download::{extract_tar_gz, extract_zip, fetch_verified, write_program};
 
 mod removal;
 
@@ -101,24 +101,6 @@ fn ensure_executable(path: &Path) -> Result<(), String> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
-}
-
-/// Extracts a `.zip` archive's bytes (Kotlin Language Server's own
-/// `server.zip`) into `dir`.
-fn extract_zip(bytes: &[u8], dir: &Path) -> Result<(), String> {
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not a valid zip: {e}"))?;
-    archive
-        .extract(dir)
-        .map_err(|e| format!("failed to extract archive: {e}"))
-}
-
-/// Extracts a gzipped tarball's bytes (jdt.ls' own milestone distribution)
-/// into `dir`.
-fn extract_tar_gz(bytes: &[u8], dir: &Path) -> Result<(), String> {
-    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
-    archive
-        .unpack(dir)
-        .map_err(|e| format!("failed to extract archive: {e}"))
 }
 
 /// The bytes of `companion` out of its verified download: the download

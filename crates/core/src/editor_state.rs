@@ -53,6 +53,17 @@ pub struct Split {
     focused: usize,
 }
 
+/// The tabs that have a window of their own: no pane of the main window shows
+/// one, and `active_tab` is one of them while its window is used. Private, as
+/// only `EditorState`'s methods keep that so.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OwnWindows {
+    /// As indices into `open_tabs`.
+    tabs: Vec<usize>,
+    /// What the unsplit main window shows while another one is used.
+    main_tab: Option<usize>,
+}
+
 #[derive(Default)]
 pub struct EditorState {
     /// Every language this build can recognize, as contributed by the
@@ -91,6 +102,8 @@ pub struct EditorState {
     /// only be touched through this type's methods — prefer `is_split`/
     /// `split_editor`/`focus_pane`/`unsplit` over reading it directly.
     pub split: Option<Split>,
+    /// The tabs in a window of their own (`windows`, `move_to_window`).
+    pub own_windows: OwnWindows,
     /// Recently closed tabs, most-recently-closed last. `close_tab` pushes
     /// onto this (capped at `MAX_CLOSED_TABS`, dropping the oldest);
     /// `reopen_last_closed_tab` pops off it.
@@ -117,21 +130,6 @@ pub struct EditorState {
     /// Which `terminal_tabs` entry the panel's own small tab strip has
     /// focused, if any.
     pub active_terminal: Option<usize>,
-}
-
-/// Re-points one pane's active-tab index after `open_tabs[removed]` is
-/// removed (`new_len` is the length *after* removal): the closed slot itself
-/// falls to its clamped neighbor, anything past it shifts down one, anything
-/// before it is untouched, and an emptied pool clears to `None`. Shared by
-/// `close_tab` across every pane so the shift rule lives in exactly one place.
-fn shift_active_after_close(active: Option<usize>, removed: usize, new_len: usize) -> Option<usize> {
-    match active {
-        None => None,
-        Some(_) if new_len == 0 => None,
-        Some(a) if a == removed => Some(removed.min(new_len - 1)),
-        Some(a) if a > removed => Some(a - 1),
-        Some(a) => Some(a),
-    }
 }
 
 impl EditorState {
@@ -189,6 +187,11 @@ impl EditorState {
     /// written, so the "`active_tab` mirrors the focused pane" invariant
     /// can't drift.
     fn set_focused_active(&mut self, tab: Option<usize>) {
+        if tab.is_some_and(|tab| self.has_own_window(tab)) {
+            self.own_windows.main_tab = self.pane_active(self.focused_pane());
+            self.active_tab = tab;
+            return;
+        }
         self.active_tab = tab;
         if let Some(split) = &mut self.split {
             split.active[split.focused] = tab;
@@ -211,8 +214,76 @@ impl EditorState {
     pub fn pane_active(&self, pane: usize) -> Option<usize> {
         match &self.split {
             Some(split) => split.active.get(pane).copied().flatten(),
-            None => (pane == 0).then_some(self.active_tab).flatten(),
+            None if pane != 0 => None,
+            None if self.is_window_used() => self.own_windows.main_tab,
+            None => self.active_tab,
         }
+    }
+
+    /// The tabs that have a window of their own.
+    pub fn windows(&self) -> &[usize] {
+        &self.own_windows.tabs
+    }
+
+    pub fn has_own_window(&self, tab: usize) -> bool {
+        self.own_windows.tabs.contains(&tab)
+    }
+
+    /// Whether the user is in one of those windows, not in the main one.
+    pub fn is_window_used(&self) -> bool {
+        self.active_tab.is_some_and(|tab| self.has_own_window(tab))
+    }
+
+    /// Every tab on screen, in the main window or in one of its own.
+    pub fn shown_tabs(&self) -> impl Iterator<Item = usize> + use<> {
+        let panes = [self.pane_active(0), self.pane_active(1)];
+        panes.into_iter().flatten().chain(self.own_windows.tabs.clone())
+    }
+
+    /// The user is in the main window again.
+    pub fn focus_main_window(&mut self) {
+        if self.is_window_used() {
+            self.active_tab = self.pane_active(self.focused_pane());
+        }
+    }
+
+    /// Gives the tab at `index` a window of its own, which is then the one used.
+    /// The panes that showed it go to a neighbor.
+    pub fn move_to_window(&mut self, index: usize) {
+        if index >= self.open_tabs.len() || self.has_own_window(index) {
+            return;
+        }
+        let mut main = self.pane_active(self.focused_pane());
+        self.own_windows.tabs.push(index);
+        let neighbor = self.main_neighbor(index);
+        let go_on = |active: &mut Option<usize>| {
+            if *active == Some(index) {
+                *active = neighbor;
+            }
+        };
+        go_on(&mut main);
+        if let Some(split) = &mut self.split {
+            split.active.iter_mut().for_each(go_on);
+        }
+        self.own_windows.main_tab = main;
+        self.active_tab = Some(index);
+    }
+
+    /// Takes the tab at `index` back into the main window, which shows it.
+    pub fn move_to_main_window(&mut self, index: usize) {
+        if self.has_own_window(index) {
+            self.focus_main_window();
+            self.own_windows.tabs.retain(|tab| *tab != index);
+            self.set_focused_active(Some(index));
+        }
+    }
+
+    /// What a pane shows once the tab that was at `index` is no longer its own:
+    /// the next one of the main window's, else the last before it.
+    fn main_neighbor(&self, index: usize) -> Option<usize> {
+        let is_main = |tab: &usize| !self.has_own_window(*tab);
+        let len = self.open_tabs.len();
+        (index.min(len)..len).find(is_main).or_else(|| (0..index.min(len)).rev().find(is_main))
     }
 
     /// Splits the editor in two: the new right pane opens on the same tab the
@@ -221,10 +292,8 @@ impl EditorState {
     /// split.
     pub fn split_editor(&mut self) {
         if self.split.is_none() {
-            self.split = Some(Split {
-                active: [self.active_tab, self.active_tab],
-                focused: 1,
-            });
+            let shown = self.pane_active(0);
+            self.split = Some(Split { active: [shown, shown], focused: 1 });
         }
     }
 
@@ -232,6 +301,7 @@ impl EditorState {
     /// as the surviving one (`active_tab` already mirrors it). A no-op when
     /// not split.
     pub fn unsplit(&mut self) {
+        self.own_windows.main_tab = self.pane_active(self.focused_pane());
         self.split = None;
     }
 
@@ -328,16 +398,24 @@ impl EditorState {
     /// go to a neighbor if it was the one closed.
     pub fn close_tab(&mut self, index: usize) {
         let document = self.open_tabs.remove(index);
-        let new_len = self.open_tabs.len();
+        // Read before anything moves: `None` where the main window is used.
+        let used_window = self.active_tab.filter(|tab| self.has_own_window(*tab));
+        let main = self.pane_active(self.focused_pane());
 
-        self.active_tab = shift_active_after_close(self.active_tab, index, new_len);
+        self.own_windows.tabs.retain(|tab| *tab != index);
+        let shift = |tab: usize| if tab > index { tab - 1 } else { tab };
+        self.own_windows.tabs.iter_mut().for_each(|tab| *tab = shift(*tab));
+        let neighbor = self.main_neighbor(index);
+        let after = |active: Option<usize>| if active == Some(index) { neighbor } else { active.map(shift) };
         if let Some(split) = &mut self.split {
-            for active in &mut split.active {
-                *active = shift_active_after_close(*active, index, new_len);
-            }
-            // Keep the mirror invariant intact after the shift.
-            self.active_tab = split.active[split.focused];
+            split.active = split.active.map(after);
         }
+        self.own_windows.main_tab = after(main);
+        // A window goes with its tab, and the main one is used again.
+        self.active_tab = match used_window {
+            Some(tab) if tab != index => Some(shift(tab)),
+            _ => self.own_windows.main_tab,
+        };
 
         if !document.breakpoints.is_empty() {
             let mut closed = ClosedBreakpoints::new(document.breakpoints.clone(), &document.buffer.to_string());

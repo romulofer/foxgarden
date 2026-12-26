@@ -1,13 +1,12 @@
 //! What is shown over the text: completion, parameters, hover, quick fixes,
 //! and the places a name leads to.
 
-use egui::Key;
 use fg_core::{Document, Project};
 use fg_i18n::msg;
 use syntax::IncrementalParser;
 
 use crate::goto_definition::GotoDefinitionState;
-use crate::shortcut;
+use crate::keymap::{self, Action};
 use crate::widgets::editor::code_action::CodeActionGutter;
 use crate::widgets::editor::completion::CompletionState;
 use crate::widgets::editor::hover::HoverState;
@@ -280,6 +279,13 @@ pub(super) fn show_places(
         let text = doc.buffer.to_string();
         goto_definition.request(doc, char_to_byte(&text, span.start), lsp);
     }
+    // The same from the keyboard (F12), of the name at the caret.
+    if ui.input(|i| keymap::pressed(i, Action::GoToDefinition))
+        && let Some(caret) = text_area::peek_caret(ui.ctx(), widget_id)
+    {
+        let text = doc.buffer.to_string();
+        goto_definition.request(doc, char_to_byte(&text, caret.primary), lsp);
+    }
 
     // Peek definition (`PLAN.md` Track 17 Phase 1): Alt+F12 requests
     // `textDocument/definition` at the current caret and shows the result
@@ -291,7 +297,7 @@ pub(super) fn show_places(
     // click this exact frame) is this widget's own "read the persisted
     // caret regardless of what happened this frame" accessor — the same one
     // `alt_click_prior_primary` above already uses for the same reason.
-    if ui.input(|i|shortcut::pressed(i, Key::F12, |held| held.alt))
+    if ui.input(|i| keymap::pressed(i, Action::PeekDefinition))
         && let Some(caret) = text_area::peek_caret(ui.ctx(), widget_id)
     {
         let text = doc.buffer.to_string();
@@ -310,7 +316,7 @@ pub(super) fn show_places(
     // `textDocument/references` at the current caret and lists every hit
     // in a popup (`find_references.paint` below) — same caret-source
     // reasoning as Alt+F12's own Peek definition just above.
-    if ui.input(|i|shortcut::pressed(i, Key::F12, |held| held.shift))
+    if ui.input(|i| keymap::pressed(i, Action::FindReferences))
         && let Some(caret) = text_area::peek_caret(ui.ctx(), widget_id)
     {
         let text = doc.buffer.to_string();
@@ -332,7 +338,7 @@ pub(super) fn show_places(
     // actually fire `textDocument/rename` (`crate::rename::RenameState`,
     // an app.rs-level concern since applying the reply's `WorkspaceEdit`
     // can touch files well beyond this one tab).
-    if ui.input(|i| i.key_pressed(Key::F2))
+    if ui.input(|i| keymap::pressed(i, Action::Rename))
         && let Some(caret) = text_area::peek_caret(ui.ctx(), widget_id)
     {
         rename_box.start(doc, caret.primary);

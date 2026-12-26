@@ -414,10 +414,9 @@ pub(super) fn default_row_counts(total_lines: usize, hidden: &[Range<usize>]) ->
 /// the corrections `record_shaped_rows` learns for wrapped lines never
 /// survived: lines after a wrapped one were painted over its later rows.
 /// Falls back to one row per line when nothing usable is stored.
-pub(super) fn peek_row_counts(ui: &egui::Ui, id: egui::Id, hidden: &[Range<usize>], total_lines: usize) -> Arc<Vec<usize>> {
+pub(super) fn peek_row_counts(ctx: &egui::Context, id: egui::Id, hidden: &[Range<usize>], total_lines: usize) -> Arc<Vec<usize>> {
     let cache_id = egui::Id::new(("text_area_row_counts", id));
-    ui.ctx()
-        .data(|d| d.get_temp::<CachedRowCounts>(cache_id))
+    ctx.data(|d| d.get_temp::<CachedRowCounts>(cache_id))
         .map(|cached| cached.counts)
         .filter(|counts| counts.len() == total_lines)
         .unwrap_or_else(|| Arc::new(default_row_counts(total_lines, hidden)))

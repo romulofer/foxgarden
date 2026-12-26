@@ -24,6 +24,8 @@ fn persisted_settings_round_trip() {
         word_wrap: false,
         show_whitespace: true,
         show_linter_problems: true,
+        show_minimap: true,
+        color_punctuation: true,
         show_indent_guides: true,
         show_sticky_scroll: true,
         cursor_blink: false,
@@ -63,6 +65,7 @@ fn persisted_settings_round_trip() {
     let saved_lsp = LspSettings {
         enabled: true,
         memory_limit_mb: 4096,
+        cores: 2,
         servers: std::collections::BTreeMap::from([
             (
                 "jdtls".to_string(),

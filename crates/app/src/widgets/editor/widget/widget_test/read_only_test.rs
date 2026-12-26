@@ -127,3 +127,24 @@ fn read_only_doc_ignores_generate_method_request() {
 
     assert_eq!(doc.buffer.to_string(), before);
 }
+
+#[test]
+fn a_key_that_stands_for_an_edit_is_kept_out_whichever_key_it_is() {
+    use crate::keymap::{Action, Keymap, change};
+    use crate::panels::command_palette::Command;
+    change(|keymap| {
+        keymap.set_chords(Action::JoinLines, vec!["Ctrl+R".parse().unwrap()]);
+        keymap.set_chords(Command::Save.into(), vec!["Ctrl+K".parse().unwrap()]);
+    });
+    let press = |key| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+
+    assert!(is_mutating_event(&press(egui::Key::R)));
+    assert!(!is_mutating_event(&press(egui::Key::K)), "saving changes no text");
+    change(|keymap| *keymap = Keymap::default());
+}

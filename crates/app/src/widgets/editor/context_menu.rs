@@ -3,7 +3,7 @@
 //! Toggle Line Comment, Duplicate Line, Save), reachable without the menu
 //! bar or a keyboard shortcut.
 
-use egui::{Event, Key, Modifiers};
+use egui::Event;
 use fg_core::Document;
 use fg_i18n::t;
 use syntax::IncrementalParser;
@@ -12,27 +12,8 @@ use super::auto_edit::{duplicate_line, toggle_line_comments};
 use super::text_area::Caret;
 use super::text_offset::char_to_byte;
 use super::widget::apply_edit;
-
-/// Builds a `Ctrl`(+`Shift`)+`key` press event, for the Undo/Redo/Select
-/// All items to queue into `pending_input` — they can't act directly (see
-/// `widget::show`'s doc comment on `pending_input`), so a real
-/// keyboard-shaped event is what stands in for the click. `pub(super)`
-/// rather than private: `widget`'s own tests build the exact same shape of
-/// event to simulate what a menu click would queue (see
-/// `queued_pending_input_is_drained_as_real_input_before_text_edit_runs`).
-pub(super) fn synthetic_shortcut(key: Key, shift: bool) -> Event {
-    Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers {
-            command: true,
-            shift,
-            ..Modifiers::NONE
-        },
-    }
-}
+use crate::keymap::{self, Action};
+use crate::panels::command_palette::Command;
 
 /// Attaches the context menu to `response` (the editor widget's own
 /// response) and handles every item's click. `text`/`manual_caret` are the
@@ -81,18 +62,18 @@ pub(super) fn show_context_menu(
 
     response.context_menu(|ui| {
         if ui
-            .add(egui::Button::new(t().editor.undo).shortcut_text("Ctrl+Z"))
+            .add(keymap::menu_button(t().editor.undo, Action::Undo))
             .clicked()
         {
-            pending_input.push(synthetic_shortcut(Key::Z, false));
+            pending_input.push(keymap::press_of(Action::Undo));
             ui.memory_mut(|mem| mem.request_focus(widget_id));
             ui.close();
         }
         if ui
-            .add(egui::Button::new(t().editor.redo).shortcut_text("Ctrl+Shift+Z"))
+            .add(keymap::menu_button(t().editor.redo, Action::Redo))
             .clicked()
         {
-            pending_input.push(synthetic_shortcut(Key::Z, true));
+            pending_input.push(keymap::press_of(Action::Redo));
             ui.memory_mut(|mem| mem.request_focus(widget_id));
             ui.close();
         }
@@ -151,10 +132,10 @@ pub(super) fn show_context_menu(
             ui.close();
         }
         if ui
-            .add(egui::Button::new(t().editor.select_all).shortcut_text("Ctrl+A"))
+            .add(keymap::menu_button(t().editor.select_all, Action::SelectAll))
             .clicked()
         {
-            pending_input.push(synthetic_shortcut(Key::A, false));
+            pending_input.push(keymap::press_of(Action::SelectAll));
             ui.memory_mut(|mem| mem.request_focus(widget_id));
             ui.close();
         }
@@ -164,7 +145,7 @@ pub(super) fn show_context_menu(
         let comments = parser.as_ref().map(|p| syntax::comment_tokens(p.language())).unwrap_or_default();
         let has_comments = comments.line.is_some() || comments.block.is_some();
         if ui
-            .add_enabled(has_comments, egui::Button::new(t().editor.toggle_line_comment).shortcut_text("Ctrl+/"))
+            .add_enabled(has_comments, keymap::menu_button(t().editor.toggle_line_comment, Action::ToggleLineComment))
             .clicked()
         {
             if let Some(range) = primary_caret.map(|c| c.range())
@@ -180,7 +161,7 @@ pub(super) fn show_context_menu(
             ui.close();
         }
         if ui
-            .add(egui::Button::new(t().editor.duplicate_line).shortcut_text("Alt+Shift+Up/Down"))
+            .add(keymap::menu_button(t().editor.duplicate_line, Action::DuplicateLineDown))
             .clicked()
         {
             if let Some(cursor_char) = cursor_char {
@@ -192,14 +173,14 @@ pub(super) fn show_context_menu(
             ui.close();
         }
         if ui
-            .add_enabled(!doc.read_only, egui::Button::new(t().menu.format_document).shortcut_text("Ctrl+Shift+I"))
+            .add_enabled(!doc.read_only, keymap::menu_button(t().menu.format_document, Command::FormatDocument))
             .clicked()
         {
             doc.format_request = Some(fg_core::FormatRequest::Asked);
             ui.close();
         }
         if ui
-            .add_enabled(!doc.read_only, egui::Button::new(t().menu.format_selection).shortcut_text("Ctrl+Alt+I"))
+            .add_enabled(!doc.read_only, keymap::menu_button(t().menu.format_selection, Command::FormatSelection))
             .clicked()
         {
             if let Some(caret) = primary_caret {
@@ -213,7 +194,7 @@ pub(super) fn show_context_menu(
         if ui
             .add_enabled(
                 doc.is_dirty(),
-                egui::Button::new(t().common.save).shortcut_text("Ctrl+S"),
+                keymap::menu_button(t().common.save, Command::Save),
             )
             .clicked()
         {

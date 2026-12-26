@@ -14,12 +14,16 @@
 //! no idle CPU or memory, and a crashed or hung one cannot leave the editor
 //! holding a half-dead connection. The price is a process start per call,
 //! which is fine for the questions asked off the keystroke path (running an
-//! analyzer, reading a tool's output) and is why per-keystroke questions
-//! stay out of this protocol until there is a persistent mode for them.
+//! analyzer, reading a tool's output). What is asked as the user types goes to a
+//! process that stays for a while (`persistent`), for an extension that has one.
 //!
 //! The program runs with the extension directory as its working directory
 //! and only with the `process_exec` capability, which the registry checks
 //! for every contribution that reaches this module.
+
+mod persistent;
+
+pub use persistent::PersistentProcess;
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -56,7 +60,7 @@ struct Reply<R> {
 }
 
 impl ProcessCommand {
-    fn spawn(&self) -> Result<std::process::Child, String> {
+    fn spawn(&self, stderr: fn() -> Stdio) -> Result<std::process::Child, String> {
         let mut attempts_left = 5;
         loop {
             let started = Command::new(&self.program)
@@ -64,7 +68,7 @@ impl ProcessCommand {
                 .current_dir(&self.dir)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
+                .stderr(stderr())
                 .spawn();
             match started {
                 Ok(child) => return Ok(child),
@@ -85,21 +89,14 @@ impl ProcessCommand {
     /// Asks `method`. Blocks until the program exits, so call it from a
     /// background thread (every caller of an analyzer already is on one).
     pub fn call<P: Serialize, R: DeserializeOwned>(&self, method: &str, params: &P) -> Result<R, String> {
-        let request = serde_json::to_string(&Request {
-            protocol: PROTOCOL_VERSION,
-            method,
-            params,
-        })
-        .map_err(|e| format!("could not encode the {method} request: {e}"))?;
-
-        let mut child = self.spawn()?;
+        let request = request_line(method, params)?;
+        let mut child = self.spawn(Stdio::piped)?;
 
         let mut stdin = child.stdin.take().expect("stdin was piped");
         // Writing from a thread: a program that fills its stdout pipe before
         // reading all of a large request would otherwise deadlock with us.
         let writer = std::thread::spawn(move || {
             let _ = stdin.write_all(request.as_bytes());
-            let _ = stdin.write_all(b"\n");
         });
         let mut stderr = child.stderr.take().expect("stderr was piped");
         let stderr_reader = std::thread::spawn(move || {
@@ -126,13 +123,22 @@ impl ProcessCommand {
                 format!("{} exited with {status}: {detail}", self.program.display())
             });
         }
-        let reply: Reply<R> =
-            serde_json::from_str(output.trim()).map_err(|e| format!("unreadable reply to {method}: {e}"))?;
-        match (reply.result, reply.error) {
-            (_, Some(error)) => Err(error),
-            (Some(result), None) => Ok(result),
-            (None, None) => Err(format!("the reply to {method} had neither a result nor an error")),
-        }
+        read_reply(method, &output)
+    }
+}
+
+fn request_line<P: Serialize>(method: &str, params: &P) -> Result<String, String> {
+    let request = serde_json::to_string(&Request { protocol: PROTOCOL_VERSION, method, params });
+    request.map(|line| line + "\n").map_err(|e| format!("could not encode the {method} request: {e}"))
+}
+
+fn read_reply<R: DeserializeOwned>(method: &str, reply: &str) -> Result<R, String> {
+    let reply: Reply<R> =
+        serde_json::from_str(reply.trim()).map_err(|e| format!("unreadable reply to {method}: {e}"))?;
+    match (reply.result, reply.error) {
+        (_, Some(error)) => Err(error),
+        (Some(result), None) => Ok(result),
+        (None, None) => Err(format!("the reply to {method} had neither a result nor an error")),
     }
 }
 

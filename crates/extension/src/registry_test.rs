@@ -13,7 +13,7 @@ mod servers_test;
 
 use super::*;
 use crate::{
-    DebugAdapterContribution, FilenamePattern, GrammarSource, InjectionContribution, LanguageContribution, NodeKinds,
+    ComponentMapContribution, DebugAdapterContribution, FilenamePattern, GrammarSource, InjectionContribution, LanguageContribution, NodeKinds,
 };
 
 use crate::{
@@ -423,6 +423,26 @@ fn http_route_languages_are_answerable_once_registered_and_shared_between_extens
 
     assert!(registry.has_http_routes("elvish"));
     assert!(!registry.has_http_routes("westron"));
+}
+
+#[test]
+fn components_are_looked_for_only_in_the_languages_declared_for_them() {
+    let map = |id: &str| ComponentMapContribution { language_ids: vec![id.to_string()], name: Vec::new() };
+    let mut registry = Registry::new();
+    registry.register(Box::new(FakeExtension::new("rivendell", || Contributions {
+        languages: vec![lang("elvish", &["elv"])],
+        component_maps: vec![ComponentMapContribution { language_ids: vec!["elvish".to_string()], name: Vec::new() }],
+        ..Default::default()
+    }))).unwrap();
+
+    assert!(registry.has_components("elvish"));
+    assert_eq!(registry.component_maps(), [map("elvish")]);
+    assert!(!registry.has_components("westron"));
+    let orphan = registry.register(Box::new(FakeExtension::new("orphan", || Contributions {
+        component_maps: vec![ComponentMapContribution { language_ids: vec!["westron".to_string()], name: Vec::new() }],
+        ..Default::default()
+    })));
+    assert!(matches!(orphan, Err(RegisterError::UnknownLanguage { .. })));
 }
 
 #[test]

@@ -91,8 +91,25 @@ pub fn uninstall(dir: &Path, root: &Path) -> Result<(), ManageError> {
     std::fs::remove_dir_all(&dir_real).map_err(io)
 }
 
-fn is_folder_name(id: &str) -> bool {
+pub(crate) fn is_folder_name(id: &str) -> bool {
     !id.is_empty() && !id.starts_with('.') && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// An error where the folder `dir` holds a symbolic link, however deep.
+pub(crate) fn refuse_links(dir: &Path) -> Result<(), ManageError> {
+    let io = |error: std::io::Error| ManageError::Io(error.to_string());
+    let mut left = vec![dir.to_path_buf()];
+    while let Some(dir) = left.pop() {
+        for entry in std::fs::read_dir(dir).map_err(io)? {
+            let entry = entry.map_err(io)?;
+            let kind = entry.file_type().map_err(io)?;
+            if kind.is_symlink() {
+                return Err(ManageError::SymbolicLink(entry.path()));
+            }
+            left.extend(kind.is_dir().then(|| entry.path()));
+        }
+    }
+    Ok(())
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), ManageError> {

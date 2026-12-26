@@ -38,9 +38,34 @@ pub fn fetch_text(url: &str) -> Result<String, String> {
     if !url.starts_with("https://") {
         return Err(format!("not an https address: {url}"));
     }
+    text_at(url)
+}
+
+fn text_at(url: &str) -> Result<String, String> {
     let timeout = Some(std::time::Duration::from_secs(45));
     let mut response = ureq::get(url).config().timeout_global(timeout).build().call().map_err(|err| err.to_string())?;
     response.body_mut().with_config().limit(MAX_TEXT).read_to_string().map_err(|err| err.to_string())
+}
+
+/// The index of extensions at `url`: over https, or from this very computer,
+/// where whoever writes an index tries it.
+pub fn fetch_index(url: &str) -> Result<String, String> {
+    is_private(url)?;
+    text_at(url)
+}
+
+/// The archive of an extension that an index names, verified.
+pub fn fetch_extension(name: &str, url: &str, sha256: &str) -> Result<Vec<u8>, String> {
+    is_private(url)?;
+    fetch_verified(name, url, sha256)
+}
+
+/// An error where what `url` serves could be read or changed on its way.
+fn is_private(url: &str) -> Result<(), String> {
+    let authority = url.strip_prefix("http://").map(|rest| rest.split(['/', '?', '#', '\\']).next().unwrap_or_default());
+    let host = authority.map(|authority| authority.split_once(':').map_or(authority, |(host, _)| host));
+    let is_here = matches!(host, Some("localhost" | "127.0.0.1")) && !url.contains('@');
+    if is_here || url.starts_with("https://") { Ok(()) } else { Err(format!("not an https address: {url}")) }
 }
 
 /// Refuses `downloaded` unless it hashes to `sha256` (lowercase hex; an
@@ -61,6 +86,27 @@ pub fn fetch_verified(name: &str, url: &str, sha256: &str) -> Result<Vec<u8>, St
     let bytes = download(url)?;
     verify(name, sha256, &bytes)?;
     Ok(bytes)
+}
+
+/// Extracts a `.zip` archive's bytes into `dir`.
+pub fn extract_zip(bytes: &[u8], dir: &Path) -> Result<(), String> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not a valid zip: {e}"))?;
+    archive.extract(dir).map_err(|e| format!("failed to extract archive: {e}"))
+}
+
+/// Extracts a gzipped tarball's bytes into `dir`.
+pub fn extract_tar_gz(bytes: &[u8], dir: &Path) -> Result<(), String> {
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
+    archive.unpack(dir).map_err(|e| format!("failed to extract archive: {e}"))
+}
+
+/// Extracts either of them, told by how it begins.
+pub fn extract_any(bytes: &[u8], dir: &Path) -> Result<(), String> {
+    match bytes {
+        [b'P', b'K', ..] => extract_zip(bytes, dir),
+        [0x1f, 0x8b, ..] => extract_tar_gz(bytes, dir),
+        _ => Err("neither a .zip nor a .tar.gz".to_string()),
+    }
 }
 
 /// Writes a download that is a program, not an archive, to `path`, for the user

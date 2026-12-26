@@ -11,7 +11,8 @@ use crate::debug_state::ToDebug;
 use crate::panels::bottom_dock::BottomTab;
 use crate::panels::run_configs::OnlyRun;
 use crate::panels::{run_configs, tabs};
-use crate::shortcut;
+use crate::keymap::{self, Action};
+use crate::panels::command_palette::Command;
 
 /// What a run in the build panel starts.
 #[derive(Clone)]
@@ -266,34 +267,31 @@ impl FoxGardenApp {
     /// debug session F11 always steps, even while the program runs on: a step
     /// may take longer than the user takes to press it again.
     pub(super) fn handle_run_keys(&mut self, ctx: &egui::Context) {
-        let pressed = |key, command: bool, shift: bool| {
-            ctx.input(|i| {
-                shortcut::pressed(i, key, |held| held.command == command && held.shift == shift && !held.alt)
-            })
-        };
+        let pressed = |action: Action| ctx.input(|i| keymap::pressed(i, action));
         let debugging = self.debug_state.is_running();
-        if pressed(egui::Key::F5, true, false) {
+        // The steps go first: their keys may be another command's otherwise.
+        if debugging && pressed(Action::StepOver) {
+            self.debug_state.step_over();
+        } else if debugging && pressed(Action::StepInto) {
+            self.debug_state.step_into();
+        } else if debugging && pressed(Action::StepOut) {
+            self.debug_state.step_out();
+        } else if pressed(Command::RunProject.into()) {
             self.run_project(ctx, None, false);
-        } else if pressed(egui::Key::F5, true, true) {
+        } else if pressed(Command::RunAgain.into()) {
             self.run_again(ctx, None);
-        } else if pressed(egui::Key::F5, false, true) {
+        } else if pressed(Action::Stop) {
             if debugging {
                 self.stop_debugging();
             } else {
                 self.build_state.stop();
             }
-        } else if pressed(egui::Key::F5, false, false) {
+        } else if pressed(Command::DebugProject.into()) {
             if debugging {
                 self.debug_state.continue_();
             } else {
                 self.run_project(ctx, None, true);
             }
-        } else if pressed(egui::Key::F10, false, false) {
-            self.debug_state.step_over();
-        } else if debugging && pressed(egui::Key::F11, false, false) {
-            self.debug_state.step_into();
-        } else if pressed(egui::Key::F11, false, true) {
-            self.debug_state.step_out();
         }
     }
 

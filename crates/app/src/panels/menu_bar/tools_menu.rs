@@ -4,6 +4,8 @@ use fg_core::EditorState;
 use fg_i18n::{msg, t};
 
 use super::{AnalyzerEntry, MenuBarOutcome};
+use crate::keymap::{self, Action};
+use crate::panels::command_palette::Command;
 use crate::widgets::editor::{AccessorKind, CaseConversion, FindMode, GenerateMethodKind};
 
 pub(super) fn show_tools_menu(
@@ -29,8 +31,8 @@ pub(super) fn show_tools_menu(
     }
     ui.separator();
     let find_items = [
-        (t().menu.find, "Ctrl+F", FindMode::Find),
-        (t().menu.replace, "Ctrl+H", FindMode::Replace),
+        (t().menu.find, keymap::shown(Command::Find), FindMode::Find),
+        (t().menu.replace, keymap::shown(Command::Replace), FindMode::Replace),
     ];
     for (label, shortcut, mode) in find_items {
         if ui
@@ -44,23 +46,35 @@ pub(super) fn show_tools_menu(
     if ui
         .add_enabled(
             state.project.is_some(),
-            egui::Button::new(t().menu.find_in_files).shortcut_text("Ctrl+Shift+F"),
+            keymap::menu_button(t().menu.find_in_files, Command::FindInFiles),
         )
         .clicked()
     {
         outcome.find_in_files_request = true;
         ui.close();
     }
+    // Only where an extension knows a framework that has some.
+    if !state.languages.component_maps().is_empty()
+        && ui
+            .add_enabled(
+                state.project.is_some(),
+                keymap::menu_button(t().palettes.component_map, Command::ShowComponents),
+            )
+            .clicked()
+    {
+        outcome.component_map_request = true;
+        ui.close();
+    }
     let formattable = state.active_tab.is_some_and(|active| !state.open_tabs[active].read_only);
     if ui
-        .add_enabled(formattable, egui::Button::new(t().menu.format_document).shortcut_text("Ctrl+Shift+I"))
+        .add_enabled(formattable, keymap::menu_button(t().menu.format_document, Command::FormatDocument))
         .clicked()
     {
         outcome.format_document_request = true;
         ui.close();
     }
     if ui
-        .add_enabled(formattable, egui::Button::new(t().menu.format_selection).shortcut_text("Ctrl+Alt+I"))
+        .add_enabled(formattable, keymap::menu_button(t().menu.format_selection, Command::FormatSelection))
         .clicked()
     {
         outcome.format_selection_request = true;
@@ -123,7 +137,7 @@ pub(super) fn show_tools_menu(
     if ui
         .add_enabled(
             has_active_tab,
-            egui::Button::new(t().menu.convert_to_uppercase).shortcut_text("Ctrl+Shift+U"),
+            keymap::menu_button(t().menu.convert_to_uppercase, Action::ToUppercase),
         )
         .clicked()
     {
@@ -133,7 +147,7 @@ pub(super) fn show_tools_menu(
     if ui
         .add_enabled(
             has_active_tab,
-            egui::Button::new(t().menu.convert_to_lowercase).shortcut_text("Ctrl+Shift+L"),
+            keymap::menu_button(t().menu.convert_to_lowercase, Action::ToLowercase),
         )
         .clicked()
     {
@@ -149,14 +163,14 @@ pub(super) fn show_tools_menu(
     }
     ui.separator();
     if ui
-        .add_enabled(has_active_tab, egui::Button::new(t().menu.sort_lines))
+        .add_enabled(has_active_tab, keymap::menu_button(t().menu.sort_lines, Command::SortLines))
         .clicked()
     {
         outcome.sort_lines_request = true;
         ui.close();
     }
     if ui
-        .add_enabled(has_active_tab, egui::Button::new(t().menu.unique_lines))
+        .add_enabled(has_active_tab, keymap::menu_button(t().menu.unique_lines, Command::UniqueLines))
         .clicked()
     {
         outcome.unique_lines_request = true;

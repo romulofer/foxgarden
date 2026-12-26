@@ -1,10 +1,10 @@
 //! The gutters left of the text.
 
-use egui::{FontId, Key};
+use egui::FontId;
 use fg_core::Document;
 use syntax::IncrementalParser;
 
-use crate::shortcut;
+use crate::keymap::{self, Action};
 use crate::style::fonts::EditorFont;
 use crate::widgets::editor::code_action::CodeActionGutter;
 use crate::widgets::editor::painting::paint_line_numbers;
@@ -247,7 +247,7 @@ impl Gutters {
         if self.breakpoint_gutter_width > 0.0 {
             // The focused editor's alone: a file split in two panes is shown twice.
             if ui.memory(|m| m.has_focus(widget_id))
-                && ui.input(|i| shortcut::pressed(i, Key::F9, |held| held.is_none()))
+                && ui.input(|i| keymap::pressed(i, Action::ToggleBreakpoint))
                 && let Some(caret) = text_area::peek_caret(ui.ctx(), widget_id)
             {
                 let at = caret.primary.min(doc.buffer.len_chars());

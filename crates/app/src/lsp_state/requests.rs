@@ -19,7 +19,7 @@ use super::file_uri::file_uri;
 use super::positions::byte_to_utf16_position;
 use super::server_messages::with_server_fields;
 use super::server_roots::{ServedRoot, key_for};
-use super::{CompletionServer, CompletionTrigger, DebugServer, LspState, RunningSession, Slot, slot_display_name};
+use super::{CompletionServer, CompletionTrigger, DebugServer, Debugged, LspState, RunningSession, Slot, slot_display_name};
 use crate::completion_resolve::{PendingResolve, ResolvedEdit};
 use crate::lsp_client::ResponseError;
 use crate::style::indent::IndentSettings;
@@ -43,13 +43,20 @@ impl LspState {
     }
 
     /// Which of the servers of `server_id` debugs, where it has several roots:
-    /// the one last asked something, whose files are being worked on, if it
-    /// runs, else any that does.
-    fn debug_key<'a>(&'a self, server_id: &'a str) -> &'a str {
+    /// the one that has the file of the program. Where that is not known, the one
+    /// last asked something, whose files are being worked on, if it runs, else any
+    /// that does.
+    pub(super) fn debug_key<'a>(&'a self, server_id: &'a str) -> &'a str {
         self.debug_key_in(&self.server_root.roots, server_id)
     }
 
     pub(super) fn debug_key_in<'a>(&'a self, roots: &'a HashMap<String, Vec<ServedRoot>>, server_id: &'a str) -> &'a str {
+        if let Some(Debugged { language, file: Some(file), .. }) = &self.debugging
+            && self.lang_to_server.get(language).is_some_and(|server| server == server_id)
+            && let Some(root) = roots.get(server_id).into_iter().flatten().find(|root| root.holds(file))
+        {
+            return &root.key;
+        }
         let runs = |key: &&String| matches!(self.servers.get(*key), Some(Slot::Starting(_) | Slot::Ready { .. }));
         let mut others = roots.get(server_id).into_iter().flatten().map(|root| &root.key);
         self.last_asked.get(server_id).filter(runs).or_else(|| others.find(runs)).map_or(server_id, String::as_str)
@@ -346,6 +353,11 @@ impl LspState {
         session.send_request(lsp_types::request::Formatting::METHOD, serde_json::to_value(params).ok()?).ok()
     }
 
+    /// What wakes the editor for something that takes the place of a server's answer.
+    pub fn waker(&self) -> Option<crate::lsp_client::Waker> {
+        self.wake.clone()
+    }
+
     /// Whether a language server that is up and running answers for `doc`'s
     /// language — the condition under which a quick fix can ever be offered
     /// on one of its lines. Two map lookups, cheap enough to ask every frame.
@@ -454,9 +466,11 @@ impl LspState {
     }
 
     /// Starts the server of `language_id` at the next `sync`, if it does not
-    /// run, to debug the project at `root`.
-    pub fn start_to_debug(&mut self, language_id: &str, root: &Path) {
-        self.debugging = Some((language_id.to_string(), root.to_path_buf()));
+    /// run, to debug the project at `root`: the program in `file`, where that is
+    /// known.
+    pub fn start_to_debug(&mut self, language_id: &str, root: &Path, file: Option<&Path>) {
+        let (language, root) = (language_id.to_string(), root.to_path_buf());
+        self.debugging = Some(Debugged { language, root, file: file.map(Path::to_path_buf) });
     }
 
     pub fn debug_server(&self, language_id: &str) -> DebugServer {

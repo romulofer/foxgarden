@@ -203,8 +203,9 @@ pub fn show_settings(ui: &mut egui::Ui, state: &mut LspServersState, settings: &
         ui.separator();
 
         ui.checkbox(&mut settings.enabled, "Enabled");
-        if crate::process_memory::IS_KNOWN {
-            show_memory_limit(ui, &mut settings.memory_limit_mb);
+        show_memory_limit(ui, &mut settings.memory_limit_mb);
+        if crate::tied_child::LIMITS_CORES {
+            show_cores(ui, &mut settings.cores);
         }
         ui.add_space(4.0);
 
@@ -273,6 +274,22 @@ fn show_memory_limit(ui: &mut egui::Ui, limit_mb: &mut u32) {
                 text => text.trim_end_matches(|c: char| !c.is_ascii_digit()).trim().parse().ok(),
             });
         ui.add(value).labelled_by(label.id).on_hover_text(t().lsp.memory_limit_hint);
+    });
+}
+
+/// How many processor cores one server may use. A list rather than a field to drag
+/// in: each other number restarts the servers.
+fn show_cores(ui: &mut egui::Ui, cores: &mut u32) {
+    let there_are = std::thread::available_parallelism().map_or(1, |there_are| there_are.get() as u32);
+    let text = |cores: u32| if cores == 0 { t().lsp.all_cores.to_string() } else { cores.to_string() };
+    ui.horizontal(|ui| {
+        let label = ui.label(t().lsp.cores).on_hover_text(t().lsp.cores_hint);
+        let shown = egui::ComboBox::from_id_salt("lsp_cores").selected_text(text(*cores)).show_ui(ui, |ui| {
+            for choice in [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64].into_iter().filter(|choice| *choice < there_are) {
+                ui.selectable_value(cores, choice, text(choice));
+            }
+        });
+        shown.response.labelled_by(label.id).on_hover_text(t().lsp.cores_hint);
     });
 }
 

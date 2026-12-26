@@ -66,6 +66,7 @@ pub(crate) fn noop_waker() -> Waker {
 pub(super) fn test_config(root: &Path) -> SessionConfig {
     SessionConfig {
         memory_limit_mb: 0,
+        cores: 0,
         root: root.to_path_buf(),
         canonical_root: root.to_path_buf(),
         binary: PathBuf::from("jdtls"),
@@ -210,7 +211,7 @@ read_message()
 write_message(b'{"jsonrpc":"2.0","id":0,"result":[{"label":"add(E e) : boolean","kind":2}]}')
 sys.stdin.buffer.read()
 "#;
-    let session = LspSession::spawn(Path::new("python3"), &["-c".to_string(), script.to_string()], &[], None, serde_json::Value::Null, noop_waker())
+    let session = LspSession::spawn(Path::new("python3"), &["-c".to_string(), script.to_string()], &[], None, serde_json::Value::Null, 0, noop_waker())
         .expect("python3 is always available");
     let (_dir, mut doc) = test_support::temp_document("Foo.java", "class Foo {}");
     let root = doc.path.parent().unwrap().to_path_buf();
@@ -242,6 +243,7 @@ sys.stdin.buffer.read()
         server_root: ServerRootCache::default(),
         last_asked: HashMap::new(),
         memory: Default::default(),
+        wake: None,
         virtual_documents: HashMap::new(),
         pending_resolves: Default::default(),
         problems: ProjectProblems::default(),
@@ -270,7 +272,7 @@ pub(crate) fn fake_server_sending(body: &str) -> LspSession {
         "printf 'Content-Length: %d\\r\\n\\r\\n%s' {} '{body}'; cat > /dev/null",
         body.len()
     );
-    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], &[], None, serde_json::Value::Null, noop_waker()).expect("sh is always available")
+    LspSession::spawn(Path::new("sh"), &["-c".to_string(), script], &[], None, serde_json::Value::Null, 0, noop_waker()).expect("sh is always available")
 }
 
 fn ready_slot_around(session: LspSession) -> Slot {

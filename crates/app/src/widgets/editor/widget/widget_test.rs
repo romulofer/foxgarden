@@ -15,6 +15,7 @@ mod click_test;
 mod codegen_test;
 mod completion_test;
 mod context_menu_test;
+mod extension_completion_test;
 mod focus_test;
 mod frame_cost_test;
 mod line_comment_test;

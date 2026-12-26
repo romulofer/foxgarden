@@ -174,3 +174,28 @@ fn the_status_bars_error_counts_open_the_problems_tab() {
     app.click_containing(&format!("{} 1  {} 0", crate::style::icons::ERROR, crate::style::icons::WARNING));
     assert!(app.app().bottom_dock.shows(BottomTab::Problems));
 }
+
+#[test]
+fn the_minimap_is_painted_and_a_press_on_it_scrolls_there() {
+    let source: String = (0..2_000).map(|line| format!("// line {line}\n")).collect();
+    let mut app = E2e::launch(&[("Long.java", &source)]);
+    app.click_tree("Long.java");
+    let first_shown = |app: &E2e| app.lines_on_minimap().map(|lines| lines.start);
+    assert_eq!(first_shown(&app), None, "off until asked for");
+
+    app.menu(t().menu.view, t().menu.minimap);
+    assert_eq!(first_shown(&app), Some(0));
+    let screen = app.screen();
+    app.click_at(egui::pos2(screen.right() - 20.0, screen.center().y), egui::Modifiers::NONE);
+    app.settle();
+
+    assert!(first_shown(&app).is_some_and(|first| first > 50), "{:?}", first_shown(&app));
+
+    // A drag moves on from there, past the window's edge as well.
+    app.drag(
+        egui::pos2(screen.right() - 20.0, screen.center().y),
+        egui::pos2(screen.right() - 20.0, screen.bottom() + screen.height()),
+    );
+    app.settle();
+    assert!(app.lines_on_minimap().is_some_and(|lines| lines.end >= 1_990), "{:?}", app.lines_on_minimap());
+}

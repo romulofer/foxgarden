@@ -3,10 +3,10 @@
 use super::session::restore_bottom_dock;
 use super::storage_keys::{
     AUTO_SAVE_ENABLED_KEY, AUTO_SAVE_IDLE_SECONDS_KEY, AUTO_SAVE_MODE_AFTER_IDLE, AUTO_SAVE_MODE_KEY,
-    AUTO_SAVE_MODE_ON_FOCUS_LOSS, BOTTOM_DOCK_OPEN_KEY, BOTTOM_DOCK_TAB_KEY, CURSOR_BLINK_KEY,
+    AUTO_SAVE_MODE_ON_FOCUS_LOSS, BOTTOM_DOCK_OPEN_KEY, BOTTOM_DOCK_TAB_KEY, COLOR_PUNCTUATION_KEY, CURSOR_BLINK_KEY,
     CUSTOM_GLOBAL_TEMPLATES_KEY, DARK_MODE_KEY, EDITOR_FONT_KEY, FONT_SIZE_KEY, FORMAT_ON_SAVE_KEY, INDENT_DETECT_KEY,
-    INDENT_USE_TABS_KEY, INDENT_WIDTH_KEY, INSERT_FINAL_NEWLINE_KEY, LANGUAGE_KEY, LSP_ENABLED_KEY, LSP_MEMORY_LIMIT_KEY,
-    SHOW_EDITOR_OUTLINE_KEY, SHOW_INDENT_GUIDES_KEY, SHOW_INLINE_BLAME_KEY, SHOW_LINTER_PROBLEMS_KEY,
+    INDENT_USE_TABS_KEY, INDENT_WIDTH_KEY, INSERT_FINAL_NEWLINE_KEY, LANGUAGE_KEY, LSP_ENABLED_KEY, LSP_CORES_KEY, LSP_MEMORY_LIMIT_KEY,
+    SHOW_EDITOR_OUTLINE_KEY, SHOW_INDENT_GUIDES_KEY, SHOW_INLINE_BLAME_KEY, SHOW_LINTER_PROBLEMS_KEY, SHOW_MINIMAP_KEY,
     SHOW_STICKY_SCROLL_KEY, SHOW_WHITESPACE_KEY, SIDE_PANEL_VISIBLE_KEY, SIDE_PANEL_WIDTH_KEY,
     SOURCE_CONTROL_PANEL_VISIBLE_KEY, TRIM_TRAILING_WHITESPACE_KEY, UI_SCALE_KEY, WORD_WRAP_KEY, custom_templates_key,
     lsp_server_keys, save_action_key,
@@ -126,6 +126,12 @@ pub(super) fn restore_settings(
     if let Some(show_linter_problems) = storage.get_string(SHOW_LINTER_PROBLEMS_KEY) {
         view_settings.show_linter_problems = show_linter_problems == "true";
     }
+    if let Some(show_minimap) = storage.get_string(SHOW_MINIMAP_KEY) {
+        view_settings.show_minimap = show_minimap == "true";
+    }
+    if let Some(color_punctuation) = storage.get_string(COLOR_PUNCTUATION_KEY) {
+        view_settings.color_punctuation = color_punctuation == "true";
+    }
     if let Some(show_indent_guides) = storage.get_string(SHOW_INDENT_GUIDES_KEY) {
         view_settings.show_indent_guides = show_indent_guides == "true";
     }
@@ -207,6 +213,9 @@ pub(super) fn restore_settings(
     if let Some(limit) = storage.get_string(LSP_MEMORY_LIMIT_KEY).and_then(|limit| limit.parse().ok()) {
         lsp_settings.memory_limit_mb = limit;
     }
+    if let Some(cores) = storage.get_string(LSP_CORES_KEY).and_then(|cores| cores.parse().ok()) {
+        lsp_settings.cores = cores;
+    }
     for server in languages.language_servers() {
         let keys = lsp_server_keys(&server.id);
         // Only a server with something stored gets an entry: one that is found
@@ -273,6 +282,8 @@ pub(super) fn persist_settings(
     storage.set_string(WORD_WRAP_KEY, view_settings.word_wrap.to_string());
     storage.set_string(SHOW_WHITESPACE_KEY, view_settings.show_whitespace.to_string());
     storage.set_string(SHOW_LINTER_PROBLEMS_KEY, view_settings.show_linter_problems.to_string());
+    storage.set_string(SHOW_MINIMAP_KEY, view_settings.show_minimap.to_string());
+    storage.set_string(COLOR_PUNCTUATION_KEY, view_settings.color_punctuation.to_string());
     storage.set_string(SHOW_INDENT_GUIDES_KEY, view_settings.show_indent_guides.to_string());
     storage.set_string(SHOW_STICKY_SCROLL_KEY, view_settings.show_sticky_scroll.to_string());
     storage.set_string(CURSOR_BLINK_KEY, view_settings.cursor_blink.to_string());
@@ -320,6 +331,7 @@ pub(super) fn persist_settings(
     }
     storage.set_string(LSP_ENABLED_KEY, lsp_settings.enabled.to_string());
     storage.set_string(LSP_MEMORY_LIMIT_KEY, lsp_settings.memory_limit_mb.to_string());
+    storage.set_string(LSP_CORES_KEY, lsp_settings.cores.to_string());
     for server in languages.language_servers() {
         let keys = lsp_server_keys(&server.id);
         let configured = lsp_settings.servers.get(&server.id).cloned().unwrap_or_default();

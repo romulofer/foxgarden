@@ -174,6 +174,19 @@ pub fn may_have_free_members(source: &str, language: Language) -> bool {
         && providers().extensions.iter().all(|extension| extension.may_have_free_members(language.id(), source))
 }
 
+/// Whether extensions have completions of their own in `language`
+/// (`Contributions::completion_languages`).
+pub fn has_completions(language: Language) -> bool {
+    providers().with_completions.contains(language.id())
+}
+
+/// What the extensions offer where `question` asks, all of them together. Never on
+/// the UI thread: an answer may come from another process.
+pub fn completions(question: &fg_extension::CompletionQuestion) -> Vec<fg_extension::OfferedCompletion> {
+    let extensions = providers().extensions.clone();
+    extensions.iter().flat_map(|extension| extension.completions(question).unwrap_or_default()).collect()
+}
+
 /// Whether files in `language` are read for the types they declare
 /// (`Contributions::declared_type_languages`).
 pub fn has_declared_types(language: Language) -> bool {

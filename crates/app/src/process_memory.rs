@@ -1,9 +1,5 @@
 //! How much memory the children of the editor use, each with all it started
-//! (`tied_child` gives each a process group of its own).
-
-/// Whether `of_groups` can tell on this system. It could on Windows, from the
-/// Job Object that holds a child, but does not yet.
-pub const IS_KNOWN: bool = cfg!(unix);
+//! (`tied_child` gives each a process group of its own, on Windows a job).
 
 /// The resident memory, in bytes, of the processes of each group in `groups`.
 #[cfg(target_os = "linux")]
@@ -32,9 +28,32 @@ pub fn of_groups(groups: &[u32]) -> Vec<(u32, u64)> {
     summed(groups, processes)
 }
 
-#[cfg(not(unix))]
-pub fn of_groups(_groups: &[u32]) -> Vec<(u32, u64)> {
-    Vec::new()
+/// The working sets of the processes of each job, which is known by the child it
+/// was made for as a group is.
+#[cfg(windows)]
+pub fn of_groups(groups: &[u32]) -> Vec<(u32, u64)> {
+    let used = |group: &u32| crate::tied_child::processes_of(*group).into_iter().filter_map(working_set).sum();
+    groups.iter().map(|group| (*group, used(group))).collect()
+}
+
+/// `None` for a process that has ended.
+#[cfg(windows)]
+fn working_set(process: u32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: plain Win32 calls on a handle that is closed once, and a query that
+    // writes no more than the size it is given.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+        if handle.is_null() {
+            return None;
+        }
+        let mut counters = PROCESS_MEMORY_COUNTERS::default();
+        let known = K32GetProcessMemoryInfo(handle, &mut counters, size_of::<PROCESS_MEMORY_COUNTERS>() as u32) != 0;
+        CloseHandle(handle);
+        known.then_some(counters.WorkingSetSize as u64)
+    }
 }
 
 #[cfg(unix)]

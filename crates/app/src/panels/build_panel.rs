@@ -48,6 +48,8 @@ use fg_core::{BuildProblem, BuildToolHandle, ProblemSeverity, RunConfig};
 use fg_extension::{CommandSpec, LocalizedText, ProjectFix, ProjectTaskHandle};
 use fg_i18n::t;
 
+use super::command_palette::Command;
+use crate::keymap::{self, Action};
 use crate::tied_child::TiedChild;
 
 use results::CoverageResult;
@@ -555,10 +557,10 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuildState, can_run_again: bool) -> O
     let mut clicked = None;
     if state.running() || can_run_again {
         ui.horizontal(|ui| {
-            if state.running() && ui.button(t().common.stop).on_hover_text("Shift+F5").clicked() {
+            if state.running() && ui.button(t().common.stop).on_hover_text(keymap::hint(t().common.stop, Action::Stop)).clicked() {
                 state.stop();
             }
-            if can_run_again && ui.button(t().common.run_again).on_hover_text("Ctrl+Shift+F5").clicked() {
+            if can_run_again && ui.button(t().common.run_again).on_hover_text(keymap::hint(t().common.run_again, Command::RunAgain)).clicked() {
                 clicked = Some(BuildPanelAction::RunAgain);
             }
             if let Some((filter, count)) = &state.failed_tests

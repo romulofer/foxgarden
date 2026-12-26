@@ -422,7 +422,7 @@ impl FoxGardenApp {
     }
 
     /// Opens the dialogs the menus ask for, and starts an analyzer.
-    pub(super) fn answer_settings_requests(&mut self, menu_outcome: &menu_bar::MenuBarOutcome) {
+    pub(super) fn answer_settings_requests(&mut self, ctx: &egui::Context, menu_outcome: &menu_bar::MenuBarOutcome) {
         if menu_outcome.open_external_tools_settings_request {
             self.static_analysis.open_settings();
         }
@@ -440,6 +440,12 @@ impl FoxGardenApp {
         }
         if menu_outcome.open_extensions_request {
             self.extensions_ui.open();
+        }
+        if menu_outcome.component_map_request {
+            self.component_map.open(ctx, &self.state);
+        }
+        if menu_outcome.keyboard_shortcuts_request {
+            self.keyboard_shortcuts.open();
         }
         if menu_outcome.open_new_project_wizard_request {
             self.new_project_wizard.open(&self.state.languages);

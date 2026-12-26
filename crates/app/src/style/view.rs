@@ -34,6 +34,10 @@ pub struct ViewSettings {
     /// (`linting::Linting`). Off until asked for: it runs the project's
     /// programs.
     pub show_linter_problems: bool,
+    /// The file in small at the right of the editor (`widgets::editor::minimap`).
+    pub show_minimap: bool,
+    /// Whether brackets and separators have a color of their own.
+    pub color_punctuation: bool,
 }
 
 impl Default for ViewSettings {
@@ -47,6 +51,8 @@ impl Default for ViewSettings {
             show_editor_outline: true,
             show_inline_blame: true,
             show_linter_problems: false,
+            show_minimap: false,
+            color_punctuation: false,
         }
     }
 }

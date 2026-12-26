@@ -58,6 +58,7 @@ mod common_test;
 
 mod breakpoint_test;
 mod completion_test;
+mod component_map_test;
 mod diagnostics_test;
 mod editing_test;
 mod editor_input_test;
@@ -66,6 +67,8 @@ mod find_in_files_test;
 mod find_test;
 #[cfg(unix)]
 mod formatting_test;
+mod editor_windows_test;
+mod keyboard_shortcuts_test;
 #[cfg(unix)]
 mod linting_test;
 mod menus_test;

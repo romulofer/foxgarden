@@ -474,3 +474,75 @@ fn closing_a_tab_without_saving_puts_its_breakpoints_where_the_file_has_them() {
     state.reopen_last_closed_tab().unwrap();
     assert_eq!(state.open_tabs[0].breakpoints, breakpoint_on(1), "the unsaved line is back too");
 }
+
+/// Four tabs, `A` to `D`, the last one active.
+fn four_tabs(dir: &tempfile::TempDir) -> EditorState {
+    let mut state = EditorState::with_languages(fg_languages::builtin_registry());
+    for name in ["A.java", "B.java", "C.java", "D.java"] {
+        state.open_tab(test_support::placeholder_java_file(dir.path(), name)).unwrap();
+    }
+    state
+}
+
+#[test]
+fn a_tab_with_a_window_of_its_own_leaves_the_main_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = four_tabs(&dir);
+
+    state.move_to_window(3);
+
+    assert_eq!(state.windows(), [3]);
+    assert_eq!(state.active_tab, Some(3), "its window is the one used");
+    assert_eq!(state.pane_active(0), Some(2), "the main one shows a neighbor");
+    assert_eq!(state.shown_tabs().collect::<Vec<_>>(), [2, 3]);
+
+    state.focus_main_window();
+    assert_eq!(state.active_tab, Some(2));
+    state.focus_tab(0);
+    assert_eq!((state.active_tab, state.pane_active(0)), (Some(0), Some(0)));
+    state.focus_tab(3);
+    assert_eq!((state.active_tab, state.pane_active(0)), (Some(3), Some(0)), "opened again: its window");
+
+    state.move_to_main_window(3);
+    assert!(state.windows().is_empty());
+    assert_eq!((state.active_tab, state.pane_active(0)), (Some(3), Some(3)));
+}
+
+#[test]
+fn closing_tabs_keeps_the_windows_on_their_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = four_tabs(&dir);
+    state.move_to_window(1);
+    state.move_to_window(3);
+
+    state.close_tab(0);
+    assert_eq!(state.windows(), [0, 2]);
+    assert_eq!((state.active_tab, state.pane_active(0)), (Some(2), Some(1)), "D's window, and C");
+
+    // The main window has none left: a window's is not taken for it.
+    state.close_tab(1);
+    assert_eq!(state.windows(), [0, 1]);
+    assert_eq!((state.active_tab, state.pane_active(0)), (Some(1), None));
+
+    // A closed tab's window goes with it.
+    state.close_tab(1);
+    assert_eq!(state.windows(), [0]);
+    assert_eq!(state.active_tab, None);
+}
+
+#[test]
+fn a_split_goes_on_beside_a_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = four_tabs(&dir);
+    state.split_editor();
+    state.focus_tab(1);
+
+    state.move_to_window(3);
+    assert_eq!([state.pane_active(0), state.pane_active(1)], [Some(2), Some(1)]);
+
+    state.focus_pane(0);
+    assert_eq!(state.active_tab, Some(2), "a press in the main window");
+    state.focus_tab(3);
+    state.unsplit();
+    assert_eq!((state.active_tab, state.pane_active(0)), (Some(3), Some(2)));
+}

@@ -58,3 +58,32 @@ msg! {
         en: "The extensions folder failed: {why}",
     }
 }
+
+msg! {
+    extension_index_failed(why: &str) {
+        pt: "O índice não pôde ser lido: {why}",
+        en: "The index could not be read: {why}",
+    }
+}
+
+msg! {
+    /// Beside the index's address; the hover says what is wrong with each.
+    extension_index_left_out(count: usize) {
+        pt: "{count} com erro",
+        en: "{count} with errors",
+    }
+}
+
+msg! {
+    extension_download_failed(name: &str, why: &str) {
+        pt: "{name} não foi instalada: {why}",
+        en: "{name} was not installed: {why}",
+    }
+}
+
+msg! {
+    update_extension(version: &str) {
+        pt: "Atualizar para {version}",
+        en: "Update to {version}",
+    }
+}

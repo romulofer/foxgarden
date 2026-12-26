@@ -20,13 +20,15 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use egui::{Event, Key, Modifiers};
+use egui::Key;
 use fg_core::{Document, TextBuffer};
 use fg_i18n::{msg, t};
 use regex::{Regex, RegexBuilder};
 use syntax::IncrementalParser;
 
 use super::text_area::{self, Caret, TextAreaOutput};
+use crate::keymap::{self, Action};
+use crate::panels::command_palette::Command;
 use crate::shortcut;
 use crate::style::{icons, theme};
 
@@ -402,17 +404,6 @@ pub fn single_line_selection(ctx: &egui::Context, doc: &Document) -> Option<Stri
         .then(|| doc.buffer.slice(selection).to_string())
 }
 
-/// Removes a press of `key` with exactly `modifiers` from this frame's
-/// events; true when there was one.
-fn take_key(ui: &egui::Ui, key: Key, modifiers: Modifiers) -> bool {
-    ui.input_mut(|i| {
-        let position = i.events.iter().position(|e| {
-            matches!(e, Event::Key { key: k, pressed: true, modifiers: m, .. } if *k == key && m.matches_exact(modifiers))
-        });
-        position.map(|p| i.events.remove(p)).is_some()
-    })
-}
-
 /// Focuses a field of the bar with its whole text selected, so typing
 /// replaces what was there.
 fn focus_field(ctx: &egui::Context, field_id: egui::Id, chars: usize) {
@@ -457,9 +448,9 @@ pub fn show_bar(
 
     let mut open_mode = request;
     if keyboard_here {
-        if take_key(ui, Key::F, Modifiers::COMMAND) {
+        if keymap::take(ui, Command::Find.into()) {
             open_mode = Some(FindMode::Find);
-        } else if take_key(ui, Key::H, Modifiers::COMMAND) {
+        } else if keymap::take(ui, Command::Replace.into()) {
             open_mode = Some(FindMode::Replace);
         }
     }
@@ -493,9 +484,9 @@ pub fn show_bar(
             state.focus_again = Some(field);
         }
     } else if keyboard_here {
-        if take_key(ui, Key::F3, Modifiers::SHIFT) {
+        if keymap::take(ui, Action::FindPrevious) {
             step = Some(Step::Previous);
-        } else if take_key(ui, Key::F3, Modifiers::NONE) {
+        } else if keymap::take(ui, Action::FindNext) {
             step = Some(Step::Next);
         }
     }
@@ -514,7 +505,7 @@ pub fn show_bar(
             };
             let toggle = ui
                 .button(chevron.to_string())
-                .on_hover_text(t().editor.find_toggle_replace);
+                .on_hover_text(keymap::hint(t().editor.find_toggle_replace, Command::Replace));
             toggle_width = toggle.rect.width() + ui.spacing().item_spacing.x;
             if toggle.clicked() {
                 state.replace_open = !state.replace_open;
@@ -585,13 +576,13 @@ pub fn show_bar(
             }
 
             let buttons = [
-                (icons::ARROW_UP, t().editor.find_previous, Step::Previous),
-                (icons::ARROW_DOWN, t().editor.find_next, Step::Next),
+                (icons::ARROW_UP, t().editor.find_previous, Action::FindPrevious, Step::Previous),
+                (icons::ARROW_DOWN, t().editor.find_next, Action::FindNext, Step::Next),
             ];
-            for (icon, hint, button_step) in buttons {
+            for (icon, hint, action, button_step) in buttons {
                 if ui
                     .add_enabled(!matches.is_empty(), egui::Button::new(icon.to_string()))
-                    .on_hover_text(hint)
+                    .on_hover_text(keymap::hint(hint, action))
                     .clicked()
                 {
                     step = Some(button_step);

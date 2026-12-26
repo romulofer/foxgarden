@@ -47,7 +47,7 @@ libc = "0.2.189"
 # A Job Object per long-lived child, so its whole tree stops with it and with
 # the editor (`tied_child.rs`). Already in the tree through winit and others.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [dev-dependencies]
 accesskit = "0.24.1"

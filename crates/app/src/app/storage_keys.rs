@@ -56,6 +56,8 @@ pub(super) const WORD_WRAP_KEY: &str = "word_wrap";
 pub(super) const SHOW_WHITESPACE_KEY: &str = "show_whitespace";
 
 pub(super) const SHOW_LINTER_PROBLEMS_KEY: &str = "show_linter_problems";
+pub(super) const SHOW_MINIMAP_KEY: &str = "show_minimap";
+pub(super) const COLOR_PUNCTUATION_KEY: &str = "color_punctuation";
 
 pub(super) const SHOW_INDENT_GUIDES_KEY: &str = "show_indent_guides";
 
@@ -119,6 +121,7 @@ pub(super) const AUTO_SAVE_MODE_AFTER_IDLE: &str = "after_idle";
 
 pub(super) const LSP_ENABLED_KEY: &str = "lsp_enabled";
 pub(super) const LSP_MEMORY_LIMIT_KEY: &str = "lsp_memory_limit_mb";
+pub(super) const LSP_CORES_KEY: &str = "lsp_cores";
 
 /// The storage key a language's user live templates are saved under. The
 /// shipped languages keep the keys older builds wrote (`custom_java_templates`).

@@ -38,7 +38,7 @@ impl MemoryWatch {
     /// Watches `processes` from now on, and returns those that were found over
     /// the limit since the last call.
     pub(super) fn watch(&mut self, limit_mb: u32, processes: Vec<u32>, check_every: Duration, wake: &Waker) -> Vec<OverLimit> {
-        if limit_mb == 0 || processes.is_empty() || !process_memory::IS_KNOWN {
+        if limit_mb == 0 || processes.is_empty() {
             self.watching = None;
             return Vec::new();
         }

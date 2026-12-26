@@ -22,6 +22,39 @@ impl Snippet {
     }
 }
 
+/// Where completions are asked for (`Extension::completions`).
+#[derive(Debug, Clone, Copy)]
+pub struct CompletionQuestion<'a> {
+    pub language_id: &'a str,
+    pub file: &'a std::path::Path,
+    /// The file's text as it is in the editor.
+    pub source: &'a str,
+    /// The caret, in bytes of `source`: the end of the word being typed.
+    pub byte: usize,
+}
+
+/// One word an extension offers. What was typed of it is told by the editor,
+/// which leaves out those that do not match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferedCompletion {
+    pub label: String,
+    /// Shown beside it: a signature, a type.
+    pub detail: Option<String>,
+    /// What goes in, where that is not `label`. On one line.
+    pub written: Option<String>,
+    pub kind: OfferedKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OfferedKind {
+    /// Goes in with its parentheses.
+    Function,
+    Field,
+    Keyword,
+    #[default]
+    Word,
+}
+
 /// A string that names another file by its path, with the caret inside it:
 /// the `'../models'` of `import { Task } from '../models'`, or a stylesheet's
 /// `@import "./base.css"`. Completion lists the folder the typed part points

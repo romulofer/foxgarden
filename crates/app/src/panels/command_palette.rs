@@ -14,6 +14,8 @@
 
 use fg_i18n::t;
 
+use crate::keymap;
+
 /// One thing the palette can do. Executed by `FoxGardenApp`, which owns the
 /// state each action touches — the palette itself only chooses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,12 +31,14 @@ pub enum Command {
     RecentFiles,
     NextDiagnostic,
     GoToCounterpart,
+    ShowComponents,
     ToggleSidePanel,
     ToggleTerminal,
     ToggleSourceControl,
     ToggleBuildPanel,
     ToggleProblems,
     ToggleTheme,
+    MoveToWindow,
     ZenMode,
     Build,
     RunProject,
@@ -59,7 +63,7 @@ impl Command {
     /// Every command, in the order the palette lists them with an empty
     /// query: the file/editing ones first, then panels, then the
     /// build/analysis actions.
-    pub const ALL: [Command; 35] = [
+    pub const ALL: [Command; 37] = [
         Command::Save,
         Command::SaveAll,
         Command::CloseTab,
@@ -68,6 +72,7 @@ impl Command {
         Command::RecentFiles,
         Command::NextDiagnostic,
         Command::GoToCounterpart,
+        Command::ShowComponents,
         Command::Find,
         Command::Replace,
         Command::FindInFiles,
@@ -80,6 +85,7 @@ impl Command {
         Command::ToggleBuildPanel,
         Command::ToggleProblems,
         Command::ToggleTheme,
+        Command::MoveToWindow,
         Command::ZenMode,
         Command::Build,
         Command::RunProject,
@@ -114,12 +120,14 @@ impl Command {
             Command::RecentFiles => strings.palettes.go_to_recent_file,
             Command::NextDiagnostic => strings.palettes.next_diagnostic,
             Command::GoToCounterpart => strings.palettes.go_to_counterpart,
+            Command::ShowComponents => strings.palettes.component_map,
             Command::ToggleSidePanel => strings.menu.side_panel,
             Command::ToggleTerminal => strings.menu.terminal_panel,
             Command::ToggleSourceControl => strings.menu.source_control,
             Command::ToggleBuildPanel => strings.menu.build_output,
             Command::ToggleProblems => strings.dock.problems,
             Command::ToggleTheme => strings.menu.theme,
+            Command::MoveToWindow => strings.tabs.move_to_window,
             Command::ZenMode => strings.menu.zen_mode,
             Command::Build => strings.menu.build,
             Command::RunProject => strings.menu.run_project,
@@ -141,33 +149,30 @@ impl Command {
         }
     }
 
-    /// The keyboard shortcut, shown next to the name — which is how a
-    /// palette teaches shortcuts instead of just bypassing them. Empty for
-    /// commands that have none.
-    pub fn shortcut(self) -> &'static str {
-        match self {
-            Command::Save => "Ctrl+S",
-            Command::SaveAll => "Ctrl+Shift+S",
-            Command::ReopenClosedTab => "Ctrl+Shift+T",
-            Command::GoToFile => "Ctrl+P",
-            Command::RecentFiles => "Ctrl+E",
-            Command::NextDiagnostic => "F8",
-            Command::GoToCounterpart => "Ctrl+Alt+B",
-            Command::Find => "Ctrl+F",
-            Command::Replace => "Ctrl+H",
-            Command::FindInFiles => "Ctrl+Shift+F",
-            Command::ToggleProblems => "Ctrl+Shift+M",
-            Command::FormatDocument => "Ctrl+Shift+I",
-            Command::FormatSelection => "Ctrl+Alt+I",
-            Command::NewFile => "Ctrl+N",
-            Command::ToggleSidePanel => "Ctrl+B",
-            Command::ToggleTerminal => "Ctrl+`",
-            Command::ZenMode => "F11",
-            Command::RunProject => "Ctrl+F5",
-            Command::DebugProject => "F5",
-            Command::RunAgain => "Ctrl+Shift+F5",
-            _ => "",
-        }
+    /// Whether its keys are answered where the command belongs, which goes by
+    /// more than the key: the focus, or what is open. Those of the others are
+    /// all answered in one place, `FoxGardenApp::handle_command_keys`.
+    pub fn has_own_key_handler(self) -> bool {
+        !matches!(
+            self,
+            Command::CloseTab
+                | Command::ShowComponents
+                | Command::OpenFolder
+                | Command::NewProject
+                | Command::ToggleSourceControl
+                | Command::ToggleBuildPanel
+                | Command::ToggleTheme
+                | Command::MoveToWindow
+                | Command::Build
+                | Command::RunFile
+                | Command::DebugFile
+                | Command::RunTests
+                | Command::RunSourceSetTests
+                | Command::FoldAll
+                | Command::ExpandAll
+                | Command::SortLines
+                | Command::UniqueLines
+        )
     }
 }
 
@@ -223,25 +228,25 @@ fn matches(label: &str, query: &str) -> bool {
 /// commands, with the run configurations right after Debug Project, and the
 /// analyzers' "Run <analyzer>" entries and then the project's task labels
 /// where the build and analysis actions sit — right after Run Tests.
-fn entries(analyzers: &[String], tasks: &[String], configs: &[RunConfigEntry]) -> Vec<(Picked, String, &'static str)> {
+fn entries(analyzers: &[String], tasks: &[String], configs: &[RunConfigEntry]) -> Vec<(Picked, String, String)> {
     let mut entries = Vec::new();
     for command in Command::ALL {
-        entries.push((Picked::Command(command), command.label().to_string(), command.shortcut()));
+        entries.push((Picked::Command(command), command.label().to_string(), keymap::shown(command)));
         if command == Command::DebugProject {
             for (index, RunConfigEntry { name, can_debug }) in configs.iter().enumerate() {
                 let picked = |debug| Picked::RunConfig { index, debug };
-                entries.push((picked(false), fg_i18n::msg::run_configuration(name), ""));
+                entries.push((picked(false), fg_i18n::msg::run_configuration(name), String::new()));
                 if *can_debug {
-                    entries.push((picked(true), fg_i18n::msg::debug_configuration(name), ""));
+                    entries.push((picked(true), fg_i18n::msg::debug_configuration(name), String::new()));
                 }
             }
         }
         if command == Command::RunTests {
             for (index, name) in analyzers.iter().enumerate() {
-                entries.push((Picked::Analyzer(index), fg_i18n::msg::run_analyzer(name), ""));
+                entries.push((Picked::Analyzer(index), fg_i18n::msg::run_analyzer(name), String::new()));
             }
             for (index, label) in tasks.iter().enumerate() {
-                entries.push((Picked::Task(index), label.clone(), ""));
+                entries.push((Picked::Task(index), label.clone(), String::new()));
             }
         }
     }
@@ -262,7 +267,7 @@ pub fn show(
         return None;
     }
 
-    let candidates: Vec<(Picked, String, &'static str)> = entries(analyzers, tasks, configs)
+    let candidates: Vec<(Picked, String, String)> = entries(analyzers, tasks, configs)
         .into_iter()
         .filter(|(_, label, _)| matches(label, &state.query))
         .collect();
@@ -301,7 +306,7 @@ pub fn show(
                     .horizontal(|ui| {
                         let clicked = ui.selectable_label(is_selected, label).clicked();
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.weak(*shortcut);
+                            ui.weak(shortcut);
                         });
                         clicked
                     })

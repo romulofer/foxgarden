@@ -79,8 +79,8 @@ msg! {
 msg! {
     /// On a type the file uses without having it.
     name_without_import(name: &str) {
-        pt: "{name} não está importado. Alt+Enter mostra de onde importar.",
-        en: "{name} is not imported. Alt+Enter shows where it can be imported from.",
+        pt: "{name} não está importado. As correções rápidas mostram de onde importar.",
+        en: "{name} is not imported. The quick fixes show where it can be imported from.",
     }
 }
 

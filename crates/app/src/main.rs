@@ -7,6 +7,7 @@ mod debug_relay;
 mod debug_stand_ins;
 mod debug_state;
 mod errors;
+mod file_scan;
 mod file_watch;
 mod folder_picker;
 mod formatting;
@@ -23,6 +24,7 @@ mod panels;
 mod pinned_download;
 mod piped_program;
 mod installed_copies;
+mod keymap;
 mod process_memory;
 mod profiler_state;
 mod project_search;
@@ -49,11 +51,15 @@ use app::FoxGardenApp;
 // 1024x1024 source.
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon/icon_128.png");
 
+/// The icon every window of the app has.
+fn window_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(ICON_PNG).expect("bundled icon.png must decode")
+}
+
 fn main() -> eframe::Result {
-    let icon = eframe::icon_data::from_png_bytes(ICON_PNG).expect("bundled icon.png must decode");
 
     let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_icon(icon),
+        viewport: egui::ViewportBuilder::default().with_icon(window_icon()),
         ..Default::default()
     };
 

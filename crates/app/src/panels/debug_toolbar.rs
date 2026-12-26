@@ -6,6 +6,9 @@
 
 use fg_i18n::t;
 
+use super::command_palette::Command;
+use crate::keymap::{self, Action};
+
 /// Which button (if any) was clicked this frame — `app.rs` dispatches each
 /// to the matching `DebugState` method, the same outcome-struct-then-
 /// dispatch shape `menu_bar::MenuBarOutcome` already uses.
@@ -27,34 +30,34 @@ pub fn show(ui: &mut egui::Ui, paused: bool) -> DebugToolbarOutcome {
     ui.horizontal(|ui| {
         if ui
             .add_enabled(paused, egui::Button::new(t().common.debug_continue))
-            .on_hover_text("F5")
+            .on_hover_text(keymap::hint(t().common.debug_continue, Command::DebugProject))
             .clicked()
         {
             outcome.continue_request = true;
         }
         if ui
             .add_enabled(paused, egui::Button::new(t().common.debug_step_over))
-            .on_hover_text("F10")
+            .on_hover_text(keymap::hint(t().common.debug_step_over, Action::StepOver))
             .clicked()
         {
             outcome.step_over_request = true;
         }
         if ui
             .add_enabled(paused, egui::Button::new(t().common.debug_step_into))
-            .on_hover_text("F11")
+            .on_hover_text(keymap::hint(t().common.debug_step_into, Action::StepInto))
             .clicked()
         {
             outcome.step_into_request = true;
         }
         if ui
             .add_enabled(paused, egui::Button::new(t().common.debug_step_out))
-            .on_hover_text("Shift+F11")
+            .on_hover_text(keymap::hint(t().common.debug_step_out, Action::StepOut))
             .clicked()
         {
             outcome.step_out_request = true;
         }
         ui.separator();
-        if ui.button(t().common.stop).on_hover_text("Shift+F5").clicked() {
+        if ui.button(t().common.stop).on_hover_text(keymap::hint(t().common.stop, Action::Stop)).clicked() {
             outcome.stop_request = true;
         }
     });

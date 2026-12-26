@@ -129,3 +129,47 @@ fn kill_tree_ends_the_tree_of_a_child_that_already_exited() {
 
     assert!(test_support::process_dies(grandchild), "the grandchild {grandchild} outlived kill_tree");
 }
+
+/// `nproc` counts the cores it may use, and here it is what a tied shell started.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_and_what_it_starts_use_no_more_cores_than_they_may() {
+    let counted = |cores: u32| -> usize {
+        let mut command = Command::new("sh");
+        command.args(["-c", "nproc; true"]).stdout(std::process::Stdio::piped());
+        let child = &mut spawn_tied_on(command, cores).unwrap();
+        let output = std::io::read_to_string(child.stdout.take().unwrap()).unwrap();
+        child.wait().unwrap();
+        output.trim().parse().unwrap()
+    };
+    let there_are = counted(0);
+    assert_eq!(there_are, std::thread::available_parallelism().unwrap().get());
+    assert_eq!(counted(1), 1);
+    assert_eq!(counted(there_are as u32 + 1), there_are);
+}
+
+/// The job's own limit, and what its processes use.
+#[cfg(windows)]
+#[test]
+fn a_job_tells_its_processes_and_keeps_them_on_their_cores() {
+    let mut command = Command::new("cmd");
+    command.args(["/C", "ping -n 30 127.0.0.1 > NUL"]);
+    let mut child = spawn_tied_on(command, 1).unwrap();
+    let id = child.id();
+    assert!(processes_of(id).contains(&id), "{:?}", processes_of(id));
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(processes_of(id).len() > 1, "and the one it started: {:?}", processes_of(id));
+    let used = crate::process_memory::of_groups(&[id, 1]);
+    assert!(used[0].1 > 100_000 && used[1] == (1, 0), "{used:?}");
+    let (mut cores, mut system) = (0usize, 0usize);
+    // SAFETY: a query into two integers, of a process whose handle `child` holds.
+    unsafe {
+        use std::os::windows::io::AsRawHandle;
+        windows_sys::Win32::System::Threading::GetProcessAffinityMask(child.as_raw_handle(), &mut cores, &mut system);
+    }
+    assert_eq!(cores.count_ones(), 1, "{cores:b} of {system:b}");
+    child.kill_tree().unwrap();
+    child.wait().unwrap();
+    drop(child);
+    assert!(processes_of(id).is_empty());
+}

@@ -17,6 +17,9 @@ pub struct LspSettings {
     /// takes its completions with it, and how much is too much depends on the
     /// machine.
     pub memory_limit_mb: u32,
+    /// How many processor cores a server may use; 0 for all. Each server gets
+    /// other ones (`tied_child::spawn_tied_on`).
+    pub cores: u32,
     /// One entry per language server, keyed by its registered id.
     pub servers: BTreeMap<String, ServerSettings>,
 }

@@ -28,6 +28,30 @@ fn a_text_is_only_fetched_over_https() {
 }
 
 #[test]
+fn an_index_comes_over_https_or_from_this_computer() {
+    for url in ["https://example.org/index.json", "http://localhost:8000/index.json", "http://127.0.0.1/i"] {
+        assert_eq!(is_private(url), Ok(()), "{url}");
+    }
+    for url in [
+        "http://example.org/index.json",
+        "http://localhost.example.org/",
+        "http://localhost:1@example.org/",
+        "http://localhost@example.org/",
+        "file:///etc/passwd",
+        "",
+    ] {
+        assert!(is_private(url).is_err(), "{url}");
+    }
+}
+
+#[test]
+fn an_archive_is_told_by_how_it_begins() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(extract_any(b"<html>", dir.path()).unwrap_err().contains("zip"));
+    assert!(extract_any(b"PK nothing more", dir.path()).unwrap_err().contains("not a valid zip"));
+}
+
+#[test]
 fn a_download_that_is_a_program_is_written_for_the_user_to_run() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("server/marksman");

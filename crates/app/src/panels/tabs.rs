@@ -1,5 +1,6 @@
 mod closing;
 mod saving;
+mod windows;
 
 use fg_i18n::t;
 use std::path::PathBuf;
@@ -8,8 +9,9 @@ use fg_core::{Document, EditorState};
 use ropey::Rope;
 use syntax::IncrementalParser;
 
-use crate::shortcut;
 use crate::goto_definition::GotoDefinitionState;
+use crate::keymap;
+use crate::panels::command_palette::Command;
 use crate::panels::file_history::{self, FileHistoryState};
 use crate::style::fonts::EditorFont;
 use crate::style::icons;
@@ -24,6 +26,8 @@ use closing::{close_all_after, close_all_except, show_close_confirm};
 pub use closing::{close_tabs_of_other_projects, reopen_last_closed_tab, request_close_tab};
 pub(crate) use saving::{format_saved, save_document};
 pub use saving::{save_active_tab, save_all_dirty_tabs, save_all_tabs};
+pub use windows::{EditorWindows, toggle_window};
+use windows::pressed_in;
 
 /// Fully reparses `doc`'s *current* buffer contents against `parser` and
 /// refreshes its diagnostics from the result. Only for a brand-new parser
@@ -116,6 +120,7 @@ pub fn show(
     run_request: &mut Option<editor::RunRequest>,
     counterpart_request: &mut Option<usize>,
     recent_projects: &[PathBuf],
+    editor_windows: &mut EditorWindows,
 ) {
     let mut focus_request = None;
     let mut close_request = None;
@@ -124,6 +129,8 @@ pub fn show(
 
     let mut close_others_request = None;
     let mut close_right_request = None;
+    let mut window_request = None;
+    let main_tab = state.pane_active(state.focused_pane());
     let mut reveal_request: Option<PathBuf> = None;
 
     // Horizontally scrollable rather than wrapping: with a wrapped bar,
@@ -151,12 +158,15 @@ pub fn show(
                     let mut hidden = 0usize;
                     ui.horizontal(|ui| {
                         for (index, doc) in state.open_tabs.iter().enumerate() {
+                            if state.has_own_window(index) {
+                                continue;
+                            }
                             let name = doc
                                 .path()
                                 .file_name()
                                 .map(|n| n.to_string_lossy().into_owned())
                                 .unwrap_or_default();
-                            let selected = state.active_tab == Some(index);
+                            let selected = main_tab == Some(index);
 
                             ui.horizontal(|ui| {
                                 // Icon, name, then a dot for unsaved changes — the
@@ -185,7 +195,7 @@ pub fn show(
                                 if label_response.middle_clicked() {
                                     close_request = Some(index);
                                 }
-                                if selected && scroll_active_tab_into_view(ui, state.active_tab) {
+                                if selected && scroll_active_tab_into_view(ui, main_tab) {
                                     label_response.scroll_to_me(Some(egui::Align::Center));
                                 }
                                 label_response.context_menu(|ui| {
@@ -211,6 +221,10 @@ pub fn show(
                                         .clicked()
                                     {
                                         close_right_request = Some(index);
+                                        ui.close();
+                                    }
+                                    if ui.button(t().tabs.move_to_window).clicked() {
+                                        window_request = Some(index);
                                         ui.close();
                                     }
                                     ui.separator();
@@ -287,7 +301,7 @@ pub fn show(
                             .weak()
                             .small(),
                     )
-                    .on_hover_text(t().tabs.more_tabs_hint);
+                    .on_hover_text(keymap::hint(t().tabs.more_tabs_hint, Command::RecentFiles));
                 });
             }
             hidden
@@ -304,6 +318,10 @@ pub fn show(
         side_panel_reveal.replace(path);
     }
 
+    if let Some(index) = window_request {
+        toggle_window(ui.ctx(), state, index);
+        focus_request = Some(index);
+    }
     if let Some(index) = focus_request {
         state.focus_tab(index);
         // `anchor_byte` is a byte offset into whichever document was
@@ -353,17 +371,16 @@ pub fn show(
         parsers[index] = open_parser_for(doc);
     }
 
-    let save_requested = ui.input(|i| shortcut::pressed(i, egui::Key::S, |held| held.command && !held.shift));
+    let save_requested = ui.input(|i| keymap::pressed(i, Command::Save.into()));
     if save_requested {
         save_active_tab(ui.ctx(), state, parsers, last_error, save_options);
     }
-    let save_all_requested = ui.input(|i| shortcut::pressed(i, egui::Key::S, |held| held.command && held.shift));
+    let save_all_requested = ui.input(|i| keymap::pressed(i, Command::SaveAll.into()));
     if save_all_requested {
         save_all_tabs(ui.ctx(), state, parsers, last_error, save_options);
     }
 
-    let reopen_closed_tab_requested =
-        ui.input(|i| shortcut::pressed(i, egui::Key::T, |held| held.command && held.shift));
+    let reopen_closed_tab_requested = ui.input(|i| keymap::pressed(i, Command::ReopenClosedTab.into()));
     if reopen_closed_tab_requested {
         reopen_last_closed_tab(state, parsers);
     }
@@ -379,51 +396,64 @@ pub fn show(
 
     ui.separator();
 
-    if state.active_tab.is_none() {
-        // No file open is the app's own front door, not an error state —
-        // see `panels::welcome`.
+    // No file open is the app's own front door, not an error state —
+    // see `panels::welcome`.
+    let is_empty = state.pane_active(state.focused_pane()).is_none();
+    if is_empty {
         *welcome = crate::panels::welcome::show(ui, recent_projects, state.project.is_some());
-        return;
     }
 
-    let focused_pane = state.focused_pane();
+    // None of them while a window of a tab's own is used.
+    let focused_pane = (!state.is_window_used()).then(|| state.focused_pane());
     let is_split = state.is_split();
     // Where each pane's column landed this frame, so a press inside a pane can
     // focus it below. The editor itself consumes the click, so this reads the
     // raw press position against each column rect rather than a widget response.
     let mut pane_rects: [Option<egui::Rect>; 2] = [None, None];
+    let mut window_outcomes = Vec::new();
+    let own_windows = state.windows().to_vec();
 
     // Scoped so `render_pane`'s borrows of `state`/`parsers`/the editor state
     // end before the focus check below reads `state` again.
     {
         // Renders one editor pane (`PLAN.md` Track 11). Called once when unsplit,
-        // twice (side by side) when split. Both panes draw from the shared
+        // twice (side by side) when split, and once more for each tab in a
+        // window of its own. Both panes draw from the shared
         // `open_tabs`, so `parsers` stay index-aligned either way; only the
         // *focused* pane consumes the one-shot requests (generate getters, a
         // Spring jump-to, ...) so a getter generated for the pane the user is in
         // doesn't also fire in the other one.
-        let mut render_pane = |ui: &mut egui::Ui, pane: usize, rect_out: &mut Option<egui::Rect>| {
-            *rect_out = Some(ui.max_rect());
-            let Some(active) = state.pane_active(pane) else {
+        let mut render_pane = |ui: &mut egui::Ui, state: &mut EditorState, pane: usize, window: Option<usize>| {
+            let Some(active) = window.or_else(|| state.pane_active(pane)) else {
                 ui.centered_and_justified(|ui| {
                     ui.weak(t().tabs.empty_pane);
                 });
                 return;
             };
-            let focused = pane == focused_pane;
+            let focused = if window.is_some() { state.active_tab == window } else { focused_pane == Some(pane) };
             let gen_req = if focused { generate_request } else { None };
             let gen_method_req = if focused { generate_method_request } else { None };
             let override_req = focused && override_method_request;
             let jump = if focused { jump_to_char } else { None };
+            // What a menu gives the editor is for the one the user is in.
+            let mut nothing = Vec::new();
+            let pending_editor_input = if focused { &mut *pending_editor_input } else { &mut nothing };
             let requests_for_pane = if focused { requests } else { Default::default() };
 
-            let project = state.project.as_ref();
-            let Some(doc) = state.open_tabs.get_mut(active) else {
+            let EditorState { project, open_tabs, .. } = state;
+            let project = project.as_ref();
+            let Some(doc) = open_tabs.get_mut(active) else {
                 return;
             };
             let Some(parser) = parsers.get_mut(active) else {
                 return;
             };
+            let jump = jump.or_else(|| window.and_then(|_| windows::first_place(ui.ctx(), &doc.path)));
+            // A window has a keyboard focus of its own, and nothing else in it
+            // that would want it from the start.
+            if window.is_some() && focused && (jump.is_some() || ui.memory(|memory| memory.focused().is_none())) {
+                editor::focus(ui.ctx(), &doc.path);
+            }
 
             // Ctrl+F's bar, above the scroll area so it stays put while the
             // text scrolls; drawn first so Ctrl+F/F3 never reach the editor.
@@ -435,6 +465,7 @@ pub fn show(
             // `desired_width(f32::INFINITY)` lets it), and a vertical-only
             // `ScrollArea` would leave no way to reach it. A distinct `id_salt`
             // per pane keeps the two panes' own scroll offsets independent.
+            let strip = view_settings.show_minimap.then(|| editor::minimap::take_strip(ui)).flatten();
             egui::ScrollArea::both()
                 .id_salt(("editor_scroll", pane))
                 .show(ui, |ui| {
@@ -497,27 +528,50 @@ pub fn show(
                         counterpart_request,
                     );
                 });
+            if let Some(strip) = strip {
+                let own = window.and_then(|tab| own_windows.iter().position(|own| *own == tab));
+                editor::minimap::show(ui, strip, doc, parser.as_ref(), pane, own.map_or(pane, |own| own + 2));
+            }
         };
 
-        if is_split {
-            let [rect0, rect1] = &mut pane_rects;
+        if is_empty {
+            pane_rects[0] = Some(ui.max_rect());
+        } else if is_split {
             ui.columns(2, |cols| {
-                render_pane(&mut cols[0], 0, rect0);
-                render_pane(&mut cols[1], 1, rect1);
+                for (pane, col) in cols.iter_mut().enumerate() {
+                    pane_rects[pane] = Some(col.max_rect());
+                    render_pane(col, state, pane, None);
+                }
             });
         } else {
-            render_pane(ui, 0, &mut pane_rects[0]);
+            pane_rects[0] = Some(ui.max_rect());
+            render_pane(ui, state, 0, None);
+        }
+
+        for tab in own_windows.iter().copied() {
+            let path = state.open_tabs[tab].path.clone();
+            let outcome = editor_windows.show(ui.ctx(), state, tab, |ui, state| render_pane(ui, state, 0, Some(tab)));
+            window_outcomes.push((path, outcome));
         }
     }
 
     // A press inside a split pane focuses it. The editor consumed the click
     // itself, so this checks the raw press origin against each column's rect
-    // rather than a widget response. Only meaningful while split.
-    if is_split && let Some(pos) = ui.input(|i| i.pointer.any_pressed().then(|| i.pointer.press_origin()).flatten()) {
-        for (pane, rect) in pane_rects.iter().enumerate() {
-            if rect.is_some_and(|r| r.contains(pos)) {
-                state.focus_pane(pane);
-            }
+    // rather than a widget response. Only meaningful while split, or while a
+    // tab has a window of its own.
+    for (pane, rect) in pane_rects.iter().enumerate() {
+        if rect.is_some_and(|rect| pressed_in(ui, rect)) {
+            state.focus_main_window();
+            state.focus_pane(pane);
+        }
+    }
+    for (path, outcome) in window_outcomes {
+        let Some(tab) = state.find_tab(&path) else { continue };
+        if outcome.is_closed {
+            state.move_to_main_window(tab);
+            editor::focus(ui.ctx(), &path);
+        } else if outcome.is_pressed {
+            state.focus_tab(tab);
         }
     }
 }

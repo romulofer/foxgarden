@@ -51,7 +51,7 @@ fn timed<T>(mut work: impl FnMut() -> T) -> Duration {
 /// The median idle frame, that of typing one character and that of the letter
 /// that opens a word's popup, which looks up what it may name, with
 /// the caret in the middle of the file and a window of ordinary size.
-fn frame_costs(source: &str) -> (Duration, Duration, Duration) {
+fn frame_costs(source: &str, view: ViewSettings) -> (Duration, Duration, Duration) {
     let (_dir, mut doc) = open_fixture(source, "Service.java");
     let mut parser = parsed(Language::Java, source);
     let id = egui::Id::new(doc.path.to_string_lossy().into_owned());
@@ -72,6 +72,7 @@ fn frame_costs(source: &str) -> (Duration, Duration, Duration) {
         let start = Instant::now();
         let _ = ctx.run_ui(input, |ui| {
             ui.memory_mut(|mem| mem.request_focus(id));
+            let strip = view.show_minimap.then(|| minimap::take_strip(ui)).flatten();
             egui::ScrollArea::both().show(ui, |ui| {
                 show(
                     ui,
@@ -81,7 +82,7 @@ fn frame_costs(source: &str) -> (Duration, Duration, Duration) {
                     EditorFont::Default,
                     14.0,
                     IndentSettings::default(),
-                    ViewSettings::default(),
+                    view,
                     None,
                     &mut None,
                     None,
@@ -110,6 +111,9 @@ fn frame_costs(source: &str) -> (Duration, Duration, Duration) {
                     &mut None,
                 );
             });
+            if let Some(strip) = strip {
+                minimap::show(ui, strip, &doc, parser.as_ref(), 0, 0);
+            }
         });
         start.elapsed()
     };
@@ -149,7 +153,11 @@ fn frame_cost_by_file_size() {
     test_support::install_grammars();
     for lines in [1_000, 10_000, 50_000] {
         let source = java_class(lines);
-        let (idle, typing, opening) = frame_costs(&source);
+        let (idle, typing, opening) = frame_costs(&source, ViewSettings::default());
+        let with_minimap = ViewSettings { show_minimap: true, ..ViewSettings::default() };
+        let (idle_with, typing_with, _) = frame_costs(&source, with_minimap);
+        let colored = ViewSettings { color_punctuation: true, ..ViewSettings::default() };
+        let (idle_colored, typing_colored, opening_colored) = frame_costs(&source, colored);
 
         let middle = source[..source.len() / 2].rfind("int total").expect("a statement");
         let mut edited = source.clone();
@@ -164,6 +172,8 @@ fn frame_cost_by_file_size() {
         eprintln!("  frame, idle           {idle:?}");
         eprintln!("  frame, typing         {typing:?}");
         eprintln!("  frame, popup opens    {opening:?}");
+        eprintln!("  with minimap          {idle_with:?} idle, {typing_with:?} typing");
+        eprintln!("  with punctuation      {idle_colored:?} idle, {typing_colored:?} typing, {opening_colored:?} popup");
         eprintln!("  rope to_string        {:?}", timed(|| rope.to_string()));
         eprintln!("  Rope::from_str        {:?}", timed(|| Rope::from_str(&source)));
         eprintln!(
@@ -187,7 +197,7 @@ fn frame_cost_by_file_size() {
         eprintln!("  syntax_errors         {:?}", timed(|| syntax::syntax_errors(&tree)));
         eprintln!(
             "  highlight window      {:?}",
-            timed(|| syntax::highlight_spans_in(&tree, &source, Language::Java, window.clone()))
+            timed(|| syntax::highlight_spans_in(&tree, &source, Language::Java, window.clone(), false))
         );
         eprintln!(
             "  foldable ranges       {:?}",

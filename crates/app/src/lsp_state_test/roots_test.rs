@@ -74,7 +74,7 @@ fn a_server_is_started_to_debug_without_a_file_of_its_language() {
     assert!(state.debug_server("fakelang") == DebugServer::Stopped, "not needed, but it could run");
     assert!(state.debug_server("otherlang") == DebugServer::Absent);
 
-    state.start_to_debug("fakelang", dir.path());
+    state.start_to_debug("fakelang", dir.path(), None);
     let another = test_support::tempdir();
     assert!(sync(&mut state, another.path()).is_empty(), "another project is not debugged");
     assert_eq!(sync(&mut state, dir.path()).len(), 1, "it was started, and cannot be");
@@ -88,7 +88,7 @@ fn a_server_that_is_turned_off_cannot_be_started_to_debug() {
     let registry = test_registry("fake", "fakelang");
     let settings = LspSettings::default().with_binary("fake", "foxgarden-no-such-server");
     let mut state = LspState::default();
-    state.start_to_debug("fakelang", dir.path());
+    state.start_to_debug("fakelang", dir.path(), None);
     assert!(state.sync(&settings, Some(dir.path()), &mut [], &registry, &noop_waker()).is_empty());
     assert!(state.debug_server("fakelang") == DebugServer::Absent);
 }
@@ -240,9 +240,19 @@ fn only_one_of_a_servers_roots_is_started_to_debug() {
         std::fs::create_dir_all(&folder).unwrap();
         state.set_server_root(dir.path(), &ServerRootChange::Also { server: "fake".to_string(), folder }).unwrap();
     }
-    state.start_to_debug("fakelang", dir.path());
+    state.start_to_debug("fakelang", dir.path(), None);
     assert_eq!(state.sync(&settings, Some(dir.path()), &mut [], &registry, &noop_waker()).len(), 1);
     assert_eq!(fake_roots(&state), [("fake", dir.path().join("billing"))]);
+
+    // The one that has the file of the program, whichever was asked last.
+    state.last_asked.insert("fake".to_string(), "fake".to_string());
+    state.start_to_debug("fakelang", dir.path(), Some(&dir.path().join("orders").join("Main.fakelang")));
+    state.sync(&settings, Some(dir.path()), &mut [], &registry, &noop_waker());
+    assert_eq!(fake_roots(&state), [("fake @ orders", dir.path().join("orders"))]);
+    assert_eq!(state.debug_key("fake"), "fake @ orders");
+    // A file outside of all of them tells nothing.
+    state.start_to_debug("fakelang", dir.path(), Some(&dir.path().join("Main.fakelang")));
+    assert_eq!(state.debug_key("fake"), "fake");
 }
 
 #[test]

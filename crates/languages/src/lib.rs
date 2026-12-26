@@ -32,10 +32,12 @@ pub use foxgarden_svelte::SvelteExtension;
 pub use foxgarden_ts::{JsonExtension, ShellExtension, TsExtension};
 pub use foxgarden_spring::SpringExtension;
 
+mod index;
 mod installed;
 mod manage;
 mod markdown;
 mod process;
+pub use index::{IndexedExtension, install_indexed, read_index};
 pub use installed::{InstalledExtension, LoadError, MANIFEST_FILE};
 pub use markdown::MarkdownExtension;
 pub use manage::{install_from, uninstall, ManageError};

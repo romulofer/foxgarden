@@ -82,6 +82,8 @@ pub struct FoxGardenApp {
     toasts: crate::toasts::Toasts,
     /// `Ctrl+Shift+P` — every common action by name, with its shortcut.
     command_palette: crate::panels::command_palette::CommandPaletteState,
+    /// Settings > Keyboard Shortcuts….
+    keyboard_shortcuts: crate::panels::keyboard_shortcuts::KeyboardShortcutsDialog,
     /// The project's extra tasks, read when the palette opens and dropped when
     /// it closes: listing them reads build files, which a frame must not do.
     palette_tasks: Option<Vec<fg_extension::ProjectTaskHandle>>,
@@ -265,6 +267,7 @@ pub struct FoxGardenApp {
     counterparts: crate::panels::counterparts::CounterpartsState,
     /// `Ctrl+Shift+E`'s HTTP route map popup.
     http_routes: HttpRoutesState,
+    component_map: crate::panels::component_map::ComponentMapState,
     /// Run > Edit Configurations… — see `panels::run_configs`.
     run_configs_dialog: RunConfigsDialogState,
     exception_classes: ExceptionClassesDialog,
@@ -279,6 +282,7 @@ pub struct FoxGardenApp {
     /// Ctrl+mouse wheel's part-way zoom toward the next whole point of
     /// `font_size`.
     wheel_font_zoom: crate::style::fonts::WheelFontZoom,
+    editor_windows: tabs::EditorWindows,
     /// Mirrors whichever theme Settings > Theme last applied to
     /// `egui::Context`'s visuals — `eframe::App::save` has no `Context`
     /// access to read that back at persist time, so this field is the
@@ -532,6 +536,7 @@ impl FoxGardenApp {
             None => {}
         }
 
+        crate::keymap::restore(cc.storage);
         if let Some(storage) = cc.storage {
             if let Some(stored) = storage.get_string(RECENT_PROJECTS_KEY) {
                 recent_projects = stored.lines().map(PathBuf::from).filter(|path| path.is_dir()).collect();
@@ -586,6 +591,7 @@ impl FoxGardenApp {
             pending_close: Vec::new(),
             toasts: crate::toasts::Toasts::default(),
             command_palette: crate::panels::command_palette::CommandPaletteState::default(),
+            keyboard_shortcuts: crate::panels::keyboard_shortcuts::KeyboardShortcutsDialog::default(),
             palette_tasks: None,
             palette_run_configs: Vec::new(),
             drafts_written_at: 0.0,
@@ -635,6 +641,7 @@ impl FoxGardenApp {
             problems_panel: Default::default(),
             counterparts: Default::default(),
             http_routes: HttpRoutesState::default(),
+            component_map: Default::default(),
             run_configs_dialog: RunConfigsDialogState::default(),
             exception_classes: ExceptionClassesDialog::default(),
             last_launch: None,
@@ -642,6 +649,7 @@ impl FoxGardenApp {
             editor_font,
             font_size,
             wheel_font_zoom: Default::default(),
+            editor_windows: Default::default(),
             dark_mode,
             indent_settings,
             view_settings,
@@ -678,6 +686,7 @@ impl FoxGardenApp {
             auto_save_state: AutoSaveState::default(),
             diff: DiffState::default(),
         };
+        app.extensions_ui.restore_index_address(cc.storage);
 
         // A resumed-open terminal panel has no session of its own yet (a
         // real child process can't be persisted/restored) — spawn one right
@@ -735,6 +744,16 @@ impl eframe::App for FoxGardenApp {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
+        let is_back = self.editor_windows.follow_focus(ui.ctx(), &mut self.state);
+        if is_back && ui.memory(|memory| memory.focused().is_none()) {
+            // Its own keys took the focus while another window was used.
+            let shown = self.state.active_tab.map(|tab| self.state.open_tabs[tab].path.clone());
+            self.pending_focus = self.pending_focus.take().or(shown);
+        }
+        let has_windows_keys = self.editor_windows.take_keys(ui.ctx());
+        let (windows_zoom, is_window_active) = self.editor_windows.take_activity();
+        self.font_size = self.wheel_font_zoom.apply(windows_zoom, self.font_size);
+
         self.handle_shortcuts(ui);
 
         // `i.time`/`i.focused`/`i.events` are read up front (frame-stable),
@@ -742,8 +761,11 @@ impl eframe::App for FoxGardenApp {
         // `follow_project` below, so it sees this frame's freshest
         // `external_conflicts` — a conflict banner that just appeared this
         // very frame must already suppress it, not wait a frame.
-        let (now, focused, had_activity) = ui.input(|i| (i.time, i.focused, !i.events.is_empty()));
-        if had_activity {
+        let (now, focused, had_activity) = ui.input(|i| {
+            let is_focused = i.focused || i.raw.viewports.values().any(|window| window.focused == Some(true));
+            (i.time, is_focused, !i.events.is_empty())
+        });
+        if had_activity || is_window_active {
             self.auto_save_state.record_activity(now);
         }
         let auto_save_fired = self.auto_save_state.tick(self.auto_save_settings, focused, now);
@@ -784,8 +806,13 @@ impl eframe::App for FoxGardenApp {
                 None => jump_to(ui.ctx(), path, *char_offset),
             }
         }
+        let is_focus_asked = jump_target.is_some() || self.pending_focus.is_some();
         if let Some(path) = self.pending_focus.take() {
             crate::widgets::editor::focus(ui.ctx(), &path);
+        }
+        if is_focus_asked && self.state.is_window_used() && !ui.ctx().embed_viewports() {
+            // The keyboard is with that window, which focuses its own editor.
+            ui.memory_mut(|memory| memory.stop_text_input());
         }
 
         let mut menu_outcome = menu_bar::MenuBarOutcome::default();
@@ -802,6 +829,7 @@ impl eframe::App for FoxGardenApp {
         let source_control_was_visible = self.source_control_visible;
 
         let is_picked = self.show_command_palette(ui, &mut menu_outcome);
+        self.handle_command_keys(ui.ctx(), &mut menu_outcome);
         let (asked, debug_toolbar_outcome) = self.show_panels(
             ui,
             &mut menu_outcome,
@@ -815,7 +843,7 @@ impl eframe::App for FoxGardenApp {
         self.answer_run_requests(ui, &mut menu_outcome, rebuild_request);
         self.poll_profiler();
         self.answer_debug_toolbar(&debug_toolbar_outcome);
-        self.answer_settings_requests(&menu_outcome);
+        self.answer_settings_requests(ui.ctx(), &menu_outcome);
         self.poll_background_work(ui, &diff_root);
 
         self.show_editors(ui, menu_outcome, jump_target);
@@ -841,6 +869,14 @@ impl eframe::App for FoxGardenApp {
         self.discard_settled_drafts();
         drain_errors_into_toasts(&mut self.last_error, &mut self.toasts);
         self.toasts.show(ui);
+
+        // A dialog or a list that a key pressed in another window opened here.
+        let wants_keys = ui.memory(|memory| memory.top_modal_layer().is_some() || memory.focused().is_some());
+        if has_windows_keys && wants_keys && self.state.is_window_used() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+        } else {
+            self.editor_windows.follow_state(ui.ctx(), &self.state);
+        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
@@ -866,6 +902,8 @@ impl eframe::App for FoxGardenApp {
             &self.runtimes,
         );
         extensions_ui::persist_disabled(storage, self.extensions_ui.disabled());
+        self.extensions_ui.persist_index_address(storage);
+        crate::keymap::persist(storage);
     }
 
     /// Stop anything that would otherwise outlive the window on quit. A

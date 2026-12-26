@@ -92,6 +92,8 @@ struct SessionConfig {
     is_optional: bool,
     /// What it may use at most, in megabytes; 0 for no limit.
     memory_limit_mb: u32,
+    /// How many processor cores it may use; 0 for all.
+    cores: u32,
 }
 
 struct RunningSession {
@@ -174,6 +176,15 @@ struct VirtualDocumentRoute {
     documents: VirtualDocuments,
 }
 
+/// What a server was asked to run for by `LspState::start_to_debug`.
+struct Debugged {
+    language: String,
+    /// The project's folder.
+    root: PathBuf,
+    /// The source file of the program, where that is known.
+    file: Option<PathBuf>,
+}
+
 /// One session per registered server for FoxGarden's one project, or one for
 /// each root the user gave the server.
 /// Failed configurations stay failed until their project/binary setting
@@ -190,6 +201,8 @@ pub struct LspState {
     /// By server id, the key of the session last asked something.
     last_asked: HashMap<String, String>,
     memory: MemoryWatch,
+    /// Has the editor look at what a thread brought, as of the last `sync`.
+    wake: Option<Waker>,
     /// Maps language id → server id, rebuilt each `sync` call.
     lang_to_server: HashMap<String, String>,
     /// URI scheme → the server that serves it, rebuilt each `sync` call.
@@ -203,7 +216,7 @@ pub struct LspState {
     /// The language whose server debugs the project last debugged, and that
     /// project's root: it runs without a tab in its language too, and stays for
     /// the next session.
-    debugging: Option<(String, PathBuf)>,
+    debugging: Option<Debugged>,
     /// The servers that are turned on and have a program to run, needed or not,
     /// as of the last `sync`.
     startable: HashSet<String>,
@@ -278,6 +291,9 @@ impl LspState {
         wake: &Waker,
     ) -> Vec<String> {
         let mut errors = self.poll_retiring();
+        if self.wake.is_none() {
+            self.wake = Some(std::sync::Arc::clone(wake));
+        }
 
         // Rebuild the language → server_id cache used by request methods.
         self.lang_to_server.clear();
@@ -311,7 +327,7 @@ impl LspState {
             let is_debugged = self
                 .debugging
                 .as_ref()
-                .is_some_and(|(language, debugged)| server.language_ids.contains(language) && project_root == Some(debugged));
+                .is_some_and(|debugged| server.language_ids.contains(&debugged.language) && project_root == Some(&debugged.root));
             let handles = |doc: &Document| doc.language.is_some_and(|lang| server.language_ids.iter().any(|id| id == lang.id()));
             let runtime_release = project_root.and_then(|root| self.runtime_release.release_for(root, registry));
 

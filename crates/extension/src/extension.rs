@@ -8,7 +8,7 @@ use super::debugging::{DebugAttach, DebugTarget, ExceptionChoice, ServerCommand}
 use super::language_servers::{InstalledRuntime, ResolvedServerStart, ServerStartContext};
 use super::{Contributions, ExtensionManifest, LanguageId};
 use crate::emmet::Abbreviation;
-use crate::{AttributeQuotes, MarkupNames};
+use crate::{AttributeQuotes, FileComponents, MarkupNames};
 use crate::analyzers::{AnalyzerFinding, AnalyzerRun};
 use crate::capability::Capability;
 use crate::code_model::{
@@ -22,6 +22,7 @@ use crate::linters::{LintFinding, Linter};
 use crate::profilers::ProfileRequest;
 use crate::project_settings::ProjectSettingOption;
 use crate::runtimes::RuntimeInstall;
+use crate::editing::{CompletionQuestion, OfferedCompletion};
 use crate::save_actions::SaveEdit;
 use crate::tooling::{
     BuildProblem, BuildTask, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty, Counterpart, CoverageReport, FetchText,
@@ -552,6 +553,13 @@ pub trait Extension: Send + Sync {
     /// listed in `Contributions::http_route_languages`.
     fn http_routes(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str) -> Vec<HttpRoute> {
         Vec::new()
+    }
+
+    /// The components of a framework that the file at `path` declares, what they
+    /// need, and the types it declares. Asked only for the languages in
+    /// `Contributions::component_maps`.
+    fn components(&self, _language_id: &str, _path: &Path, _tree: &tree_sitter::Tree, _source: &str) -> FileComponents {
+        FileComponents::default()
     }
 
     /// The type whose body `byte` sits in, innermost first. `None` outside
@@ -1175,6 +1183,13 @@ pub trait Extension: Send + Sync {
     /// Empty for every language it does not own.
     fn snippets(&self, _language_id: &str) -> Vec<Snippet> {
         Vec::new()
+    }
+
+    /// What fits where `question` asks, in a language of
+    /// `Contributions::completion_languages`. Asked off the UI thread, once for each
+    /// word begun, and not where a language server serves the file.
+    fn completions(&self, _question: &CompletionQuestion) -> Result<Vec<OfferedCompletion>, String> {
+        Ok(Vec::new())
     }
 
     /// The words reserved in `language_id`, offered by word completion.

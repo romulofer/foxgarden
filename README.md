@@ -47,7 +47,7 @@ real language servers, and more can be added from disk. 🚀
 | ▶ **Run markers** | A ▶ beside a `main` runs it, with the arguments and variables of its run configuration if it has one (Run > Configuration chooses the one `Ctrl+F5` and `F5` take; a configuration may also run some or all of the tests, with variables and, on the JVM, VM arguments of their own, or a task of the build tool, such as `clean verify`, `bootRun` or `run build`, with a summary of the tests it ran, integration tests too, for Maven and Gradle); beside a test class or a single `@Test` method it runs just that, through Maven or Gradle. A Python file with a main guard runs with the project's virtual environment, and a pytest test or test class runs through it, ending with a pass/fail summary. A JavaScript or TypeScript file with a `require.main === module` or `import.meta.main` guard runs with `node` (`bun` in a Bun project), a Jest, Vitest, Bun or `node:test` test or group runs on its own from its ▶ and ends with a pass/fail summary, each `package.json` script is a palette task run through npm, pnpm, Yarn or Bun, and Run Project (`Ctrl+F5`) runs its `dev`, `start` or `serve` script, or that of the only workspace member with one. A web address in the output, such as a dev server's, opens in the browser with a click. A Python, JavaScript, TypeScript or Lua file needs neither a guard nor a project file: Run ▸ Run File, also in its tab's menu, runs it as it is, and in a folder with no build tool `Ctrl+F5` runs the one on screen. `Ctrl+Shift+F5` starts the last run or test again, and a button above the log reruns only the tests that failed (Maven, Gradle, pytest, Jest, Vitest, Playwright, Bun, `node:test` and busted) |
 | 📦 **Build-tool aware** | Maven & Gradle classpath resolution and project Java-version detection; build / run / test from the Run menu |
 | 🐞 **Debugger** | Right-click a Java or Kotlin ▶ to debug that `main`, test class or single test; breakpoints, kept between sessions (right-click one to pause only when a condition holds or on its nth hit, or to print a message instead of pausing), a pause where an exception is thrown (Run > Pause on Exceptions: uncaught ones, caught ones too, or only those of the classes you name), call stack (a click on a frame shows its variables, library source included), variables you can expand, a variable's value when you hover it in the editor (Java's `static` fields included), expressions, completed as you type them, evaluated on the spot or watched at every pause, and stepping over the Debug Adapter Protocol (`F5`, `F9`, `F10`, `F11`, as in VS Code), with the program's output in the Build tab. In Kotlin, breakpoints take a hit count but no condition or message, and expressions are variables and their properties. Python files and pytest tests are debugged the same way, with `debugpy` from the project's environment, and so are JavaScript and TypeScript on Node.js (a file, a test, a `package.json` script), with `vscode-js-debug`, installed the first time. In both, the programs that the debugged one starts pause too |
-| 🌱 **Spring-aware** | Endpoint map, `application.properties`/`.yml` autocomplete, completion of Spring and Lombok annotations with auto-import |
+| 🌱 **Spring-aware** | Endpoint map, `application.properties`/`.yml` autocomplete, completion of Spring and Lombok annotations with auto-import; a map of the project's beans, which one goes where, as a list and a graph (Tools > Component Map) |
 | 🔀 **Git built in** | Diff gutter, inline blame, stage / commit / push, per-hunk staging |
 | 🔎 **Static analysis** | Checkstyle, PMD & SpotBugs — installed and uninstalled from inside the app |
 | ✂️ **Split-pane editing** | Two editor panes side by side over one project, each with its own tabs |
@@ -80,6 +80,9 @@ real language servers, and more can be added from disk. 🚀
 - Problems tab (`Ctrl+Shift+M`, or a click on the status bar's counts): the errors and warnings of every open file, and those the language server finds in the rest of the project; a click goes there
 - Fuzzy Go-to-File (`Ctrl+P`), recent files (`Ctrl+E`), command palette (`Ctrl+Shift+P`)
 - Tabs with dirty tracking, reopen-closed (`Ctrl+Shift+T`), read-only toggle; opening another project closes the previous one's, asking about unsaved files
+- A tab in a window of its own (right-click it, *Move Tab to New Window*), for a second screen; the same file open in both stays one file
+- Keyboard shortcuts of your own (Settings > Keyboard Shortcuts…): every command listed with its keys, VS Code's to begin with where it has the command; click one and press the new keys, and it says which other command has them
+- Minimap (View, off by default), and brackets, commas and semicolons in a color of their own (View > Color Punctuation, off by default)
 - Session persistence, transparent external-change reload with conflict banner
 - Integrated terminal, file history (local snapshots)
 
@@ -128,7 +131,9 @@ platform's data directory on other systems). It can contribute languages
 (by extension, file name or the interpreter of a `#!`), grammars, file icons, snippets, keywords, language injections, language servers the editor starts,
 and analyzers run by a program the extension ships; an installed extension's own code
 runs out of process, its tasks show in the command palette with their test reports
-summarized, and the problems it finds in a file appear as diagnostics. An extension that starts
+summarized, and the problems it finds in a file appear as diagnostics. With `persistent = true` its
+program stays between questions (it ends after a minute without one) and may complete
+what is typed in its languages. An extension that starts
 processes or downloads files must declare the `process_exec` / `download_file`
 capability, or it is refused. Only install extensions you trust: a grammar is
 a native library and an extension's program runs with your permissions.
@@ -139,6 +144,22 @@ what it contributes, its permissions, its folder and, for an installed one that
 did not load, why. From there you can switch an extension off, install one from
 a folder holding an `extension.toml`, uninstall one, or open the extensions
 folder. Changes apply on the next launch, and *Restart Now* starts it.
+
+They can also come from an *index*, a JSON file that lists extensions. Give its
+address in the same dialog (there is none to begin with, and it is asked only when
+you press *Load*); those it offers join the list, and an installed one with a later
+version can be updated. Each archive (`.zip` or `.tar.gz`, with the extension's folder)
+is installed only if it has the checksum the index names. The index and the archives
+have to be served over `https`, or by your own computer (`http://localhost`):
+
+```json
+{ "extensions": [ {
+  "id": "ini-lang", "name": "INI files", "version": "0.2.0",
+  "description": "Support for INI files.",
+  "url": "https://example.org/ini-lang-0.2.0.zip",
+  "sha256": "the archive's SHA-256, 64 hexadecimal digits"
+} ] }
+```
 
 ### 🛠️ Build & run
 
@@ -208,9 +229,10 @@ can each work on their own folder. *Add as Root of One Language Server* gives a
 server one more folder: it is started once for each, when a file in it is open. The
 choice is saved in the project's `.foxgarden/project.json`.
 
-Settings ▸ Language Servers… also takes a *memory limit per server* (none by default;
-Linux and macOS): a server that uses more, with all it started, is stopped, and a
-message says so.
+Settings ▸ Language Servers… also takes a *memory limit per server* (none by default):
+a server that uses more, with all it started, is stopped, and a message says so; and
+the number of *processor cores per server* (all by default; Linux and Windows), so that
+indexing leaves the others free.
 
 ### 🗂️ Project layout
 
@@ -264,7 +286,7 @@ com realce e language servers de verdade, e outras podem ser carregadas do disco
 | ▶ **Marcadores de execução** | Um ▶ ao lado de um `main` o executa, com os argumentos e variáveis da configuração de execução dele, se houver uma (Executar > Configuração escolhe a que `Ctrl+F5` e `F5` usam; uma configuração também pode executar alguns ou todos os testes, com variáveis e, na JVM, argumentos da VM próprios, ou uma tarefa da ferramenta de build, como `clean verify`, `bootRun` ou `run build`, com o resumo dos testes que ela executou, inclusive os de integração, no Maven e no Gradle); ao lado de uma classe de teste ou de um único método `@Test`, executa só aquele, via Maven ou Gradle. Um arquivo Python com guarda `__main__` roda com o ambiente virtual do projeto, e um teste ou classe de teste pytest roda por ele, terminando com um resumo de aprovados e reprovados. Um arquivo JavaScript ou TypeScript com guarda `require.main === module` ou `import.meta.main` roda com o `node` (`bun` num projeto Bun), um teste ou grupo do Jest, Vitest, Bun ou `node:test` roda sozinho pelo seu ▶ e termina com o mesmo resumo, cada script do `package.json` é uma tarefa da paleta executada via npm, pnpm, Yarn ou Bun, e Executar Projeto (`Ctrl+F5`) executa o script `dev`, `start` ou `serve` dele, ou o do único membro do workspace que tenha um. Um endereço web na saída, como o de um servidor de desenvolvimento, abre no navegador com um clique. Um arquivo Python, JavaScript, TypeScript ou Lua não precisa de guarda nem de arquivo de projeto: Executar ▸ Executar Arquivo, também no menu da aba, o executa como está, e em uma pasta sem ferramenta de build `Ctrl+F5` executa o que está na tela. `Ctrl+Shift+F5` repete a última execução ou teste, e um botão acima do log executa de novo só os testes que falharam (Maven, Gradle, pytest, Jest, Vitest, Playwright, Bun, `node:test` e busted) |
 | 📦 **Consciente do build** | Resolução de classpath Maven & Gradle e detecção da versão de Java do projeto; compilar / executar / testar pelo menu Executar |
 | 🐞 **Depurador** | Clique com o botão direito em um ▶ Java ou Kotlin para depurar aquele `main`, classe de teste ou teste; breakpoints, mantidos entre sessões (clique com o botão direito em um para pausar só quando uma condição for verdadeira ou na n-ésima passagem, ou para imprimir uma mensagem em vez de pausar), pausa onde uma exceção é lançada (Executar > Pausar em Exceções: as não capturadas e, se quiser, as capturadas), pilha de chamadas (um clique em um frame mostra as variáveis dele, inclusive no código-fonte de bibliotecas), variáveis expansíveis, o valor de uma variável ao passar o mouse sobre ela no editor (inclusive campos `static` em Java), expressões, com autocompletar, avaliadas na hora ou observadas a cada pausa e stepping via Debug Adapter Protocol (`F5`, `F9`, `F10`, `F11`, como no VS Code), com a saída do programa na aba de compilação. Em Kotlin, breakpoints aceitam contagem de passagens, mas não condição nem mensagem, e expressões são variáveis e suas propriedades. Arquivos Python e testes pytest são depurados do mesmo jeito, com o `debugpy` do ambiente do projeto, e também JavaScript e TypeScript no Node.js (um arquivo, um teste, um script do `package.json`), com o `vscode-js-debug`, instalado na primeira vez. Nos dois casos, os programas que o depurado inicia também pausam |
-| 🌱 **Consciente de Spring** | Mapa de endpoints, autocomplete de `application.properties`/`.yml`, completar anotações do Spring e do Lombok com auto-import |
+| 🌱 **Consciente de Spring** | Mapa de endpoints, autocomplete de `application.properties`/`.yml`, completar anotações do Spring e do Lombok com auto-import; um mapa dos beans do projeto, qual vai para onde, em lista e em grafo (Ferramentas > Mapa de Componentes) |
 | 🔀 **Git embutido** | Marcadores de diff, blame na linha, stage / commit / push, stage por hunk |
 | 🔎 **Análise estática** | Checkstyle, PMD & SpotBugs — instalados e desinstalados de dentro do app |
 | ✂️ **Edição em painéis** | Dois painéis lado a lado sobre um projeto, cada um com suas abas |
@@ -297,6 +319,9 @@ com realce e language servers de verdade, e outras podem ser carregadas do disco
 - Aba Problemas (`Ctrl+Shift+M`, ou um clique nas contagens da barra de status): os erros e avisos de cada arquivo aberto, e os que o servidor de linguagem encontra no resto do projeto; um clique leva até lá
 - Ir-para-arquivo fuzzy (`Ctrl+P`), arquivos recentes (`Ctrl+E`), paleta de comandos (`Ctrl+Shift+P`)
 - Abas com controle de alterações, reabrir fechada (`Ctrl+Shift+T`), alternar somente-leitura; abrir outro projeto fecha as do anterior, perguntando sobre arquivos não salvos
+- Uma aba em janela própria (clique com o botão direito nela, *Mover Aba para Nova Janela*), para um segundo monitor; o mesmo arquivo aberto nas duas continua sendo um só
+- Atalhos de teclado a seu gosto (Configurações > Atalhos de Teclado…): cada comando com suas teclas, a princípio as do VS Code onde ele tem o comando; clique em um e pressione as novas, e ele diz que outro comando já as usa
+- Minimapa (Exibir, desligado por padrão), e parênteses, vírgulas e ponto e vírgulas com cor própria (Exibir > Colorir Pontuação, desligado por padrão)
 - Persistência de sessão, recarga transparente de alteração externa com banner de conflito
 - Terminal integrado, histórico de arquivo (snapshots locais)
 
@@ -347,7 +372,9 @@ linguagens (por extensão, nome de arquivo ou o interpretador de um `#!`), gram�
 o editor inicia e analisadores executados por um programa que a extensão traz; o código de uma
 extensão instalada roda fora do processo, as tarefas dela aparecem na paleta de
 comandos com os relatórios de teste resumidos, e os problemas que ela encontra
-em um arquivo viram diagnósticos. Uma extensão que inicia processos ou baixa arquivos precisa declarar a
+em um arquivo viram diagnósticos. Com `persistent = true` o programa dela continua
+entre as perguntas (termina após um minuto sem nenhuma) e pode completar o que se
+digita nas linguagens dela. Uma extensão que inicia processos ou baixa arquivos precisa declarar a
 capacidade `process_exec` / `download_file`, senão é recusada. Instale só
 extensões confiáveis: uma gramática é uma biblioteca nativa e o programa de uma
 extensão roda com as suas permissões.
@@ -358,6 +385,23 @@ contribui, suas permissões, sua pasta e, para uma instalada que não carregou, 
 motivo. Dali dá para desativar uma extensão, instalar uma a partir de uma pasta
 com um `extension.toml`, desinstalar uma ou abrir a pasta de extensões. As
 mudanças valem a partir da próxima inicialização, e *Reiniciar Agora* reinicia.
+
+Elas também podem vir de um *índice*, um arquivo JSON que lista extensões. Informe o
+endereço dele no mesmo diálogo (não há nenhum de início, e ele só é consultado quando
+você clica em *Carregar*); as que ele oferece entram na lista, e uma instalada com
+versão mais nova pode ser atualizada. Cada arquivo (`.zip` ou `.tar.gz`, com a pasta da
+extensão) só é instalado se tiver o checksum que o índice informa. O índice e os
+arquivos precisam ser servidos por `https`, ou pelo seu próprio computador
+(`http://localhost`):
+
+```json
+{ "extensions": [ {
+  "id": "ini-lang", "name": "Arquivos INI", "version": "0.2.0",
+  "description": "Suporte a arquivos INI.",
+  "url": "https://example.org/ini-lang-0.2.0.zip",
+  "sha256": "o SHA-256 do arquivo, 64 dígitos hexadecimais"
+} ] }
+```
 
 ### 🛠️ Compilar & executar
 
@@ -428,8 +472,9 @@ servidor: ele é iniciado uma vez para cada uma, quando há um arquivo dela aber
 escolha fica salva em `.foxgarden/project.json` do projeto.
 
 Configurações ▸ Language Servers… também aceita um *limite de memória por servidor*
-(nenhum por padrão; Linux e macOS): um servidor que usa mais, com tudo que iniciou, é
-parado, e uma mensagem avisa.
+(nenhum por padrão): um servidor que usa mais, com tudo que iniciou, é parado, e uma
+mensagem avisa; e o número de *núcleos do processador por servidor* (todos por padrão;
+Linux e Windows), para que a indexação deixe os outros livres.
 
 ### 🗂️ Estrutura do projeto
 

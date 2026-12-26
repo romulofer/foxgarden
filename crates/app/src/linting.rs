@@ -75,7 +75,7 @@ impl Linting {
         let is_open = |path: &Path| state.open_tabs.iter().any(|doc| doc.path == *path);
         self.checked.retain(|path, _| is_open(path));
         self.running.retain(|running| is_open(&running.path));
-        for index in [state.pane_active(0), state.pane_active(1)].into_iter().flatten() {
+        for index in state.shown_tabs() {
             self.check(ctx, state, index);
         }
     }

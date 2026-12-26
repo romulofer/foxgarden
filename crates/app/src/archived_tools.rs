@@ -14,7 +14,7 @@ use directories::ProjectDirs;
 use fg_extension::{ArchiveInstall, ArchiveKind, ArchivedTool};
 
 use crate::installed_copies::{Staging, delete_all, entries, family, is_version_of};
-use crate::pinned_download::{download, sha256_hex, write_program};
+use crate::pinned_download::{extract_tar_gz, extract_zip, download, sha256_hex, write_program};
 
 /// Where a completed install landed: `launcher` is the path the extension that
 /// starts it is handed.
@@ -62,15 +62,8 @@ fn verify_download(name: &str, install: &ArchiveInstall, downloaded: &[u8]) -> R
 /// missing launcher) instead of silently pointing at a path that doesn't exist.
 fn extract_and_locate(install: &ArchiveInstall, dir: &Path, downloaded: &[u8]) -> Result<PathBuf, String> {
     match install.archive {
-        ArchiveKind::Zip => {
-            let mut archive =
-                zip::ZipArchive::new(std::io::Cursor::new(downloaded)).map_err(|e| format!("not a valid zip: {e}"))?;
-            archive.extract(dir).map_err(|e| format!("failed to extract archive: {e}"))?;
-        }
-        ArchiveKind::TarGz => {
-            let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(downloaded));
-            archive.unpack(dir).map_err(|e| format!("failed to extract archive: {e}"))?;
-        }
+        ArchiveKind::Zip => extract_zip(downloaded, dir)?,
+        ArchiveKind::TarGz => extract_tar_gz(downloaded, dir)?,
         ArchiveKind::Program => write_program(downloaded, &dir.join(&install.top_folder).join(&install.launcher))?,
     }
 

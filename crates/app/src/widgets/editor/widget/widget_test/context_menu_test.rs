@@ -7,7 +7,7 @@ use super::common_test::*;
 fn queued_pending_input_is_drained_as_real_input_before_text_edit_runs() {
     // Proves the mechanism the right-click menu's Undo/Redo/Select All
     // items depend on: a synthetic event pushed into `pending_input`
-    // (exactly as those menu items do — see `synthetic_shortcut`) is
+    // (exactly as those menu items do — see `keymap::press_of`) is
     // drained into real input *before* `TextEdit::show()` runs, so
     // egui's own handling for it fires as if the user had actually
     // pressed the key. Undo is the proof here specifically because
@@ -90,7 +90,7 @@ fn queued_pending_input_is_drained_as_real_input_before_text_edit_runs() {
     );
     assert_eq!(doc.buffer.to_string(), "Xhello world");
 
-    let mut pending_input = vec![synthetic_shortcut(egui::Key::Z, false)];
+    let mut pending_input = vec![crate::keymap::press_of(crate::keymap::Action::Undo)];
     run_frame(&mut doc, &mut parser, 1.5, vec![], &mut pending_input);
 
     assert!(pending_input.is_empty(), "the queue should be drained once used");

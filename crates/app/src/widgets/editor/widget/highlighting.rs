@@ -13,13 +13,14 @@ use crate::widgets::editor::text_area;
 use crate::widgets::editor::text_area::HighlightSpan;
 
 #[derive(Clone, PartialEq)]
-struct HighlightSpansKey {
-    revision: u64,
+pub(super) struct HighlightSpansKey {
+    pub(super) revision: u64,
     /// Which slice of the document these spans cover — see
     /// `highlight_window`. Part of the key because scrolling into
     /// un-highlighted text changes the answer without changing the text.
-    byte_range: Range<usize>,
-    dark_mode: bool,
+    pub(super) byte_range: Range<usize>,
+    pub(super) dark_mode: bool,
+    pub(super) with_punctuation: bool,
 }
 
 #[derive(Clone)]
@@ -40,17 +41,10 @@ pub(super) fn highlight_spans_for(
     ui: &egui::Ui,
     widget_id: egui::Id,
     parser: Option<&IncrementalParser>,
-    revision: u64,
     source: &str,
-    byte_range: Range<usize>,
-    dark_mode: bool,
+    key: HighlightSpansKey,
 ) -> Arc<Vec<HighlightSpan>> {
     let cache_id = egui::Id::new(("widget_highlight_spans", widget_id));
-    let key = HighlightSpansKey {
-        revision,
-        byte_range: byte_range.clone(),
-        dark_mode,
-    };
 
     if let Some(cached) = ui.ctx().data(|d| d.get_temp::<CachedHighlightSpans>(cache_id))
         && cached.key == key
@@ -58,7 +52,7 @@ pub(super) fn highlight_spans_for(
         return cached.spans;
     }
 
-    let spans = Arc::new(compute_highlight_spans(parser, source, byte_range, dark_mode));
+    let spans = Arc::new(compute_highlight_spans(parser, source, &key));
     ui.ctx().data_mut(|d| {
         d.insert_temp(
             cache_id,
@@ -82,17 +76,16 @@ pub(super) fn highlight_spans_for(
 fn compute_highlight_spans(
     parser: Option<&IncrementalParser>,
     source: &str,
-    byte_range: Range<usize>,
-    dark_mode: bool,
+    key: &HighlightSpansKey,
 ) -> Vec<HighlightSpan> {
     let Some((tree, language)) = parser.and_then(|p| p.tree().map(|t| (t, p.language()))) else {
         return Vec::new();
     };
-    syntax::highlight_spans_in(tree, source, language, byte_range)
+    syntax::highlight_spans_in(tree, source, language, key.byte_range.clone(), key.with_punctuation)
         .into_iter()
         .map(|(range, scope)| HighlightSpan {
             range,
-            color: theme::color_for_scope(scope, dark_mode),
+            color: theme::color_for_scope(scope, key.dark_mode),
         })
         .collect()
 }

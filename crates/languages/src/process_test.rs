@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use super::*;
 
 /// A program that is `body` run by `sh`, in a fresh directory.
-fn script(body: &str) -> (tempfile::TempDir, ProcessCommand) {
+pub(super) fn script(body: &str) -> (tempfile::TempDir, ProcessCommand) {
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("ext.sh");
     std::fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();

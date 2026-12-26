@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use fg_i18n::t;
 
+use super::command_palette::Command;
+use crate::keymap::{self, Action};
 use crate::style::icons;
 
 /// What the user asked for on the welcome screen, for the caller (which
@@ -85,16 +87,20 @@ const MAX_RECENT: usize = 5;
 /// advertised and then ignored.
 fn shortcut_hints(project_open: bool) -> String {
     let strings = t();
+    let hint = |action: Action, what: &str| {
+        let keys = keymap::shown(action);
+        (!keys.is_empty()).then(|| format!("{keys}: {what}"))
+    };
     if project_open {
-        format!(
-            "{}  ·  {}  ·  {}  ·  {}",
-            strings.welcome.hint_go_to_file,
-            strings.welcome.hint_recent_files,
-            strings.welcome.hint_command_palette,
-            strings.welcome.hint_terminal,
-        )
+        let hints = [
+            hint(Command::GoToFile.into(), strings.welcome.hint_go_to_file),
+            hint(Command::RecentFiles.into(), strings.welcome.hint_recent_files),
+            hint(Action::CommandPalette, strings.welcome.hint_command_palette),
+            hint(Command::ToggleTerminal.into(), strings.welcome.hint_terminal),
+        ];
+        hints.into_iter().flatten().collect::<Vec<_>>().join("  ·  ")
     } else {
-        strings.welcome.hint_command_palette.to_string()
+        hint(Action::CommandPalette, strings.welcome.hint_command_palette).unwrap_or_default()
     }
 }
 

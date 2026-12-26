@@ -85,6 +85,22 @@ fn the_disabled_list_survives_a_save_and_restore() {
 }
 
 #[test]
+fn the_address_of_the_index_survives_a_save_and_restore() {
+    let mut storage = FakeStorage::default();
+    storage.0.insert("extension_index".to_string(), "https://example.org/index.json".to_string());
+    let mut restored = state(&[]);
+    restored.restore_index_address(Some(&storage));
+
+    let mut saved = FakeStorage::default();
+    restored.persist_index_address(&mut saved);
+    assert_eq!(saved.0, storage.0);
+    // There is none to begin with.
+    let mut saved = FakeStorage::default();
+    state(&[]).persist_index_address(&mut saved);
+    assert_eq!(saved.0["extension_index"], "");
+}
+
+#[test]
 fn toggling_flips_one_extension_and_never_duplicates_it() {
     let mut state = state(&[]);
     state.set_enabled("spring", false);

@@ -45,6 +45,7 @@ pub struct Strings {
     pub project_settings: ProjectSettings,
     pub dock: Dock,
     pub extensions: Extensions,
+    pub keyboard: Keyboard,
 }
 
 /// Extensions > Manage Extensions… (`panels::extensions`).
@@ -77,6 +78,14 @@ pub struct Extensions {
     /// The body of the uninstall confirmation; its heading names the extension.
     pub uninstall_body: &'static str,
     pub restart_now: &'static str,
+    /// The address of an index of extensions, and what it offers.
+    pub index: &'static str,
+    pub index_hint: &'static str,
+    pub load_index: &'static str,
+    pub available: &'static str,
+    pub update: &'static str,
+    pub install: &'static str,
+    pub trust_index: &'static str,
 }
 
 /// The bottom dock's own tab strip (`panels::bottom_dock`). Deliberately
@@ -164,6 +173,7 @@ pub struct Menu {
     /// Settings > Accessibility… — the low-vision settings dialog
     /// (`panels::menu_bar::show_accessibility_settings`).
     pub accessibility: &'static str,
+    pub keyboard_shortcuts: &'static str,
     pub language_servers: &'static str,
     pub external_tools: &'static str,
 
@@ -217,6 +227,10 @@ pub struct Menu {
     pub indentation_guides: &'static str,
     pub sticky_scroll: &'static str,
     pub sticky_scroll_hint: &'static str,
+    pub minimap: &'static str,
+    pub minimap_hint: &'static str,
+    pub color_punctuation: &'static str,
+    pub color_punctuation_hint: &'static str,
     pub blinking_cursor: &'static str,
     pub editor_outline: &'static str,
     pub editor_outline_hint: &'static str,
@@ -269,7 +283,7 @@ pub struct About {
     /// The shortcut reference lines, in display order. A fixed-size array
     /// rather than a slice so a language that forgets a line fails to
     /// compile instead of silently showing a shorter list.
-    pub shortcuts: [&'static str; 28],
+    pub shortcuts: [&'static str; 7],
 }
 
 /// The project tree and its toolbar.
@@ -326,6 +340,8 @@ pub struct Tabs {
     pub empty_pane: &'static str,
     /// View-menu items for the split editor (`PLAN.md` Track 11).
     pub split_editor: &'static str,
+    pub move_to_window: &'static str,
+    pub move_to_main_window: &'static str,
     pub unsplit_editor: &'static str,
 }
 
@@ -380,6 +396,9 @@ pub struct Lsp {
     pub memory_limit: &'static str,
     pub no_memory_limit: &'static str,
     pub memory_limit_hint: &'static str,
+    pub cores: &'static str,
+    pub all_cores: &'static str,
+    pub cores_hint: &'static str,
     /// Hover on the runtime home label — why it exists and what blank means.
     pub detect: &'static str,
     pub detect_hint: &'static str,
@@ -499,9 +518,51 @@ pub struct Palettes {
     pub go_to_file: &'static str,
     pub go_to_recent_file: &'static str,
     pub http_routes: &'static str,
+    /// What a project's framework puts together, and its parts.
+    pub component_map: &'static str,
+    pub no_components: &'static str,
+    pub component_from_elsewhere: &'static str,
+    pub open_source: &'static str,
     pub new_terminal: &'static str,
     pub scanning_project: &'static str,
     pub no_terminal_session: &'static str,
+}
+
+/// Settings > Keyboard Shortcuts…, and the names of the commands that no menu
+/// has.
+pub struct Keyboard {
+    pub heading: &'static str,
+    pub help: &'static str,
+    pub filter_hint: &'static str,
+    pub press_keys: &'static str,
+    pub add: &'static str,
+    pub change: &'static str,
+    pub remove: &'static str,
+    pub reset: &'static str,
+    pub reset_all: &'static str,
+    /// Why a key pressed for a command does not do.
+    pub needs_ctrl_or_alt: &'static str,
+    pub taken: &'static str,
+    pub command_palette: &'static str,
+    pub move_lines_up: &'static str,
+    pub move_lines_down: &'static str,
+    pub duplicate_line_up: &'static str,
+    pub duplicate_line_down: &'static str,
+    pub join_lines: &'static str,
+    pub generate_accessors: &'static str,
+    pub select_next_occurrence: &'static str,
+    pub select_next_occurrence_matching_case: &'static str,
+    pub expand_selection: &'static str,
+    pub shrink_selection: &'static str,
+    pub complete: &'static str,
+    pub parameter_info: &'static str,
+    pub quick_fix: &'static str,
+    pub go_to_definition: &'static str,
+    pub peek_definition: &'static str,
+    pub find_references: &'static str,
+    pub rename_symbol: &'static str,
+    pub previous_diagnostic: &'static str,
+    pub toggle_breakpoint: &'static str,
 }
 
 /// The editor's right-click context menu.

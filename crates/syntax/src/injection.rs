@@ -6,21 +6,21 @@
 //! own, with the other grammar over just that range, and highlighted with the
 //! other language's query.
 //!
-//! The embedded parse is not incremental: it is redone for every embedded
-//! range that overlaps what is being painted whose text changed (`parse_embedded`
-//! remembers the rest). Only ranges in view are parsed, and an embedded script is
-//! small next to the file around it.
+//! Only ranges in view are parsed. `embedded_parse` remembers the trees, and makes
+//! that of an edited range from the one before the edit.
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Mutex, OnceLock};
 
 use fg_core::Language;
-use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator, Tree};
+use tree_sitter::{Query, QueryCursor, StreamingIterator, Tree};
 
 use crate::grammars::{injection_query_source, installed_language, ts_language};
 use crate::providers::providers;
 use crate::highlight::{Scope, host_spans};
+
+mod embedded_parse;
 
 /// How deep embedded languages may nest. A language that injects itself would
 /// otherwise never finish.
@@ -88,58 +88,13 @@ fn language_called(name: &str) -> Option<Language> {
         .or_else(|| installed_language(&format!("{name}script")))
 }
 
-/// How many embedded parses are kept. Most files embed a handful of ranges, but
-/// each paragraph of a Markdown one is a range: the cache has to hold those of a
-/// few screens, and is cleared when full.
-const PARSE_CACHE_LIMIT: usize = 512;
-
-/// What makes two parses of an embedded range the same tree: the language, where
-/// the range sits (bytes and rows, since a fold reads the row) and its text.
-type ParseKey = (Language, usize, usize, (usize, usize), (usize, usize), u64);
-
-/// `source` parsed as `embedded`, looking at nothing but `range`. Remembered by
-/// the range's text, so a caret move or a scroll, which change nothing in it,
-/// parse nothing: bracket matching and sticky scroll ask on every frame.
-fn parse_embedded(source: &str, range: tree_sitter::Range, embedded: Language) -> Option<Tree> {
-    use std::hash::{Hash, Hasher};
-
-    static CACHE: OnceLock<Mutex<HashMap<ParseKey, Tree>>> = OnceLock::new();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    source.get(range.start_byte..range.end_byte)?.hash(&mut hasher);
-    let key = (
-        embedded,
-        range.start_byte,
-        range.end_byte,
-        (range.start_point.row, range.start_point.column),
-        (range.end_point.row, range.end_point.column),
-        hasher.finish(),
-    );
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(tree) = cache.lock().expect("embedded parse cache lock").get(&key) {
-        return Some(tree.clone());
-    }
-
-    let ts = ts_language(embedded)?;
-    let mut parser = Parser::new();
-    parser.set_language(&ts).ok()?;
-    parser.set_included_ranges(&[range]).ok()?;
-    let tree = parser.parse(source, None)?;
-    let mut cache = cache.lock().expect("embedded parse cache lock");
-    if cache.len() >= PARSE_CACHE_LIMIT {
-        cache.clear();
-    }
-    cache.insert(key, tree.clone());
-    Some(tree)
-}
-
 /// The parse of every embedded range of `source` inside `byte_range`, with the
 /// language it was parsed as. What folding, sticky scroll and bracket matching
 /// ask through, since the host tree sees an embedded script as one opaque node.
-/// Not incremental, like the highlighting parse: callers cache by content.
 pub(crate) fn embedded_trees(tree: &Tree, source: &str, language: Language, byte_range: Range<usize>) -> Vec<(Tree, Language)> {
     embedded_ranges(tree, source, language, byte_range)
         .into_iter()
-        .filter_map(|(range, embedded)| Some((parse_embedded(source, range, embedded)?, embedded)))
+        .filter_map(|(range, embedded)| Some((embedded_parse::parse(source, range, embedded)?, embedded)))
         .collect()
 }
 
@@ -151,16 +106,17 @@ pub(crate) fn with_embedded(
     source: &str,
     language: Language,
     byte_range: Range<usize>,
+    with_punctuation: bool,
     depth: usize,
 ) -> Vec<(Range<usize>, Scope)> {
     if depth >= MAX_DEPTH {
         return spans;
     }
     for (range, embedded) in embedded_ranges(tree, source, language, byte_range.clone()) {
-        let Some(embedded_tree) = parse_embedded(source, range, embedded) else { continue };
+        let Some(embedded_tree) = embedded_parse::parse(source, range, embedded) else { continue };
         let content = range.start_byte..range.end_byte;
         let visible = content.start.max(byte_range.start)..content.end.min(byte_range.end);
-        let inner = host_spans(&embedded_tree, source, embedded, visible, depth + 1);
+        let inner = host_spans(&embedded_tree, source, embedded, visible, with_punctuation, depth + 1);
         spans.retain(|(span, _)| !(content.start <= span.start && span.end <= content.end));
         spans.extend(inner);
     }

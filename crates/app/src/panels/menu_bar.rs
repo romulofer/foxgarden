@@ -11,9 +11,11 @@ use fg_i18n::{msg, t};
 use syntax::IncrementalParser;
 
 use super::bottom_dock::BottomDock;
+use super::command_palette::Command;
 use super::side_panel::SidePanelState;
 use super::tabs;
 use crate::auto_save::AutoSaveSettings;
+use crate::keymap;
 use crate::style::fonts::EditorFont;
 use crate::style::indent::IndentSettings;
 use crate::style::view::ViewSettings;
@@ -89,6 +91,9 @@ pub struct MenuBarOutcome {
     /// File > New Project… — opens `panels::new_project`'s wizard
     /// (`PLAN.md` Track 29 Phase 3).
     pub open_new_project_wizard_request: bool,
+    /// Settings > Keyboard Shortcuts….
+    pub keyboard_shortcuts_request: bool,
+    pub component_map_request: bool,
     /// Settings > External Tools… — opens `static_analysis::
     /// StaticAnalysisState`'s dialog, which lives on `FoxGardenApp` rather
     /// than `MenuBarState`, same "the feature's own state, not menu_bar's"
@@ -279,7 +284,7 @@ pub fn show(
             } else {
                 ("▶", t().menu.expand_side_panel)
             };
-            if ui.button(icon).on_hover_text(hover).clicked() {
+            if ui.button(icon).on_hover_text(keymap::hint(hover, Command::ToggleSidePanel)).clicked() {
                 *side_panel_visible = !*side_panel_visible;
             }
         });
@@ -315,7 +320,7 @@ fn show_file_menu(
     outcome: &mut MenuBarOutcome,
 ) {
     if ui
-        .add(egui::Button::new(t().menu.new_file).shortcut_text("Ctrl+N"))
+        .add(keymap::menu_button(t().menu.new_file, Command::NewFile))
         .clicked()
     {
         if let Some(root) = state.project.as_ref().map(|p| p.root.clone()) {
@@ -324,13 +329,13 @@ fn show_file_menu(
         ui.close();
     }
     if ui
-        .add_enabled(!menu.folder_picker.is_open(), egui::Button::new(t().menu.open_folder))
+        .add_enabled(!menu.folder_picker.is_open(), keymap::menu_button(t().menu.open_folder, Command::OpenFolder))
         .clicked()
     {
         menu.folder_picker.open(state.project.as_ref().map(|p| p.root.clone()));
         ui.close();
     }
-    if ui.button(t().menu.new_project).clicked() {
+    if ui.add(keymap::menu_button(t().menu.new_project, Command::NewProject)).clicked() {
         outcome.open_new_project_wizard_request = true;
         ui.close();
     }
@@ -338,7 +343,7 @@ fn show_file_menu(
     if ui
         .add_enabled(
             state.active_tab.is_some(),
-            egui::Button::new(t().common.save).shortcut_text("Ctrl+S"),
+            keymap::menu_button(t().common.save, Command::Save),
         )
         .clicked()
     {
@@ -349,7 +354,7 @@ fn show_file_menu(
     if ui
         .add_enabled(
             any_dirty,
-            egui::Button::new(t().tabs.save_all).shortcut_text("Ctrl+Shift+S"),
+            keymap::menu_button(t().tabs.save_all, Command::SaveAll),
         )
         .clicked()
     {
@@ -357,7 +362,7 @@ fn show_file_menu(
         ui.close();
     }
     if ui
-        .add_enabled(state.active_tab.is_some(), egui::Button::new(t().menu.close_tab))
+        .add_enabled(state.active_tab.is_some(), keymap::menu_button(t().menu.close_tab, Command::CloseTab))
         .clicked()
     {
         if let Some(active) = state.active_tab {
@@ -368,7 +373,7 @@ fn show_file_menu(
     if ui
         .add_enabled(
             !state.closed_tabs.is_empty(),
-            egui::Button::new(t().menu.reopen_closed_tab).shortcut_text("Ctrl+Shift+T"),
+            keymap::menu_button(t().menu.reopen_closed_tab, Command::ReopenClosedTab),
         )
         .clicked()
     {

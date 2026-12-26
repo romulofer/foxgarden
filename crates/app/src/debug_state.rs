@@ -435,7 +435,7 @@ impl DebugState {
         }
         let relay = DebugRelay::listen().map_err(|error| format!("could not listen for the program to debug: {error}"))?;
         let phase = if is_in_server {
-            lsp.start_to_debug(&adapter.language_id, root);
+            lsp.start_to_debug(&adapter.language_id, root, file.as_deref());
             Phase::AwaitingServer { since: Instant::now() }
         } else if matches!(adapter.start, DebugAdapterStart::Server { .. }) {
             Phase::AwaitingProgram

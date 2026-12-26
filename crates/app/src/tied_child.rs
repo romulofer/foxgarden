@@ -22,16 +22,30 @@
 //! kills the groups still there. It is all there is on macOS, which has no
 //! `PR_SET_PDEATHSIG`; on Linux it ends what the children started.
 //!
+//! A child may be held to a number of processor cores (`spawn_tied_on`), and what
+//! it starts with it: by its affinity, which they inherit. macOS has nothing of the
+//! kind.
+//!
 //! Terminal shells need none of this: each leads its own session on a pty
 //! whose master only FoxGarden holds, so the kernel hangs it up when that
 //! closes.
 
+#[cfg(any(target_os = "linux", windows))]
+mod cores;
 #[cfg(unix)]
 mod reaper;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+pub use windows::processes_of;
 
 use std::io;
 use std::ops::{Deref, DerefMut};
 use std::process::{Child, Command, ExitStatus};
+
+/// Whether `spawn_tied_on` can hold a child to some of the cores on this system.
+pub const LIMITS_CORES: bool = cfg!(any(target_os = "linux", windows));
 
 /// A child started by `spawn_tied`. It is used as a `Child`; `kill_tree`
 /// ends the processes it started as well.
@@ -132,19 +146,32 @@ impl DerefMut for TiedChild {
 
 /// Spawns `command` so that the child and what it starts are killed when
 /// FoxGarden exits for any reason, and so that `TiedChild::kill_tree` ends them.
-pub fn spawn_tied(mut command: Command) -> io::Result<TiedChild> {
+pub fn spawn_tied(command: Command) -> io::Result<TiedChild> {
+    spawn_tied_on(command, 0)
+}
+
+/// The same for a child that may use no more than `cores` processor cores with all
+/// it starts; 0 for all there are (`LIMITS_CORES`).
+pub fn spawn_tied_on(mut command: Command, cores: u32) -> io::Result<TiedChild> {
+    #[cfg(any(target_os = "linux", windows))]
+    let cores = cores::for_child(cores);
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let _ = cores;
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
     #[cfg(target_os = "linux")]
-    let child = linux::spawn(command)?;
+    let child = linux::spawn(command, cores)?;
     #[cfg(not(target_os = "linux"))]
     let child = command.spawn()?;
 
     #[cfg(windows)]
     {
+        if !cores.is_empty() {
+            windows::keep_on(&child, &cores);
+        }
         let job = windows::Job::holding(&child);
         Ok(TiedChild { child, job })
     }
@@ -170,10 +197,11 @@ mod linux {
     /// thread could not be started.
     static SPAWNER: OnceLock<Option<Sender<Request>>> = OnceLock::new();
 
-    pub fn spawn(mut command: Command) -> io::Result<Child> {
+    pub fn spawn(mut command: Command, cores: Vec<usize>) -> io::Result<Child> {
         let parent = std::process::id();
+        let cores = (!cores.is_empty()).then(|| super::cores::set_of(&cores));
         // SAFETY: the hook runs between fork and exec, so it may only make
-        // async-signal-safe calls: two raw syscalls, and errors built from
+        // async-signal-safe calls: raw syscalls, and errors built from
         // an errno, which allocate nothing.
         unsafe {
             command.pre_exec(move || {
@@ -184,6 +212,10 @@ mod linux {
                 // fire, so do not start at all.
                 if libc::getppid() as u32 != parent {
                     return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                }
+                // A child that is refused them runs on all, rather than not at all.
+                if let Some(cores) = &cores {
+                    libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), cores);
                 }
                 Ok(())
             });
@@ -214,74 +246,6 @@ mod linux {
             })
             .ok()?;
         Some(tx)
-    }
-}
-
-#[cfg(windows)]
-mod windows {
-    use std::os::windows::io::AsRawHandle;
-    use std::process::Child;
-
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
-        TerminateJobObject,
-    };
-
-    /// An unnamed Job Object that kills its processes when its last handle
-    /// closes: when this is dropped, or when FoxGarden exits.
-    #[derive(Debug)]
-    pub struct Job(HANDLE);
-
-    // SAFETY: a job handle is a kernel object handle, usable from any thread.
-    unsafe impl Send for Job {}
-    unsafe impl Sync for Job {}
-
-    impl Job {
-        /// A job holding `child`, whose own children then join it as they
-        /// start. A child that starts one before this assigns it leaves that
-        /// one out; FoxGarden's children do not start any that early. `None`
-        /// when the system refuses the job (the child then runs untied).
-        pub fn holding(child: &Child) -> Option<Self> {
-            // SAFETY: plain Win32 calls on a handle owned by `job` and the
-            // child's process handle, which `child` keeps open.
-            unsafe {
-                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-                if handle.is_null() {
-                    return None;
-                }
-                let job = Job(handle);
-                let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-                let set = SetInformationJobObject(
-                    job.0,
-                    JobObjectExtendedLimitInformation,
-                    (&raw const limits).cast(),
-                    size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-                );
-                if set == 0 || AssignProcessToJobObject(job.0, child.as_raw_handle() as HANDLE) == 0 {
-                    return None;
-                }
-                Some(job)
-            }
-        }
-
-        pub fn terminate(&self) {
-            // SAFETY: `self.0` is a live job handle.
-            unsafe {
-                TerminateJobObject(self.0, 1);
-            }
-        }
-    }
-
-    impl Drop for Job {
-        fn drop(&mut self) {
-            // SAFETY: `self.0` is a live job handle, closed once.
-            unsafe {
-                CloseHandle(self.0);
-            }
-        }
     }
 }
 

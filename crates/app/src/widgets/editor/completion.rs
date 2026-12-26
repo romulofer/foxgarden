@@ -3,6 +3,7 @@
 //! end at one popup instead of drifting into subtly different UIs.
 
 mod accepting;
+mod extension_items;
 mod popup;
 mod ranking;
 mod server_items;
@@ -163,6 +164,8 @@ pub struct CompletionState {
     /// once a frame by `poll_lsp`, same non-blocking `try_recv` shape every
     /// other background op in this app already uses.
     pending_lsp: Option<Receiver<Result<serde_json::Value, ResponseError>>>,
+    /// Whether that is an extension's answer, which waits for no server.
+    asks_extension: bool,
     /// Where the caret was when the server was last asked, or would have been.
     pending_at: usize,
     /// How far the server was when last asked, or has fallen back to since: a
@@ -198,6 +201,7 @@ impl CompletionState {
             lsp_incomplete: false,
             selected: 0,
             pending_lsp: None,
+            asks_extension: false,
             pending_at: anchor_byte,
             asked_of: None,
             language: None,
@@ -293,12 +297,18 @@ impl CompletionState {
     }
 
     /// Asks `doc`'s server for the word ending at `cursor_byte`. One that is
-    /// not ready is asked by `follow_server` once it is.
+    /// not ready is asked by `follow_server` once it is. Where there is none, an
+    /// extension may have completions of its own.
     pub(super) fn ask_server(&mut self, doc: &mut Document, lsp: &mut LspState, cursor_byte: usize, trigger: CompletionTrigger) {
         self.asked_of = Some(lsp.completion_server(doc));
         self.language = doc.language;
         self.pending_at = cursor_byte;
         self.pending_lsp = lsp.request_completion(doc, cursor_byte, trigger);
+        self.asks_extension = false;
+        if self.pending_lsp.is_none() && self.asked_of == Some(CompletionServer::Absent) {
+            self.pending_lsp = extension_items::ask(doc, cursor_byte, lsp.waker());
+            self.asks_extension = self.pending_lsp.is_some();
+        }
     }
 
     /// Leaves `doc`'s server unasked until something is typed after the
@@ -318,7 +328,7 @@ impl CompletionState {
         let server = lsp.completion_server(doc);
         let asked_of = asked_of.min(server);
         self.asked_of = Some(asked_of);
-        if server < CompletionServer::Importing {
+        if server < CompletionServer::Importing && !self.asks_extension {
             // Whatever was asked went with the server that was running.
             self.pending_lsp = None;
         } else if self.pending_lsp.is_some() || cursor_byte < self.anchor_byte {

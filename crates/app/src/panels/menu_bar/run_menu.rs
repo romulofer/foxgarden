@@ -5,6 +5,8 @@ use fg_extension::DebugAdapterContribution;
 use fg_i18n::{msg, t};
 
 use super::MenuBarOutcome;
+use crate::keymap::{self, Action};
+use crate::panels::command_palette::Command;
 use crate::panels::{exception_filters, run_configs};
 
 /// The Run menu's list of run configurations, where there is more than one: the
@@ -118,7 +120,7 @@ pub(super) fn show_run_menu(
             } else {
                 t().menu.run_project
             })
-            .shortcut_text("Ctrl+F5"),
+            .shortcut_text(keymap::shown(Command::RunProject)),
         )
         .clicked()
     {
@@ -126,7 +128,7 @@ pub(super) fn show_run_menu(
         ui.close();
     }
     let has_file = state.project.is_some() && state.active_tab.is_some();
-    if ui.add_enabled(has_file && !any_running, egui::Button::new(t().tabs.run_file)).clicked() {
+    if ui.add_enabled(has_file && !any_running, keymap::menu_button(t().tabs.run_file, Command::RunFile)).clicked() {
         outcome.run_file_request = true;
         ui.close();
     }
@@ -198,9 +200,9 @@ pub(super) fn show_run_menu(
         .add_enabled(
             state.project.is_some() && (debug_running || !other_running),
             if debug_running {
-                egui::Button::new(t().common.stop).shortcut_text("Shift+F5")
+                keymap::menu_button(t().common.stop, Action::Stop)
             } else {
-                egui::Button::new(t().menu.debug_project).shortcut_text("F5")
+                keymap::menu_button(t().menu.debug_project, Command::DebugProject)
             },
         )
         .clicked()

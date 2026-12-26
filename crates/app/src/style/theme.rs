@@ -412,6 +412,8 @@ pub fn color_for_scope(scope: Scope, dark_mode: bool) -> Color32 {
             // comment" while standing out as more structured/significant
             // than a plain one.
             Scope::DocComment => Color32::from_rgb(109, 145, 120),
+            // Paler than the text, so what is between them stands out.
+            Scope::Punctuation => Color32::from_rgb(140, 148, 162),
         }
     } else {
         match scope {
@@ -427,6 +429,7 @@ pub fn color_for_scope(scope: Scope, dark_mode: bool) -> Color32 {
             Scope::Operator => Color32::from_rgb(95, 110, 125),
             Scope::Label => Color32::from_rgb(150, 110, 20),
             Scope::DocComment => Color32::from_rgb(70, 115, 75),
+            Scope::Punctuation => Color32::from_rgb(115, 120, 130),
         }
     }
 }
