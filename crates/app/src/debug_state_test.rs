@@ -89,7 +89,8 @@ const LAZY: u64 = 1_000;
 /// the frame it was evaluated in, `bad` to an error, and after `endless()`
 /// nothing is answered any more. `completions` may come next. A step over a
 /// line ends 100 lines further up. It stops for an exception where the first of
-/// `frames` is `thrown`.
+/// `frames` is `thrown`. The program ends once it is continued, except where
+/// that frame `runs_on`.
 fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -142,6 +143,7 @@ fn agreeable_adapter(frames: Value) -> (u16, Receiver<(String, Value)>) {
                         }
                         send(json!({ "seq": 3, "type": "event", "event": "stopped", "body": { "threadId": 7, "reason": "step" } }))
                     }
+                    "continue" if frames[0]["runs_on"] == true => true,
                     "configurationDone" | "continue" => send(json!({ "seq": 3, "type": "event", "event": "terminated" })),
                     _ => true,
                 };

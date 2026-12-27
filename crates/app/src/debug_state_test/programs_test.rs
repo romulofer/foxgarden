@@ -9,7 +9,7 @@ fn of_the_programs_a_run_starts_one_that_paused_is_shown_and_then_the_next() {
     let run = state.run.as_mut().unwrap();
     run.adapter = test_support::languages().debug_adapter_of("python").unwrap().clone();
     run.adapter_address = None;
-    let frames = json!([{ "id": 1, "name": "double", "line": 6, "source": { "name": "pool.py", "path": "/p/pool.py" } }]);
+    let frames = json!([{ "id": 1, "name": "double", "line": 6, "runs_on": true, "source": { "name": "pool.py", "path": "/p/pool.py" } }]);
     let adapters = ["one", "two"].map(|name| (name, agreeable_adapter(frames.clone())));
     for (name, (port, _)) in &adapters {
         state.open_child(None, json!({ "name": name, "connect": { "host": "127.0.0.1", "port": port } }));

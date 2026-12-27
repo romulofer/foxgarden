@@ -1,0 +1,3 @@
+# The same text on every system: files are compiled into the program, and tests
+# count their bytes.
+* text=auto eol=lf

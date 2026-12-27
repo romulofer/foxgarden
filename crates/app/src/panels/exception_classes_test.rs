@@ -77,7 +77,9 @@ fn a_language_read_for_no_other_reason_has_its_types_read_for_the_names() {
     test_support::write_file(dir.path(), "orders.py", "class Missing(LookupError): ...\n");
     test_support::write_file(dir.path(), "net.py", "class KeyErrors(Exception): ...\n");
     // An interpreter that cannot be started, so that no library is there.
-    test_support::write_file(dir.path(), ".venv/bin/python", "");
+    for python in [".venv/bin/python", ".venv/Scripts/python.exe"] {
+        test_support::write_file(dir.path(), python, "");
+    }
     let project = Project::open(dir.path().to_path_buf()).unwrap();
     let python = Language::new("python");
     let mut known = ConfigPropertiesState::default();

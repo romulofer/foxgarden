@@ -104,7 +104,7 @@ fn cached_scan_reuses_a_file_whose_mtime_is_unchanged() {
         "class Foo {\n    @PostMapping(\"/y\")\n    public void other() {}\n}\n",
     )
     .unwrap();
-    std::fs::File::open(&path).unwrap().set_modified(cached_mtime).unwrap();
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(cached_mtime).unwrap();
 
     let second = scan_tree(&project.tree, &mut cache);
     assert_eq!(
@@ -138,7 +138,7 @@ fn cached_scan_rereads_a_file_whose_mtime_changed() {
         "class Foo {\n    @PostMapping(\"/y\")\n    public void other() {}\n}\n",
     )
     .unwrap();
-    std::fs::File::open(&path).unwrap().set_modified(bumped).unwrap();
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(bumped).unwrap();
 
     let second = scan_tree(&project.tree, &mut cache);
     assert_eq!(second[0].1.handler, "other");

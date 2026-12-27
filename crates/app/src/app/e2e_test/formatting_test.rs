@@ -13,7 +13,7 @@ fn project() -> E2e {
 
 fn project_of(source: &str) -> E2e {
     use std::os::unix::fs::PermissionsExt;
-    let script = "#!/bin/sh\n[ \"$1\" = --stdin-filepath ] || exit 1\nsed -e '1{/^\\/\\/ formatted/d}' -e 's/^  *return/    return/' | sed -e '1i // formatted'\n";
+    let script = "#!/bin/sh\n[ \"$1\" = --stdin-filepath ] || exit 1\necho '// formatted'\nsed -e '/^\\/\\/ formatted/d' -e 's/^  *return/    return/'\n";
     let app = E2e::launch(&[("app.js", source), (".prettierrc", "{}"), ("node_modules/.bin/prettier", script)]);
     let program = app.path("node_modules/.bin/prettier");
     std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755)).unwrap();
