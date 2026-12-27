@@ -19,7 +19,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # Not `ubuntu-latest`: the binary needs the glibc it was built with, or
+          # a later one, and should start on Ubuntu 24.04 and Mint 22.
+          - os: ubuntu-24.04
             asset_name: foxgarden-linux-x86_64
             binary_path: foxgarden/target/release/foxgarden
           - os: windows-latest
@@ -73,7 +75,7 @@ jobs:
       # own OS-native windowing/file-dialog APIs already present on the
       # runner image.
       - name: Install Linux build dependencies
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
