@@ -496,7 +496,9 @@ pub const PT_BR: Strings = Strings {
         condition_hint: "pausa só quando for verdadeira; vazio: pausa sempre",
         hit_count_hint: "pausa só na n-ésima vez; vazio: pausa sempre",
         log_message_hint: "imprime sem pausar, ex.: i vale {i}",
-        needs_server: "Depurar precisa do servidor de linguagem do Java. Instale-o ou ative-o em Configurações > Servidores de Linguagem…",
+        needs_server: "Depurar precisa do servidor de linguagem do Java, que não está instalado. Instale-o em Configurações > Servidores de Linguagem…",
+        server_is_off: "Depurar precisa do servidor de linguagem do Java, mas os servidores de linguagem estão desligados. Ligue-os em Configurações > Servidores de Linguagem…",
+        server_failed: "Depurar precisa do servidor de linguagem do Java, que não iniciou ou parou. Verifique-o em Configurações > Servidores de Linguagem…",
         only_variables: "Aqui só variáveis e suas propriedades têm valor, como order.id.",
     },
     runtimes: Runtimes {

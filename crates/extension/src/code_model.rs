@@ -294,6 +294,46 @@ pub enum ImportableKind {
     Function,
 }
 
+/// An `import` of a file (`Extension::written_imports`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenImport {
+    /// The package, type or member it names, in full. Of a whole package or type
+    /// that one, without the `*`.
+    pub path: String,
+    /// Where `path` is written, in bytes.
+    pub range: std::ops::Range<usize>,
+    pub is_whole: bool,
+    pub kind: ImportKind,
+    /// What makes it import the other kind of thing: a type rather than a
+    /// member, or the other way round. `None` where nothing tells them apart.
+    pub switch: Option<crate::SaveEdit>,
+}
+
+/// What an `import` may name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportKind {
+    /// A type.
+    Type,
+    /// What a type has without a value of it (Java's `import static`).
+    StaticMember,
+    /// Either, or what a file declares outside of any type.
+    Any,
+}
+
+/// A name written alone where a type around it has no value, so that it cannot
+/// be a member of one (`Extension::uses_in_static_code`): what Java's `static`
+/// methods name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaticUse {
+    pub range: std::ops::Range<usize>,
+    /// It is called, so a method is meant, else a field.
+    pub is_called: bool,
+    /// The types around it, the innermost first, as `Extension::type_members`
+    /// knows them, each with whether there is a value of it there. The first
+    /// that has a member of the name is the one meant.
+    pub around: Vec<(String, bool)>,
+}
+
 /// A type that a file names (`Extension::types_in_use`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeInUse {

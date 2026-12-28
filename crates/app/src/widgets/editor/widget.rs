@@ -57,7 +57,7 @@ pub(in crate::widgets::editor) use navigation::editor_id;
 use navigation::editor_id_salt;
 pub use navigation::{focus, focused_pane, jump_to, select_range};
 pub(in crate::widgets::editor) use signatures::types_inherited;
-pub(in crate::widgets::editor) use type_lookup::{ParsedFile, read_and_parse};
+pub(in crate::widgets::editor) use type_lookup::{ParsedFile, StaticMember, TypesByName, read_and_parse};
 
 use completing::{
     follow_popup, import_typed_annotation, open_completion_on_request, open_for_abbreviation, open_for_annotation,
@@ -418,7 +418,9 @@ pub fn show(
     }
     let hidden = folding::hidden_ranges(&doc.buffer, &folds, &doc.folded_lines);
 
-    let gutters = Gutters::measure(ui, widget_id, doc, parser, &old_text, lsp, folds, has_folds, editor_font, font_size);
+    // The quick fixes of a wrong import need no server.
+    let is_checked_here = !doc.read_only && doc.language.is_some_and(|language| config_properties.type_library.has_types_of(language));
+    let gutters = Gutters::measure(ui, widget_id, doc, parser, &old_text, lsp, is_checked_here, folds, has_folds, editor_font, font_size);
     let gutter_width = gutters.gutter_width;
 
     // `text_area` shapes with real per-token colors (`HighlightSpan`) instead

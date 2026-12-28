@@ -69,17 +69,17 @@ fn a_server_is_started_to_debug_without_a_file_of_its_language() {
     let mut state = LspState::default();
     let sync = |state: &mut LspState, project: &Path| state.sync(&settings, Some(project), &mut [], &registry, &noop_waker());
 
-    assert!(state.debug_server("fakelang") == DebugServer::Absent, "nothing is known before the first sync");
+    assert!(state.debug_server("fakelang") == DebugServer::Absent(Missing::NotInstalled), "nothing is known before the first sync");
     assert!(sync(&mut state, dir.path()).is_empty());
     assert!(state.debug_server("fakelang") == DebugServer::Stopped, "not needed, but it could run");
-    assert!(state.debug_server("otherlang") == DebugServer::Absent);
+    assert!(state.debug_server("otherlang") == DebugServer::Absent(Missing::NotInstalled));
 
     state.start_to_debug("fakelang", dir.path(), None);
     let another = test_support::tempdir();
     assert!(sync(&mut state, another.path()).is_empty(), "another project is not debugged");
     assert_eq!(sync(&mut state, dir.path()).len(), 1, "it was started, and cannot be");
     assert_eq!(failed_root(&state, "fake"), dir.path());
-    assert!(state.debug_server("fakelang") == DebugServer::Absent);
+    assert!(state.debug_server("fakelang") == DebugServer::Absent(Missing::Failed));
 }
 
 #[test]
@@ -90,7 +90,48 @@ fn a_server_that_is_turned_off_cannot_be_started_to_debug() {
     let mut state = LspState::default();
     state.start_to_debug("fakelang", dir.path(), None);
     assert!(state.sync(&settings, Some(dir.path()), &mut [], &registry, &noop_waker()).is_empty());
-    assert!(state.debug_server("fakelang") == DebugServer::Absent);
+    assert!(state.debug_server("fakelang") == DebugServer::Absent(Missing::TurnedOff));
+}
+
+#[test]
+fn a_server_without_a_program_is_not_installed_whether_turned_on_or_off() {
+    let dir = test_support::tempdir();
+    for enabled in [true, false] {
+        let settings = LspSettings { enabled, ..Default::default() };
+        let mut state = LspState::default();
+        state.sync(&settings, Some(dir.path()), &mut [], &test_registry("fake", "fakelang"), &noop_waker());
+        assert!(state.debug_server("fakelang") == DebugServer::Absent(Missing::NotInstalled));
+    }
+}
+
+#[test]
+fn a_server_held_back_can_be_started_to_debug() {
+    let dir = test_support::tempdir();
+    let settings = LspSettings { enabled: true, ..Default::default() }.with_binary("fake", "foxgarden-no-such-server");
+    let mut state = LspState::default();
+    state.is_held_back = true;
+    state.sync(&settings, Some(dir.path()), &mut [], &test_registry("fake", "fakelang"), &noop_waker());
+    assert!(state.debug_server("fakelang") == DebugServer::Stopped, "debugging trusts the project");
+}
+
+#[test]
+fn turning_servers_on_and_off_takes_effect_at_once() {
+    let dir = test_support::tempdir();
+    let registry = test_registry("fake", "fakelang");
+    let mut settings = LspSettings::default().with_binary("fake", "foxgarden-no-such-server");
+    let file = test_support::write_file(dir.path(), "Main.fakelang", "");
+    let mut documents = [Document::open(file, &registry).unwrap()];
+    let mut state = LspState::default();
+    let mut sync = |settings: &LspSettings| {
+        let errors = state.sync(settings, Some(dir.path()), &mut documents, &registry, &noop_waker());
+        (errors.len(), matches!(state.servers.get("fake"), Some(Slot::Empty)))
+    };
+
+    assert_eq!(sync(&settings), (0, true));
+    settings.enabled = true;
+    assert_eq!(sync(&settings), (1, false), "it was started, and cannot be");
+    settings.enabled = false;
+    assert_eq!(sync(&settings), (0, true));
 }
 
 #[test]

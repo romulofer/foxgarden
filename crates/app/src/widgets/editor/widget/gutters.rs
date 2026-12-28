@@ -35,7 +35,8 @@ pub(super) struct Gutters {
 
 impl Gutters {
     /// `folds` are those of the text as it is now that may be on screen, and
-    /// `has_folds` whether it has any at all.
+    /// `has_folds` whether it has any at all. `is_checked_here` when problems are
+    /// found in it without a server, some with a quick fix.
     #[expect(clippy::too_many_arguments, reason = "the state `show` threads through, as `show` itself takes it")]
     pub(super) fn measure(
         ui: &egui::Ui,
@@ -44,6 +45,7 @@ impl Gutters {
         parser: &Option<IncrementalParser>,
         old_text: &str,
         lsp: &crate::lsp_state::LspState,
+        is_checked_here: bool,
         folds: std::sync::Arc<Vec<syntax::FoldRange>>,
         has_folds: bool,
         editor_font: EditorFont,
@@ -93,13 +95,13 @@ impl Gutters {
         } else {
             coverage_gutter::COVERAGE_GUTTER_WIDTH
         };
-        // Reserved whenever a language server or a linter serves this document, not only on
+        // Reserved whenever a language server, a linter or `missing_imports` tells of this document, not only on
         // the caret line that has an offer: the lightbulb comes and goes as the
         // caret moves and as diagnostics resolve, and a column that came and went
         // with it shifted the whole text sideways each time. The cost is one blank
         // column in a file a server is attached to, the same trade the breakpoint
         // column makes.
-        let code_action_width = if lsp.serves(doc) || doc.is_linted { code_action::GUTTER_WIDTH } else { 0.0 };
+        let code_action_width = if lsp.serves(doc) || doc.is_linted || is_checked_here { code_action::GUTTER_WIDTH } else { 0.0 };
         // Same "only reserve it when there's something to show" rule again: a
         // file with no `main` in it — the overwhelming majority of a project's
         // files — keeps exactly the gutter width it had before the run marker

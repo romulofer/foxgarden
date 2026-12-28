@@ -816,8 +816,12 @@ pub struct Debug {
     pub condition_hint: &'static str,
     pub hit_count_hint: &'static str,
     pub log_message_hint: &'static str,
-    /// The language server that has the debugger does not start.
+    /// The language server that has the debugger is not installed.
     pub needs_server: &'static str,
+    /// It is, but servers are turned off.
+    pub server_is_off: &'static str,
+    /// It did not start, or ended.
+    pub server_failed: &'static str,
     /// Why an expression has no value where the debugger does not know the
     /// language.
     pub only_variables: &'static str,

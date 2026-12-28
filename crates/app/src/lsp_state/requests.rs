@@ -19,7 +19,7 @@ use super::file_uri::file_uri;
 use super::positions::byte_to_utf16_position;
 use super::server_messages::with_server_fields;
 use super::server_roots::{ServedRoot, key_for};
-use super::{CompletionServer, CompletionTrigger, DebugServer, Debugged, LspState, RunningSession, Slot, slot_display_name};
+use super::{CompletionServer, CompletionTrigger, DebugServer, Debugged, LspState, Missing, RunningSession, Slot, slot_display_name};
 use crate::completion_resolve::{PendingResolve, ResolvedEdit};
 use crate::lsp_client::ResponseError;
 use crate::style::indent::IndentSettings;
@@ -474,12 +474,16 @@ impl LspState {
     }
 
     pub fn debug_server(&self, language_id: &str) -> DebugServer {
-        let Some(id) = self.lang_to_server.get(language_id) else { return DebugServer::Absent };
+        let Some(id) = self.lang_to_server.get(language_id) else { return DebugServer::Absent(Missing::NotInstalled) };
         match self.servers.get(self.debug_key(id)) {
             Some(Slot::Ready { .. }) => DebugServer::Ready,
             Some(Slot::Starting(_)) => DebugServer::Starting,
-            None | Some(Slot::Empty) if self.startable.contains(id) => DebugServer::Stopped,
-            None | Some(Slot::Empty | Slot::Failed { .. }) => DebugServer::Absent,
+            Some(Slot::Failed { .. }) => DebugServer::Absent(Missing::Failed),
+            None | Some(Slot::Empty) => match self.startable.get(id) {
+                Some(Ok(())) => DebugServer::Stopped,
+                Some(Err(missing)) => DebugServer::Absent(*missing),
+                None => DebugServer::Absent(Missing::NotInstalled),
+            },
         }
     }
 

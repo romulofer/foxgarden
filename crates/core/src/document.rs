@@ -60,6 +60,9 @@ pub struct Document {
     /// among `analyzer_diagnostics`. Moved along with the text; one whose text
     /// is edited goes.
     pub lint_fixes: Vec<OfferedFix>,
+    /// What makes a wrong import right, moved along with the text as
+    /// `lint_fixes` are.
+    pub import_fixes: Vec<OfferedFix>,
     /// The project has a linter for this file, so there may be fixes.
     pub is_linted: bool,
     /// Semantic diagnostics published by the opt-in language server. Kept
@@ -199,6 +202,7 @@ impl Document {
             diagnostics: Vec::new(),
             analyzer_diagnostics: BTreeMap::new(),
             lint_fixes: Vec::new(),
+            import_fixes: Vec::new(),
             is_linted: false,
             lsp_diagnostics: Vec::new(),
             lsp_version: 0,
@@ -308,7 +312,7 @@ pub struct SaveOptions {
     pub format_on_save: bool,
 }
 
-/// A change that makes a linter's problem go away.
+/// A change that makes a problem go away, a linter's or a wrong import.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OfferedFix {
     /// Where the problem is, in bytes, as the edits are.

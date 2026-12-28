@@ -295,6 +295,14 @@ impl ExtensionHandle {
         self.extension.types_in_use(language_id, tree, source)
     }
 
+    pub fn written_imports(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str) -> Vec<crate::WrittenImport> {
+        self.extension.written_imports(language_id, tree, source)
+    }
+
+    pub fn uses_in_static_code(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str) -> Vec<crate::StaticUse> {
+        self.extension.uses_in_static_code(language_id, tree, source)
+    }
+
     pub fn name_site(
         &self,
         language_id: &str,

@@ -247,7 +247,12 @@ pub fn move_marks(doc: &mut Document, edit: &InputEdit) {
     if let Some(marks) = doc.analyzer_diagnostics.get_mut(MARKS) {
         marks.retain_mut(|mark| follow(&mut mark.range, edit));
     }
-    doc.lint_fixes.retain_mut(|fix| {
+    move_fixes(&mut doc.lint_fixes, edit);
+}
+
+/// Keeps `fixes` on their code through `edit`. One whose text it changes goes.
+pub fn move_fixes(fixes: &mut Vec<OfferedFix>, edit: &InputEdit) {
+    fixes.retain_mut(|fix| {
         follow(&mut fix.at, edit)
             && fix.edits.iter_mut().all(|change| {
                 let mut range = change.start..change.end;
@@ -269,12 +274,12 @@ fn follow(range: &mut Range<usize>, edit: &InputEdit) -> bool {
     range.end < edit.start_byte
 }
 
-/// The fixes for the problems that start on `line`.
+/// The fixes for the problems that start on `line`, those of an import first.
 pub fn fixes_on_line(doc: &Document, line: usize) -> impl Iterator<Item = &OfferedFix> {
     let start = doc.buffer.line_to_byte(line.min(doc.buffer.len_lines()));
     let end = doc.buffer.line_to_byte((line + 1).min(doc.buffer.len_lines()));
     let is_last = line + 1 >= doc.buffer.len_lines();
-    doc.lint_fixes.iter().filter(move |fix| fix.at.start >= start && (is_last || fix.at.start < end))
+    doc.import_fixes.iter().chain(&doc.lint_fixes).filter(move |fix| fix.at.start >= start && (is_last || fix.at.start < end))
 }
 
 /// What the linter would do by itself to the whole of `doc`, as one change.

@@ -12,8 +12,8 @@ use crate::{FoundClasspath, AttributeQuotes, FileComponents, MarkupNames};
 use crate::analyzers::{AnalyzerFinding, AnalyzerRun};
 use crate::capability::Capability;
 use crate::code_model::{
-    CallTarget, CodeGeneration, FreeMember, ImportSite, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda,
-    TypeDeclaration, TypeFields, TypeInUse, TypeMember,
+    CallTarget, CodeGeneration, FreeMember, ImportSite, MemberStep, MemberView, NameSite, ReceiverType, StaticUse, TakenLambda,
+    TypeDeclaration, TypeFields, TypeInUse, TypeMember, WrittenImport,
 };
 use crate::debug_path::{DebugHeldField, DebugVariablePath};
 use crate::editing::{CompletionSite, ModulePathSite, ModulePathTargets, Snippet, TagClose};
@@ -793,6 +793,19 @@ pub trait Extension: Send + Sync {
     /// part of its name: `Map` of `Map.Entry`. Not those written in full, and
     /// none that is not sure to be a type.
     fn types_in_use(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str) -> Vec<TypeInUse> {
+        Vec::new()
+    }
+
+    /// The imports of `source` in their order, those that are not finished left
+    /// out, for the ones that name nothing to be marked.
+    fn written_imports(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str) -> Vec<WrittenImport> {
+        Vec::new()
+    }
+
+    /// The names in `source` that can be no member of a value of some type around
+    /// them, for those that are one to be marked. None that a variable declared
+    /// near it may be meant by, or a member of a type without a name.
+    fn uses_in_static_code(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str) -> Vec<StaticUse> {
         Vec::new()
     }
 

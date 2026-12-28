@@ -11,7 +11,7 @@ use fg_extension::{Registry, ServerStartContext};
 use super::document_sync::{SaveNotice, advertised_sync_kind};
 use super::initialize::initialize_params;
 use super::requests::{offers, resolves_completions};
-use super::{RetiringSession, RunningSession, SessionConfig, Slot};
+use super::{Missing, RetiringSession, RunningSession, SessionConfig, Slot};
 use crate::lsp_client::{LspSession, Waker};
 use crate::lsp_settings::LspSettings;
 use crate::lsp_state::file_watchers::FileWatchers;
@@ -103,11 +103,22 @@ pub(super) fn joined(first: serde_json::Value, second: serde_json::Value) -> ser
     }
 }
 
-/// Whether `server` is turned on and has a program to run. One with no configured
+/// Whether `server` is turned on and has a program to run, or which of the two is
+/// missing. One with no configured
 /// path starts from the `binary_name` it declares, looked up on `PATH`; one that
 /// declares none (the JVM ones, which are installed) waits for a path.
-pub(super) fn can_start(server: &fg_extension::LanguageServerContribution, settings: &LspSettings, ctx: &ServerStartContext) -> bool {
-    settings.enabled && !(ctx.configured_binary.trim().is_empty() && server.binary_name.is_empty())
+pub(super) fn startable(
+    server: &fg_extension::LanguageServerContribution,
+    settings: &LspSettings,
+    ctx: &ServerStartContext,
+) -> Result<(), Missing> {
+    if ctx.configured_binary.trim().is_empty() && server.binary_name.is_empty() {
+        Err(Missing::NotInstalled)
+    } else if !settings.enabled {
+        Err(Missing::TurnedOff)
+    } else {
+        Ok(())
+    }
 }
 
 pub(super) fn desired_config(
@@ -118,7 +129,7 @@ pub(super) fn desired_config(
     registry: &Registry,
     ctx: ServerStartContext,
 ) -> Option<SessionConfig> {
-    if !needed || !can_start(server, settings, &ctx) {
+    if !needed || startable(server, settings, &ctx).is_err() {
         return None;
     }
     let root = root?;

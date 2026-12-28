@@ -18,7 +18,7 @@
 use std::path::Path;
 
 use fg_core::Language;
-use fg_extension::{CodeGeneration, DebugVariablePath, FreeMember, ImportSite, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember};
+use fg_extension::{CodeGeneration, DebugVariablePath, FreeMember, ImportSite, MemberStep, MemberView, NameSite, ReceiverType, StaticUse, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember, WrittenImport};
 use tree_sitter::Tree;
 
 use crate::providers::providers;
@@ -254,6 +254,21 @@ pub fn types_in_use(tree: &Tree, source: &str, language: Language) -> Vec<TypeIn
         .map(|extension| extension.types_in_use(language.id(), tree, source))
         .find(|used| !used.is_empty())
         .unwrap_or_default()
+}
+
+/// The imports of `source` in their order (`Extension::written_imports`).
+pub fn written_imports(tree: &Tree, source: &str, language: Language) -> Vec<WrittenImport> {
+    let providers = providers();
+    let mut answers = providers.extensions.iter().map(|extension| extension.written_imports(language.id(), tree, source));
+    answers.find(|imports| !imports.is_empty()).unwrap_or_default()
+}
+
+/// The names in `source` that can be no member of a value of some type around
+/// them (`Extension::uses_in_static_code`).
+pub fn uses_in_static_code(tree: &Tree, source: &str, language: Language) -> Vec<StaticUse> {
+    let providers = providers();
+    let mut answers = providers.extensions.iter().map(|extension| extension.uses_in_static_code(language.id(), tree, source));
+    answers.find(|uses| !uses.is_empty()).unwrap_or_default()
 }
 
 /// Whether the build of the file at `path` makes the type `qualified_name`

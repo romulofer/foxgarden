@@ -45,7 +45,7 @@ use server_messages::{apply_server_messages, set_server_diagnostics};
 use memory_limit::MemoryWatch;
 use server_roots::{ROOT_MARK, ServerRootCache, key_for};
 pub use server_roots::{ServerRoot, ServerRootChange, ServerRoots};
-use slots::{RuntimeReleaseCache, ServerSettingsCache, can_start, desired_config, reconcile_slot, retire_slot};
+use slots::{RuntimeReleaseCache, ServerSettingsCache, desired_config, reconcile_slot, retire_slot, startable};
 
 fn slot_display_name(slot: &Slot) -> &str {
     match slot {
@@ -221,9 +221,9 @@ pub struct LspState {
     /// project's root: it runs without a tab in its language too, and stays for
     /// the next session.
     debugging: Option<Debugged>,
-    /// The servers that are turned on and have a program to run, needed or not,
-    /// as of the last `sync`.
-    startable: HashSet<String>,
+    /// Whether each server could run, needed or not, as of the last `sync`. One
+    /// held back could: debugging trusts the project.
+    startable: HashMap<String, Result<(), Missing>>,
     /// The servers the user uninstalled since the launch.
     uninstalled: HashSet<String>,
 }
@@ -232,12 +232,34 @@ pub struct LspState {
 /// (`LspState::debug_server`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DebugServer {
-    /// None can run: it is not installed, turned off or failed.
-    Absent,
+    /// None can run.
+    Absent(Missing),
     /// None runs yet, but one can.
     Stopped,
     Starting,
     Ready,
+}
+
+/// Why a server cannot run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    /// There is no program to run, whether servers are turned on or not.
+    NotInstalled,
+    TurnedOff,
+    /// It ended, or could not be started.
+    Failed,
+}
+
+impl Missing {
+    /// What to tell a user who wants to debug.
+    pub fn message(self) -> &'static str {
+        let texts = &fg_i18n::t().debug;
+        match self {
+            Self::NotInstalled => texts.needs_server,
+            Self::TurnedOff => texts.server_is_off,
+            Self::Failed => texts.server_failed,
+        }
+    }
 }
 
 /// Why a `textDocument/completion` request is sent (its `CompletionContext`).
@@ -361,11 +383,10 @@ impl LspState {
                     project_root: project_root.map(Path::to_path_buf),
                     server_root: root.map(|root| root.path.clone()).filter(|root| Some(root.as_path()) != project_root),
                 };
-                let can_start = can_start(server, settings, &ctx);
+                let startable = startable(server, settings, &ctx);
+                let can_start = startable.is_ok();
                 self.was_held_back |= self.is_held_back && needed && can_start;
-                if can_start && !self.is_held_back {
-                    self.startable.insert(server.id.clone());
-                }
+                self.startable.insert(server.id.clone(), startable);
                 let needed = needed && !self.is_held_back;
                 let config = desired_config(server, settings, root.map(|root| root.path.as_path()), needed, registry, ctx)
                     .map(|config| SessionConfig {

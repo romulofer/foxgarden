@@ -66,8 +66,8 @@ pub use components::{
 };
 pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
-    CallTarget, CodeGeneration, FreeMember, GivenValue, ImportSite, Importable, ImportableKind, LambdaParameter, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, StepKind, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember,
-    Visibility, split_name,
+    CallTarget, CodeGeneration, FreeMember, GivenValue, ImportKind, ImportSite, Importable, ImportableKind, LambdaParameter, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, StaticUse, StepKind, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember,
+    Visibility, WrittenImport, split_name,
 };
 pub use debug_path::{DebugHeldField, DebugVariablePath, DebugVariableStart, DebugVariableStep};
 pub use editing::{AttributeQuotes, CompletionQuestion, CompletionSite, MarkupName, MarkupNames, ModulePathFolder, ModulePathName, ModulePathSite, ModulePathTargets, OfferedCompletion, OfferedKind, Snippet, TagClose};

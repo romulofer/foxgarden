@@ -496,7 +496,9 @@ pub const EN_US: Strings = Strings {
         condition_hint: "pauses only when true; empty: always pauses",
         hit_count_hint: "pauses the nth time only; empty: always pauses",
         log_message_hint: "prints without pausing, e.g. i is {i}",
-        needs_server: "Debugging needs the Java language server. Install it or turn it on in Settings > Language Servers…",
+        needs_server: "Debugging needs the Java language server, which is not installed. Install it in Settings > Language Servers…",
+        server_is_off: "Debugging needs the Java language server, but language servers are turned off. Turn them on in Settings > Language Servers…",
+        server_failed: "Debugging needs the Java language server, which did not start or has stopped. Check it in Settings > Language Servers…",
         only_variables: "Only variables and their properties have a value here, like order.id.",
     },
     runtimes: Runtimes {

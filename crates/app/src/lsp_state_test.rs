@@ -251,7 +251,7 @@ sys.stdin.buffer.read()
         problems: ProjectProblems::default(),
         analyzed: None,
         debugging: None,
-        startable: HashSet::new(),
+        startable: HashMap::new(),
         uninstalled: HashSet::new(),
     };
 

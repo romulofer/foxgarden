@@ -1,3 +1,6 @@
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
 use fg_extension::{FreeMember, MemberKind, MemberStep, MemberView, TypeMember, Visibility};
 use syntax::diff_edit;
 
@@ -69,7 +72,7 @@ fn project() -> (tempfile::TempDir, Project) {
 }
 
 fn all_names(language: Language, project: &Project) -> AllNames {
-    AllNames { library: Arc::new(Library), free_members: Arc::new(FreeMembers::of_project(language, project)) }
+    AllNames { library: Arc::new(Library), free_members: Arc::new(FreeMembers::of_project(language, project)), is_complete: true, has_all_libraries: true }
 }
 
 /// The names marked in `text`.
@@ -126,7 +129,7 @@ fn update(marks: &mut MissingImports, doc: &mut Document, names: &AllNames) {
     let start = Instant::now();
     loop {
         marks.update(&ctx, doc, parser.tree(), &text, Some(names.clone()));
-        if marks.files[&doc.path].is_done {
+        if marks.imports.is_done(&doc.path) {
             return;
         }
         assert!(start.elapsed() < Duration::from_secs(20));
@@ -182,7 +185,7 @@ fn a_file_is_marked_once_all_names_are_known() {
 
     // Nothing was edited, so nothing was opened.
     mark(&ctx, &mut doc, Some(&parser), Some(&project), &lsp, &mut known, &text);
-    assert!(!known.free_members.reading() && known.missing_imports.files.is_empty());
+    assert!(!known.free_members.reading() && known.missing_imports.imports.is_empty());
 
     known.type_library.set_library(Arc::new(Library));
     let start = Instant::now();
@@ -192,6 +195,78 @@ fn a_file_is_marked_once_all_names_are_known() {
         mark(&ctx, &mut doc, Some(&parser), Some(&project), &lsp, &mut known, &text);
     }
     assert_eq!(marks_of(&doc), ["Order"]);
+}
+
+#[test]
+fn before_an_edit_only_wrong_imports_of_the_languages_own_types_are_marked() {
+    let (dir, project) = project();
+    let path = dir.path().join("Edited.java");
+    std::fs::write(&path, "package shop;\nimport static java.util.List;\nimport org.unknown.Part;\nclass A { Order a; }\n").unwrap();
+    let mut doc = Document::open(path, &fg_languages::builtin_registry()).unwrap();
+    let text = doc.buffer.to_string();
+    let mut parser = IncrementalParser::new(Language::Java).unwrap();
+    parser.parse(&text);
+    let (ctx, lsp, mut known) = (egui::Context::default(), LspState::default(), ConfigPropertiesState::default());
+    known.free_members.observe(Some(&project.root));
+    known.type_library.set_own_types(Arc::new(Library));
+    let start = Instant::now();
+    while marks_of(&doc).is_empty() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(5));
+        mark(&ctx, &mut doc, Some(&parser), Some(&project), &lsp, &mut known, &text);
+    }
+    assert_eq!(marks_of(&doc), ["java.util.List"]);
+    assert!(!known.free_members.reading(), "the project's files wait for an edit");
+}
+
+#[test]
+fn the_fix_of_a_wrong_import_moves_with_it_and_goes_with_its_text() {
+    let (dir, project) = project();
+    let names = all_names(Language::Java, &project);
+    let path = dir.path().join("Edited.java");
+    std::fs::write(&path, "package shop;\nimport static java.util.List;\nclass A { }\n").unwrap();
+    let mut doc = Document::open(path, &fg_languages::builtin_registry()).unwrap();
+    let mut marks = MissingImports::default();
+    update(&mut marks, &mut doc, &names);
+    assert_eq!((marks_of(&doc), doc.import_fixes.len()), (vec!["java.util.List".to_string()], 1));
+    let rewrite = |doc: &mut Document, new: &str| {
+        let old = doc.buffer.to_string();
+        move_marks(doc, &diff_edit(&old, new));
+        doc.buffer.replace(ropey::Rope::from_str(new));
+    };
+    rewrite(&mut doc, "package shop;\n\n\nimport static java.util.List;\nclass A { }\n");
+    let fixed = fg_extension::apply_save_edits(&doc.buffer.to_string(), &doc.import_fixes[0].edits);
+    assert_eq!(fixed.as_deref(), Some("package shop;\n\n\nimport java.util.List;\nclass A { }\n"));
+    rewrite(&mut doc, "package shop;\n\n\nimport java.util.List;\nclass A { }\n");
+    assert!(doc.import_fixes.is_empty());
+    update(&mut marks, &mut doc, &names);
+    assert!(marks_of(&doc).is_empty());
+}
+
+#[test]
+fn a_name_in_static_code_is_marked_without_the_projects_types() {
+    let (dir, project) = project();
+    let path = dir.path().join("TwoSum.java");
+    std::fs::write(&path, "class TwoSum {\n    static void main() { twoSum(); }\n    void twoSum() { }\n}\n").unwrap();
+    let registry = fg_languages::builtin_registry();
+    let mut doc = Document::open(path, &registry).unwrap();
+    let text = doc.buffer.to_string();
+    let mut parser = IncrementalParser::new(Language::Java).unwrap();
+    parser.parse(&text);
+    let (ctx, lsp, mut known) = (egui::Context::default(), LspState::default(), ConfigPropertiesState::default());
+    known.type_library.observe(&registry, Some(&project.root));
+    // What opening the language's own types gives.
+    known.type_library.set_library(Arc::new(Library));
+    let start = Instant::now();
+    while !doc.analyzer_diagnostics.contains_key(STATIC_USES) {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(5));
+        mark(&ctx, &mut doc, Some(&parser), Some(&project), &lsp, &mut known, &text);
+    }
+    let [mark] = doc.analyzer_diagnostics[STATIC_USES].as_slice() else { panic!("one is marked") };
+    assert_eq!(&text[mark.range.clone()], "twoSum");
+    known.missing_imports.forget(&mut doc);
+    assert!(doc.analyzer_diagnostics.is_empty());
 }
 
 /// The first type `text` imports by its name, and `text` without that import.
@@ -217,17 +292,23 @@ fn nothing_is_marked_in_a_project_that_compiles() {
     let jars: Vec<PathBuf> = std::env::split_paths(&var("FOXGARDEN_JARS")).collect();
     let library = fg_languages::builtin_registry().handles().iter().find_map(|extension| extension.type_library(&project.root, &jars)).unwrap();
     let (mut files, mut found, mut taken, mut noticed) = (0, 0, 0, 0);
+    let (mut looked_at, mut in_static_code) = (0, 0);
     let mut slowest = (Duration::ZERO, PathBuf::new());
     for language in [Language::Java, Language::Kotlin] {
         let free_members = Arc::new(FreeMembers::of_project(language, &project));
         let paths: Vec<PathBuf> = free_members.paths(language).map(Path::to_path_buf).collect();
-        let names = AllNames { library: library.clone(), free_members };
+        let names = AllNames { library: library.clone(), free_members, is_complete: true, has_all_libraries: true };
         for path in paths {
             let text = std::fs::read_to_string(&path).unwrap();
             let mut parser = IncrementalParser::new(language).unwrap();
             let tree = parser.parse(&text);
             let start = Instant::now();
-            let marks = missing(tree, &text, language, &path, &names);
+            let types = TypesByName::new(language, tree, &text, Some(&*names.library), &names.free_members, &path);
+            let mut marks = missing(tree, &text, language, &path, &names);
+            marks.extend(wrong_imports(&types, &path, &names).marks);
+            marks.extend(static_uses::marks(&types));
+            looked_at += syntax::written_imports(tree, &text, language).len();
+            in_static_code += syntax::uses_in_static_code(tree, &text, language).len();
             slowest = slowest.max((start.elapsed(), path.clone()));
             files += 1;
             if let Some((name, without)) = without_an_import(&text) {
@@ -243,10 +324,10 @@ fn nothing_is_marked_in_a_project_that_compiles() {
             for mark in marks {
                 found += 1;
                 let line = text[..mark.range.start].matches('\n').count() + 1;
-                println!("@@ {}:{line} {}", path.display(), &text[mark.range]);
+                println!("@@ {}:{line} {} | {}", path.display(), &text[mark.range], mark.message);
             }
         }
     }
-    println!("@@ {found} marks in {files} files, the slowest {slowest:?}; {noticed} of {taken} noticed");
+    println!("@@ {found} marks in {files} files, the slowest {slowest:?}; {noticed} of {taken} noticed; {looked_at} imports, {in_static_code} names in static code");
     assert_eq!(found, 0);
 }

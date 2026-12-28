@@ -1,5 +1,6 @@
 //! Finds types and their members in the project's sources and its libraries.
 
+mod by_name;
 mod declarations;
 mod extensions;
 mod steps;
@@ -16,6 +17,7 @@ use super::completion_sources::inherited_view;
 use crate::free_members::FreeMembers;
 use crate::widgets::editor::completion::CompletionItem;
 
+pub(in crate::widgets::editor) use by_name::{StaticMember, TypesByName};
 pub(in crate::widgets::editor) use declarations::read_and_parse;
 use declarations::{import_of, is_overridden_by};
 

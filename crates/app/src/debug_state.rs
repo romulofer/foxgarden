@@ -43,7 +43,7 @@ use crate::dap_client::{DapResult, DapSession};
 use crate::debug_relay::DebugRelay;
 use crate::debug_stand_ins::StandIns;
 use crate::lsp_client::{ResponseError, Waker};
-use crate::lsp_state::{DebugServer, LspState};
+use crate::lsp_state::{DebugServer, LspState, Missing};
 
 use adapter_server::AdapterServer;
 use attached::{Told, poll_attached};
@@ -430,8 +430,8 @@ impl DebugState {
             .cloned()
             .ok_or_else(|| format!("{} cannot debug this", tool.display_name))?;
         let is_in_server = matches!(adapter.start, DebugAdapterStart::LanguageServer { .. });
-        if is_in_server && lsp.debug_server(&adapter.language_id) == DebugServer::Absent {
-            return Err(fg_i18n::t().debug.needs_server.to_string());
+        if is_in_server && let DebugServer::Absent(missing) = lsp.debug_server(&adapter.language_id) {
+            return Err(missing.message().to_string());
         }
         let relay = DebugRelay::listen().map_err(|error| format!("could not listen for the program to debug: {error}"))?;
         let phase = if is_in_server {
@@ -495,9 +495,9 @@ impl DebugState {
                     self.phase = Phase::RequestingPort { rx, command: command.clone(), program };
                 }
             }
-            DebugServer::Absent => self.phase = Phase::Failed(fg_i18n::t().debug.needs_server.to_string()),
+            DebugServer::Absent(missing) => self.phase = Phase::Failed(missing.message().to_string()),
             DebugServer::Stopped if since.elapsed() >= SERVER_GRACE => {
-                self.phase = Phase::Failed(fg_i18n::t().debug.needs_server.to_string());
+                self.phase = Phase::Failed(Missing::Failed.message().to_string());
             }
             DebugServer::Stopped | DebugServer::Starting => {}
         }

@@ -85,6 +85,77 @@ msg! {
 }
 
 msg! {
+    /// On an `import static` of a method or field that needs a value.
+    import_is_not_static(name: &str, type_name: &str) {
+        pt: "{name} de {type_name} não é estático, então não pode ser importado.",
+        en: "{name} of {type_name} is not static, so it cannot be imported.",
+    }
+}
+
+msg! {
+    /// On an `import static` of what the type does not have.
+    import_has_no_member(name: &str, type_name: &str) {
+        pt: "{type_name} não tem um membro estático {name}.",
+        en: "{type_name} has no static member {name}.",
+    }
+}
+
+msg! {
+    /// On an `import static` of a type.
+    import_is_a_type(name: &str) {
+        pt: "{name} é um tipo, não um membro estático: importe sem static.",
+        en: "{name} is a type, not a static member: import it without static.",
+    }
+}
+
+msg! {
+    /// On an `import static` of a whole package.
+    import_is_a_package(name: &str) {
+        pt: "{name} é um pacote, não um tipo: importe sem static.",
+        en: "{name} is a package, not a type: import it without static.",
+    }
+}
+
+msg! {
+    /// On an `import` of a static method or field.
+    import_is_a_static_member(name: &str, type_name: &str) {
+        pt: "{name} é um membro estático de {type_name}: use import static.",
+        en: "{name} is a static member of {type_name}: use import static.",
+    }
+}
+
+msg! {
+    import_not_found(name: &str) {
+        pt: "{name} não existe no projeto nem nas bibliotecas dele.",
+        en: "{name} is neither in the project nor in its libraries.",
+    }
+}
+
+msg! {
+    /// A quick fix.
+    import_without_static() {
+        pt: "Remover static",
+        en: "Remove static",
+    }
+}
+
+msg! {
+    /// A quick fix.
+    import_with_static() {
+        pt: "Usar import static",
+        en: "Use import static",
+    }
+}
+
+msg! {
+    /// On a method or field that a static method uses as if it had a value.
+    not_static_here(name: &str, type_name: &str) {
+        pt: "{name} não é estático: aqui é preciso um objeto de {type_name} para usá-lo.",
+        en: "{name} is not static: using it here takes an object of {type_name}.",
+    }
+}
+
+msg! {
     /// A button after a build that failed: `fix` is what it changes first.
     fix_and_rebuild(fix: &str) {
         pt: "{fix} e recompilar",

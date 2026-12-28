@@ -27,6 +27,8 @@ struct Sources {
 /// What the thread has to say.
 pub enum Opened {
     Library(Arc<dyn TypeLibrary>),
+    /// Whether the last one has all of the project's dependencies.
+    HasAll(bool),
     Problem(String),
 }
 
@@ -44,6 +46,7 @@ pub struct TypeLibraryState {
     root: Option<PathBuf>,
     sources: Option<Sources>,
     library: Option<Arc<dyn TypeLibrary>>,
+    has_all: bool,
     loading: Option<Receiver<Opened>>,
     /// Why the project's libraries are missing, until it was told.
     problem: Option<String>,
@@ -62,6 +65,7 @@ impl Default for TypeLibraryState {
             root: None,
             sources: None,
             library: None,
+            has_all: false,
             loading: None,
             problem: None,
             own_types: None,
@@ -116,6 +120,18 @@ impl TypeLibraryState {
         self.library.is_some() && self.dependencies.is_some() && !self.loading()
     }
 
+    /// Whether it is the language's own types alone, as before the first edit, or in
+    /// a project that is not trusted.
+    pub fn has_own_types_only(&self) -> bool {
+        self.library.is_some() && self.dependencies.is_none() && !self.loading()
+    }
+
+    /// Whether a type that it does not have is in no library of the project. Not
+    /// where the build tool could not name them all, or there is none.
+    pub fn has_all_libraries(&self) -> bool {
+        self.is_complete() && self.has_all
+    }
+
     /// Whether it is being opened.
     pub fn loading(&self) -> bool {
         self.loading.is_some()
@@ -147,7 +163,7 @@ impl TypeLibraryState {
         }
     }
 
-    fn has_types_of(&self, language: Language) -> bool {
+    pub fn has_types_of(&self, language: Language) -> bool {
         self.sources.as_ref().is_some_and(|sources| sources.languages.iter().any(|id| id == language.id()))
     }
 
@@ -192,6 +208,8 @@ impl TypeLibraryState {
             {
                 let _ = tx.send(Opened::Library(library));
             }
+            // None at all may be that nothing could tell.
+            let _ = tx.send(Opened::HasAll(classpath.problem.is_none() && !classpath.entries.is_empty()));
             if let Some(problem) = classpath.problem {
                 let _ = tx.send(Opened::Problem(problem));
             }
@@ -208,6 +226,7 @@ impl TypeLibraryState {
         while let Some(rx) = &self.loading {
             match rx.try_recv() {
                 Ok(Opened::Library(library)) => self.library = Some(library),
+                Ok(Opened::HasAll(has_all)) => self.has_all = has_all,
                 Ok(Opened::Problem(problem)) => self.problem = Some(problem),
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => self.loading = None,
@@ -220,6 +239,13 @@ impl TypeLibraryState {
     pub fn set_library(&mut self, library: Arc<dyn TypeLibrary>) {
         self.library = Some(library);
         self.dependencies = self.stamp().or_else(|| Some(Vec::new()));
+    }
+
+    /// As if only the language's own types had been opened, which `library` has.
+    #[cfg(test)]
+    pub fn set_own_types(&mut self, library: Arc<dyn TypeLibrary>) {
+        self.library = Some(library);
+        self.own_types = self.stamp().or_else(|| Some(Vec::new()));
     }
 
     /// As if a thread were opening it, which hands over what is sent there.

@@ -68,6 +68,20 @@ pub trait TypeLibrary: Send + Sync {
         false
     }
 
+    /// Whether `owner`, a package or a type, is known here and can have nothing that
+    /// is not: Java's `java.util` is the JDK's alone, whatever libraries a project
+    /// has.
+    fn has_all_of(&self, _owner: &str) -> bool {
+        false
+    }
+
+    /// Whether a library declares a function or a property `name`, in full, outside
+    /// of any type that a file in `language_id` can import. Those that
+    /// [`Self::importable`] leaves out as nobody should start to use them count.
+    fn has_function(&self, _language_id: &str, _name: &str) -> bool {
+        false
+    }
+
     /// What a file in `language_id` may import from `within`, a package or a type
     /// in full: the packages, the types and the functions declared right in it.
     /// The outermost packages for "". Asked when a list of them is opened.

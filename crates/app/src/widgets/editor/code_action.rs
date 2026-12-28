@@ -149,7 +149,7 @@ struct Tracked {
     line: usize,
     version: i32,
     pending: Option<Receiver<Result<serde_json::Value, ResponseError>>>,
-    /// The linter's fixes the offers were made with.
+    /// The fixes of the linter and of imports the offers were made with.
     lint_fixes: Vec<OfferedFix>,
     offers: Vec<Offer>,
     /// Project fixes that also import a name, not shown until the server's
@@ -491,17 +491,18 @@ fn diagnostic_on_line(doc: &Document, line: usize) -> Option<fg_core::Diagnostic
         .cloned()
 }
 
-/// What the project's linter would do about the problems of a line, `fixes`, and
-/// about those of the whole file.
+/// What would mend the problems of a line, `fixes`, and what the project's linter
+/// would do about those of the whole file where some of them are its.
 fn lint_offers(doc: &Document, fixes: &[OfferedFix]) -> Vec<Offer> {
     let offer = |title: String, edits| Offer { title, fix: QuickFix::Text { path: doc.path.clone(), edits } };
     let mut offers: Vec<Offer> = fixes.iter().map(|fix| offer(fix.title.clone(), fix.edits.clone())).collect();
-    if !fixes.is_empty()
+    let is_linters = fixes.iter().any(|fix| doc.lint_fixes.contains(fix));
+    if is_linters
         && let Some(edits) = crate::linting::all_fixes(doc)
     {
         offers.push(offer(t().menu.fix_all_linter_problems.to_string(), edits));
     }
-    let fixers = doc.lint_fixers.iter().filter(|_| !fixes.is_empty());
+    let fixers = doc.lint_fixers.iter().filter(|_| is_linters);
     offers.extend(fixers.map(|(name, command)| Offer {
         title: format!("{} ({name})", t().menu.fix_all_linter_problems),
         fix: QuickFix::AllOfLinter { path: doc.path.clone(), command: command.clone() },

@@ -2,113 +2,129 @@
 //! does: those that neither the file declares or imports nor its package or
 //! what it extends has, and that the project or its libraries have somewhere
 //! else, for Alt+Enter to import. Looked for on a thread, once the file was left
-//! alone for a moment.
+//! alone for a moment, together with the imports that are wrong
+//! (`wrong_imports`) and the members of a value named without one
+//! (`static_uses`).
 //!
 //! A name is only marked when everything that could bring it is known. One
 //! whole package that is imported and not found, or a supertype, leaves the
 //! names they may have unmarked.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::{Duration, Instant};
 
 use fg_core::{Diagnostic, Document, Language, Project, Severity};
 use fg_extension::TypeLibrary;
 use fg_i18n::msg;
 use syntax::{IncrementalParser, InputEdit, NameSite, Tree};
 
+use super::background_marks::{BackgroundMarks, Found};
 use super::name_completion::Names;
-use super::widget::types_inherited;
+use super::static_uses;
+use super::widget::{TypesByName, types_inherited};
+use super::wrong_imports::wrong_imports;
 use crate::free_members::FreeMembers;
 use crate::lsp_state::{CompletionServer, LspState};
 use crate::panels::config_properties::ConfigPropertiesState;
 
-/// The `Document::analyzer_diagnostics` key of the marks.
+/// The `Document::analyzer_diagnostics` keys of the marks: those of imports, wrong
+/// ones and missing ones, and those of `static_uses`.
 const MARKS: &str = "missing-imports";
-
-/// How long a file is left alone before it is looked at.
-const PAUSE: Duration = Duration::from_millis(600);
+const STATIC_USES: &str = "static-uses";
 
 /// What tells of all that a file may name.
 #[derive(Clone)]
 pub(super) struct AllNames {
     pub library: Arc<dyn TypeLibrary>,
     pub free_members: Arc<FreeMembers>,
+    /// Whether those are all. The library is else the language's own types alone.
+    pub is_complete: bool,
+    /// Whether what neither has is nowhere (`TypeLibraryState::has_all_libraries`).
+    pub has_all_libraries: bool,
 }
 
-/// The buffer's revision, then where the two of `AllNames` are in memory.
-type Stamp = (u64, usize, usize);
-
-struct Looked {
-    stamp: Stamp,
-    /// When the file last had another one.
-    since: Instant,
-    looking: Option<Receiver<Vec<Diagnostic>>>,
-    is_done: bool,
-}
-
-/// By the file's path: two may be on screen.
+/// What is looked at without a language server.
 #[derive(Default)]
 pub struct MissingImports {
-    files: HashMap<PathBuf, Looked>,
+    imports: BackgroundMarks,
+    static_uses: BackgroundMarks,
 }
 
 impl MissingImports {
     /// Called for the document on screen, once a frame. `names` is `None` while
     /// not all are known, which leaves the marks there are.
-    pub(super) fn update(&mut self, ctx: &egui::Context, doc: &mut Document, tree: Option<&Tree>, text: &str, names: Option<AllNames>) {
+    fn update(&mut self, ctx: &egui::Context, doc: &mut Document, tree: Option<&Tree>, text: &str, names: Option<AllNames>) {
         let (Some(names), Some(tree), Some(language)) = (names, tree, doc.language) else { return };
-        let address = |of: *const ()| of as usize;
-        let stamp = (doc.buffer.revision(), address(Arc::as_ptr(&names.library).cast()), address(Arc::as_ptr(&names.free_members).cast()));
-        if self.files.get(&doc.path).is_none_or(|looked| looked.stamp != stamp) {
-            self.files.insert(doc.path.clone(), Looked { stamp, since: Instant::now(), looking: None, is_done: false });
-        }
-        let Some(looked) = self.files.get_mut(&doc.path).filter(|looked| !looked.is_done) else { return };
-        let Some(looking) = &looked.looking else {
-            let left = PAUSE.saturating_sub(looked.since.elapsed());
-            if left > Duration::ZERO {
-                ctx.request_repaint_after(left);
-                return;
+        let stamp = (doc.buffer.revision(), Arc::as_ptr(&names.library).addr(), Arc::as_ptr(&names.free_members).addr(), names.is_complete);
+        let path = doc.path.clone();
+        let found = self.imports.update(ctx, &path, stamp, || {
+            let (tree, text, path) = (tree.clone(), text.to_string(), path.clone());
+            move || {
+                let types = TypesByName::new(language, &tree, &text, Some(&*names.library), &names.free_members, &path);
+                let mut found = wrong_imports(&types, &path, &names);
+                if names.is_complete {
+                    found.marks.extend(missing(&tree, &text, language, &path, &names));
+                }
+                found
             }
-            let (tx, rx) = channel();
-            let (tree, text, path, ctx) = (tree.clone(), text.to_string(), doc.path.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(missing(&tree, &text, language, &path, &names));
-                ctx.request_repaint();
-            });
-            looked.looking = Some(rx);
-            return;
-        };
-        let found = match looking.try_recv() {
-            Ok(found) => found,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Vec::new(),
-        };
-        (looked.looking, looked.is_done) = (None, true);
-        if found.is_empty() {
-            clear(doc);
-        } else {
-            doc.analyzer_diagnostics.insert(MARKS.to_string(), found);
+        });
+        if let Some(found) = found {
+            put(doc, MARKS, found.marks);
+            doc.import_fixes = found.fixes;
+        }
+    }
+
+    /// The same for `static_uses`, which the file itself mostly tells: with what
+    /// is known so far.
+    fn update_static_uses(
+        &mut self,
+        ctx: &egui::Context,
+        doc: &mut Document,
+        tree: Option<&Tree>,
+        text: &str,
+        library: Option<Arc<dyn TypeLibrary>>,
+        free_members: Arc<FreeMembers>,
+    ) {
+        let (Some(tree), Some(language)) = (tree, doc.language) else { return };
+        let of_library = library.as_ref().map_or(0, |library| Arc::as_ptr(library).addr());
+        let stamp = (doc.buffer.revision(), of_library, Arc::as_ptr(&free_members).addr(), false);
+        let path = doc.path.clone();
+        let found = self.static_uses.update(ctx, &path, stamp, || {
+            let (tree, text, path) = (tree.clone(), text.to_string(), path.clone());
+            move || {
+                let types = TypesByName::new(language, &tree, &text, library.as_deref(), &free_members, &path);
+                Found { marks: static_uses::marks(&types), ..Found::default() }
+            }
+        });
+        if let Some(found) = found {
+            put(doc, STATIC_USES, found.marks);
         }
     }
 
     /// Takes the marks off `doc`, which a language server tells of now.
     pub(super) fn forget(&mut self, doc: &mut Document) {
-        if !self.files.is_empty() {
-            self.files.remove(&doc.path);
+        self.imports.forget(&doc.path);
+        self.static_uses.forget(&doc.path);
+        for key in [MARKS, STATIC_USES] {
+            doc.analyzer_diagnostics.remove(key);
         }
-        clear(doc);
+        doc.import_fixes.clear();
     }
 }
 
-fn clear(doc: &mut Document) {
-    doc.analyzer_diagnostics.remove(MARKS);
+fn put(doc: &mut Document, key: &str, marks: Vec<Diagnostic>) {
+    if marks.is_empty() {
+        doc.analyzer_diagnostics.remove(key);
+    } else {
+        doc.analyzer_diagnostics.insert(key.to_string(), marks);
+    }
 }
 
-/// Marks what `doc`, on screen, uses without an import, unless a language server
-/// tells. Nothing is opened for that: only an edit does.
+/// Marks what `doc`, on screen, imports wrongly or uses without an import, and
+/// what it names of a value where there is none, unless a language server tells.
+/// Of the libraries only the language's own is opened for that: the others wait
+/// for an edit, and until then only the imports of what that one has are checked.
 pub(super) fn mark(
     ctx: &egui::Context,
     doc: &mut Document,
@@ -123,26 +139,44 @@ pub(super) fn mark(
         return known.missing_imports.forget(doc);
     }
     known.type_library.poll();
-    if doc.read_only || !known.type_library.is_complete() {
+    if doc.read_only || !known.type_library.has_types_of(language) && known.type_library.library().is_none() {
         return;
     }
-    if let Some(project) = project {
+    let tree = parser.and_then(|parser| parser.tree());
+    // The language's own types, which run no build tool: all that a file extends
+    // has to be known.
+    known.type_library.ensure_opened(language, false);
+    let (library, free_members) = (known.type_library.library(), known.free_members.found());
+    known.missing_imports.update_static_uses(ctx, doc, tree, text, library, free_members);
+    let is_complete = known.type_library.is_complete();
+    if !is_complete && !known.type_library.has_own_types_only() {
+        return;
+    }
+    if let Some(project) = project.filter(|_| is_complete) {
         known.free_members.refresh(language, project, true);
     }
-    let library = known.type_library.library().filter(|_| known.free_members.has_types_of(language));
-    let names = library.map(|library| AllNames { library, free_members: known.free_members.found() });
-    known.missing_imports.update(ctx, doc, parser.and_then(|parser| parser.tree()), text, names);
+    let library = known.type_library.library().filter(|_| !is_complete || known.free_members.has_types_of(language));
+    let names = library.map(|library| AllNames {
+        library,
+        free_members: known.free_members.found(),
+        is_complete,
+        has_all_libraries: known.type_library.has_all_libraries(),
+    });
+    known.missing_imports.update(ctx, doc, tree, text, names);
 }
 
 /// Keeps the marks of `doc` on their names through `edit`. One of a name that
 /// was changed goes.
 pub(super) fn move_marks(doc: &mut Document, edit: &InputEdit) {
-    let Some(marks) = doc.analyzer_diagnostics.get_mut(MARKS) else { return };
-    marks.retain(|mark| mark.range.end < edit.start_byte || mark.range.start >= edit.old_end_byte);
-    for mark in marks.iter_mut().filter(|mark| mark.range.start >= edit.old_end_byte) {
-        let moved = |byte: usize| byte - edit.old_end_byte + edit.new_end_byte;
-        mark.range = moved(mark.range.start)..moved(mark.range.end);
+    for key in [MARKS, STATIC_USES] {
+        let Some(marks) = doc.analyzer_diagnostics.get_mut(key) else { continue };
+        marks.retain(|mark| mark.range.end < edit.start_byte || mark.range.start >= edit.old_end_byte);
+        for mark in marks.iter_mut().filter(|mark| mark.range.start >= edit.old_end_byte) {
+            let moved = |byte: usize| byte - edit.old_end_byte + edit.new_end_byte;
+            mark.range = moved(mark.range.start)..moved(mark.range.end);
+        }
     }
+    crate::linting::move_fixes(&mut doc.import_fixes, edit);
 }
 
 /// The marks of the file at `path`, whose text is `text`.
@@ -151,7 +185,7 @@ fn missing(tree: &Tree, text: &str, language: Language, path: &Path, names: &All
     let Some(mut site) = used.iter().find_map(|used| syntax::name_site(tree, text, language, used.range.start)) else { return Vec::new() };
     // A function of the name may be what is meant.
     site.types_only = false;
-    let AllNames { library, free_members } = names;
+    let AllNames { library, free_members, .. } = names;
     let types = || free_members.types_seen_from(language).map(|(.., free)| free.qualified_name.as_str());
     let functions = free_members.of(language).map(|(_, free)| free.qualified_name.as_str());
     let packages = types().chain(functions).map(|name| syntax::split_name(name).0).collect();

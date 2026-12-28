@@ -135,7 +135,11 @@ impl<'a> TypeLookup<'a> {
         let own: Vec<FreeMember> = own.filter(|free| free.member.kind == MemberKind::Type && free.visibility != Visibility::OtherLanguages).collect();
         let package = own.first().map(|first| syntax::split_name(&first.qualified_name).0.to_string()).unwrap_or_default();
         let path = |free: &FreeMember| free.qualified_name[package.len()..].trim_start_matches('.').to_string();
-        let mut places: Vec<TypePlace> = own.iter().map(|free| TypePlace::Source { type_name: path(free), file: file.clone() }).collect();
+        self.with_all_above(own.iter().map(|free| TypePlace::Source { type_name: path(free), file: file.clone() }).collect())
+    }
+
+    /// `places` and all that they extend. `None` when one of those is not found.
+    pub(super) fn with_all_above(&self, mut places: Vec<TypePlace>) -> Option<Vec<TypePlace>> {
         let mut at = 0;
         while let Some(place) = places.get(at).cloned() {
             at += 1;
