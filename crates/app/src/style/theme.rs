@@ -54,6 +54,11 @@ pub fn apply(ctx: &egui::Context, dark_mode: bool) {
     });
 }
 
+/// Of the mark that something is there and works.
+pub fn ready_color(dark_mode: bool) -> Color32 {
+    if dark_mode { Color32::from_rgb(152, 195, 121) } else { GREEN }
+}
+
 /// egui's dark visuals, whose weak text is hard to read. The rest of the text is
 /// a step brighter, so that one still tells them apart.
 fn dark_visuals() -> egui::Visuals {

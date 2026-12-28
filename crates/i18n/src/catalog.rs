@@ -286,6 +286,8 @@ pub struct Dialogs {
     pub trust_question: &'static str,
     pub trust_project: &'static str,
     pub not_now: &'static str,
+    /// Above the question about what the trash did not take.
+    pub delete_for_good: &'static str,
 }
 
 /// Help > About. The product name itself ("FoxGarden") is not a translated
@@ -408,6 +410,10 @@ pub struct Lsp {
     /// Placeholder in the empty binary-path field — points at what to do
     /// when nothing is configured yet.
     pub binary_hint: &'static str,
+    /// Opens the fields for what is found by itself.
+    pub advanced: &'static str,
+    /// The state of a server that was not installed here.
+    pub on_this_computer: &'static str,
     /// The body of the uninstall confirmation; its heading names the server.
     pub uninstall_body: &'static str,
     /// Beside a server whose installed copy is being deleted.
@@ -623,7 +629,9 @@ pub struct Editor {
 pub struct Codegen {
     pub generate_for: &'static str,
     pub generate_accessors_for: &'static str,
-    pub override_for: &'static str,
+    /// The titles of the pickers: of fields, and of methods to override.
+    pub fields_heading: &'static str,
+    pub override_heading: &'static str,
     pub generate: &'static str,
     /// Marks a field the setter half of an accessor request skips.
     pub read_only: &'static str,
@@ -709,6 +717,8 @@ pub struct Common {
     pub dismiss_all: &'static str,
     pub ok: &'static str,
     pub close: &'static str,
+    /// On the button at the top right of a dialog.
+    pub close_dialog: &'static str,
     pub cancel: &'static str,
     pub save: &'static str,
     pub delete: &'static str,

@@ -65,8 +65,7 @@ pub fn show(ui: &egui::Ui, doc: &mut Document, pane: usize) {
     };
     // The others are expressions, which the debugger has to understand.
     let has_expressions = doc.language.is_some_and(syntax::is_read_by_debugger);
-    let outcome = show_modal(ui, "breakpoint_dialog", Some(()), |ui, ()| {
-        ui.heading(msg::breakpoint_on_line(editing.line + 1));
+    let outcome = show_modal(ui, "breakpoint_dialog", &msg::breakpoint_on_line(editing.line + 1), Some(()), |ui, ()| {
         ui.horizontal(|ui| {
             if has_expressions {
                 ui.radio_value(&mut editing.kind, Kind::Condition, t().debug.condition);
@@ -103,14 +102,14 @@ pub fn show(ui: &egui::Ui, doc: &mut Document, pane: usize) {
         })
         .inner
     });
-    let Some(((confirmed, cancelled), escape_pressed)) = outcome else {
+    let Some(((confirmed, cancelled), dismissed)) = outcome else {
         return;
     };
     if confirmed {
         doc.breakpoints.insert(editing.line, editing.breakpoint());
     }
     ui.ctx().data_mut(|d| {
-        if confirmed || cancelled || escape_pressed {
+        if confirmed || cancelled || dismissed {
             d.remove_temp::<Editing>(id);
         } else {
             d.insert_temp(id, editing);

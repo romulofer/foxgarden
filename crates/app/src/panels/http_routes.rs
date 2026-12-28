@@ -8,6 +8,7 @@ use syntax::HttpRoute;
 
 use crate::panels::go_to_file::fuzzy_score;
 use crate::widgets::editor::{RouteCache, route_files, scan_project_routes_cached};
+use crate::widgets::modal::TitleBar;
 
 /// What a completed background scan sends back: the updated cache (for
 /// `HttpRoutesState::cache` to keep across the next open) alongside this
@@ -159,7 +160,7 @@ pub fn show(ui: &egui::Ui, _state: &EditorState, popup: &mut HttpRoutesState) ->
 
     egui::Modal::new(egui::Id::new("http_routes")).show(&ctx, |ui| {
         ui.set_min_width(560.0);
-        ui.label(t().palettes.http_routes);
+        let bar = TitleBar::show(ui, t().palettes.http_routes);
 
         let response = ui.text_edit_singleline(&mut popup.query);
         response.request_focus();
@@ -188,6 +189,7 @@ pub fn show(ui: &egui::Ui, _state: &EditorState, popup: &mut HttpRoutesState) ->
                 }
             }
         });
+        escaped |= bar.finish(ui);
     });
 
     if chosen.is_some() || escaped {

@@ -31,10 +31,10 @@ pub(super) fn show_live_templates(
     let outcome = show_modal(
         ui,
         "live_templates_dialog",
+        t().dialogs.live_templates_heading,
         menu.live_templates_open.then_some(()),
         |ui, ()| {
             ui.set_min_width(380.0);
-            ui.heading(t().dialogs.live_templates_heading);
             ui.label(t().dialogs.live_templates_intro);
             ui.label(t().dialogs.live_templates_custom_intro);
             ui.separator();
@@ -80,8 +80,8 @@ pub(super) fn show_live_templates(
             ui.button(t().common.close).clicked()
         },
     );
-    if let Some((close_clicked, escape_pressed)) = outcome
-        && (close_clicked || escape_pressed)
+    if let Some((close_clicked, dismissed)) = outcome
+        && (close_clicked || dismissed)
     {
         menu.live_templates_open = false;
     }

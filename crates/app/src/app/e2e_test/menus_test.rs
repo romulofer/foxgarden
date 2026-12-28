@@ -235,7 +235,7 @@ fn settings_external_tools_dialog_opens() {
         app.shows_containing("Checkstyle"),
         "the External Tools dialog covers Checkstyle"
     );
-    app.click(t().common.close);
+    app.click(t().common.close_dialog);
     assert!(!app.shows_containing("Checkstyle"));
 }
 
@@ -279,7 +279,7 @@ fn settings_external_tools_dialog_uninstalls_an_analyzer_and_a_profiler() {
     app.click(confirm);
     gone(&mut app, &profilers.path().join(profiler.id()));
     assert!(!app.shows(t().extensions.uninstall));
-    app.click(t().common.close);
+    app.click(t().common.close_dialog);
 }
 
 #[test]
@@ -289,7 +289,41 @@ fn settings_language_servers_dialog_opens() {
     app.menu(t().menu.settings, t().menu.language_servers);
 
     assert!(app.shows_containing("jdtls") || app.shows_containing("Java"));
-    app.click(t().common.close);
+    app.click(t().common.close_dialog);
+}
+
+/// The button at the top right closes each kind of dialog, one at a time.
+#[test]
+fn the_button_at_the_top_right_closes_a_dialog() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+
+    app.menu(t().menu.settings, t().menu.language_servers);
+    app.click(t().common.close_dialog);
+    assert!(!app.shows(t().lsp.heading));
+
+    app.press(egui::Modifiers::COMMAND, egui::Key::P);
+    app.click(t().common.close_dialog);
+    assert!(!app.shows(t().common.close_dialog), "a list to pick from has it too");
+}
+
+/// The path of a server is under Advanced, which is closed until it is asked for
+/// or a path in it leads nowhere.
+#[test]
+fn settings_language_servers_dialog_folds_the_paths_away() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.menu(t().menu.settings, t().menu.language_servers);
+    assert!(!app.shows(t().lsp.binary));
+
+    app.click_nth(t().lsp.advanced, 0);
+    assert!(app.shows(t().lsp.binary));
+    assert!(app.shows(t().lsp.project_release));
+
+    app.click_nth(t().lsp.advanced, 0);
+    assert!(!app.shows(t().lsp.binary));
+    app.set_server_binary("jdtls", "/no/such/jdtls");
+    app.settle();
+    assert!(app.shows(&fg_i18n::msg::no_program_at("/no/such/jdtls")));
+    assert!(app.shows(t().lsp.binary));
 }
 
 /// A server that is looked for by its name says where it was found, or that it
@@ -301,11 +335,10 @@ fn settings_language_servers_dialog_tells_where_the_python_server_is_and_offers_
     app.menu(t().menu.settings, t().menu.language_servers);
 
     assert!(app.shows("Jedi Language Server"));
-    let not_found = fg_i18n::msg::server_not_found_nor_installed("jedi-language-server");
     let found = fg_i18n::msg::server_found_at("");
-    assert!(app.shows(&not_found) || app.shows_containing(&found), "it says whether jedi-language-server was found");
+    assert!(app.shows(t().common.not_installed) || app.shows_containing(&found), "it says whether jedi-language-server was found");
     assert!(app.shows_containing("pip"), "and what Install does");
-    app.click(t().common.close);
+    app.click(t().common.close_dialog);
 }
 
 /// Uninstall… is there for an installed server alone, asks first, and deletes
@@ -335,7 +368,7 @@ fn settings_language_servers_dialog_uninstalls_a_server() {
     }
     assert!(!app.shows(t().extensions.uninstall));
     assert_eq!(app.app().lsp_settings.servers["jedi"], Default::default());
-    app.click(t().common.close);
+    app.click(t().common.close_dialog);
 }
 
 #[test]

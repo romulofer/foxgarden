@@ -240,6 +240,21 @@ fn drafts_are_offered_back_when_the_session_is_restored_after_a_crash() {
     assert_eq!(app.active_tab_text(), draft_text);
 }
 
+/// Closing the question is no answer to it: what was not saved must not be lost.
+#[test]
+fn drafts_stay_when_the_question_about_them_is_closed() {
+    let draft_text = format!("{MAIN_JAVA}// lost in a crash");
+    let mut app = E2e::launch_restoring(&[("Main.java", MAIN_JAVA)], "Main.java", &[("Main.java", &draft_text)]);
+
+    app.click(t().common.close_dialog);
+
+    assert!(!app.shows(&msg::unsaved_work_found(1)));
+    app.advance_time_past_the_draft_interval();
+    assert_eq!(app.active_tab_text(), MAIN_JAVA);
+    let draft = std::fs::read_to_string(app.path(".foxgarden/drafts/Main.java.draft")).unwrap();
+    assert_eq!(draft, draft_text);
+}
+
 /// The TypeScript extension's save action (`ts.semicolons`), turned on from
 /// Settings: saving writes the semicolons automatic insertion left out, the
 /// caret ends up after the one added where it stood, and Ctrl+Z takes them

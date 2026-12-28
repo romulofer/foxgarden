@@ -125,9 +125,8 @@ pub fn show(ui: &egui::Ui, state: &mut EditorState, dialog: &mut ExceptionClasse
     if is_reading {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     }
-    let shown = show_modal(ui, "exception_classes", Some(()), |ui, ()| {
+    let shown = show_modal(ui, "exception_classes", t().menu.pause_on_exceptions, Some(()), |ui, ()| {
         ui.set_width(520.0);
-        ui.strong(t().menu.pause_on_exceptions);
         exception_filters::show_filters(ui, state, &adapter);
         ui.separator();
         ui.label(t().debug.exception_classes_help);

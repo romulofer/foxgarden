@@ -13,9 +13,10 @@
 use crate::lsp_manager::{LatestVersionResult, LspManagerState};
 use crate::lsp_settings::LspSettings;
 use crate::widgets::modal::show_modal;
+use crate::widgets::settings_card::{self, Status};
 use std::path::{Path, PathBuf};
 
-use fg_extension::{LanguageServerContribution, ServerInstallHandle, ServerStartContext};
+use fg_extension::{HostRuntime, LanguageServerContribution, ServerInstallHandle, ServerStartContext};
 use fg_i18n::{msg, t};
 
 /// A server that is looked for by its name: the dialog says where it is found,
@@ -62,6 +63,8 @@ pub struct LspServersState {
     runtimes: Vec<fg_extension::RuntimeHandle>,
     /// Every server that declares a program to look for, with an installer or not.
     provided: Vec<ProvidedServer>,
+    /// The languages each server is for, by their names.
+    languages_of: std::collections::HashMap<String, String>,
     /// The id of the server the uninstall confirmation asks about.
     confirm_uninstall: Option<String>,
 }
@@ -107,6 +110,15 @@ impl LspServersState {
                     is_projects_own,
                     server: server.clone(),
                 }
+            })
+            .collect();
+        self.languages_of = languages
+            .language_servers()
+            .iter()
+            .map(|server| {
+                let names = server.language_ids.iter().filter_map(|id| languages.language(id));
+                let names: Vec<&str> = names.map(|language| language.language.display_name.as_str()).collect();
+                (server.id.clone(), names.join(", "))
             })
             .collect();
         for installer in &self.installers {
@@ -189,34 +201,29 @@ impl LspServersState {
 /// path the running server is launched from. Returns the ids of the servers
 /// that were uninstalled in it.
 pub fn show_settings(ui: &mut egui::Ui, state: &mut LspServersState, settings: &mut LspSettings) -> Vec<String> {
-    let outcome = show_modal(ui, "lsp_servers_dialog", state.settings_open.then_some(()), |ui, ()| {
+    let outcome = show_modal(ui, "lsp_servers_dialog", t().lsp.heading, state.settings_open.then_some(()), |ui, ()| {
         ui.set_min_width(560.0);
-        ui.heading(t().lsp.heading);
-        ui.label(
-            egui::RichText::new(t().lsp.intro)
-            .weak(),
-        );
-        ui.separator();
-
-        ui.checkbox(&mut settings.enabled, t().lsp.use_servers);
-        show_memory_limit(ui, &mut settings.memory_limit_mb);
-        if crate::tied_child::LIMITS_CORES {
-            show_cores(ui, &mut settings.cores);
-        }
-        ui.add_space(4.0);
+        ui.checkbox(&mut settings.enabled, egui::RichText::new(t().lsp.use_servers).strong());
+        ui.weak(t().lsp.intro);
+        settings_card::fields(ui, "lsp_limits", |ui| {
+            show_memory_limit(ui, &mut settings.memory_limit_mb);
+            if crate::tied_child::LIMITS_CORES {
+                show_cores(ui, &mut settings.cores);
+            }
+        });
+        ui.add_space(8.0);
 
         for server in state.installers.clone() {
             show_server_section(ui, state, settings, &server);
         }
         for provided in state.provided.iter().filter(|provided| provided.server.install.is_none()) {
-            show_provided_section(ui, settings, provided);
+            show_provided_section(ui, state, settings, provided);
         }
 
-        ui.separator();
         ui.button(t().common.close).clicked()
     });
-    if let Some((close_clicked, escape_pressed)) = outcome
-        && (close_clicked || escape_pressed)
+    if let Some((close_clicked, dismissed)) = outcome
+        && (close_clicked || dismissed)
         && state.confirm_uninstall.is_none()
     {
         state.settings_open = false;
@@ -232,8 +239,8 @@ fn show_uninstall_confirm(ui: &mut egui::Ui, state: &mut LspServersState, settin
         .as_ref()
         .and_then(|id| state.installers.iter().find(|server| server.id() == id))
         .cloned();
-    let outcome = show_modal(ui, "lsp_server_uninstall_confirm", server.as_ref(), |ui, server| {
-        ui.heading(msg::uninstall_extension(server.display_name()));
+    let title = server.as_ref().map(|server| msg::uninstall_extension(server.display_name())).unwrap_or_default();
+    let outcome = show_modal(ui, "lsp_server_uninstall_confirm", &title, server.as_ref(), |ui, server| {
         ui.label(t().lsp.uninstall_body);
         let others: Vec<String> = state.companions(server).iter().map(|other| other.display_name().to_string()).collect();
         if !others.is_empty() {
@@ -246,10 +253,10 @@ fn show_uninstall_confirm(ui: &mut egui::Ui, state: &mut LspServersState, settin
         })
         .inner
     });
-    let (Some(server), Some(((confirmed, cancelled), escape_pressed))) = (server, outcome) else {
+    let (Some(server), Some(((confirmed, cancelled), dismissed))) = (server, outcome) else {
         return Vec::new();
     };
-    if confirmed || cancelled || escape_pressed {
+    if confirmed || cancelled || dismissed {
         state.confirm_uninstall = None;
     }
     if confirmed { state.uninstall(&server, settings) } else { Vec::new() }
@@ -257,20 +264,19 @@ fn show_uninstall_confirm(ui: &mut egui::Ui, state: &mut LspServersState, settin
 
 /// The most memory one server may use, in steps of a quarter of a gigabyte.
 fn show_memory_limit(ui: &mut egui::Ui, limit_mb: &mut u32) {
-    ui.horizontal(|ui| {
-        let label = ui.label(t().lsp.memory_limit).on_hover_text(t().lsp.memory_limit_hint);
-        let value = egui::DragValue::new(limit_mb)
-            .range(0..=1024 * 1024)
-            .speed(64.0)
-            // While it is being typed too, it would stop a server at `2` of `2048`.
-            .update_while_editing(false)
-            .custom_formatter(|value, _| if value == 0.0 { t().lsp.no_memory_limit.to_string() } else { format!("{value:.0} MB") })
-            .custom_parser(|text| match text.trim() {
-                text if text == t().lsp.no_memory_limit => Some(0.0),
-                text => text.trim_end_matches(|c: char| !c.is_ascii_digit()).trim().parse().ok(),
-            });
-        ui.add(value).labelled_by(label.id).on_hover_text(t().lsp.memory_limit_hint);
-    });
+    let label = ui.label(t().lsp.memory_limit).on_hover_text(t().lsp.memory_limit_hint);
+    let value = egui::DragValue::new(limit_mb)
+        .range(0..=1024 * 1024)
+        .speed(64.0)
+        // While it is being typed too, it would stop a server at `2` of `2048`.
+        .update_while_editing(false)
+        .custom_formatter(|value, _| if value == 0.0 { t().lsp.no_memory_limit.to_string() } else { format!("{value:.0} MB") })
+        .custom_parser(|text| match text.trim() {
+            text if text == t().lsp.no_memory_limit => Some(0.0),
+            text => text.trim_end_matches(|c: char| !c.is_ascii_digit()).trim().parse().ok(),
+        });
+    ui.add(value).labelled_by(label.id).on_hover_text(t().lsp.memory_limit_hint);
+    ui.end_row();
 }
 
 /// How many processor cores one server may use. A list rather than a field to drag
@@ -278,208 +284,224 @@ fn show_memory_limit(ui: &mut egui::Ui, limit_mb: &mut u32) {
 fn show_cores(ui: &mut egui::Ui, cores: &mut u32) {
     let there_are = std::thread::available_parallelism().map_or(1, |there_are| there_are.get() as u32);
     let text = |cores: u32| if cores == 0 { t().lsp.all_cores.to_string() } else { cores.to_string() };
-    ui.horizontal(|ui| {
-        let label = ui.label(t().lsp.cores).on_hover_text(t().lsp.cores_hint);
-        let shown = egui::ComboBox::from_id_salt("lsp_cores").selected_text(text(*cores)).show_ui(ui, |ui| {
-            for choice in [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64].into_iter().filter(|choice| *choice < there_are) {
-                ui.selectable_value(cores, choice, text(choice));
-            }
-        });
-        shown.response.labelled_by(label.id).on_hover_text(t().lsp.cores_hint);
+    let label = ui.label(t().lsp.cores).on_hover_text(t().lsp.cores_hint);
+    let shown = egui::ComboBox::from_id_salt("lsp_cores").selected_text(text(*cores)).show_ui(ui, |ui| {
+        for choice in [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64].into_iter().filter(|choice| *choice < there_are) {
+            ui.selectable_value(cores, choice, text(choice));
+        }
     });
+    shown.response.labelled_by(label.id).on_hover_text(t().lsp.cores_hint);
+    ui.end_row();
 }
 
-/// One server's whole section. Kept as a single function rather than split
+/// One server's whole card. Kept as a single function rather than split
 /// per-row because the pieces are genuinely coupled: which install button
 /// to show depends on the installed version, which update button to show
 /// depends on the last check's result, and both are disabled by the same
 /// in-flight job.
 fn show_server_section(ui: &mut egui::Ui, state: &mut LspServersState, settings: &mut LspSettings, server: &ServerInstallHandle) {
-    ui.add_space(8.0);
-    ui.strong(server.display_name());
-    ui.label(egui::RichText::new(&server.install.note).weak());
-
     // Copied out before the rows below borrow `settings` mutably for the
     // path field — the buttons only need to *read* these.
     let installed_version = settings.fields_for(server.id()).1.clone();
+    let installing = state.manager.installing(server.id());
+    let removing = state.manager.removing(server);
+    let place = place_of(state, settings, server.id());
+    let status = match &place {
+        _ if installing => Status::Busy(t().install.installing.to_string()),
+        _ if removing => Status::Busy(t().lsp.removing.to_string()),
+        Place::Found(_) if installed_version.is_empty() => Status::Ready(t().lsp.on_this_computer.to_string()),
+        Place::Found(_) => Status::Ready(msg::installed_version(&installed_version)),
+        Place::Missing | Place::Nowhere(_) => Status::Missing(t().common.not_installed.to_string()),
+    };
+    let languages = state.languages_of.get(server.id()).cloned().unwrap_or_default();
+    settings_card::show(ui, server.display_name(), &languages, Some(status), |ui| {
+        ui.weak(&server.install.note);
+        show_place(ui, &place);
 
-    ui.horizontal(|ui| {
-        if installed_version.is_empty() {
-            ui.label(egui::RichText::new(t().common.not_installed).weak());
-        } else {
-            ui.label(msg::installed_version(&installed_version));
-        }
-
-        let installing = state.manager.installing(server.id());
-        let removing = state.manager.removing(server);
-        let install_label = if installed_version.is_empty() {
-            t().install.install
-        } else {
-            t().install.reinstall
-        };
-        if ui
-            .add_enabled(!installing && !removing, egui::Button::new(install_label))
-            .on_hover_text(msg::installs_from(
-                server.display_name(),
-                &server.install.version,
-                &server.install.github_repo,
-            ))
-            .clicked()
-        {
-            state.install(server);
-        }
-        if !installed_version.is_empty()
-            && ui
-                .add_enabled(!installing && !removing, egui::Button::new(t().extensions.uninstall))
-                .clicked()
-        {
-            state.confirm_uninstall = Some(server.id().to_string());
-        }
-
-        let checking = state.manager.checking(server.id());
-        if ui
-            .add_enabled(
-                !checking,
-                egui::Button::new(if checking {
-                    t().install.checking
-                } else {
-                    t().install.check_for_updates
-                }),
-            )
-            .clicked()
-        {
-            state.manager.check_latest(server.clone());
-        }
-
-        // `install` can only ever install the version this FoxGarden build
-        // pins (`ServerInstall::version`'s own doc comment) — so a newer upstream version is reported for
-        // awareness only, never as a clickable update that would just fail.
-        match state.latest_version(server.id()) {
-            Some(Ok(latest)) if *latest == server.install.version => {
-                ui.label(egui::RichText::new(t().lsp.up_to_date).weak());
-            }
-            Some(Ok(latest)) => {
-                ui.label(egui::RichText::new(msg::available_upstream(latest)).weak());
-            }
-            Some(Err(error)) => {
-                ui.label(egui::RichText::new(msg::update_check_failed(&error.to_string())).weak());
-            }
-            None => {}
-        }
-        if removing {
-            ui.spinner();
-            ui.label(t().lsp.removing);
-        }
-    });
-
-    // A jdt.ls build runs for minutes; a bare "Installing…" would look
-    // indistinguishable from a hang, so whatever step it's on gets its own
-    // line, with a spinner beside it as the "still moving" signal.
-    if let Some(status) = state.manager.status(server.id()) {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(status);
-        });
-    }
-
-    let provided = state.provided.iter().find(|provided| provided.server.id == server.id());
-    if let Some(provided) = provided.filter(|_| !state.manager.installing(server.id())) {
-        show_where_found(ui, settings, provided);
-    }
-
-    ui.horizontal(|ui| {
-        ui.label(t().lsp.binary);
-        ui.add(
-            egui::TextEdit::singleline(settings.fields_for(server.id()).0)
-                .id_salt(("lsp_binary_path", server.id()))
-                .hint_text(provided.map_or(t().lsp.binary_hint, |provided| provided.server.binary_name.as_str()))
-                .desired_width(380.0),
-        );
-    });
-
-    // A server that runs on a runtime of its own (a JVM, say) may need
-    // pointing at one that isn't the machine's default — an sdkman/asdf-
-    // managed install that isn't the active one. Empty auto-detects, same as
-    // leaving it unset.
-    if let Some(host) = &server.server.host_runtime {
-        ui.horizontal(|ui| {
-            ui.label(&host.home_label).on_hover_text(&host.note);
-            ui.add(
-                egui::TextEdit::singleline(settings.runtime_home_mut(server.id()))
-                    .id_salt(("lsp_runtime_home", server.id()))
-                    .desired_width(300.0),
-            );
-            let detecting = state.manager.detecting_runtime_home(server.id());
+        ui.horizontal_wrapped(|ui| {
+            let install_label = if installed_version.is_empty() {
+                t().install.install
+            } else {
+                t().install.reinstall
+            };
             if ui
-                .add_enabled(!detecting, egui::Button::new(t().lsp.detect))
-                .on_hover_text(t().lsp.detect_hint)
+                .add_enabled(!installing && !removing, egui::Button::new(install_label))
+                .on_hover_text(msg::installs_from(
+                    server.display_name(),
+                    &server.install.version,
+                    &server.install.github_repo,
+                ))
                 .clicked()
             {
-                state
-                    .manager
-                    .detect_runtime_home(server.id(), host.clone(), state.runtimes.clone());
+                state.install(server);
             }
-            if detecting {
-                ui.spinner();
+            if !installed_version.is_empty()
+                && ui
+                    .add_enabled(!installing && !removing, egui::Button::new(t().extensions.uninstall))
+                    .clicked()
+            {
+                state.confirm_uninstall = Some(server.id().to_string());
             }
-        });
-        // What the project itself targets, which is a different question
-        // from which runtime the server runs on: the server may need 21
-        // while the code targets 8. `lsp_state` hands the server every
-        // installed runtime and marks this one its default, so diagnostics
-        // match the project's own compiler rather than the server's runtime.
-        ui.horizontal(|ui| {
-            ui.label(t().lsp.project_release).on_hover_text(t().lsp.project_release_hover);
-            match &state.project_release {
-                Some(release) => {
-                    ui.label(msg::release_declared(&release.major.to_string(), &release.file, &release.setting));
+
+            let checking = state.manager.checking(server.id());
+            if ui
+                .add_enabled(
+                    !checking,
+                    egui::Button::new(if checking {
+                        t().install.checking
+                    } else {
+                        t().install.check_for_updates
+                    }),
+                )
+                .clicked()
+            {
+                state.manager.check_latest(server.clone());
+            }
+
+            // `install` can only ever install the version this FoxGarden build
+            // pins (`ServerInstall::version`'s own doc comment) — so a newer upstream version is reported for
+            // awareness only, never as a clickable update that would just fail.
+            match state.latest_version(server.id()) {
+                Some(Ok(latest)) if *latest == server.install.version => {
+                    ui.weak(t().lsp.up_to_date);
                 }
-                None => {
-                    ui.label(egui::RichText::new(t().lsp.project_release_undeclared).weak());
+                Some(Ok(latest)) => {
+                    ui.weak(msg::available_upstream(latest));
                 }
+                Some(Err(error)) => {
+                    ui.weak(msg::update_check_failed(&error.to_string()));
+                }
+                None => {}
             }
         });
 
-        if state.no_runtime_found.contains(server.id()) && settings.runtime_home_for(server.id()).trim().is_empty() {
-            ui.label(egui::RichText::new(&host.none_found).weak());
+        // A jdt.ls build runs for minutes; a bare "Installing…" would look
+        // indistinguishable from a hang, so whatever step it's on gets its own
+        // line, with the spinner of the card as the "still moving" signal.
+        if let Some(status) = state.manager.status(server.id()) {
+            ui.label(status);
         }
-    }
+
+        let no_runtime = server.server.host_runtime.as_ref().filter(|_| {
+            state.no_runtime_found.contains(server.id()) && settings.runtime_home_for(server.id()).trim().is_empty()
+        });
+        let is_wrong = matches!(place, Place::Nowhere(_)) || no_runtime.is_some();
+        show_advanced(ui, server.id(), is_wrong, |ui| {
+            let provided = state.provided.iter().find(|provided| provided.server.id == server.id());
+            let hint = provided.map_or(t().lsp.binary_hint, |provided| provided.server.binary_name.as_str());
+            show_binary_field(ui, settings, server.id(), hint);
+            if let Some(host) = &server.server.host_runtime {
+                show_runtime_fields(ui, state, settings, server.id(), host);
+            }
+        });
+        if let Some(host) = no_runtime {
+            ui.weak(&host.none_found);
+        }
+    });
+}
+
+/// The runtime a server runs on, and the release the project targets. The server
+/// may need pointing at one that isn't the machine's default — an sdkman/asdf-
+/// managed install that isn't the active one. Empty auto-detects, same as
+/// leaving it unset.
+fn show_runtime_fields(ui: &mut egui::Ui, state: &mut LspServersState, settings: &mut LspSettings, server_id: &str, host: &HostRuntime) {
+    let label = ui.label(&host.home_label).on_hover_text(&host.note);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let detecting = state.manager.detecting_runtime_home(server_id);
+        if ui
+            .add_enabled(!detecting, egui::Button::new(t().lsp.detect))
+            .on_hover_text(t().lsp.detect_hint)
+            .clicked()
+        {
+            state.manager.detect_runtime_home(server_id, host.clone(), state.runtimes.clone());
+        }
+        if detecting {
+            ui.spinner();
+        }
+        ui.add(
+            egui::TextEdit::singleline(settings.runtime_home_mut(server_id))
+                .id_salt(("lsp_runtime_home", server_id))
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(label.id);
+    });
+    ui.end_row();
+    // What the project itself targets, which is a different question
+    // from which runtime the server runs on: the server may need 21
+    // while the code targets 8. `lsp_state` hands the server every
+    // installed runtime and marks this one its default, so diagnostics
+    // match the project's own compiler rather than the server's runtime.
+    ui.label(t().lsp.project_release).on_hover_text(t().lsp.project_release_hover);
+    match &state.project_release {
+        Some(release) => ui.label(msg::release_declared(&release.major.to_string(), &release.file, &release.setting)),
+        None => ui.weak(t().lsp.project_release_undeclared),
+    };
+    ui.end_row();
 }
 
 /// A server found rather than installed: its name, where it was found (or that
 /// it was not), and the path field that overrides the search.
-fn show_provided_section(ui: &mut egui::Ui, settings: &mut LspSettings, provided: &ProvidedServer) {
-    ui.add_space(8.0);
-    ui.strong(&provided.server.display_name);
-    show_where_found(ui, settings, provided);
-    ui.horizontal(|ui| {
-        ui.label(t().lsp.binary);
-        ui.add(
-            egui::TextEdit::singleline(settings.fields_for(&provided.server.id).0)
-                .id_salt(("lsp_binary_path", &provided.server.id))
-                .hint_text(&provided.server.binary_name)
-                .desired_width(380.0),
-        );
+fn show_provided_section(ui: &mut egui::Ui, state: &LspServersState, settings: &mut LspSettings, provided: &ProvidedServer) {
+    let server = &provided.server;
+    let place = place_of(state, settings, &server.id);
+    let status = match &place {
+        Place::Found(_) => Status::Ready(t().lsp.on_this_computer.to_string()),
+        Place::Missing | Place::Nowhere(_) => Status::Missing(t().common.not_installed.to_string()),
+    };
+    let languages = state.languages_of.get(&server.id).map_or("", String::as_str);
+    settings_card::show(ui, &server.display_name, languages, Some(status), |ui| {
+        show_place(ui, &place);
+        if matches!(place, Place::Missing) {
+            ui.weak(msg::server_not_found(&server.binary_name));
+        }
+        show_advanced(ui, &server.id, matches!(place, Place::Nowhere(_)), |ui| {
+            show_binary_field(ui, settings, &server.id, &server.binary_name);
+        });
     });
 }
 
-/// The program `provided` starts from, or that there is none.
-fn show_where_found(ui: &mut egui::Ui, settings: &LspSettings, provided: &ProvidedServer) {
-    let server = &provided.server;
-    let configured = settings.binary_for(&server.id).trim();
-    let installed = settings.installed_launcher(&server.id).filter(|_| !provided.is_projects_own);
-    let wanted = match installed {
-        _ if !configured.is_empty() => PathBuf::from(configured),
-        Some(installed) => installed,
-        None => provided.default_binary.clone(),
+/// What few need, folded away; open where something in it `is_wrong`.
+fn show_advanced(ui: &mut egui::Ui, server_id: &str, is_wrong: bool, rows: impl FnOnce(&mut egui::Ui)) {
+    egui::CollapsingHeader::new(t().lsp.advanced)
+        .id_salt(("lsp_advanced", server_id))
+        .open(is_wrong.then_some(true))
+        .show_unindented(ui, |ui| settings_card::fields(ui, ("lsp_fields", server_id), rows));
+}
+
+fn show_binary_field(ui: &mut egui::Ui, settings: &mut LspSettings, server_id: &str, hint: &str) {
+    settings_card::path_field(ui, ("lsp_binary_path", server_id), t().lsp.binary, hint, settings.fields_for(server_id).0);
+}
+
+/// Where the program of a server is.
+enum Place {
+    Found(PathBuf),
+    /// The path in the settings leads to no file.
+    Nowhere(String),
+    Missing,
+}
+
+fn place_of(state: &LspServersState, settings: &LspSettings, server_id: &str) -> Place {
+    let configured = settings.binary_for(server_id).trim();
+    if !configured.is_empty() {
+        return find_program(Path::new(configured)).map_or_else(|| Place::Nowhere(configured.to_string()), Place::Found);
+    }
+    let Some(provided) = state.provided.iter().find(|provided| provided.server.id == server_id) else {
+        return Place::Missing;
     };
-    match find_program(&wanted) {
-        Some(found) => ui.label(msg::server_found_at(&found.display().to_string())),
-        None if server.install.is_some() => {
-            ui.label(egui::RichText::new(msg::server_not_found_nor_installed(&server.binary_name)).weak())
+    let installed = settings.installed_launcher(server_id).filter(|_| !provided.is_projects_own);
+    find_program(&installed.unwrap_or_else(|| provided.default_binary.clone())).map_or(Place::Missing, Place::Found)
+}
+
+fn show_place(ui: &mut egui::Ui, place: &Place) {
+    match place {
+        Place::Found(program) => {
+            ui.add(egui::Label::new(egui::RichText::new(msg::server_found_at(&program.display().to_string())).weak()).truncate());
         }
-        None => ui.label(egui::RichText::new(msg::server_not_found(&server.binary_name)).weak()),
-    };
+        Place::Nowhere(path) => {
+            ui.colored_label(ui.visuals().error_fg_color, msg::no_program_at(path));
+        }
+        Place::Missing => {}
+    }
 }
 
 /// The file `program` names: itself when it is a path to one, else the first

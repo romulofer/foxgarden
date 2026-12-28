@@ -22,10 +22,9 @@ pub(super) fn show_font_settings(
     let outcome = show_modal(
         ui,
         "font_settings_dialog",
+        t().dialogs.font_heading,
         menu.font_settings_open.then_some(()),
         |ui, ()| {
-            ui.heading(t().dialogs.font_heading);
-            ui.separator();
             show_font_choice(ui, t().dialogs.font_of_editor, editor_font, font_size);
             ui.separator();
             show_font_choice(ui, t().dialogs.font_of_bottom_panel, &mut bottom_dock.font, &mut bottom_dock.font_size);
@@ -33,8 +32,8 @@ pub(super) fn show_font_settings(
             ui.button(t().common.close).clicked()
         },
     );
-    if let Some((close_clicked, escape_pressed)) = outcome
-        && (close_clicked || escape_pressed)
+    if let Some((close_clicked, dismissed)) = outcome
+        && (close_clicked || dismissed)
     {
         menu.font_settings_open = false;
     }
@@ -67,10 +66,9 @@ pub(super) fn show_accessibility_settings(ui: &egui::Ui, menu: &mut MenuBarState
     let outcome = show_modal(
         ui,
         "accessibility_dialog",
+        t().dialogs.accessibility_heading,
         menu.accessibility_open.then_some(()),
         |ui, ()| {
-            ui.heading(t().dialogs.accessibility_heading);
-            ui.separator();
             ui.horizontal(|ui| {
                 ui.label(t().dialogs.ui_scale);
                 // Shown as a percentage, not as the raw `1.4` multiplier
@@ -94,15 +92,15 @@ pub(super) fn show_accessibility_settings(ui: &egui::Ui, menu: &mut MenuBarState
             // label would make the whole modal as wide as the sentence —
             // which at a 300% interface scale is several times the window.
             ui.scope(|ui| {
-                ui.set_max_width(360.0);
-                ui.label(egui::RichText::new(t().dialogs.ui_scale_hint).weak().small());
+                ui.set_max_width(480.0);
+                ui.weak(t().dialogs.ui_scale_hint);
             });
             ui.separator();
             ui.button(t().common.close).clicked()
         },
     );
-    if let Some((close_clicked, escape_pressed)) = outcome
-        && (close_clicked || escape_pressed)
+    if let Some((close_clicked, dismissed)) = outcome
+        && (close_clicked || dismissed)
     {
         menu.accessibility_open = false;
     }

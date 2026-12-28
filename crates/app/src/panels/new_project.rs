@@ -203,7 +203,7 @@ fn form_is_valid(state: &NewProjectWizardState, has_namespace: bool) -> bool {
 /// the form that needs fixing.
 ///
 /// Cancel/Escape close the dialog without creating anything — driven by
-/// `show_modal`'s own `(result, escape_pressed)` outcome, same as every
+/// `show_modal`'s own `(result, dismissed)` outcome, same as every
 /// other dialog in this app (`runtimes.rs`'s own `show_settings` is the
 /// closest template). An earlier version of this function called
 /// `show_modal` for its side effects only and never looked at that return
@@ -259,9 +259,8 @@ pub fn show(ui: &egui::Ui, state: &mut NewProjectWizardState, editor_state: &mut
         .is_none_or(|o| o.has_namespace);
 
     let mut created = false;
-    let outcome = show_modal(ui, "new_project_wizard", state.open.then_some(()), |ui, ()| {
+    let outcome = show_modal(ui, "new_project_wizard", t().new_project.heading, state.open.then_some(()), |ui, ()| {
         ui.set_width(560.0);
-        ui.heading(t().new_project.heading);
         ui.label(egui::RichText::new(t().new_project.description).weak());
         ui.separator();
 
@@ -386,8 +385,8 @@ pub fn show(ui: &egui::Ui, state: &mut NewProjectWizardState, editor_state: &mut
         }
     }
 
-    if let Some((cancel_clicked, escape_pressed)) = outcome
-        && (cancel_clicked || escape_pressed)
+    if let Some((cancel_clicked, dismissed)) = outcome
+        && (cancel_clicked || dismissed)
     {
         state.open = false;
     }

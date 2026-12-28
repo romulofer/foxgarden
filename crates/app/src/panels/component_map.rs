@@ -112,20 +112,11 @@ pub fn show(ui: &egui::Ui, state: &mut ComponentMapState) -> Option<(PathBuf, us
     }
     state.poll();
     let mut goes_to = None;
-    let outcome = show_wide_modal(ui, "component_map", Some(()), |ui, ()| {
+    let heading = state.heading.clone();
+    let outcome = show_wide_modal(ui, "component_map", &heading, Some(()), |ui, ()| {
         let screen = ui.ctx().content_rect().size();
         let size = egui::vec2(screen.x * 0.85, screen.y * 0.8);
         ui.set_min_size(size);
-        let is_closed = ui
-            .horizontal(|ui| {
-                ui.heading(&state.heading);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.button(t().common.close).clicked()
-                })
-                .inner
-            })
-            .inner;
-        ui.separator();
         let height = ui.min_rect().top() + size.y - ui.cursor().top();
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(egui::vec2(LIST_WIDTH, height), egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -137,9 +128,8 @@ pub fn show(ui: &egui::Ui, state: &mut ComponentMapState) -> Option<(PathBuf, us
                 goes_to = goes_to.or(picked(ui, state));
             });
         });
-        is_closed
     });
-    if goes_to.is_some() || outcome.is_some_and(|(is_closed, escape)| is_closed || escape) {
+    if goes_to.is_some() || outcome.is_some_and(|((), dismissed)| dismissed) {
         state.is_open = false;
     }
     let (index, need) = goes_to?;

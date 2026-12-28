@@ -32,9 +32,7 @@ impl CounterpartsState {
 /// Draws the picker. Returns where to jump when a row was chosen.
 pub fn show(ui: &egui::Ui, state: &mut CounterpartsState) -> Option<(PathBuf, usize)> {
     let mut picked = None;
-    let outcome = show_modal(ui, "counterparts_dialog", state.is_open().then_some(()), |ui, ()| {
-        ui.heading(t().palettes.go_to_counterpart);
-        ui.separator();
+    let outcome = show_modal(ui, "counterparts_dialog", t().palettes.go_to_counterpart, state.is_open().then_some(()), |ui, ()| {
         for choice in &state.choices {
             let shown = choice.path.strip_prefix(&state.root).unwrap_or(&choice.path);
             let row = format!("{}  {}", choice.label, shown.display());
@@ -45,7 +43,7 @@ pub fn show(ui: &egui::Ui, state: &mut CounterpartsState) -> Option<(PathBuf, us
         ui.separator();
         ui.button(t().common.close).clicked()
     });
-    let dismissed = outcome.is_some_and(|(close_clicked, escape_pressed)| close_clicked || escape_pressed);
+    let dismissed = outcome.is_some_and(|(close_clicked, dismissed)| close_clicked || dismissed);
     if picked.is_some() || dismissed {
         state.choices.clear();
     }

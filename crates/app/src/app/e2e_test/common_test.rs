@@ -156,6 +156,10 @@ impl E2e {
         });
     }
 
+    pub(super) fn set_server_binary(&mut self, server_id: &str, binary: &str) {
+        *self.harness.state_mut().lsp_settings.fields_for(server_id).0 = binary.to_string();
+    }
+
     pub(super) fn set_type_library(&mut self, library: std::sync::Arc<dyn fg_extension::TypeLibrary>) {
         self.harness.state_mut().config_properties.type_library.set_library(library);
     }

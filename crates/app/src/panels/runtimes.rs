@@ -113,9 +113,8 @@ pub fn show_settings(
         ui.ctx().request_repaint();
     }
 
-    let outcome = show_modal(ui, "runtimes_dialog", Some(()), |ui, ()| {
+    let outcome = show_modal(ui, "runtimes_dialog", handle.display_name(), Some(()), |ui, ()| {
         ui.set_min_width(480.0);
-        ui.heading(handle.display_name());
         ui.label(egui::RichText::new(&handle.contribution.description).weak());
         ui.separator();
 
@@ -169,8 +168,8 @@ pub fn show_settings(
         ui.separator();
         ui.button(t().common.close).clicked()
     });
-    if let Some((close_clicked, escape_pressed)) = outcome
-        && (close_clicked || escape_pressed)
+    if let Some((close_clicked, dismissed)) = outcome
+        && (close_clicked || dismissed)
     {
         state.open = None;
     }

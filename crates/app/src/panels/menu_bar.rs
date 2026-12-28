@@ -420,8 +420,7 @@ fn switch_open_menu_on_hover(ctx: &egui::Context, buttons: &[egui::Response]) {
 }
 
 fn show_about(ui: &mut egui::Ui, menu: &mut MenuBarState) {
-    let outcome = show_modal(ui, "about_dialog", menu.about_open.then_some(()), |ui, ()| {
-        ui.heading("FoxGarden");
+    let outcome = show_modal(ui, "about_dialog", "FoxGarden", menu.about_open.then_some(()), |ui, ()| {
         ui.label(msg::version(env!("CARGO_PKG_VERSION")));
         ui.label(env!("CARGO_PKG_DESCRIPTION"));
         ui.label(t().about.author);
@@ -442,8 +441,8 @@ fn show_about(ui: &mut egui::Ui, menu: &mut MenuBarState) {
         ui.separator();
         ui.button(t().common.close).clicked()
     });
-    if let Some((close_clicked, escape_pressed)) = outcome
-        && (close_clicked || escape_pressed)
+    if let Some((close_clicked, dismissed)) = outcome
+        && (close_clicked || dismissed)
     {
         menu.about_open = false;
     }

@@ -70,9 +70,9 @@ impl KeyboardShortcutsDialog {
     }
 
     pub fn show(&mut self, ui: &egui::Ui) {
-        let outcome = show_modal(ui, "keyboard_shortcuts_dialog", self.is_open.then_some(()), |ui, ()| self.body(ui));
-        if let Some((close_clicked, escape_pressed)) = outcome
-            && (close_clicked || escape_pressed)
+        let outcome = show_modal(ui, "keyboard_shortcuts_dialog", t().keyboard.heading, self.is_open.then_some(()), |ui, ()| self.body(ui));
+        if let Some((close_clicked, dismissed)) = outcome
+            && (close_clicked || dismissed)
         {
             *self = Self::default();
         }
@@ -82,7 +82,6 @@ impl KeyboardShortcutsDialog {
     fn body(&mut self, ui: &mut egui::Ui) -> bool {
         let strings = &t().keyboard;
         ui.set_min_width(WIDTH);
-        ui.heading(strings.heading);
         ui.weak(strings.help);
         let filter = ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(strings.filter_hint).desired_width(WIDTH));
         if std::mem::take(&mut self.focuses) {

@@ -7,6 +7,7 @@ use fg_i18n::{msg, t};
 use super::{ExternalToolPaths, StaticAnalysisState};
 use crate::archived_tools::ArchivedTools;
 use crate::widgets::modal::show_modal;
+use crate::widgets::settings_card::{self, Status};
 
 /// The dialog: one section per analyzer (a binary path field, a configuration
 /// field when the analyzer takes one, and an Install/Update row backed by
@@ -26,43 +27,38 @@ pub fn show_settings(
     let outcome = show_modal(
         ui,
         "external_tools_dialog",
+        t().external_tools.heading,
         state.settings_open.then_some(()),
         |ui, ()| {
             ui.set_min_width(460.0);
-            ui.heading(t().external_tools.heading);
-            ui.label(
-                egui::RichText::new(t().external_tools.intro)
-                .weak(),
-            );
-            ui.separator();
+            ui.weak(t().external_tools.intro);
+            ui.add_space(8.0);
 
-            for (index, analyzer) in analyzers.iter().enumerate() {
-                if index > 0 {
-                    ui.add_space(8.0);
-                }
+            for analyzer in analyzers {
                 let id = analyzer.id();
-                ui.strong(analyzer.display_name());
                 let installed_version = tools.get(id).map(|s| s.installed_version.clone()).unwrap_or_default();
-                show_install_row(ui, state, analyzer, &installed_version);
-                let settings = tools.get_mut(id);
-                labeled_path_field(ui, &format!("{id}_binary_path"), t().lsp.binary, &mut settings.binary);
-                if let Some(label) = &analyzer.contribution.config_label {
-                    labeled_path_field(ui, &format!("{id}_config_path"), label, &mut settings.config);
-                }
+                let status = status_of(state, analyzer, &installed_version);
+                settings_card::show(ui, analyzer.display_name(), "", status, |ui| {
+                    show_install_row(ui, state, analyzer, &installed_version);
+                    let settings = tools.get_mut(id);
+                    settings_card::fields(ui, ("external_tool_fields", id), |ui| {
+                        settings_card::path_field(ui, format!("{id}_binary_path"), t().lsp.binary, "", &mut settings.binary);
+                        if let Some(label) = &analyzer.contribution.config_label {
+                            settings_card::path_field(ui, format!("{id}_config_path"), label, "", &mut settings.config);
+                        }
+                    });
+                });
             }
 
             for tool in archived {
-                ui.add_space(8.0);
-                ui.strong(&tool.display_name);
-                show_archived_row(ui, state, manager, tool, in_use);
+                show_archived(ui, state, manager, tool, in_use);
             }
 
-            ui.separator();
             ui.button(t().common.close).clicked()
         },
     );
-    if let Some((close_clicked, escape_pressed)) = outcome
-        && (close_clicked || escape_pressed)
+    if let Some((close_clicked, dismissed)) = outcome
+        && (close_clicked || dismissed)
         // Escape is the confirmation's while that is open.
         && state.confirm_uninstall.is_none()
     {
@@ -86,8 +82,8 @@ fn show_uninstall_confirm(
     let analyzer = analyzers.iter().find(|analyzer| analyzer.id() == id);
     let archived = archived.iter().find(|tool| tool.id == id);
     let name = analyzer.map(AnalyzerHandle::display_name).or(archived.map(|tool| tool.display_name.as_str()));
-    let outcome = show_modal(ui, "external_tool_uninstall_confirm", name, |ui, name| {
-        ui.heading(msg::uninstall_extension(name));
+    let title = name.map(msg::uninstall_extension).unwrap_or_default();
+    let outcome = show_modal(ui, "external_tool_uninstall_confirm", &title, name, |ui, _| {
         ui.label(t().lsp.uninstall_body);
         ui.horizontal(|ui| {
             let confirmed = ui.button(t().extensions.uninstall.trim_end_matches('…')).clicked();
@@ -96,10 +92,10 @@ fn show_uninstall_confirm(
         })
         .inner
     });
-    let Some(((confirmed, cancelled), escape_pressed)) = outcome else {
+    let Some(((confirmed, cancelled), dismissed)) = outcome else {
         return;
     };
-    if confirmed || cancelled || escape_pressed {
+    if confirmed || cancelled || dismissed {
         state.confirm_uninstall = None;
     }
     if !confirmed {
@@ -116,44 +112,65 @@ fn show_uninstall_confirm(
     }
 }
 
-/// Whether `tool` is installed, and its Install and Uninstall… buttons.
-fn show_archived_row(ui: &mut egui::Ui, state: &mut StaticAnalysisState, manager: &mut ArchivedTools, tool: &ArchivedTool, in_use: bool) {
+/// Whether `analyzer` is installed; `None` for one that is not FoxGarden's to
+/// install, or that has a copy here the settings do not know.
+fn status_of(state: &StaticAnalysisState, analyzer: &AnalyzerHandle, installed_version: &str) -> Option<Status> {
+    let install = analyzer.contribution.install.as_ref()?;
+    if state.tool_manager.installing(analyzer.id()) {
+        Some(Status::Busy(t().install.installing.to_string()))
+    } else if state.tool_manager.removing(analyzer.id()) {
+        Some(Status::Busy(t().lsp.removing.to_string()))
+    } else if !installed_version.is_empty() {
+        Some(Status::Ready(msg::installed_version(installed_version)))
+    } else {
+        state.tool_manager.installed_copies(install).is_empty().then(|| Status::Missing(t().common.not_installed.to_string()))
+    }
+}
+
+/// The card of `tool`: whether it is installed, and its Install and Uninstall… buttons.
+fn show_archived(ui: &mut egui::Ui, state: &mut StaticAnalysisState, manager: &mut ArchivedTools, tool: &ArchivedTool, in_use: bool) {
     let Some(install) = &tool.install else {
-        ui.label(egui::RichText::new(msg::profiler_unavailable(&tool.display_name)).weak());
+        settings_card::show(ui, &tool.display_name, "", None, |ui| {
+            ui.weak(msg::profiler_unavailable(&tool.display_name));
+        });
         return;
     };
     let is_installed = !manager.installed_copies(tool).is_empty();
     let is_current = manager.installed_launcher(tool).is_some();
     let is_free = !manager.installing() && !manager.removing() && !in_use;
-    ui.horizontal(|ui| {
-        if is_current {
-            ui.label(msg::installed_version(&install.version));
-        } else if !is_installed {
-            ui.label(egui::RichText::new(t().common.not_installed).weak());
-        }
-        let label = match (manager.installing(), is_current) {
-            (true, _) => t().install.installing,
-            (false, true) => t().install.reinstall,
-            (false, false) => t().install.install,
-        };
-        if ui.add_enabled(is_free, egui::Button::new(label)).clicked() {
-            manager.install(tool.clone());
-        }
-        show_uninstall(ui, state, &tool.id, is_installed, is_free, manager.removing());
+    let status = if is_current {
+        Some(Status::Ready(msg::installed_version(&install.version)))
+    } else {
+        (!is_installed).then(|| Status::Missing(t().common.not_installed.to_string()))
+    };
+    settings_card::show(ui, &tool.display_name, "", status, |ui| {
+        ui.horizontal(|ui| {
+            let label = match (manager.installing(), is_current) {
+                (true, _) => t().install.installing,
+                (false, true) => t().install.reinstall,
+                (false, false) => t().install.install,
+            };
+            if ui.add_enabled(is_free, egui::Button::new(label)).clicked() {
+                manager.install(tool.clone());
+            }
+            if manager.removing() {
+                ui.spinner();
+                ui.label(t().lsp.removing);
+            } else {
+                show_uninstall(ui, state, &tool.id, is_installed, is_free);
+            }
+        });
     });
 }
 
-/// The Uninstall… button of what `is_installed`, or that it is being deleted.
-fn show_uninstall(ui: &mut egui::Ui, state: &mut StaticAnalysisState, id: &str, is_installed: bool, is_free: bool, is_going: bool) {
-    if is_going {
-        ui.spinner();
-        ui.label(t().lsp.removing);
-    } else if is_installed && ui.add_enabled(is_free, egui::Button::new(t().extensions.uninstall)).clicked() {
+/// The Uninstall… button of what `is_installed`.
+fn show_uninstall(ui: &mut egui::Ui, state: &mut StaticAnalysisState, id: &str, is_installed: bool, is_free: bool) {
+    if is_installed && ui.add_enabled(is_free, egui::Button::new(t().extensions.uninstall)).clicked() {
         state.confirm_uninstall = Some(id.to_string());
     }
 }
 
-/// One analyzer's Install/Update row: installed-version status, an Install
+/// One analyzer's Install/Update row: an Install
 /// (or Reinstall) button, and a Check for Updates button + whatever its last
 /// result was. Kicks off `state.tool_manager`'s background work directly
 /// from the button click — this dialog already owns `&mut
@@ -167,12 +184,6 @@ fn show_install_row(ui: &mut egui::Ui, state: &mut StaticAnalysisState, analyzer
     let id = analyzer.id();
     let is_installed = !state.tool_manager.installed_copies(install).is_empty();
     ui.horizontal(|ui| {
-        if !installed_version.is_empty() {
-            ui.label(msg::installed_version(installed_version));
-        } else if !is_installed {
-            ui.label(egui::RichText::new(t().common.not_installed).weak());
-        }
-
         let installing = state.tool_manager.installing(id);
         let install_label = if installing {
             t().install.installing
@@ -189,7 +200,9 @@ fn show_install_row(ui: &mut egui::Ui, state: &mut StaticAnalysisState, analyzer
                 .install(id, analyzer.display_name(), install.clone());
         }
 
-        show_uninstall(ui, state, id, is_installed, is_free, state.tool_manager.removing(id));
+        if !state.tool_manager.removing(id) {
+            show_uninstall(ui, state, id, is_installed, is_free);
+        }
 
         if let Some(latest) = &install.latest_release {
             let checking = state.tool_manager.checking(id);
@@ -224,12 +237,5 @@ fn show_install_row(ui: &mut egui::Ui, state: &mut StaticAnalysisState, analyzer
             }
             None => {}
         }
-    });
-}
-
-fn labeled_path_field(ui: &mut egui::Ui, id_salt: &str, label: &str, value: &mut String) {
-    ui.horizontal(|ui| {
-        ui.label(label);
-        ui.add(egui::TextEdit::singleline(value).id_salt(id_salt).desired_width(280.0));
     });
 }

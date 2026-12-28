@@ -482,8 +482,7 @@ fn confirm_replace(ui: &egui::Ui, panel: &mut SearchPanelState) -> Option<Replac
     let what = counts(panel.total, panel.files.len());
     let mut confirmed = false;
     let mut cancelled = false;
-    let outcome = show_modal(ui, "replace_in_files_confirm", Some(()), |ui, ()| {
-        ui.label(msg::replace_in_files_confirm(&what));
+    let outcome = show_modal(ui, "replace_in_files_confirm", &msg::replace_in_files_confirm(&what), Some(()), |ui, ()| {
         ui.label(t().dock.search_replace_note);
         ui.horizontal(|ui| {
             confirmed = ui.button(t().editor.find_replace_all).clicked();

@@ -134,11 +134,9 @@ pub fn show(
 ) -> Option<String> {
     let mut close_clicked = false;
 
-    let outcome = show_wide_modal(ui, "run_configs_dialog", state.open.then_some(()), |ui, ()| {
+    let outcome = show_wide_modal(ui, "run_configs_dialog", t().run_configs.heading, state.open.then_some(()), |ui, ()| {
         ui.set_min_width(560.0);
         ui.set_max_width(MAX_WIDTH.min(ui.available_width()));
-        ui.heading(t().run_configs.heading);
-
         ui.horizontal(|ui| {
             show_config_list(ui, state);
             ui.separator();
@@ -149,8 +147,8 @@ pub fn show(
         close_clicked = ui.button(t().common.close).clicked();
     });
 
-    let escape_pressed = outcome.is_some_and(|(_, escape)| escape);
-    if close_clicked || escape_pressed {
+    let dismissed = outcome.is_some_and(|(_, escape)| escape);
+    if close_clicked || dismissed {
         state.open = false;
         name_the_unnamed(&mut state.configs);
         if let Err(err) = fg_core::save_run_configs(project_root, &state.configs) {

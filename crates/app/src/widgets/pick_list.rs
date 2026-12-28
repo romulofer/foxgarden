@@ -1,6 +1,8 @@
 //! A list picked from by typing: the command palette, Go to File and the recent
 //! files. The caller filters; the field, the keys and the rows are here.
 
+use crate::widgets::modal::TitleBar;
+
 /// One thing to pick.
 pub struct Row {
     pub label: String,
@@ -13,7 +15,7 @@ pub struct Row {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pick {
     Row(usize),
-    /// Escape, or a click beside it.
+    /// Escape, its button, or a click beside it.
     Closed,
 }
 
@@ -27,7 +29,7 @@ pub fn show(ui: &egui::Ui, id: &str, title: &str, query: &mut String, selected: 
     let mut pick = None;
     let modal = egui::Modal::new(egui::Id::new(id)).show(ui.ctx(), |ui| {
         ui.set_width(WIDTH.min(ui.ctx().content_rect().width() - 48.0));
-        ui.label(title);
+        let bar = TitleBar::show(ui, title);
         let field = ui.add(egui::TextEdit::singleline(query).desired_width(f32::INFINITY));
         field.request_focus();
 
@@ -69,6 +71,9 @@ pub fn show(ui: &egui::Ui, id: &str, title: &str, query: &mut String, selected: 
         });
         if field.changed() {
             *selected = 0;
+        }
+        if bar.finish(ui) {
+            pick = Some(Pick::Closed);
         }
     });
     if pick.is_none() && modal.backdrop_response.clicked() {

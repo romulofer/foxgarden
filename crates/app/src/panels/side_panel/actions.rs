@@ -244,8 +244,7 @@ pub(super) fn show_delete_confirm(ui: &mut egui::Ui, panel: &mut SidePanelState,
         _ => msg::confirm_delete_many(paths.len()),
     };
 
-    let modal_outcome = show_modal(ui, "delete_confirm", Some(paths), |ui, paths| {
-        ui.label(message);
+    let modal_outcome = show_modal(ui, "delete_confirm", &message, Some(paths), |ui, paths| {
         ui.horizontal(|ui| {
             if ui.button(t().common.delete).clicked() {
                 for path in paths {
@@ -276,12 +275,12 @@ pub(super) fn show_delete_for_good(ui: &mut egui::Ui, panel: &mut SidePanelState
         let lines: Vec<String> = failures.iter().map(|(path, err)| format!("{}: {err}", path.display())).collect();
         lines.join("\n")
     };
-    let answer = show_modal(ui, "delete_for_good", Some(()), |ui, ()| {
+    let answer = show_modal(ui, "delete_for_good", t().dialogs.delete_for_good, Some(()), |ui, ()| {
         ui.label(msg::confirm_delete_for_good(&lines(&panel.not_trashed)));
         ui.horizontal(|ui| (ui.button(t().common.delete).clicked(), ui.button(t().common.cancel).clicked())).inner
     });
-    let Some(((is_confirmed, is_cancelled), escape_pressed)) = answer else { return };
-    if !(is_confirmed || is_cancelled || escape_pressed) {
+    let Some(((is_confirmed, is_cancelled), dismissed)) = answer else { return };
+    if !(is_confirmed || is_cancelled || dismissed) {
         return;
     }
     let not_trashed = std::mem::take(&mut panel.not_trashed);

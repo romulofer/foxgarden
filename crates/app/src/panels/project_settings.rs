@@ -59,19 +59,19 @@ pub fn show(
 ) -> Option<std::io::Result<()>> {
     let draft = state.open.as_mut()?;
     let (mut save, mut cancel) = (false, false);
-    let outcome = show_modal(ui, "project_settings_dialog", Some(()), |ui, ()| {
+    let outcome = show_modal(ui, "project_settings_dialog", t().project_settings.heading, Some(()), |ui, ()| {
         ui.set_min_width(560.0);
-        ui.heading(t().project_settings.heading);
-        ui.separator();
         if draft.settings.is_empty() {
             ui.label(egui::RichText::new(t().project_settings.none).weak());
         }
         egui::Grid::new("project_settings_grid")
             .num_columns(2)
-            .spacing([12.0, 8.0])
+            .spacing([16.0, 14.0])
             .show(ui, |ui| {
                 for setting in &draft.settings {
-                    let name = ui.label(setting.label(fg_i18n::lang().tag()));
+                    // Beside its field, not halfway down the hint under that.
+                    let name = egui::Label::new(setting.label(fg_i18n::lang().tag())).extend();
+                    let name = ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| ui.add(name)).inner;
                     ui.vertical(|ui| {
                         let value = draft.values.entry(setting.id.clone()).or_default();
                         if setting.kind == ProjectSettingKind::Path {
@@ -81,7 +81,7 @@ pub fn show(
                             show_field(ui, setting, value, name.id, runtimes, inventories);
                         }
                         if let Some(hint) = setting.hint(fg_i18n::lang().tag()) {
-                            ui.add(egui::Label::new(egui::RichText::new(hint).weak().small()).wrap());
+                            ui.add(egui::Label::new(egui::RichText::new(hint).weak()).wrap());
                         }
                     });
                     ui.end_row();
@@ -93,13 +93,13 @@ pub fn show(
             cancel = ui.button(t().common.cancel).clicked();
         });
     });
-    let escape_pressed = outcome.is_some_and(|(_, escape)| escape);
+    let dismissed = outcome.is_some_and(|(_, escape)| escape);
     if save {
         let values = std::mem::take(&mut draft.values);
         state.open = None;
         return Some(save_settings(project_root, values));
     }
-    if cancel || escape_pressed {
+    if cancel || dismissed {
         state.open = None;
     }
     None

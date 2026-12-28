@@ -125,8 +125,7 @@ pub(super) fn show_close_confirm(
         .unwrap_or_default();
     let remaining = pending_close.len();
 
-    let outcome = show_modal(ui, "close_confirm", Some(index), |ui, &index| {
-        ui.label(msg::save_changes_before_closing(&name));
+    let outcome = show_modal(ui, "close_confirm", &msg::save_changes_before_closing(&name), Some(index), |ui, &index| {
         ui.horizontal(|ui| {
             // A save that failed (read-only file, full disk, deleted
             // directory) has already been reported and leaves the tab

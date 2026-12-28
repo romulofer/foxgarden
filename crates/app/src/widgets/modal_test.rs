@@ -25,7 +25,7 @@ fn run_modal(guard: Option<()>, warm_up: bool, events: Vec<egui::Event>) -> Opti
     let ctx = egui::Context::default();
     ctx.set_fonts(egui::FontDefinitions::empty());
     let show = |ui: &mut egui::Ui| {
-        show_modal(ui, "test_modal", guard, |ui, ()| {
+        show_modal(ui, "test_modal", "Title", guard, |ui, ()| {
             ui.label("hello");
         })
     };
@@ -78,7 +78,7 @@ fn a_menu_opened_in_a_modal_shown_again_is_above_it() {
             ..Default::default()
         };
         let _ = ctx.run_ui(input, |ui| {
-            show_modal(ui, "test_modal", open.then_some(()), |ui, ()| {
+            show_modal(ui, "test_modal", "Title", open.then_some(()), |ui, ()| {
                 ui.set_min_size(egui::vec2(300.0, 200.0));
                 let menu = ui.menu_button("menu", |ui| ui.button("item").interact_rect);
                 button = menu.response.rect;
@@ -125,9 +125,9 @@ fn a_dialog_with_a_separator_is_no_wider_than_a_form_needs() {
             let _ = ctx.run_ui(input, |ui| {
                 let body = |ui: &mut egui::Ui, (): &()| ui.separator().rect.width();
                 let shown = if is_wide {
-                    show_wide_modal(ui, "test_modal", Some(()), body)
+                    show_wide_modal(ui, "test_modal", "Title", Some(()), body)
                 } else {
-                    show_modal(ui, "test_modal", Some(()), body)
+                    show_modal(ui, "test_modal", "Title", Some(()), body)
                 };
                 width = shown.unwrap().0;
             });
@@ -136,4 +136,41 @@ fn a_dialog_with_a_separator_is_no_wider_than_a_form_needs() {
     };
     assert_eq!(width(false), MAX_WIDTH);
     assert!(width(true) > 1500.0);
+}
+
+/// Runs the dialog and clicks the middle of its button at the top right.
+/// Returns whether it was dismissed before and by the click.
+fn click_close(title: &str, content: egui::Vec2, screen: egui::Vec2) -> (bool, bool) {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let frame = |events: Vec<egui::Event>| {
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), events, ..Default::default() };
+        let mut is_dismissed = false;
+        let _ = ctx.run_ui(input, |ui| {
+            let shown = show_modal(ui, "test_modal", title, Some(()), |ui, ()| ui.allocate_space(content));
+            is_dismissed = shown.unwrap().1;
+        });
+        is_dismissed
+    };
+    let before = (0..4).any(|_| frame(Vec::new()));
+    let edges = ctx.memory(|memory| memory.area_rect(egui::Id::new("test_modal"))).unwrap();
+    let at = edges.right_top() + (f32::from(MARGIN) + CLOSE_SIZE / 2.0) * egui::vec2(-1.0, 1.0);
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    frame(vec![egui::Event::PointerMoved(at)]);
+    frame(vec![button(true)]);
+    (before, frame(vec![button(false)]))
+}
+
+#[test]
+fn the_button_at_the_top_right_dismisses_the_dialog() {
+    let screen = egui::vec2(1000.0, 700.0);
+    assert_eq!(click_close("Title", egui::vec2(300.0, 100.0), screen), (false, true));
+    assert_eq!(click_close("Title", egui::vec2(10.0, 10.0), screen), (false, true), "narrower than its title");
+    assert_eq!(click_close(&"A long question? ".repeat(20), egui::vec2(100.0, 10.0), screen), (false, true));
+}
+
+/// It does not scroll away with what is in the dialog.
+#[test]
+fn the_button_is_in_sight_where_the_content_is_larger_than_the_window() {
+    assert_eq!(click_close("Title", egui::vec2(3000.0, 3000.0), egui::vec2(400.0, 300.0)), (false, true));
 }

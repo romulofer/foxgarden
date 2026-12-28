@@ -245,7 +245,7 @@ pub fn show_generate_method_dialog(
     let mut generate_clicked = false;
     let mut cancel_clicked = false;
 
-    let modal_outcome = show_modal(ui, "generate_method_dialog", is_open.then_some(()), |ui, _| {
+    let modal_outcome = show_modal(ui, "generate_method_dialog", t().codegen.fields_heading, is_open.then_some(()), |ui, _| {
         let dialog = generate_method_dialog.as_ref().expect("guarded by is_open above");
 
         if dialog.classes().len() > 1 {
@@ -277,7 +277,7 @@ pub fn show_generate_method_dialog(
         });
     });
 
-    let escape_pressed = modal_outcome.is_some_and(|(_, escape_pressed)| escape_pressed);
+    let dismissed = modal_outcome.is_some_and(|(_, dismissed)| dismissed);
 
     let dialog = generate_method_dialog.as_mut()?;
     if let Some(index) = new_selection {
@@ -292,7 +292,7 @@ pub fn show_generate_method_dialog(
         *generate_method_dialog = None;
         Some(result)
     } else {
-        if cancel_clicked || escape_pressed {
+        if cancel_clicked || dismissed {
             *generate_method_dialog = None;
         }
         None
@@ -407,7 +407,7 @@ pub fn show_generate_accessors_dialog(
     let mut generate_clicked = false;
     let mut cancel_clicked = false;
 
-    let modal_outcome = show_modal(ui, "generate_accessors_dialog", is_open.then_some(()), |ui, _| {
+    let modal_outcome = show_modal(ui, "generate_accessors_dialog", t().codegen.fields_heading, is_open.then_some(()), |ui, _| {
         let dialog = generate_dialog.as_ref().expect("guarded by is_open above");
 
         if dialog.classes().len() > 1 {
@@ -443,7 +443,7 @@ pub fn show_generate_accessors_dialog(
         });
     });
 
-    let escape_pressed = modal_outcome.is_some_and(|(_, escape_pressed)| escape_pressed);
+    let dismissed = modal_outcome.is_some_and(|(_, dismissed)| dismissed);
 
     let dialog = generate_dialog.as_mut()?;
     if let Some(index) = new_selection {
@@ -458,7 +458,7 @@ pub fn show_generate_accessors_dialog(
             .ok_or_else(|| "Nothing to generate: no fields selected.".to_string());
         *generate_dialog = None;
         Some(result)
-    } else if cancel_clicked || escape_pressed {
+    } else if cancel_clicked || dismissed {
         *generate_dialog = None;
         None
     } else {
@@ -577,10 +577,9 @@ pub fn show_override_method_dialog(
     let mut generate_clicked = false;
     let mut cancel_clicked = false;
 
-    let modal_outcome = show_modal(ui, "override_method_dialog", is_open.then_some(()), |ui, _| {
+    let modal_outcome = show_modal(ui, "override_method_dialog", t().codegen.override_heading, is_open.then_some(()), |ui, _| {
         let dialog = override_method_dialog.as_ref().expect("guarded by is_open above");
 
-        ui.label(t().codegen.override_for);
         egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.6).show(ui, |ui| {
             for (index, method) in dialog.methods().iter().enumerate() {
                 let params = method
@@ -604,7 +603,7 @@ pub fn show_override_method_dialog(
         });
     });
 
-    let escape_pressed = modal_outcome.is_some_and(|(_, escape_pressed)| escape_pressed);
+    let dismissed = modal_outcome.is_some_and(|(_, dismissed)| dismissed);
 
     let dialog = override_method_dialog.as_mut()?;
     if let Some((index, checked)) = toggled {
@@ -616,7 +615,7 @@ pub fn show_override_method_dialog(
             .ok_or_else(|| "Nothing to generate: no methods selected.".to_string());
         *override_method_dialog = None;
         Some(result)
-    } else if cancel_clicked || escape_pressed {
+    } else if cancel_clicked || dismissed {
         *override_method_dialog = None;
         None
     } else {

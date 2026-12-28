@@ -81,8 +81,7 @@ impl FoxGardenApp {
             .filter_map(|draft| draft.file_path.file_name().map(|n| n.to_string_lossy().into_owned()))
             .collect();
 
-        let outcome = show_modal(ui, "restore_drafts", Some(names.len()), |ui, _| {
-            ui.label(msg::unsaved_work_found(names.len()));
+        let outcome = show_modal(ui, "restore_drafts", &msg::unsaved_work_found(names.len()), Some(()), |ui, ()| {
             ui.weak(names.join("\n"));
             ui.horizontal(|ui| {
                 (
@@ -100,6 +99,11 @@ impl FoxGardenApp {
             return;
         }
         let drafts = std::mem::take(&mut self.pending_drafts);
+        // Dismissed without an answer: nothing is lost, and it is asked again
+        // the next time the project is opened.
+        if !restore && !discard {
+            return;
+        }
         for draft in drafts {
             let root = self.state.project.as_ref().map(|project| project.root.clone());
             if restore {
@@ -117,7 +121,7 @@ impl FoxGardenApp {
                     None => continue,
                 }
             } else if let Some(root) = root {
-                // Declined (or dismissed): the draft has served its
+                // Declined: the draft has served its
                 // purpose and must not be offered again next launch.
                 let _ = fg_core::discard_draft(&root, &draft.file_path);
             }

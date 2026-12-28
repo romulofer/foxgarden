@@ -273,8 +273,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut ExtensionsState) {
         // The answer arrives on another thread; look for it without waiting for input.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
     }
-    let outcome = show_wide_modal(ui, "extensions_dialog", state.open.then_some(()), |ui, ()| {
-        ui.heading(t().extensions.heading);
+    let outcome = show_wide_modal(ui, "extensions_dialog", t().extensions.heading, state.open.then_some(()), |ui, ()| {
         ui.label(t().extensions.intro);
         ui.separator();
         let screen = ui.ctx().content_rect();
@@ -317,8 +316,8 @@ pub fn show(ui: &mut egui::Ui, state: &mut ExtensionsState) {
         })
         .inner
     });
-    if let Some((close_clicked, escape_pressed)) = outcome
-        && (close_clicked || escape_pressed)
+    if let Some((close_clicked, dismissed)) = outcome
+        && (close_clicked || dismissed)
         && state.confirm_uninstall.is_none()
     {
         state.open = false;
@@ -453,8 +452,8 @@ fn details(ui: &mut egui::Ui, state: &mut ExtensionsState) {
 
 fn show_uninstall_confirm(ui: &mut egui::Ui, state: &mut ExtensionsState) {
     let name = state.confirm_uninstall.and_then(|index| state.entries.get(index)).map(ExtensionEntry::name);
-    let outcome = show_modal(ui, "extension_uninstall_confirm", name, |ui, name| {
-        ui.heading(msg::uninstall_extension(name));
+    let title = name.as_ref().map(|name| msg::uninstall_extension(name)).unwrap_or_default();
+    let outcome = show_modal(ui, "extension_uninstall_confirm", &title, name, |ui, _| {
         ui.label(t().extensions.uninstall_body);
         ui.horizontal(|ui| {
             let confirmed = ui.button(t().extensions.uninstall.trim_end_matches('…')).clicked();
@@ -463,13 +462,13 @@ fn show_uninstall_confirm(ui: &mut egui::Ui, state: &mut ExtensionsState) {
         })
         .inner
     });
-    let Some(((confirmed, cancelled), escape_pressed)) = outcome else {
+    let Some(((confirmed, cancelled), dismissed)) = outcome else {
         return;
     };
     if confirmed && let Some(index) = state.confirm_uninstall {
         state.uninstall(index);
     }
-    if confirmed || cancelled || escape_pressed {
+    if confirmed || cancelled || dismissed {
         state.confirm_uninstall = None;
     }
 }
