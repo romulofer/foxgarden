@@ -202,6 +202,7 @@ fn unsaved_work_is_kept_on_disk_and_offered_back() {
 
     // Saving means there is nothing left to recover.
     app.press(egui::Modifiers::COMMAND, egui::Key::S);
+    app.wait_for_drafts();
     assert!(!draft.exists(), "a saved file's draft is cleaned up at once: the editor may be closed next");
 }
 

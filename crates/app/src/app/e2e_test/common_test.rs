@@ -348,6 +348,12 @@ impl E2e {
             self.harness.step();
         }
         self.settle();
+        self.wait_for_drafts();
+    }
+
+    /// Drafts are written and discarded on a thread.
+    pub(super) fn wait_for_drafts(&mut self) {
+        self.harness.state_mut().drafts.finish();
     }
 
     /// What closing the window does last.

@@ -27,6 +27,8 @@ impl FoxGardenApp {
             && self.last_seen_project.as_ref() != Some(root)
         {
             self.last_seen_project = Some(root.clone());
+            // One discarded a moment ago may still be there.
+            self.drafts.finish();
             self.pending_drafts = fg_core::pending_drafts(root);
             tabs::close_tabs_of_other_projects(&mut self.state, &mut self.parsers, &mut self.pending_close);
         }
