@@ -58,6 +58,12 @@ fn every_shipped_file_icon_is_in_the_embedded_fonts() {
         .filter(|(_, glyph)| !ctx.fonts_mut(|fonts| fonts.has_glyph(&font, *glyph)))
         .collect();
     assert!(missing.is_empty(), "file icons with no glyph: {missing:?}");
+    use crate::style::icons::*;
+    let own = [
+        RUN, DEBUG, STOP, ADD, METHOD, FIELD, TYPE, PACKAGE, KEYWORD, SNIPPET, PROPERTY, ANNOTATION, VARIABLE, WORD, FILE, FOLDER,
+    ];
+    let missing: Vec<char> = own.into_iter().filter(|glyph| !ctx.fonts_mut(|fonts| fonts.has_glyph(&font, *glyph))).collect();
+    assert!(missing.is_empty(), "icons with no glyph: {missing:?}");
 }
 
 /// Which font of `family`'s fallback chain draws `glyph`: the first one that

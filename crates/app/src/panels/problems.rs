@@ -10,6 +10,7 @@ use fg_core::{Diagnostic, Document, EditorState, Severity};
 use fg_i18n::t;
 
 use crate::lsp_state::{FileProblem, ProjectProblems, utf16_range_to_bytes};
+use crate::panels::bottom_dock;
 use crate::panels::search_panel::relative;
 use crate::style::icons;
 
@@ -141,11 +142,12 @@ pub fn show(
     ui.separator();
 
     let root = state.project.as_ref().map(|project| project.root.as_path());
-    let row_height = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+    let row_height = bottom_dock::row_height(ui);
     let mut clicked = None;
     egui::ScrollArea::vertical().id_salt("problems")
         .auto_shrink([false, false])
         .show_rows(ui, row_height, rows.len(), |ui, range| {
+            ui.spacing_mut().interact_size.y = row_height;
             for row in &rows[range] {
                 let (severity, line, column, message, click) = match row {
                     Row::File(path, counts) => {
@@ -157,7 +159,8 @@ pub fn show(
                             None => path.display().to_string(),
                         };
                         let label = format!("{} {name}  ({})", icons::for_file(path), counts.errors + counts.warnings);
-                        ui.add(egui::Label::new(egui::RichText::new(label).strong()).truncate());
+                        let text = egui::RichText::new(label).monospace().strong();
+                        ui.horizontal(|ui| ui.add(egui::Label::new(text).truncate()));
                         continue;
                     }
                     Row::Open(doc, diagnostic) => {
@@ -182,11 +185,11 @@ pub fn show(
                 let response = ui
                     .horizontal(|ui| {
                         ui.add_space(ui.spacing().indent);
-                        ui.colored_label(color, icon.to_string());
-                        ui.weak(format!("{}:{}", line + 1, column + 1));
+                        ui.label(egui::RichText::new(icon).monospace().color(color));
+                        ui.label(egui::RichText::new(format!("{}:{}", line + 1, column + 1)).monospace().weak());
                         // A row is one line high; the rest is in the tooltip.
                         let first_line = message.lines().next().unwrap_or_default();
-                        ui.add(egui::Label::new(first_line).sense(egui::Sense::click()).truncate())
+                        ui.add(egui::Label::new(egui::RichText::new(first_line).monospace()).sense(egui::Sense::click()).truncate())
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                     })
                     .inner;

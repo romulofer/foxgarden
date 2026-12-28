@@ -12,7 +12,7 @@
 //! or right after one of its own stage/unstage/commit actions completes,
 //! not on a timer or every keystroke.
 
-use fg_i18n::t;
+use fg_i18n::{msg, t};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -62,6 +62,8 @@ fn poll<T>(rx_slot: &mut Option<Receiver<T>>) -> Option<T> {
 #[derive(Default)]
 pub struct GitStageState {
     entries: Vec<StatusEntry>,
+    /// Why the last `git status` told nothing, shown above what the one before did.
+    status_error: Option<String>,
     status_rx: Option<Receiver<StatusResult>>,
     /// One shared slot for add/reset/commit — the panel disables every
     /// checkbox and the Commit button while any of the three is in flight
@@ -132,14 +134,14 @@ impl GitStageState {
     /// last poll — called once a frame from `FoxGardenApp::ui`. Applies a
     /// successful result to `entries` directly (purely local book-keeping,
     /// unlike `static_analysis`'s findings, which have to route into
-    /// `EditorState`'s open documents) — the caller only needs the `Result`
-    /// back to decide whether to surface a failure via `last_error`.
-    pub fn poll_status(&mut self) -> Option<StatusResult> {
-        let result = poll(&mut self.status_rx)?;
-        if let Ok(entries) = &result {
-            self.entries = entries.clone();
+    /// `EditorState`'s open documents). A failure is told in the panel: a
+    /// project without a repository is nothing to interrupt the user for.
+    pub fn poll_status(&mut self) {
+        match poll(&mut self.status_rx) {
+            Some(Ok(entries)) => (self.entries, self.status_error) = (entries, None),
+            Some(Err(err)) => self.status_error = Some(err),
+            None => {}
         }
-        Some(result)
     }
 
     /// Drains a completed stage/unstage/commit op. On a successful commit,
@@ -302,8 +304,8 @@ impl GitStageState {
         self.ensure_expanded(root.clone(), path.clone());
         self.full_diff_rx = Some(spawn(move || {
             let old = fg_core::git_show_head(&path, &root).map_err(|e| e.to_string())?;
-            let new = std::fs::read_to_string(root.join(&path)).map_err(|e| e.to_string())?;
-            Ok((old, new))
+            let new = fg_core::read_text(&root.join(&path)).map_err(|e| e.to_string())?;
+            Ok((fg_core::with_lf(old), new))
         }));
     }
 
@@ -385,7 +387,9 @@ pub fn show(
     });
     ui.separator();
 
-    if git_stage.entries.is_empty() {
+    if let Some(err) = &git_stage.status_error {
+        ui.colored_label(ui.visuals().warn_fg_color, msg::git_status_failed(err));
+    } else if git_stage.entries.is_empty() {
         ui.label(
             egui::RichText::new(if git_stage.status_running() {
                 t().git.loading
@@ -404,14 +408,14 @@ pub fn show(
                 let (staged, unstaged): (Vec<&StatusEntry>, Vec<&StatusEntry>) =
                     git_stage.entries.iter().partition(|e| e.is_staged());
                 if !staged.is_empty() {
-                    ui.strong(format!("Staged Changes ({})", staged.len()));
+                    ui.strong(msg::staged_changes(staged.len()));
                     for entry in &staged {
                         show_entry_row(ui, git_stage, entry, &mut action);
                     }
                     ui.add_space(6.0);
                 }
                 if !unstaged.is_empty() {
-                    ui.strong(format!("Changes ({})", unstaged.len()));
+                    ui.strong(msg::unstaged_changes(unstaged.len()));
                     for entry in &unstaged {
                         show_entry_row(ui, git_stage, entry, &mut action);
                     }

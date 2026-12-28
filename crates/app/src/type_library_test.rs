@@ -81,3 +81,25 @@ fn another_project_has_a_library_of_its_own() {
     state.ensure_opened(Language::Java, true);
     assert!(!state.loading());
 }
+
+#[test]
+fn the_build_tool_waits_for_the_project_to_be_trusted() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("pom.xml"), "<project/>").unwrap();
+    let mut state = observing(dir.path());
+    assert!(!state.hold_back(true));
+    state.refresh(Language::Java, true);
+    finish(&mut state);
+    assert!(state.own_types.is_some() && state.dependencies.is_none());
+    assert!(state.hold_back(true), "it was wanted");
+    assert!(!state.hold_back(false));
+}
+
+#[test]
+fn why_the_libraries_are_missing_is_told_once() {
+    let mut state = TypeLibraryState::default();
+    state.set_loading().send(Opened::Problem("no such artifact".to_string())).unwrap();
+    state.poll();
+    assert_eq!(state.take_problem().as_deref(), Some("no such artifact"));
+    assert_eq!(state.take_problem(), None);
+}

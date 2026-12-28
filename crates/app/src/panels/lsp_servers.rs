@@ -193,16 +193,12 @@ pub fn show_settings(ui: &mut egui::Ui, state: &mut LspServersState, settings: &
         ui.set_min_width(560.0);
         ui.heading(t().lsp.heading);
         ui.label(
-            egui::RichText::new(
-                "Semantic diagnostics, completion and hover docs come from external language servers. Install \
-                 one below, or point a field at a server you already have. Nothing launches until Enabled is \
-                 on and a matching file is open.",
-            )
+            egui::RichText::new(t().lsp.intro)
             .weak(),
         );
         ui.separator();
 
-        ui.checkbox(&mut settings.enabled, "Enabled");
+        ui.checkbox(&mut settings.enabled, t().lsp.use_servers);
         show_memory_limit(ui, &mut settings.memory_limit_mb);
         if crate::tied_child::LIMITS_CORES {
             show_cores(ui, &mut settings.cores);
@@ -436,10 +432,7 @@ fn show_server_section(ui: &mut egui::Ui, state: &mut LspServersState, settings:
             ui.label(t().lsp.project_release).on_hover_text(t().lsp.project_release_hover);
             match &state.project_release {
                 Some(release) => {
-                    ui.label(format!(
-                        "{} — from {} ({})",
-                        release.major, release.file, release.setting
-                    ));
+                    ui.label(msg::release_declared(&release.major.to_string(), &release.file, &release.setting));
                 }
                 None => {
                     ui.label(egui::RichText::new(t().lsp.project_release_undeclared).weak());

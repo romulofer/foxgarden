@@ -284,11 +284,7 @@ impl FoxGardenApp {
         } else if pressed(Command::RunAgain.into()) {
             self.run_again(ctx, None);
         } else if pressed(Action::Stop) {
-            if debugging {
-                self.stop_debugging();
-            } else {
-                self.build_state.stop();
-            }
+            self.stop_running();
         } else if pressed(Command::DebugProject.into()) {
             if debugging {
                 self.debug_state.continue_();
@@ -318,6 +314,8 @@ impl FoxGardenApp {
         if debug && matches!(&what, Launch::Config(config) if config.kind == RunConfigKind::Task) && !tool.debugs_tasks(root) {
             return crate::errors::report(&mut self.last_error, t().errors.task_cannot_be_debugged.to_string());
         }
+        // The user runs it, so what it brings along may run by itself too.
+        self.trust.trust(root);
         self.last_launch =
             Some(LastLaunch { root: root.to_path_buf(), tool: tool.clone(), what: what.clone(), debug });
         let debug_port = if debug {
@@ -367,6 +365,15 @@ impl FoxGardenApp {
     }
 
     /// Ends the debug session and the program it was for.
+    /// Ends whatever was built, run or debugged.
+    pub(super) fn stop_running(&mut self) {
+        if self.debug_state.is_running() {
+            self.stop_debugging();
+        } else {
+            self.build_state.stop();
+        }
+    }
+
     pub(super) fn stop_debugging(&mut self) {
         self.debug_state.stop();
         if self.build_state.is_debug_running() {

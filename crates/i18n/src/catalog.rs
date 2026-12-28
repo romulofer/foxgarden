@@ -124,13 +124,17 @@ pub struct Dock {
     pub problems_errors: &'static str,
     pub problems_warnings: &'static str,
     pub problems_none: &'static str,
+    /// The Build tab before anything ran.
+    pub build_empty: &'static str,
+    /// In the Build tab, behind the output.
+    pub coverage_failed: &'static str,
     /// The strip's right-edge button, which closes the dock entirely
     /// (whichever tab is showing) rather than switching tabs.
     pub hide: &'static str,
 }
 
-/// The menu bar: `File`, `Settings`, `Tools`, `Run`, `View`, `Help`, plus
-/// the side-panel toggle pinned to its right edge.
+/// The menu bar: `File`, `Edit`, `View`, `Run`, `Tools`, `Settings`,
+/// `Extensions`, `Help`, plus the buttons pinned to its right edge.
 pub struct Menu {
     pub file: &'static str,
     pub new_file: &'static str,
@@ -139,6 +143,7 @@ pub struct Menu {
     pub close_tab: &'static str,
     pub reopen_closed_tab: &'static str,
     pub exit: &'static str,
+    pub edit: &'static str,
 
     pub settings: &'static str,
     pub theme: &'static str,
@@ -189,7 +194,7 @@ pub struct Menu {
     pub convert_to_uppercase: &'static str,
     pub convert_to_lowercase: &'static str,
     pub convert_to_title_case: &'static str,
-    /// Tools > Find… / Replace…: the find bar, with or without its
+    /// Edit > Find… / Replace…: the find bar, with or without its
     /// replace row.
     pub find: &'static str,
     pub replace: &'static str,
@@ -250,10 +255,14 @@ pub struct Menu {
     pub expand_side_panel: &'static str,
 }
 
-/// Settings > Font… and Help > Live Templates….
+/// Settings > Font… and Settings > Live Templates….
 pub struct Dialogs {
     pub font_heading: &'static str,
     pub font_size: &'static str,
+    /// The two places a font is chosen for: code, and the dock with the
+    /// terminal and the build's output.
+    pub font_of_editor: &'static str,
+    pub font_of_bottom_panel: &'static str,
 
     /// Settings > Accessibility…: a whole-interface zoom, distinct from
     /// `font_size`, which only scales code in the editor — menus, the
@@ -273,6 +282,10 @@ pub struct Dialogs {
     pub live_templates_yours: &'static str,
     pub live_templates_trigger_hint: &'static str,
     pub live_templates_expansion_hint: &'static str,
+    /// Above the editor, once a project not seen before would run something by itself.
+    pub trust_question: &'static str,
+    pub trust_project: &'static str,
+    pub not_now: &'static str,
 }
 
 /// Help > About. The product name itself ("FoxGarden") is not a translated
@@ -291,6 +304,10 @@ pub struct SidePanel {
     pub open_folder_hint: &'static str,
     pub new_file_hint: &'static str,
     pub open_terminal_hint: &'static str,
+    /// In the menu of a row of the tree.
+    pub new_folder: &'static str,
+    pub open_in_terminal: &'static str,
+    pub show_in_file_manager: &'static str,
     /// The toolbar's target button: expands the tree down to the open
     /// file, selects it and scrolls it into view.
     pub select_opened_file_hint: &'static str,
@@ -385,6 +402,8 @@ pub struct Git {
 pub struct Lsp {
     pub heading: &'static str,
     pub up_to_date: &'static str,
+    pub use_servers: &'static str,
+    pub intro: &'static str,
     pub binary: &'static str,
     /// Placeholder in the empty binary-path field — points at what to do
     /// when nothing is configured yet.
@@ -434,6 +453,7 @@ pub struct ProjectSettings {
 /// Settings > External Tools…, one section per contributed analyzer.
 pub struct ExternalTools {
     pub heading: &'static str,
+    pub intro: &'static str,
 }
 
 /// Run > Edit Configurations….
@@ -635,6 +655,9 @@ pub struct StatusBar {
     /// Shown when nothing at all is running, so the bar keeps its height
     /// (and its meaning: "the app is not busy", not "the bar is broken").
     pub ready: &'static str,
+    /// A build, a run or tests, while nothing else is told.
+    pub run_failed: &'static str,
+    pub run_failed_hint: &'static str,
     pub detecting_runtime: &'static str,
     pub scanning_classpath: &'static str,
     pub running_git: &'static str,
@@ -670,6 +693,13 @@ pub struct Errors {
     pub no_compose_file_detected: &'static str,
     pub rename_empty_name: &'static str,
     pub rename_no_parent: &'static str,
+    /// Rename symbol, where the server knows of no symbol.
+    pub rename_nothing: &'static str,
+    /// The text a rename was asked for is no longer the one in the tabs.
+    pub rename_text_changed: &'static str,
+    pub rename_no_server: &'static str,
+    /// A server's edit that does more than change text.
+    pub edit_moves_files: &'static str,
 }
 
 /// Strings used by more than one area — button verbs, mostly.

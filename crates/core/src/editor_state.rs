@@ -158,7 +158,7 @@ impl EditorState {
         let root = self.project.as_ref().map(|project| project.root.clone()).unwrap_or_default();
         let closed: Vec<PathBuf> = self.closed_breakpoints.keys().filter(|path| path.starts_with(&root)).cloned().collect();
         for path in closed {
-            if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(text) = crate::read_text(&path) {
                 self.follow_closed_file(&path, &text);
             }
         }

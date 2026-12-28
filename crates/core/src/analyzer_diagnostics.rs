@@ -26,7 +26,7 @@ pub fn analyzer_diagnostics(findings: Vec<AnalyzerFinding>) -> Vec<(PathBuf, Dia
 
     let mut result = Vec::new();
     for (path, findings) in by_file {
-        let Ok(content) = std::fs::read_to_string(&path) else {
+        let Ok(content) = crate::read_text(&path) else {
             continue;
         };
         let buffer = Rope::from_str(&content);

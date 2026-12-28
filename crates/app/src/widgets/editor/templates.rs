@@ -13,7 +13,7 @@ pub(super) const CURSOR_MARKER: &str = "${cursor}";
 pub use syntax::Snippet as Template;
 
 /// A user-added live template — same trigger/body shape as a built-in
-/// `Template`, typed in at runtime (Help > Live Templates…).
+/// `Template`, typed in at runtime (Settings > Live Templates…).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UserTemplate {
     pub trigger: String,

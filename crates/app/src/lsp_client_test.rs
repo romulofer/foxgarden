@@ -17,6 +17,14 @@ fn read_message_parses_a_single_framed_message() {
 }
 
 #[test]
+fn read_message_gives_a_servers_text_plain_line_breaks() {
+    let body = r#"{"newText":"a\r\nb","edits":[{"newText":"\r\n"}],"path":"C:\\r\\n"}"#;
+    let mut reader = BufReader::new(Cursor::new(framed(body)));
+    let value = read_message(&mut reader).unwrap().unwrap();
+    assert_eq!(value, serde_json::json!({ "newText": "a\nb", "edits": [{ "newText": "\n" }], "path": "C:\\r\\n" }));
+}
+
+#[test]
 fn read_message_skips_an_unrelated_header() {
     let body = r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#;
     let bytes = format!(

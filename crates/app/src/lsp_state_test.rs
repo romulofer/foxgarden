@@ -216,6 +216,8 @@ sys.stdin.buffer.read()
     let (_dir, mut doc) = test_support::temp_document("Foo.java", "class Foo {}");
     let root = doc.path.parent().unwrap().to_path_buf();
     let mut state = LspState {
+        is_held_back: false,
+        was_held_back: false,
         servers: HashMap::from([(
             "jdtls".to_string(),
             Slot::Ready {

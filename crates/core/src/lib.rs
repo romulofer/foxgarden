@@ -11,6 +11,7 @@ mod editor_state;
 mod file_history;
 mod indent;
 mod language;
+mod line_ending;
 mod profiler;
 mod project;
 mod project_config;
@@ -48,6 +49,7 @@ pub use editor_state::{EditorState, TerminalTab};
 pub use file_history::{Snapshot, list_snapshots};
 pub use indent::{DetectedIndent, detect_indent};
 pub use language::Language;
+pub use line_ending::{FileText, LineEnding, read_text, with_lf};
 pub use profiler::{FlameNode, parse_collapsed};
 pub use project::{FileKind, FileNode, Project};
 pub use project_config::{

@@ -66,7 +66,9 @@ fn text_field_outcome(ui: &mut egui::Ui, text: &mut String, should_focus: bool) 
     (confirmed, escaped)
 }
 
-/// Returns `true` if a file was actually created this frame — distinct from
+/// The row a new file is named in, or a new folder.
+///
+/// Returns `true` if one was actually created this frame — distinct from
 /// `outcome.open` (which this also sets), because the caller needs to know
 /// specifically whether the on-disk tree changed and needs refreshing.
 /// Opening an *existing* file (the tree-click path) also goes through
@@ -87,6 +89,7 @@ pub(super) fn show_new_file_row(
     };
     let dir = dir.clone();
     let project_root = state.project.as_ref().map(|p| p.root.clone());
+    let is_folder = panel.drafts_folder;
 
     let mut close_draft = false;
     let mut created = false;
@@ -96,7 +99,7 @@ pub(super) fn show_new_file_row(
         .unwrap_or_else(|| dir.display().to_string());
     // The label on its own line, truncated, and the field filling the row
     // the buttons leave, so the panel keeps its width (`text_field_outcome`).
-    ui.add(egui::Label::new(msg::new_file_in(&dir_label)).truncate());
+    ui.add(egui::Label::new(if is_folder { msg::new_folder_in(&dir_label) } else { msg::new_file_in(&dir_label) }).truncate());
     fitted_row(ui, |ui| {
         let cancel = ui.button(t().common.cancel).clicked();
         let create = ui.button(t().side_panel.create).clicked();
@@ -119,6 +122,15 @@ pub(super) fn show_new_file_row(
                 let new_path = dir.join(trimmed);
                 if new_path.exists() {
                     outcome.error = Some(msg::file_already_exists(&new_path.display().to_string()));
+                } else if is_folder {
+                    match std::fs::create_dir_all(&new_path) {
+                        Ok(()) => {
+                            outcome.created.push(new_path);
+                            close_draft = true;
+                            created = true;
+                        }
+                        Err(err) => outcome.error = Some(msg::failed_to_create_folder(&err.to_string())),
+                    }
                 } else {
                     let content = state
                         .languages

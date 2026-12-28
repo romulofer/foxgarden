@@ -31,11 +31,7 @@ pub fn show_settings(
             ui.set_min_width(460.0);
             ui.heading(t().external_tools.heading);
             ui.label(
-                egui::RichText::new(
-                    "Install fetches a specific, verified-compatible release into a local cache — not necessarily \
-                 GitHub's newest (hover \"GitHub's latest\" below for why). The tool may still need its own runtime already on PATH. \
-                 Or point the fields at a binary you've already installed yourself.",
-                )
+                egui::RichText::new(t().external_tools.intro)
                 .weak(),
             );
             ui.separator();
@@ -49,7 +45,7 @@ pub fn show_settings(
                 let installed_version = tools.get(id).map(|s| s.installed_version.clone()).unwrap_or_default();
                 show_install_row(ui, state, analyzer, &installed_version);
                 let settings = tools.get_mut(id);
-                labeled_path_field(ui, &format!("{id}_binary_path"), "Binary", &mut settings.binary);
+                labeled_path_field(ui, &format!("{id}_binary_path"), t().lsp.binary, &mut settings.binary);
                 if let Some(label) = &analyzer.contribution.config_label {
                     labeled_path_field(ui, &format!("{id}_config_path"), label, &mut settings.config);
                 }
@@ -169,11 +165,12 @@ fn show_install_row(ui: &mut egui::Ui, state: &mut StaticAnalysisState, analyzer
         return;
     };
     let id = analyzer.id();
+    let is_installed = !state.tool_manager.installed_copies(install).is_empty();
     ui.horizontal(|ui| {
-        if installed_version.is_empty() {
-            ui.label(egui::RichText::new(t().common.not_installed).weak());
-        } else {
+        if !installed_version.is_empty() {
             ui.label(msg::installed_version(installed_version));
+        } else if !is_installed {
+            ui.label(egui::RichText::new(t().common.not_installed).weak());
         }
 
         let installing = state.tool_manager.installing(id);
@@ -192,7 +189,6 @@ fn show_install_row(ui: &mut egui::Ui, state: &mut StaticAnalysisState, analyzer
                 .install(id, analyzer.display_name(), install.clone());
         }
 
-        let is_installed = !state.tool_manager.installed_copies(install).is_empty();
         show_uninstall(ui, state, id, is_installed, is_free, state.tool_manager.removing(id));
 
         if let Some(latest) = &install.latest_release {

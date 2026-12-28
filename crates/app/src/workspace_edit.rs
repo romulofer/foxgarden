@@ -9,9 +9,13 @@
 //! `rename.rs`'s own private half, extracted once a second caller
 //! (Track 15) needed the exact same thing.
 
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
+use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
 
-use fg_core::EditorState;
+use fg_core::{EditorState, LineEnding};
+use fg_i18n::t;
 use ropey::Rope;
 
 use crate::lsp_state::{uri_to_path, utf16_range_to_bytes};
@@ -24,35 +28,108 @@ use syntax::IncrementalParser;
 /// `changes` precedence and what's silently skipped; `Err` only for a real
 /// failure applying an edit the server *did* send (a file that couldn't be
 /// read or written, or a range that no longer fits the file's current
-/// text), for the caller to surface through `last_error`.
+/// text), for the caller to surface through `last_error`. Nothing is changed
+/// then: a symbol renamed in half of its files is worse than one not renamed.
 pub(crate) fn apply(
     ctx: &egui::Context,
     edit: lsp_types::WorkspaceEdit,
     state: &mut EditorState,
     parsers: &mut [Option<IncrementalParser>],
 ) -> Result<usize, String> {
-    let per_file = edits_by_file(&edit);
-    let changed = per_file.len();
-    for (path, edits) in per_file {
-        apply_file_edits(ctx, &path, &edits, state, parsers)?;
+    if moves_files(&edit) {
+        return Err(t().errors.edit_moves_files.to_string());
     }
-    Ok(changed)
+    let mut planned: BTreeMap<PathBuf, Planned> = BTreeMap::new();
+    for (path, edits) in edits_by_file(&edit) {
+        let of_file = |err: String| format!("{}: {err}", path.display());
+        let plan = match planned.entry(path.clone()) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(free) => free.insert(Planned::read(&path, state).map_err(of_file)?),
+        };
+        plan.new = apply_text_edits(&plan.new, &edits).map_err(of_file)?;
+    }
+    // The files on disk first: writing one may fail, a tab cannot.
+    let (in_tabs, on_disk): (Vec<_>, Vec<_>) = planned.iter().partition(|(path, _)| state.find_tab(path).is_some());
+    for (done, (path, plan)) in on_disk.iter().enumerate() {
+        if let Err(err) = plan.write(path, &plan.new) {
+            for (path, plan) in &on_disk[..done] {
+                let _ = plan.write(path, &plan.old);
+            }
+            return Err(format!("{}: {err}", path.display()));
+        }
+    }
+    for (path, plan) in in_tabs {
+        rewrite_file(ctx, path, state, parsers, |_| Ok(plan.new.clone()))?;
+    }
+    Ok(planned.len())
+}
+
+/// What is to become of a file.
+struct Planned {
+    old: String,
+    new: String,
+    /// What to end the lines of a file on disk with; `None` for one that ends
+    /// them in both ways, whose text is left as it is.
+    line_ending: Option<LineEnding>,
+}
+
+impl Planned {
+    fn read(path: &Path, state: &EditorState) -> Result<Self, String> {
+        let (old, line_ending) = match state.find_tab(path) {
+            Some(index) => (state.open_tabs[index].buffer.to_string(), None),
+            None => read_closed(path)?,
+        };
+        Ok(Self { new: old.clone(), old, line_ending })
+    }
+
+    fn write(&self, path: &Path, text: &str) -> std::io::Result<()> {
+        write_closed(path, text, self.line_ending)
+    }
+}
+
+/// The text of a file without a tab, and what its lines end with where they
+/// all end alike.
+fn read_closed(path: &Path) -> Result<(String, Option<LineEnding>), String> {
+    let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+    Ok(match LineEnding::of_all(&text) {
+        Some(line_ending) => (fg_core::with_lf(text), Some(line_ending)),
+        None => (text, None),
+    })
+}
+
+fn write_closed(path: &Path, text: &str, line_ending: Option<LineEnding>) -> std::io::Result<()> {
+    let text = line_ending.map_or(Cow::Borrowed(text), |line_ending| line_ending.written(text));
+    fg_core::write_atomically(path, text.as_bytes())
+}
+
+/// Whether `edit` also creates, renames or deletes files, which we do not
+/// tell servers that we can.
+fn moves_files(edit: &lsp_types::WorkspaceEdit) -> bool {
+    let Some(lsp_types::DocumentChanges::Operations(operations)) = &edit.document_changes else { return false };
+    operations.iter().any(|operation| matches!(operation, lsp_types::DocumentChangeOperation::Op(_)))
 }
 
 /// Collects a `WorkspaceEdit`'s own per-file edit lists — `document_
-/// changes` (`DocumentChanges::Edits` only; a `ResourceOp` — create/
-/// rename/delete a file outright — is a real, if rare, shape a reply could
-/// carry, but no server this app talks to has ever been observed sending
-/// one for a plain symbol rename or quick fix, so it's skipped rather than
-/// handled) takes precedence when present, per the LSP spec's own stated
+/// changes` takes precedence when present, per the LSP spec's own stated
 /// preference; `changes` is the fallback for a server that only ever fills
 /// that field. A location this app can't resolve a real path for
 /// (`uri_to_path` returning `None`) is dropped, same best-effort degrade
 /// every other LSP decode path here already has.
 fn edits_by_file(edit: &lsp_types::WorkspaceEdit) -> Vec<(PathBuf, Vec<lsp_types::TextEdit>)> {
-    if let Some(lsp_types::DocumentChanges::Edits(document_edits)) = &edit.document_changes {
+    let document_edits: Option<Vec<&lsp_types::TextDocumentEdit>> = match &edit.document_changes {
+        Some(lsp_types::DocumentChanges::Edits(edits)) => Some(edits.iter().collect()),
+        Some(lsp_types::DocumentChanges::Operations(operations)) => {
+            let edits = operations.iter().filter_map(|operation| match operation {
+                lsp_types::DocumentChangeOperation::Edit(edit) => Some(edit),
+                lsp_types::DocumentChangeOperation::Op(_) => None,
+            });
+            Some(edits.collect())
+        }
+        None => None,
+    };
+    if let Some(document_edits) = document_edits {
         return document_edits
-            .iter()
+            .into_iter()
             .filter_map(|document_edit| {
                 let path = uri_to_path(&document_edit.text_document.uri)?;
                 let edits = document_edit.edits.iter().map(as_text_edit).collect();
@@ -67,6 +144,11 @@ fn edits_by_file(edit: &lsp_types::WorkspaceEdit) -> Vec<(PathBuf, Vec<lsp_types
         .iter()
         .filter_map(|(uri, edits)| Some((uri_to_path(uri)?, edits.clone())))
         .collect()
+}
+
+/// The files whose text `edit` changes.
+pub(crate) fn files_of(edit: &lsp_types::WorkspaceEdit) -> HashSet<PathBuf> {
+    edits_by_file(edit).into_iter().map(|(path, _)| path).collect()
 }
 
 /// Every text `edit` would write, whichever file it goes to.
@@ -85,30 +167,9 @@ fn as_text_edit(edit: &lsp_types::OneOf<lsp_types::TextEdit, lsp_types::Annotate
     }
 }
 
-/// Applies `edits` to `path`'s own current text — its open tab's live
-/// buffer if it has one (`EditorState::find_tab`), read from disk
-/// otherwise — and writes the result back the matching way: into the open
-/// tab (bumping `lsp_version`/`lsp_sync_pending` and getting a fresh
-/// parser, the same "content changed by something other than typing"
-/// sequence `app.rs`'s own `reload_tab_from_disk` already uses, though —
-/// unlike that function — `saved_buffer` is deliberately left alone: this
-/// is a real edit the user asked for (by confirming a rename, or picking a
-/// quick fix), not a transparent resync with what's already on disk, so it
-/// needs to show up as dirty, same as if they'd typed it themselves) or
-/// straight to disk for a file with no open tab.
-fn apply_file_edits(
-    ctx: &egui::Context,
-    path: &Path,
-    edits: &[lsp_types::TextEdit],
-    state: &mut EditorState,
-    parsers: &mut [Option<IncrementalParser>],
-) -> Result<(), String> {
-    rewrite_file(ctx, path, state, parsers, |text| apply_text_edits(text, edits)).map(|_| ())
-}
-
 /// Rewrites `path` with what `change` makes of its current text: its open
-/// tab's buffer (an undo step, left dirty) if it has one, else the file on
-/// disk. `Ok(false)` when `change` left the text as it was. Find in files'
+/// tab's buffer (an undo step, left dirty like anything the user types) if it
+/// has one, else the file on disk. `Ok(false)` when `change` left the text as it was. Find in files'
 /// replace goes through here too.
 pub(crate) fn rewrite_file(
     ctx: &egui::Context,
@@ -134,12 +195,12 @@ pub(crate) fn rewrite_file(
         doc.lsp_sync_pending = true;
         parsers[index] = tabs::open_parser_for(doc);
     } else {
-        let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+        let (text, line_ending) = read_closed(path)?;
         let new_text = change(&text)?;
         if new_text == text {
             return Ok(false);
         }
-        std::fs::write(path, new_text).map_err(|err| err.to_string())?;
+        write_closed(path, &new_text, line_ending).map_err(|err| err.to_string())?;
     }
     Ok(true)
 }

@@ -3,7 +3,7 @@
 //! is not read off a tree as `code_model` does but told by the extension, from
 //! whatever its toolchain keeps of them.
 
-use crate::{FreeMember, MemberKind, MemberStep, MemberView, TypeMember};
+use crate::{FreeMember, Importable, MemberKind, MemberStep, MemberView, TypeMember};
 
 /// The library types of one project ([`crate::Extension::type_library`]).
 ///
@@ -66,6 +66,13 @@ pub trait TypeLibrary: Send + Sync {
     /// does not know may have any name from there.
     fn has_package(&self, _name: &str) -> bool {
         false
+    }
+
+    /// What a file in `language_id` may import from `within`, a package or a type
+    /// in full: the packages, the types and the functions declared right in it.
+    /// The outermost packages for "". Asked when a list of them is opened.
+    fn importable(&self, _language_id: &str, _within: &str) -> Vec<Importable> {
+        Vec::new()
     }
 
     /// The types, and the functions called on nothing or on a type

@@ -8,6 +8,7 @@ use super::MenuBarOutcome;
 use crate::keymap::{self, Action};
 use crate::panels::command_palette::Command;
 use crate::panels::{exception_filters, run_configs};
+use crate::style::icons;
 
 /// The Run menu's list of run configurations, where there is more than one: the
 /// one picked is what a plain Run or Debug takes. Read from the project's file,
@@ -54,6 +55,30 @@ pub(super) struct Running {
     pub(super) profiling: bool,
 }
 
+impl Running {
+    fn any(&self) -> bool {
+        self.build_running
+            || self.run_running
+            || self.test_running
+            || self.coverage_running
+            || self.docker_build_run_running
+            || self.docker_compose_running
+            || self.debug_running
+    }
+}
+
+/// Run, Debug and Stop beside the menus, the last of them first: they are laid
+/// out from the right.
+pub(super) fn show_run_buttons(ui: &mut egui::Ui, state: &EditorState, running: Running, outcome: &mut MenuBarOutcome) {
+    let can_start = state.project.is_some() && !running.any();
+    let mut button = |icon: char, is_enabled: bool, hint: String| {
+        ui.add_enabled(is_enabled, egui::Button::new(icon.to_string())).on_hover_text(hint).clicked()
+    };
+    outcome.stop_request |= button(icons::STOP, running.any(), keymap::hint(t().common.stop, Action::Stop));
+    outcome.debug_request |= button(icons::DEBUG, can_start, keymap::hint(t().menu.debug_project, Command::DebugProject));
+    outcome.run_project_request |= button(icons::RUN, can_start, keymap::hint(t().menu.run_project, Command::RunProject));
+}
+
 pub(super) fn show_run_menu(
     ui: &mut egui::Ui,
     state: &mut EditorState,
@@ -67,7 +92,7 @@ pub(super) fn show_run_menu(
         coverage_running,
         docker_build_run_running,
         docker_compose_running,
-        debug_running,
+        debug_running: _,
         profile_available,
         profiling,
     } = running;
@@ -79,25 +104,7 @@ pub(super) fn show_run_menu(
         ui.close();
     }
     show_configuration_choice(ui, state);
-    let any_running = build_running
-        || run_running
-        || test_running
-        || coverage_running
-        || docker_build_run_running
-        || docker_compose_running
-        || debug_running;
-    // Build/Run/Test/Coverage all disable while a debug session is
-    // up too (`any_running` above already covers that), but the
-    // Debug entry's own enabled-ness has to stay independent of its
-    // own `debug_running` — otherwise there would be no way to ever
-    // click it again to reach `outcome.debug_request` and stop a
-    // session already in flight.
-    let other_running = build_running
-        || run_running
-        || test_running
-        || coverage_running
-        || docker_build_run_running
-        || docker_compose_running;
+    let any_running = running.any();
     if ui
         .add_enabled(
             state.project.is_some() && !any_running,
@@ -196,18 +203,13 @@ pub(super) fn show_run_menu(
         outcome.docker_compose_up_request = true;
         ui.close();
     }
-    if ui
-        .add_enabled(
-            state.project.is_some() && (debug_running || !other_running),
-            if debug_running {
-                keymap::menu_button(t().common.stop, Action::Stop)
-            } else {
-                keymap::menu_button(t().menu.debug_project, Command::DebugProject)
-            },
-        )
-        .clicked()
-    {
+    let debug = keymap::menu_button(t().menu.debug_project, Command::DebugProject);
+    if ui.add_enabled(state.project.is_some() && !any_running, debug).clicked() {
         outcome.debug_request = true;
+        ui.close();
+    }
+    if ui.add_enabled(any_running, keymap::menu_button(t().common.stop, Action::Stop)).clicked() {
+        outcome.stop_request = true;
         ui.close();
     }
     outcome.open_exception_classes_request = show_exception_filters(ui, state);

@@ -305,11 +305,7 @@ fn from_lsp_response_maps_kind_strips_signatures_and_reads_detail() {
     assert_eq!(items[1].label, "length");
     assert_eq!(items[1].kind, CompletionKind::Field);
     assert_eq!(items[2].kind, CompletionKind::Keyword);
-    // CLASS (7)/INTERFACE (8)/... aren't in the explicit mapping table —
-    // fall back to the neutral `Word` kind rather than inventing a new
-    // `CompletionKind` variant for every LSP kind this popup has no
-    // special insertion/rendering behavior for.
-    assert_eq!(items[3].kind, CompletionKind::Word);
+    assert_eq!(items[3].kind, CompletionKind::Type);
 }
 
 #[test]

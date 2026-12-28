@@ -214,13 +214,13 @@ fn resolve_panel(target: Target, current_doc: &Document) -> Option<PanelContent>
             let text = if path == current_doc.path {
                 current_doc.buffer.to_string()
             } else {
-                std::fs::read_to_string(&path).ok()?
+                fg_core::read_text(&path).ok()?
             };
             let byte_offset = utf16_range_to_bytes(&text, range)?.start;
             Some(panel_from_text(path, &text, byte_offset))
         }
         Target::Ready { path, byte_offset } | Target::Source { path, byte_offset } => {
-            let text = std::fs::read_to_string(&path).ok()?;
+            let text = fg_core::read_text(&path).ok()?;
             Some(panel_from_text(path, &text, byte_offset.min(text.len())))
         }
     }

@@ -9,90 +9,92 @@
 //! surfaces a failure through its existing `last_error` the same way
 //! every other fallible background op here already does.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use fg_core::{Document, EditorState};
+use fg_i18n::t;
 
 use crate::lsp_client::ResponseError;
 use crate::lsp_state::LspState;
 use syntax::IncrementalParser;
 
-/// One slot for whichever tab is currently focused — same "one field,
-/// not one per open tab" shape `goto_definition::GotoDefinitionState`
-/// already uses, for the same reason: a rename request only ever targets
-/// wherever the caret/confirm just was in the focused tab.
+/// The rename that waits for its reply. One slot, not one per tab: it is asked
+/// for where the caret is in the focused tab.
 #[derive(Default)]
 pub struct RenameState {
+    asked: Option<Asked>,
+}
+
+struct Asked {
+    /// `None` where no server could be asked.
     rx: Option<Receiver<Result<serde_json::Value, ResponseError>>>,
+    /// The open tabs' texts, by their versions, that the reply's positions are in.
+    versions: HashMap<PathBuf, i32>,
 }
 
 impl RenameState {
-    /// Same unprompted-background-message concern `LspState::
-    /// wants_repaint`/`GotoDefinitionState::wants_repaint` already
-    /// document.
+    /// Whether a reply, which comes on another thread, is waited for.
     pub fn wants_repaint(&self) -> bool {
-        self.rx.is_some()
+        self.asked.is_some()
     }
 
-    /// Fires the `textDocument/rename` request for `doc`'s own
-    /// identifier at `char_offset`, replacing whatever was already
-    /// tracked — mirrors `GotoDefinitionState::request`'s own "a second
-    /// request supersedes the first" reasoning, though in practice
-    /// `RenameBox` never confirms twice without a reply landing in
-    /// between (its own popup closes the instant one confirms).
-    pub fn request(&mut self, doc: &mut Document, char_offset: usize, new_name: &str, lsp: &mut LspState) {
+    /// Asks for the name at `char_offset` of tab `index` to be changed to
+    /// `new_name`, in place of what was asked before.
+    pub fn request(&mut self, state: &mut EditorState, index: usize, char_offset: usize, new_name: &str, lsp: &mut LspState) {
+        let doc = &mut state.open_tabs[index];
         let byte_offset = doc.buffer.char_to_byte(char_offset);
-        self.rx = lsp.request_rename(doc, byte_offset, new_name);
+        let rx = lsp.request_rename(doc, byte_offset, new_name);
+        let versions = state.open_tabs.iter().map(|doc| (doc.path.clone(), doc.lsp_version)).collect();
+        self.asked = Some(Asked { rx, versions });
     }
 
-    /// Polls whatever request is in flight, applying the resulting
-    /// `WorkspaceEdit` across every file it names once it lands. `Some`
-    /// only once a reply actually arrives: `Ok(n)` with the number of
-    /// files changed (0 for a real "no rename possible here" reply, the
-    /// protocol's own `null` result — not surfaced as an error, matching
-    /// every other best-effort LSP decode in this app), `Err` only for a
-    /// real failure applying an edit the server *did* send (a file that
-    /// couldn't be read or written), for the caller to surface through
-    /// `last_error`. `None` on every other frame, including a still-
-    /// pending one (stays tracked) and a failed/rejected request (dropped
-    /// silently, same as everywhere else).
+    /// Applies the reply to every file it names once it is there. `Some` only
+    /// then: `Ok` with the number of files changed, `Err` with why none was.
     pub fn poll(
         &mut self,
         ctx: &egui::Context,
         state: &mut EditorState,
         parsers: &mut [Option<IncrementalParser>],
     ) -> Option<Result<usize, String>> {
-        let rx = self.rx.as_ref()?;
-        match rx.try_recv() {
-            Ok(Ok(value)) => {
-                self.rx = None;
-                Some(apply_reply(ctx, value, state, parsers))
-            }
-            Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
-                self.rx = None;
-                None
-            }
-            Err(TryRecvError::Empty) => None,
-        }
+        let asked = self.asked.as_ref()?;
+        let reply = match asked.rx.as_ref().map(Receiver::try_recv) {
+            Some(Err(TryRecvError::Empty)) => return None,
+            Some(Ok(reply)) => reply.map_err(|err| err.message),
+            None | Some(Err(TryRecvError::Disconnected)) => Err(t().errors.rename_no_server.to_string()),
+        };
+        let versions = self.asked.take()?.versions;
+        Some(reply.and_then(|value| apply_reply(ctx, value, &versions, state, parsers)))
     }
 }
 
-/// Decodes a raw `textDocument/rename` reply into a `WorkspaceEdit` and
-/// applies it via the shared `workspace_edit::apply`. `Ok(0)` on a `null`
-/// result (nothing to rename) or a malformed reply — the latter dropped
-/// silently rather than surfaced, matching this app's every other "can't
-/// make sense of what the server sent" decode path.
+/// Applies a raw `textDocument/rename` reply, unless one of the files it
+/// changes was edited since: its positions are those of the text before.
 fn apply_reply(
     ctx: &egui::Context,
     value: serde_json::Value,
+    versions: &HashMap<PathBuf, i32>,
     state: &mut EditorState,
     parsers: &mut [Option<IncrementalParser>],
 ) -> Result<usize, String> {
-    let Some(edit) = serde_json::from_value::<Option<lsp_types::WorkspaceEdit>>(value)
-        .ok()
-        .flatten()
-    else {
-        return Ok(0);
+    let edit: Option<lsp_types::WorkspaceEdit> = serde_json::from_value(value).map_err(|err| err.to_string())?;
+    let edit = edit.unwrap_or_default();
+    let is_as_asked = |doc: &Document| match versions.get(&doc.path) {
+        Some(version) => *version == doc.lsp_version,
+        // Opened since: the server went by the file on disk.
+        None => !doc.is_dirty(),
     };
-    crate::workspace_edit::apply(ctx, edit, state, parsers)
+    let files = crate::workspace_edit::files_of(&edit);
+    if !state.open_tabs.iter().filter(|doc| files.contains(&doc.path)).all(is_as_asked) {
+        return Err(t().errors.rename_text_changed.to_string());
+    }
+    match crate::workspace_edit::apply(ctx, edit, state, parsers)? {
+        0 => Err(t().errors.rename_nothing.to_string()),
+        changed => Ok(changed),
+    }
 }
+
+#[cfg(test)]
+#[path = "rename_test.rs"]
+mod rename_test;

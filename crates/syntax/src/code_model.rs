@@ -18,7 +18,7 @@
 use std::path::Path;
 
 use fg_core::Language;
-use fg_extension::{CodeGeneration, DebugVariablePath, FreeMember, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember};
+use fg_extension::{CodeGeneration, DebugVariablePath, FreeMember, ImportSite, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember};
 use tree_sitter::Tree;
 
 use crate::providers::providers;
@@ -237,6 +237,12 @@ pub fn declared_lambda(tree: &Tree, source: &str, language: Language, member: &T
 /// (`Extension::name_site`).
 pub fn name_site(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<NameSite> {
     providers().extensions.iter().find_map(|extension| extension.name_site(language.id(), tree, source, byte))
+}
+
+/// The path of the `import` that `byte` is in, up to there
+/// (`Extension::import_site`).
+pub fn import_site(tree: &Tree, source: &str, language: Language, byte: usize) -> Option<ImportSite> {
+    providers().extensions.iter().find_map(|extension| extension.import_site(language.id(), tree, source, byte))
 }
 
 /// Where `source` names types that nothing in it declares

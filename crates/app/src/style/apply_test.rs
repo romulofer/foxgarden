@@ -45,3 +45,44 @@ fn translucent_colors_tint_rather_than_brighten() {
         assert!(r <= a && g <= a && b <= a, "{color:?} is not a valid premultiplied color");
     }
 }
+
+/// Of two colors, as WCAG counts it.
+fn contrast(a: Color32, b: Color32) -> f32 {
+    let luminance = |color: Color32| {
+        let [r, g, b, _] = egui::Rgba::from(color).to_array();
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+#[test]
+fn the_light_themes_text_can_be_read_where_it_is_written() {
+    let visuals = light_visuals();
+    let widgets = &visuals.widgets;
+    for (text, background) in [
+        (LIGHT_TEXT, visuals.panel_fill),
+        (visuals.selection.stroke.color, visuals.selection.bg_fill),
+        (widgets.inactive.fg_stroke.color, widgets.inactive.bg_fill),
+        (widgets.hovered.fg_stroke.color, widgets.hovered.bg_fill),
+        (widgets.active.fg_stroke.color, widgets.active.bg_fill),
+        (widgets.open.fg_stroke.color, widgets.open.bg_fill),
+    ] {
+        assert!(contrast(text, background) >= 4.0, "{text:?} on {background:?}: {}", contrast(text, background));
+    }
+}
+
+#[test]
+fn weak_text_can_be_read_too() {
+    for visuals in [dark_visuals(), light_visuals()] {
+        let (weak, background) = (visuals.weak_text_color(), visuals.panel_fill);
+        assert!(contrast(weak, background) >= 4.5, "{weak:?} on {background:?}: {}", contrast(weak, background));
+        assert!(contrast(visuals.text_color(), background) > contrast(weak, background));
+    }
+}
+
+#[test]
+fn a_text_field_is_seen_on_the_light_background() {
+    let visuals = light_visuals();
+    assert_ne!(visuals.text_edit_bg_color(), visuals.window_fill);
+}

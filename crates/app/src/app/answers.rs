@@ -356,15 +356,11 @@ impl FoxGardenApp {
             }
         }
 
-        // Same "one button, `is_running()` decides which action it means"
-        // shape `menu_bar::MenuBarOutcome::debug_request`'s own doc comment
-        // describes.
         if menu_outcome.debug_request {
-            if self.debug_state.is_running() {
-                self.stop_debugging();
-            } else {
-                self.run_project(ui.ctx(), None, true);
-            }
+            self.run_project(ui.ctx(), None, true);
+        }
+        if menu_outcome.stop_request {
+            self.stop_running();
         }
 
         // Profile Running Process (`PLAN.md` Track 26 Phase 1): attach the
@@ -490,13 +486,21 @@ impl FoxGardenApp {
         if let Some((char_offset, new_name)) = self.rename_box.take_confirmed()
             && let Some(index) = self.state.active_tab
         {
-            self.rename
-                .request(&mut self.state.open_tabs[index], char_offset, &new_name, &mut self.lsp);
+            self.rename.request(&mut self.state, index, char_offset, &new_name, &mut self.lsp);
         }
         if let Some(Err(err)) = self.rename.poll(ui.ctx(), &mut self.state, &mut self.parsers) {
             crate::errors::report(&mut self.last_error, msg::failed_to_rename(&err));
         }
 
+        let is_trusted = self.trust.is_trusted(self.state.project.as_ref().map(|project| project.root.as_path()));
+        if !is_trusted {
+            for doc in &mut self.state.open_tabs {
+                if doc.format_request == Some(fg_core::FormatRequest::Saved) {
+                    doc.format_request = None;
+                    self.trust.want();
+                }
+            }
+        }
         self.formatting
             .start_requested(ui.ctx(), &mut self.state, &mut self.lsp, self.indent_settings, &mut self.last_error);
         let saved = self
@@ -542,7 +546,10 @@ impl FoxGardenApp {
             crate::errors::report(&mut self.last_error, msg::failed_to_apply_code_action(&err));
         }
 
-        self.linting.update(ui.ctx(), &mut self.state, self.view_settings.show_linter_problems, &mut self.last_error);
+        if self.view_settings.show_linter_problems && !is_trusted {
+            self.trust.want();
+        }
+        self.linting.update(ui.ctx(), &mut self.state, self.view_settings.show_linter_problems && is_trusted, &mut self.last_error);
 
         // Go to definition (`PLAN.md` Track 20 Phase 4): a Ctrl+Click inside
         // `tabs::show` just above (this frame, or an earlier one still

@@ -229,7 +229,7 @@ fn resolve_hit(location: lsp_types::Location, current_doc: &Document) -> Option<
     let text = if path == current_doc.path {
         current_doc.buffer.to_string()
     } else {
-        std::fs::read_to_string(&path).ok()?
+        fg_core::read_text(&path).ok()?
     };
     let byte_offset = utf16_range_to_bytes(&text, location.range)?.start;
     let line = text[..byte_offset].matches('\n').count() + 1;

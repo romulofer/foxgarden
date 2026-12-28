@@ -14,7 +14,7 @@ use crate::lsp_state::{ProjectProblems, ServerRootChange, ServerRoots};
 use crate::style::icons;
 use crate::terminal;
 
-use actions::{TreeActions, apply_selection_click, apply_tree_actions, show_delete_confirm};
+use actions::{TreeActions, apply_selection_click, apply_tree_actions, show_delete_confirm, show_delete_for_good};
 pub(crate) use error_marks::error_paths;
 use error_marks::{ClosedErrors, ErrorMarks};
 use rows::show_new_file_row;
@@ -56,6 +56,11 @@ pub struct SidePanelState {
     /// (`PLAN.md` Track 1 Phase 2), so the confirm dialog can ask once
     /// ("Delete 4 items?") instead of once per file.
     pending_delete: Option<Vec<PathBuf>>,
+    /// What the trash did not take and why, until it is deleted for good or
+    /// left.
+    not_trashed: Vec<(PathBuf, String)>,
+    /// Whether `new_file_draft` names a folder.
+    drafts_folder: bool,
     /// Set whenever `new_file_draft`/`rename_draft` is freshly opened,
     /// consumed (cleared) by the very next frame that draws the
     /// corresponding text field — so a freshly opened "New File"/rename
@@ -93,7 +98,13 @@ impl SidePanelState {
     /// bar's File > New File item.
     pub fn begin_new_file(&mut self, dir: PathBuf) {
         self.new_file_draft = Some((dir, String::new()));
+        self.drafts_folder = false;
         self.focus_new_file = true;
+    }
+
+    fn begin_new_folder(&mut self, dir: PathBuf) {
+        self.begin_new_file(dir);
+        self.drafts_folder = true;
     }
 }
 
@@ -276,6 +287,7 @@ pub fn show(
 
     let pasted = apply_tree_actions(panel, actions, &mut outcome);
     show_delete_confirm(ui, panel, &mut outcome);
+    show_delete_for_good(ui, panel, &mut outcome);
 
     // Only genuinely tree-changing actions need a refresh — opening an
     // *existing* file (also carried on `outcome.open`, via a tree click)

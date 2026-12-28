@@ -16,6 +16,7 @@ pub const EN_US: Strings = Strings {
         close_tab: "Close Tab",
         reopen_closed_tab: "Reopen Closed Tab",
         exit: "Exit",
+        edit: "Edit",
 
         settings: "Settings",
         theme: "Theme",
@@ -120,6 +121,8 @@ pub const EN_US: Strings = Strings {
     dialogs: Dialogs {
         font_heading: "Font",
         font_size: "Size",
+        font_of_editor: "Editor",
+        font_of_bottom_panel: "Bottom panel",
         accessibility_heading: "Accessibility",
         ui_scale: "Interface size",
         ui_scale_hint: "Scales everything together — menus, the project tree, tabs, the status bar and the \
@@ -135,6 +138,9 @@ pub const EN_US: Strings = Strings {
         live_templates_yours: "Your Templates",
         live_templates_trigger_hint: "trigger",
         live_templates_expansion_hint: "expansion — ${cursor} marks where the cursor lands",
+        trust_question: "Do you trust this project? Its tools and build scripts run code. Until you do, no language server starts and the project's libraries are not read.",
+        trust_project: "Trust Project",
+        not_now: "Not Now",
     },
     about: About {
         author: "By Rômulo Fernandes Evangelista",
@@ -144,7 +150,7 @@ pub const EN_US: Strings = Strings {
             "Middle-click a tab — close it",
             "Tools menu — generate just getters/setters, or Title Case",
             "Type a snippet trigger (e.g. \"sout\") then Tab to expand it",
-            "Help > Live Templates… — full list of snippet triggers",
+            "Settings > Live Templates… — full list of snippet triggers",
             "Home — jump to first non-whitespace, then column 0",
             "Esc — close the current dialog",
         ],
@@ -153,6 +159,9 @@ pub const EN_US: Strings = Strings {
         open_folder_hint: "Open Folder",
         new_file_hint: "New File",
         open_terminal_hint: "Open Terminal",
+        new_folder: "New Folder",
+        open_in_terminal: "Open in Terminal",
+        show_in_file_manager: "Show in File Manager",
         select_opened_file_hint: "Select Opened File in Tree",
         create: "Create",
         no_folder_open: "No folder open",
@@ -222,6 +231,8 @@ pub const EN_US: Strings = Strings {
     lsp: Lsp {
         heading: "Language Servers",
         up_to_date: "Up to date",
+        use_servers: "Use language servers",
+        intro: "Semantic diagnostics, completion and hover docs come from external language servers. Install one below, or point a field at a server you already have. Nothing starts until this is enabled and a file of the language is open.",
         binary: "Binary",
         binary_hint: "path to the executable, or use Install",
         uninstall_body: "The copy FoxGarden installed is deleted. It can be installed here again.",
@@ -241,6 +252,7 @@ pub const EN_US: Strings = Strings {
     },
     external_tools: ExternalTools {
         heading: "External Tools",
+        intro: "Install fetches a specific, verified release into a folder of FoxGarden's: not necessarily GitHub's newest (hover it to see why). The tool may still need its own runtime on the PATH. Or point the fields at a binary you have already installed.",
     },
     run_configs: RunConfigs {
         heading: "Run Configurations",
@@ -297,8 +309,8 @@ pub const EN_US: Strings = Strings {
         run_source_set_tests: "Run tests for this source set",
         no_source_set_tests: "This file is not in a source set with tests",
         no_counterpart: "No matching expect/actual for this line",
-        go_to_file: "Go to file",
-        go_to_recent_file: "Go to recent file",
+        go_to_file: "Go to File",
+        go_to_recent_file: "Go to Recent File",
         http_routes: "HTTP routes",
         component_map: "Component Map",
         no_components: "No components found in this project.",
@@ -382,6 +394,8 @@ pub const EN_US: Strings = Strings {
         diagnostics_hint: "Errors and warnings in this file. Click to list the project's",
         source_set_hint: "Source set. The language server reads all of them as one module, so analysis is partial and its false expect/actual errors are filtered out.",
         ready: "Ready",
+        run_failed: "The last run failed",
+        run_failed_hint: "Click to see its output",
         detecting_runtime: "Looking for a runtime…",
         scanning_classpath: "Reading the project classpath…",
         running_git: "Running git…",
@@ -408,6 +422,10 @@ pub const EN_US: Strings = Strings {
         no_compiled_classes: "No compiled classes found. Run Run > Build first.",
         rename_empty_name: "rename failed: empty name",
         rename_no_parent: "rename failed: no parent directory",
+        rename_nothing: "nothing to rename here",
+        rename_text_changed: "the text changed while the server was answering; try again",
+        rename_no_server: "no language server is ready for this file",
+        edit_moves_files: "the change also creates, renames or deletes files, which is not supported; nothing was changed",
     },
     common: Common {
         dismiss_all: "Dismiss all",
@@ -516,6 +534,8 @@ pub const EN_US: Strings = Strings {
         problems_errors: "Errors",
         problems_warnings: "Warnings",
         problems_none: "No problems found.",
+        build_empty: "Nothing was run yet. The Run menu and the ▶ beside the code start something, and its output shows here.",
+        coverage_failed: "The coverage run did not complete: see the output above.",
         hide: "Hide panel",
     },
     extensions: Extensions {

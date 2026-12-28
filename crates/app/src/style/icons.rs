@@ -32,10 +32,16 @@ pub const LOCATE_FILE: char = '\u{f01a4}';
 /// A read-only tab, and the dot marking one with unsaved changes.
 pub const LOCK: char = '\u{f023}';
 pub const UNSAVED: char = '\u{f111}';
+pub const ADD: char = '\u{f067}';
 /// A tab's close button, and any small remove/cancel button.
 pub const CLOSE: char = '\u{f00d}';
 /// A small confirm button (the tree's inline rename).
 pub const CHECK: char = '\u{f00c}';
+
+/// Beside the menus: run, debug and stop the project.
+pub const RUN: char = '\u{f04b}';
+pub const DEBUG: char = '\u{f188}';
+pub const STOP: char = '\u{f04d}';
 
 /// The find bar's options and match navigation (codicons).
 pub const CASE_SENSITIVE: char = '\u{eab1}';
@@ -49,6 +55,18 @@ pub const CHEVRON_RIGHT: char = '\u{eab6}';
 pub const CHEVRON_DOWN: char = '\u{eab4}';
 pub const REPLACE: char = '\u{eb3d}';
 pub const REPLACE_ALL: char = '\u{eb3c}';
+
+/// What a row of the completion popup is (codicons, as VS Code has them).
+pub const METHOD: char = '\u{ea8c}';
+pub const FIELD: char = '\u{eb5f}';
+pub const TYPE: char = '\u{eb5b}';
+pub const PACKAGE: char = '\u{eb29}';
+pub const KEYWORD: char = '\u{eb62}';
+pub const SNIPPET: char = '\u{eb66}';
+pub const PROPERTY: char = '\u{eb65}';
+pub const ANNOTATION: char = '\u{eb26}';
+pub const VARIABLE: char = '\u{ea88}';
+pub const WORD: char = '\u{ea93}';
 
 /// Status-bar diagnostics counters.
 pub const ERROR: char = '\u{f057}';

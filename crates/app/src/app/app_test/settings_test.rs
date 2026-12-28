@@ -123,7 +123,7 @@ fn persisted_settings_round_trip() {
         275.0,
         false,
         1.25,
-        BottomDock::restored(true, BottomTab::Build),
+        BottomDock::restored(true, BottomTab::Build).with_font(EditorFont::JetBrainsMono, 11.0),
         true,
         &saved_templates,
         &saved_tools,
@@ -180,6 +180,7 @@ fn persisted_settings_round_trip() {
     assert!(!side_panel_visible);
     assert_eq!(ui_scale, 1.25, "the accessibility zoom survives a restart");
     assert!(bottom_dock.shows(BottomTab::Build));
+    assert_eq!((bottom_dock.font, bottom_dock.font_size), (EditorFont::JetBrainsMono, 11.0));
     assert!(source_control_visible);
     assert_eq!(custom_templates.for_language("java"), saved_templates.for_language("java"));
     assert!(custom_templates.for_language("kotlin").is_empty());
@@ -362,6 +363,7 @@ fn restore_settings_ignores_an_unparseable_font_size() {
     );
 
     assert_eq!(font_size, DEFAULT_FONT_SIZE);
+    assert_eq!(bottom_dock.font_size, DEFAULT_FONT_SIZE, "none was kept, so it is the editor's");
 }
 
 #[test]

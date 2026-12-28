@@ -3,7 +3,7 @@
 use super::session::restore_bottom_dock;
 use super::storage_keys::{
     AUTO_SAVE_ENABLED_KEY, AUTO_SAVE_IDLE_SECONDS_KEY, AUTO_SAVE_MODE_AFTER_IDLE, AUTO_SAVE_MODE_KEY,
-    AUTO_SAVE_MODE_ON_FOCUS_LOSS, BOTTOM_DOCK_OPEN_KEY, BOTTOM_DOCK_TAB_KEY, COLOR_PUNCTUATION_KEY, CURSOR_BLINK_KEY,
+    AUTO_SAVE_MODE_ON_FOCUS_LOSS, BOTTOM_DOCK_FONT_KEY, BOTTOM_DOCK_FONT_SIZE_KEY, BOTTOM_DOCK_OPEN_KEY, BOTTOM_DOCK_TAB_KEY, COLOR_PUNCTUATION_KEY, CURSOR_BLINK_KEY,
     CUSTOM_GLOBAL_TEMPLATES_KEY, DARK_MODE_KEY, EDITOR_FONT_KEY, FONT_SIZE_KEY, FORMAT_ON_SAVE_KEY, INDENT_DETECT_KEY,
     INDENT_USE_TABS_KEY, INDENT_WIDTH_KEY, INSERT_FINAL_NEWLINE_KEY, LANGUAGE_KEY, LSP_ENABLED_KEY, LSP_CORES_KEY, LSP_MEMORY_LIMIT_KEY,
     SHOW_EDITOR_OUTLINE_KEY, SHOW_INDENT_GUIDES_KEY, SHOW_INLINE_BLAME_KEY, SHOW_LINTER_PROBLEMS_KEY, SHOW_MINIMAP_KEY,
@@ -22,10 +22,6 @@ use crate::style::fonts::EditorFont;
 use crate::style::indent::IndentSettings;
 use crate::style::view::ViewSettings;
 use crate::widgets::editor::UserTemplates;
-
-/// The editor's default code-font point size, before any Settings > Font
-/// Size adjustment.
-pub(super) const DEFAULT_FONT_SIZE: f32 = 14.0;
 
 /// Matches `egui::Visuals::default()`'s own `dark_mode: true` — the
 /// out-of-the-box theme before any Settings > Theme choice or persisted
@@ -159,7 +155,12 @@ pub(super) fn restore_settings(
     if let Some(scale) = storage.get_string(UI_SCALE_KEY).and_then(|s| s.parse::<f32>().ok()) {
         *ui_scale = clamp_ui_scale(scale);
     }
-    *bottom_dock = restore_bottom_dock(storage);
+    // Sessions from before the dock had a font of its own: the terminal was
+    // written in the editor's.
+    let dock_font = storage.get_string(BOTTOM_DOCK_FONT_KEY).and_then(|key| EditorFont::from_storage_key(&key));
+    let dock_font_size = storage.get_string(BOTTOM_DOCK_FONT_SIZE_KEY).and_then(|size| size.parse::<f32>().ok());
+    *bottom_dock = restore_bottom_dock(storage)
+        .with_font(dock_font.unwrap_or(*editor_font), dock_font_size.filter(|size| size.is_finite()).unwrap_or(*font_size));
     if let Some(visible) = storage.get_string(SOURCE_CONTROL_PANEL_VISIBLE_KEY) {
         *source_control_visible = visible == "true";
     }
@@ -294,6 +295,8 @@ pub(super) fn persist_settings(
     storage.set_string(UI_SCALE_KEY, ui_scale.to_string());
     storage.set_string(BOTTOM_DOCK_OPEN_KEY, bottom_dock.is_open().to_string());
     storage.set_string(BOTTOM_DOCK_TAB_KEY, bottom_dock.active().key().to_string());
+    storage.set_string(BOTTOM_DOCK_FONT_KEY, bottom_dock.font.storage_key().to_string());
+    storage.set_string(BOTTOM_DOCK_FONT_SIZE_KEY, bottom_dock.font_size.to_string());
     storage.set_string(SOURCE_CONTROL_PANEL_VISIBLE_KEY, source_control_visible.to_string());
     for registered in languages.languages() {
         storage.set_string(

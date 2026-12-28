@@ -49,7 +49,7 @@ pub fn scan<T: Clone + Send>(
     let missing: Vec<usize> = (0..files.len()).filter(|index| found[*index].is_none()).collect();
     let read_one = |index: usize| {
         let (path, language) = &files[index];
-        let source = unsaved.get(path).cloned().or_else(|| std::fs::read_to_string(path).ok())?;
+        let source = unsaved.get(path).cloned().or_else(|| fg_core::read_text(path).ok())?;
         let mut parser = IncrementalParser::new(*language)?;
         let tree = parser.parse(&source);
         Some(read(path, tree, &source, *language))

@@ -16,7 +16,9 @@
 
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
@@ -42,16 +44,12 @@ const SCROLLBACK_LINES: usize = 1000;
 /// there's no existing fallback to match; this is the first place in the
 /// app that has to choose a shell directly.
 fn shell_command() -> CommandBuilder {
-    #[cfg(windows)]
-    let mut command = {
-        let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
-        CommandBuilder::new(shell)
-    };
-    #[cfg(not(windows))]
-    let mut command = {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
-        CommandBuilder::new(shell)
-    };
+    shell_command_of(std::env::var(if cfg!(windows) { "COMSPEC" } else { "SHELL" }).ok())
+}
+
+fn shell_command_of(shell: Option<String>) -> CommandBuilder {
+    let fallback = if cfg!(windows) { "cmd.exe" } else { "/bin/sh" };
+    let mut command = CommandBuilder::new(shell.as_deref().unwrap_or(fallback));
     // The shell inherits this process's own environment, and a GUI app
     // started from a desktop launcher (rather than from a terminal) has no
     // `TERM` at all — which every curses/termcap consumer treats as "this
@@ -69,8 +67,55 @@ fn shell_command() -> CommandBuilder {
     command
 }
 
-/// A running shell session: the child process, its pty writer half, and
-/// the background reader thread's output funneled through a channel.
+/// What the shell printed, as the cells of a screen (`PLAN.md` Phase 7). The
+/// thread that reads the output parses it too: a program that prints without
+/// end then costs no frame its time, and a session nobody looks at does not
+/// pile its output up.
+struct Output {
+    parser: Mutex<vt100::Parser>,
+    /// The UI waits for `parser`: the thread lets it go first, which a `Mutex`
+    /// taken again at once would not.
+    is_wanted: AtomicBool,
+    /// A frame was asked for and has not come yet, so none is asked for again.
+    /// None comes for a session that is not shown.
+    is_frame_asked: AtomicBool,
+}
+
+impl Output {
+    fn new() -> Self {
+        Self {
+            parser: Mutex::new(vt100::Parser::new(DEFAULT_ROWS, DEFAULT_COLS, SCROLLBACK_LINES)),
+            is_wanted: AtomicBool::new(false),
+            is_frame_asked: AtomicBool::new(false),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, vt100::Parser> {
+        self.parser.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn take_in(&self, chunk: &[u8], ask_frame: impl FnOnce()) {
+        while self.is_wanted.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        self.lock().process(chunk);
+        if !self.is_frame_asked.swap(true, Ordering::AcqRel) {
+            ask_frame();
+        }
+    }
+
+    /// For the frame being painted.
+    fn show(&self) -> MutexGuard<'_, vt100::Parser> {
+        self.is_frame_asked.store(false, Ordering::Release);
+        self.is_wanted.store(true, Ordering::Release);
+        let parser = self.lock();
+        self.is_wanted.store(false, Ordering::Release);
+        parser
+    }
+}
+
+/// A running shell session: the child process, its pty, and the threads that
+/// read what it prints and write what is typed.
 pub struct PtySession {
     child: Box<dyn portable_pty::Child + Send + Sync>,
     /// Kept only for `resize` — the reader/writer
@@ -79,13 +124,10 @@ pub struct PtySession {
     /// `&self` call telling the kernel (and thus the child) the window
     /// changed size.
     master: Box<dyn portable_pty::MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
-    output_rx: mpsc::Receiver<Vec<u8>>,
-    /// Parses the raw byte stream into a fixed-size cell grid (`PLAN.md`
-    /// Phase 7) — replaces this phase's own previous plain `String` buffer,
-    /// which had no notion of cursor position, color, or any other cell
-    /// attribute a real terminal needs to render recognizably.
-    parser: vt100::Parser,
+    /// To the thread that writes to the shell. A program that does not read
+    /// what is typed fills the pty, and a write then waits for it.
+    input: Sender<Vec<u8>>,
+    output: Arc<Output>,
 }
 
 impl PtySession {
@@ -119,7 +161,7 @@ impl PtySession {
             .master
             .try_clone_reader()
             .and_then(|reader| pair.master.take_writer().map(|writer| (reader, writer)));
-        let (mut reader, writer) = match pipes {
+        let (mut reader, mut writer) = match pipes {
             Ok(pipes) => pipes,
             Err(err) => {
                 let _ = child.kill();
@@ -128,19 +170,23 @@ impl PtySession {
             }
         };
 
-        let (tx, output_rx) = mpsc::channel();
+        let output = Arc::new(Output::new());
+        let read = Arc::downgrade(&output);
         std::thread::spawn(move || {
             let mut chunk = [0u8; 4096];
-            loop {
-                match reader.read(&mut chunk) {
-                    Ok(0) => break, // shell exited, pty closed
-                    Ok(count) => {
-                        if tx.send(chunk[..count].to_vec()).is_err() {
-                            break; // PtySession (and its Receiver) dropped
-                        }
-                        ctx.request_repaint();
-                    }
-                    Err(_) => break,
+            // Until the shell has ended or the session is closed.
+            while let Ok(count @ 1..) = reader.read(&mut chunk) {
+                let Some(output) = read.upgrade() else { return };
+                output.take_in(&chunk[..count], || ctx.request_repaint());
+            }
+            // The panel is to say that it is over.
+            ctx.request_repaint();
+        });
+        let (input, typed) = mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            for bytes in typed {
+                if writer.write_all(&bytes).and_then(|()| writer.flush()).is_err() {
+                    return;
                 }
             }
         });
@@ -148,9 +194,8 @@ impl PtySession {
         Ok(Self {
             child,
             master: pair.master,
-            writer,
-            output_rx,
-            parser: vt100::Parser::new(DEFAULT_ROWS, DEFAULT_COLS, SCROLLBACK_LINES),
+            input,
+            output,
         })
     }
 
@@ -170,35 +215,46 @@ impl PtySession {
             pixel_width: 0,
             pixel_height: 0,
         });
-        self.parser.set_size(rows, cols);
+        self.output.show().set_size(rows, cols);
     }
 
-    /// Drains every chunk the background reader thread has sent since the
-    /// last call, feeding each straight into the `vt100::Parser`. Non-
-    /// blocking: called once per frame regardless of whether new output has
-    /// arrived.
-    pub fn drain(&mut self) {
-        while let Ok(chunk) = self.output_rx.try_recv() {
-            self.parser.process(&chunk);
-        }
+    /// What the shell printed, for the frame being painted. The thread that
+    /// reads its output waits while this is held.
+    pub fn screen(&self) -> MutexGuard<'_, vt100::Parser> {
+        self.output.show()
     }
 
-    /// The parsed screen contents `terminal_widget::show` paints this frame
-    /// — always the *current* state, not a snapshot from whenever `drain`
-    /// was last called, so a caller that (unusually) skips a `drain` still
-    /// sees whatever the parser already had.
-    pub fn screen(&self) -> &vt100::Screen {
-        self.parser.screen()
+    /// Sends `bytes` to the shell: what was typed, already as the bytes a
+    /// terminal sends (`widgets::terminal_input`). Never waits for it.
+    pub fn write(&self, bytes: &[u8]) {
+        let _ = self.input.send(bytes.to_vec());
     }
 
-    /// Writes bytes straight to the shell — the caller (`panels::
-    /// terminal_panel`) has already translated whatever typed/pasted/
-    /// special-key input this came from into the real terminal byte
-    /// sequence (`widgets::terminal_input`); this is
-    /// just the raw pipe.
-    pub fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        self.writer.write_all(bytes)
+    /// Sends `text` as pasted: marked so, where the program has asked for that
+    /// (a shell then waits for Enter instead of running each line).
+    pub fn paste(&self, text: &str) {
+        let is_marked = self.screen().screen().bracketed_paste();
+        self.write(&pasted(text, is_marked));
     }
+
+    /// How the shell ended, once it has.
+    pub fn ended(&mut self) -> Option<portable_pty::ExitStatus> {
+        self.child.try_wait().ok().flatten()
+    }
+}
+
+/// The bytes a terminal sends for `text` pasted. A line ends as Enter ends it,
+/// and the text cannot say itself that the paste is over.
+fn pasted(text: &str, is_marked: bool) -> Vec<u8> {
+    let text = text.replace("\r\n", "\r").replace('\n', "\r");
+    if !is_marked {
+        return text.into_bytes();
+    }
+    let mut text = text;
+    while text.contains("\x1b[201~") {
+        text = text.replace("\x1b[201~", "");
+    }
+    format!("\x1b[200~{text}\x1b[201~").into_bytes()
 }
 
 impl Drop for PtySession {

@@ -7,6 +7,7 @@ mod generating;
 mod gutters;
 mod highlighting;
 mod import_offers;
+mod import_path;
 mod line_caches;
 mod line_commands;
 mod navigation;
@@ -95,7 +96,7 @@ pub struct EditorRequests {
     pub doc_comment: bool,
     pub fold_all: bool,
     pub expand_all: bool,
-    /// Tools > Find… / Replace…: opens the find bar, which `panels::tabs`
+    /// Edit > Find… / Replace…: opens the find bar, which `panels::tabs`
     /// draws before `show`; `show` itself ignores it.
     pub find: Option<super::find::FindMode>,
 }
@@ -342,6 +343,8 @@ pub fn show(
             &mut old_text,
             &mut manual_caret,
             &mut opens_parameter_info,
+            project,
+            config_properties,
             custom_templates,
         );
         type_around_selection(ui, widget_id, doc, parser, &mut old_text, &mut manual_caret);

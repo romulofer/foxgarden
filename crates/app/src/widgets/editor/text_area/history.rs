@@ -10,6 +10,7 @@
 //! deleting starts a fresh step.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::input::Caret;
@@ -32,26 +33,57 @@ pub enum EditKind {
     Other,
 }
 
+/// Snapshots, the newest on top. Only the top one is kept whole: of each other
+/// the text that differs from the one above it is. Whole copies would cost the
+/// size of the file at every step.
+#[derive(Clone, Default)]
+struct Stack {
+    top: Option<(Arc<str>, Caret)>,
+    /// A `VecDeque` for dropping the oldest one in no time.
+    below: VecDeque<Below>,
+}
+
+/// A snapshot as what it has in place of `replaced` of the text above it.
+#[derive(Clone)]
+struct Below {
+    replaced: Range<usize>,
+    text: Arc<str>,
+    caret: Caret,
+}
+
+impl Stack {
+    fn push(&mut self, snapshot: Snapshot) {
+        if let Some((text, caret)) = self.top.take() {
+            let edit = syntax::diff_edit(&snapshot.text, &text);
+            self.below.push_back(Below {
+                replaced: edit.start_byte..edit.old_end_byte,
+                text: text[edit.start_byte..edit.new_end_byte].into(),
+                caret,
+            });
+        }
+        self.top = Some((snapshot.text.into(), snapshot.caret));
+    }
+
+    fn pop(&mut self) -> Option<Snapshot> {
+        let (text, caret) = self.top.take()?;
+        self.top = self.below.pop_back().map(|below| {
+            let (start, end) = (&text[..below.replaced.start], &text[below.replaced.end..]);
+            ([start, &below.text, end].concat().into(), below.caret)
+        });
+        Some(Snapshot { text: text.to_string(), caret })
+    }
+
+    fn len(&self) -> usize {
+        self.below.len() + usize::from(self.top.is_some())
+    }
+}
+
 #[derive(Clone)]
 pub struct History {
-    // `Arc`-wrapped (`Arc` rather than `Rc`
-    // since `egui`'s `ctx.data` temp storage requires `Send + Sync`, even
-    // though a single egui frame never actually crosses a thread) so the
-    // per-frame `ShellState::clone()` every focused/idle frame pays for —
-    // most of which touch no history at all — copies a pointer instead of
-    // deep-cloning every buffered `Snapshot::text`. Only an actual mutation
-    // (`checkpoint`/`undo`/`redo`) pays a real clone, via `Arc::make_mut`'s
-    // copy-on-write, and only when the frame's own clone is still shared
-    // with what's stored in `ctx.data` (the common case, since `load`
-    // always clones before mutating).
-    ///
-    /// A `VecDeque` rather than a `Vec` purely so dropping the oldest entry
-    /// once `cap` is reached is O(1): a `Vec::remove(0)` memmoves every
-    /// remaining `Snapshot` (each holding a full buffer `String`) down one
-    /// slot on *every* checkpoint past the limit, which a long editing
-    /// session on a large file hits constantly.
-    past: Arc<VecDeque<Snapshot>>,
-    future: Arc<VecDeque<Snapshot>>,
+    // Behind `Arc`s, since the `ShellState` that holds this is cloned every
+    // frame: only a frame that changes the history copies the stacks.
+    past: Arc<Stack>,
+    future: Arc<Stack>,
     /// Kind of the most recent checkpoint's run, for the coalescing decision;
     /// cleared by undo/redo so the next edit always starts a fresh step.
     last_kind: Option<EditKind>,
@@ -61,8 +93,8 @@ pub struct History {
 impl Default for History {
     fn default() -> Self {
         Self {
-            past: Arc::new(VecDeque::new()),
-            future: Arc::new(VecDeque::new()),
+            past: Arc::default(),
+            future: Arc::default(),
             last_kind: None,
             cap: 500,
         }
@@ -78,20 +110,22 @@ impl History {
         let coalesce = kind != EditKind::Other && self.last_kind == Some(kind);
         if !coalesce {
             let past = Arc::make_mut(&mut self.past);
-            past.push_back(before);
+            past.push(before);
             if past.len() > self.cap {
-                past.pop_front();
+                past.below.pop_front();
             }
         }
-        Arc::make_mut(&mut self.future).clear();
+        if self.future.len() > 0 {
+            self.future = Arc::default();
+        }
         self.last_kind = Some(kind);
     }
 
     /// Undoes one step: returns the state to restore to, and stashes `current`
     /// for redo. `None` when there's nothing to undo.
     pub fn undo(&mut self, current: Snapshot) -> Option<Snapshot> {
-        let restored = Arc::make_mut(&mut self.past).pop_back()?;
-        Arc::make_mut(&mut self.future).push_back(current);
+        let restored = Arc::make_mut(&mut self.past).pop()?;
+        Arc::make_mut(&mut self.future).push(current);
         self.last_kind = None; // next edit starts a fresh run
         Some(restored)
     }
@@ -99,8 +133,8 @@ impl History {
     /// Redoes one step: returns the state to restore to, and stashes `current`
     /// back onto the undo stack. `None` when there's nothing to redo.
     pub fn redo(&mut self, current: Snapshot) -> Option<Snapshot> {
-        let restored = Arc::make_mut(&mut self.future).pop_back()?;
-        Arc::make_mut(&mut self.past).push_back(current);
+        let restored = Arc::make_mut(&mut self.future).pop()?;
+        Arc::make_mut(&mut self.past).push(current);
         self.last_kind = None;
         Some(restored)
     }

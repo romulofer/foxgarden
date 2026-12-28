@@ -261,6 +261,39 @@ impl NameSite {
     }
 }
 
+/// The path of an `import` that is being written, with the caret at one of its
+/// names (`Extension::import_site`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportSite {
+    /// The package or the type written before that name, in full and without the
+    /// `.` between them. Empty at the first name.
+    pub within: String,
+    /// The byte the name starts at.
+    pub start: usize,
+    /// It imports what a type has, so a type is not the end of it (Java's
+    /// `import static`).
+    pub of_members: bool,
+    /// What the last name is to be followed by, where that is not there yet.
+    pub ending: &'static str,
+}
+
+/// What a package or a type has that the path of an import may go on with
+/// ([`crate::TypeLibrary::importable`]).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Importable {
+    pub name: String,
+    pub kind: ImportableKind,
+}
+
+/// The first is meant where one name stands for two of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ImportableKind {
+    Type,
+    Package,
+    /// A function or a property declared outside of any type.
+    Function,
+}
+
 /// A type that a file names (`Extension::types_in_use`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeInUse {

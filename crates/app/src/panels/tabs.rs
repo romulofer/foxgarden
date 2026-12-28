@@ -452,7 +452,7 @@ pub fn show(
             // A window has a keyboard focus of its own, and nothing else in it
             // that would want it from the start.
             if window.is_some() && focused && (jump.is_some() || ui.memory(|memory| memory.focused().is_none())) {
-                editor::focus(ui.ctx(), &doc.path);
+                editor::focus(ui.ctx(), &doc.path, pane);
             }
 
             // Ctrl+F's bar, above the scroll area so it stays put while the
@@ -569,7 +569,7 @@ pub fn show(
         let Some(tab) = state.find_tab(&path) else { continue };
         if outcome.is_closed {
             state.move_to_main_window(tab);
-            editor::focus(ui.ctx(), &path);
+            editor::focus(ui.ctx(), &path, 0);
         } else if outcome.is_pressed {
             state.focus_tab(tab);
         }

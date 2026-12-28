@@ -3,7 +3,8 @@
 use ropey::Rope;
 
 use super::accepting::lambda_header;
-use super::{CompletionItem, CompletionState};
+use super::{CompletionItem, CompletionKind, CompletionState};
+use crate::style::icons;
 use crate::widgets::editor::text_area::TextAreaOutput;
 use crate::widgets::editor::text_offset::byte_to_char;
 
@@ -148,7 +149,7 @@ pub(crate) fn show_list(
                         ui.scroll_to_rect(egui::Rect::from_min_size(place, egui::vec2(0.0, row_size)), None);
                     }
                     for i in in_sight {
-                        let row = egui::Button::selectable(i == selected, row_text(i)).min_size(egui::vec2(0.0, row_size));
+                        let row = egui::Button::selectable(i == selected, row_text(i)).min_size(egui::vec2(widest, row_size));
                         if ui.add(row).clicked() {
                             clicked = Some(i);
                         }
@@ -160,7 +161,25 @@ pub(crate) fn show_list(
     clicked
 }
 
-/// One popup row's own text: `item.label`, plus `item.detail` (if any) in
+/// What a row stands for, told by the glyph before it.
+fn icon_of(kind: CompletionKind) -> char {
+    match kind {
+        CompletionKind::Method => icons::METHOD,
+        CompletionKind::Field => icons::FIELD,
+        CompletionKind::Type => icons::TYPE,
+        CompletionKind::Package => icons::PACKAGE,
+        CompletionKind::Keyword => icons::KEYWORD,
+        CompletionKind::Template | CompletionKind::Abbreviation => icons::SNIPPET,
+        CompletionKind::Property => icons::PROPERTY,
+        CompletionKind::Annotation => icons::ANNOTATION,
+        CompletionKind::NewName => icons::VARIABLE,
+        CompletionKind::File => icons::FILE,
+        CompletionKind::Folder => icons::FOLDER,
+        CompletionKind::Word | CompletionKind::Markup => icons::WORD,
+    }
+}
+
+/// One popup row's own text: the icon of its kind, `item.label`, plus `item.detail` (if any) in
 /// the theme's dimmed/weak color right after it — e.g. a config
 /// property's own `"java.lang.Integer = 8080"`. `weak_text_color` rather
 /// than threading a `dark_mode` bool into `paint` just for this: egui's own
@@ -168,6 +187,8 @@ pub(crate) fn show_list(
 /// exactly this, no new parameter needed.
 fn row_text(item: &CompletionItem, ui: &egui::Ui) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
+    let weak = egui::TextFormat::simple(egui::FontId::default(), ui.visuals().weak_text_color());
+    job.append(&format!("{}  ", icon_of(item.kind)), 0.0, weak);
     // `first { }` and `first()` are two rows.
     let block = item.lambda.as_ref().map(|lambda| {
         let others = if lambda.after_others { "(…)" } else { "" };

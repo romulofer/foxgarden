@@ -4,9 +4,9 @@ use fg_core::EditorState;
 use fg_i18n::{msg, t};
 
 use super::{AnalyzerEntry, MenuBarOutcome};
-use crate::keymap::{self, Action};
+use crate::keymap;
 use crate::panels::command_palette::Command;
-use crate::widgets::editor::{AccessorKind, CaseConversion, FindMode, GenerateMethodKind};
+use crate::widgets::editor::{AccessorKind, GenerateMethodKind};
 
 pub(super) fn show_tools_menu(
     ui: &mut egui::Ui,
@@ -30,29 +30,6 @@ pub(super) fn show_tools_menu(
         ui.close();
     }
     ui.separator();
-    let find_items = [
-        (t().menu.find, keymap::shown(Command::Find), FindMode::Find),
-        (t().menu.replace, keymap::shown(Command::Replace), FindMode::Replace),
-    ];
-    for (label, shortcut, mode) in find_items {
-        if ui
-            .add_enabled(has_active_tab, egui::Button::new(label).shortcut_text(shortcut))
-            .clicked()
-        {
-            outcome.find_request = Some(mode);
-            ui.close();
-        }
-    }
-    if ui
-        .add_enabled(
-            state.project.is_some(),
-            keymap::menu_button(t().menu.find_in_files, Command::FindInFiles),
-        )
-        .clicked()
-    {
-        outcome.find_in_files_request = true;
-        ui.close();
-    }
     // Only where an extension knows a framework that has some.
     if !state.languages.component_maps().is_empty()
         && ui
@@ -63,21 +40,6 @@ pub(super) fn show_tools_menu(
             .clicked()
     {
         outcome.component_map_request = true;
-        ui.close();
-    }
-    let formattable = state.active_tab.is_some_and(|active| !state.open_tabs[active].read_only);
-    if ui
-        .add_enabled(formattable, keymap::menu_button(t().menu.format_document, Command::FormatDocument))
-        .clicked()
-    {
-        outcome.format_document_request = true;
-        ui.close();
-    }
-    if ui
-        .add_enabled(formattable, keymap::menu_button(t().menu.format_selection, Command::FormatSelection))
-        .clicked()
-    {
-        outcome.format_selection_request = true;
         ui.close();
     }
     ui.separator();
@@ -131,49 +93,6 @@ pub(super) fn show_tools_menu(
         .clicked()
     {
         outcome.generate_doc_comment_request = true;
-        ui.close();
-    }
-    ui.separator();
-    if ui
-        .add_enabled(
-            has_active_tab,
-            keymap::menu_button(t().menu.convert_to_uppercase, Action::ToUppercase),
-        )
-        .clicked()
-    {
-        outcome.case_conversion_request = Some(CaseConversion::Upper);
-        ui.close();
-    }
-    if ui
-        .add_enabled(
-            has_active_tab,
-            keymap::menu_button(t().menu.convert_to_lowercase, Action::ToLowercase),
-        )
-        .clicked()
-    {
-        outcome.case_conversion_request = Some(CaseConversion::Lower);
-        ui.close();
-    }
-    if ui
-        .add_enabled(has_active_tab, egui::Button::new(t().menu.convert_to_title_case))
-        .clicked()
-    {
-        outcome.case_conversion_request = Some(CaseConversion::Title);
-        ui.close();
-    }
-    ui.separator();
-    if ui
-        .add_enabled(has_active_tab, keymap::menu_button(t().menu.sort_lines, Command::SortLines))
-        .clicked()
-    {
-        outcome.sort_lines_request = true;
-        ui.close();
-    }
-    if ui
-        .add_enabled(has_active_tab, keymap::menu_button(t().menu.unique_lines, Command::UniqueLines))
-        .clicked()
-    {
-        outcome.unique_lines_request = true;
         ui.close();
     }
     ui.separator();

@@ -82,6 +82,10 @@ pub(super) const BOTTOM_DOCK_OPEN_KEY: &str = "bottom_dock_open";
 
 pub(super) const BOTTOM_DOCK_TAB_KEY: &str = "bottom_dock_tab";
 
+pub(super) const BOTTOM_DOCK_FONT_KEY: &str = "bottom_dock_font";
+
+pub(super) const BOTTOM_DOCK_FONT_SIZE_KEY: &str = "bottom_dock_font_size";
+
 pub(super) const SOURCE_CONTROL_PANEL_VISIBLE_KEY: &str = "source_control_panel_visible";
 
 pub(super) const SIDE_PANEL_WIDTH_KEY: &str = "side_panel_width";

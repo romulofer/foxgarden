@@ -52,3 +52,10 @@ msg! {
         en: "scaffolded {root} but couldn't open it: {err}",
     }
 }
+
+msg! {
+    libraries_not_read(err: &str) {
+        pt: "As bibliotecas do projeto não puderam ser lidas: {err}",
+        en: "The project's libraries could not be read: {err}",
+    }
+}

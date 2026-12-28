@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use crate::Extension;
 
-pub use build_tool_handle::BuildToolHandle;
+pub use build_tool_handle::{BuildToolHandle, FoundClasspath};
 pub use command::{BuildProblem, CommandSpec, ProblemSeverity, RunSpec};
 pub use extension_handle::ExtensionHandle;
 pub use scaffolds::{LocalizedText, ScaffoldContribution, ScaffoldSpec};

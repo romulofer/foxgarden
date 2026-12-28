@@ -189,3 +189,15 @@ fn a_server_has_several_roots_none_within_another() {
     assert!(serialize_project_config(&one).contains(r#""jdtls": "services/orders""#), "as it was written before");
     assert_eq!(read("[]").language_server_roots_for(dir.path(), "jdtls"), [dir.path()]);
 }
+
+#[test]
+fn a_config_with_a_typo_is_not_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = project_config_path(dir.path());
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "{ \"settings\": { \"a\": \"b\", } }").unwrap();
+    assert_eq!(load_project_config(dir.path()), ProjectConfig::default());
+    let err = save_project_config(dir.path(), &ProjectConfig::default()).unwrap_err();
+    assert!(err.to_string().contains("project.json"), "{err}");
+    assert!(std::fs::read_to_string(&path).unwrap().contains("\"b\""));
+}

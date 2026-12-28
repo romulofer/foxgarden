@@ -27,7 +27,7 @@ fn the_selection_is_searched_across_the_project_and_a_result_opens_its_file_at_t
 #[test]
 fn the_tools_menu_opens_the_search_field_with_the_keyboard() {
     let mut app = E2e::launch(&[("calc.txt", CALC)]);
-    app.menu(t().menu.tools, t().menu.find_in_files);
+    app.menu(t().menu.edit, t().menu.find_in_files);
 
     app.type_text("subtotal");
     assert!(app.wait_for_containing(t().dock.search_one_result), "typed into the focused field, then searched");

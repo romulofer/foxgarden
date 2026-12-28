@@ -38,6 +38,8 @@ pub struct Document {
     /// whether anything changed since last frame.
     pub buffer: crate::TextBuffer,
     pub saved_buffer: Rope,
+    /// What the file's lines end with; the buffer's end with `\n` alone.
+    pub line_ending: crate::LineEnding,
     /// `None` for files whose extension isn't a recognized language (or has
     /// none at all) — the file still opens and edits like any other, it
     /// just gets no syntax highlighting, diagnostics, or (in the future)
@@ -179,8 +181,8 @@ impl Document {
             Err(e) => return Err(OpenDocumentError::Io(path, e)),
         }
 
-        let contents = match std::fs::read_to_string(&path) {
-            Ok(contents) => contents,
+        let crate::FileText { text: contents, line_ending } = match crate::FileText::read(&path) {
+            Ok(file) => file,
             Err(e) => return Err(OpenDocumentError::Io(path, e)),
         };
         let language = languages.language_of(&path, &contents).map(|registered| Language::new(registered.static_id));
@@ -192,6 +194,7 @@ impl Document {
             path,
             buffer: buffer.into(),
             saved_buffer,
+            line_ending,
             language,
             diagnostics: Vec::new(),
             analyzer_diagnostics: BTreeMap::new(),
@@ -250,8 +253,8 @@ impl Document {
     /// didn't edit, turning a one-line change into a noisy diff.
     ///
     /// When `options.insert_final_newline` is set, a non-empty buffer that
-    /// does not end with a line break gets one (`\r\n` if the text already
-    /// uses CRLF), applied to `buffer` the same way.
+    /// does not end with a line break gets one, applied to `buffer` the same way.
+    /// What is written has the file's own line breaks (`line_ending`).
     ///
     /// Also snapshots the saved content into `.foxgarden/history/`
     /// (`PLAN.md` Track 4 Phase 1) when `project_root` is set —
@@ -261,20 +264,20 @@ impl Document {
     /// history entry existing.
     pub fn save(&mut self, options: &SaveOptions) -> std::io::Result<()> {
         let original = self.buffer.to_string();
-        let mut trimmed = if options.trim_trailing_whitespace {
-            trim_trailing_whitespace_in(&original)
-        } else {
-            original.clone()
-        };
+        // An extension's edit may have brought in some `\r\n`.
+        let mut trimmed = crate::with_lf(original.clone());
+        if options.trim_trailing_whitespace {
+            trimmed = trim_trailing_whitespace_in(&trimmed);
+        }
         if options.insert_final_newline && !trimmed.is_empty() && !trimmed.ends_with('\n') {
-            trimmed.push_str(if trimmed.contains("\r\n") { "\r\n" } else { "\n" });
+            trimmed.push('\n');
         }
         if trimmed != original {
             self.lsp_version += 1;
             self.lsp_sync_pending = true;
             self.buffer.replace(Rope::from_str(&trimmed));
         }
-        crate::write_atomically(&self.path, trimmed.as_bytes())?;
+        crate::write_atomically(&self.path, self.line_ending.written(&trimmed).as_bytes())?;
         if let Some(project_root) = &self.project_root {
             let _ = crate::file_history::write_snapshot(project_root, &self.path, &trimmed);
         }
@@ -342,17 +345,11 @@ impl Default for SaveOptions {
     }
 }
 
-/// Strips trailing spaces/tabs from every line, preserving line count,
-/// line-ending style, and whether the text ends with a trailing newline. A
-/// `\r\n`-terminated line has its `\r` set aside first and reattached after
-/// trimming — otherwise `\r` (not itself whitespace we want to strip) would
-/// block `trim_end_matches` from reaching the spaces/tabs before it.
+/// Strips trailing spaces/tabs from every line, preserving line count and
+/// whether the text ends with a trailing newline.
 fn trim_trailing_whitespace_in(text: &str) -> String {
     text.split('\n')
-        .map(|line| match line.strip_suffix('\r') {
-            Some(content) => format!("{}\r", content.trim_end_matches([' ', '\t'])),
-            None => line.trim_end_matches([' ', '\t']).to_string(),
-        })
+        .map(|line| line.trim_end_matches([' ', '\t']))
         .collect::<Vec<_>>()
         .join("\n")
 }

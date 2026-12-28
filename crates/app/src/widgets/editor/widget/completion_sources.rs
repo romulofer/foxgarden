@@ -9,9 +9,10 @@ use fg_core::{Document, Language, Project};
 use fg_extension::TypeLibrary;
 use syntax::{IncrementalParser, MemberView, Tree};
 
+use super::import_path;
 use super::type_lookup::{KnownTypes, ParsedFile, TypeLookup, address_of};
 use crate::free_members::FreeMembers;
-use crate::widgets::editor::completion::{CompletionItem, CompletionKind, CompletionState};
+use crate::widgets::editor::completion::{CompletionItem, CompletionKind, CompletionState, filter_and_rank};
 use crate::widgets::editor::name_completion::Names;
 use crate::widgets::editor::templates;
 use crate::widgets::editor::templates::{UserTemplates, word_before_cursor};
@@ -117,6 +118,13 @@ pub(super) fn open_word_popup(
     custom_templates: &UserTemplates,
 ) -> CompletionState {
     let tree = parser.as_ref().and_then(|parser| parser.tree());
+    if let Some((language, sources)) = doc.language.zip(NameSources::of(doc, lsp, config_properties)) {
+        let known = KnownTypes { project, library: sources.library.as_deref(), free_members: &sources.free_members, path: &doc.path };
+        let path = tree.and_then(|tree| import_candidates(language, tree, text, cursor_byte, known));
+        if let Some(path) = path.filter(|path| !filter_and_rank(path, &text[anchor_byte..cursor_byte]).is_empty()) {
+            return CompletionState::open(anchor_byte, path);
+        }
+    }
     if text.len() < LONG_FILE {
         let mut state = word_popup(text, site, anchor_byte, &text[anchor_byte..cursor_byte], doc.language, tree, custom_templates);
         follow_names(&mut state, doc, parser, project, lsp, config_properties, text, cursor_byte);
@@ -352,8 +360,20 @@ fn candidates_by_import(
     Some(offered).filter(|items| !items.is_empty())
 }
 
+/// What the path of the `import` that `cursor_byte` is in may go on with. `None`
+/// where there is no such path, or nothing is known for it.
+fn import_candidates(language: Language, tree: &Tree, text: &str, cursor_byte: usize, known: KnownTypes) -> Option<Vec<CompletionItem>> {
+    let site = syntax::import_site(tree, text, language, cursor_byte)?;
+    let found = import_path::candidates(language, &site, text, cursor_byte, &known, |type_| {
+        let edited = Rc::new(ParsedFile { language, tree: tree.clone(), source: text.to_string() });
+        TypeLookup::new(language, known, edited.clone()).offered(type_, &edited).unwrap_or_default()
+    });
+    Some(found).filter(|found| !found.is_empty())
+}
+
 /// The members of what ends at the `.` before `anchor_byte` of `text`, which is
-/// what `parser` last parsed: with the import that a type named there lacks,
+/// what `parser` last parsed: in an `import`, what its path may go on with; with
+/// the import that a type named there lacks,
 /// else by what the file knows. The import goes first, as an extension may tell
 /// of `List` without one. `None` where nothing is found.
 pub(super) fn members_behind_the_dot(
@@ -364,6 +384,10 @@ pub(super) fn members_behind_the_dot(
     known: KnownTypes,
 ) -> Option<Vec<CompletionItem>> {
     let receiver_end = anchor_byte.checked_sub(1)?;
+    let is_import = parser.tree().is_some_and(|tree| syntax::import_site(tree, text, language, anchor_byte).is_some());
+    if is_import {
+        return import_candidates(language, parser.tree()?, text, anchor_byte, known);
+    }
     let word = word_before_cursor(text, byte_to_char(text, receiver_end));
     let receiver = &text[char_to_byte(text, word.start)..receiver_end];
     let (tree, completed) = with_a_member_named(parser, text, anchor_byte);

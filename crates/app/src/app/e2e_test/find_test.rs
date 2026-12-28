@@ -110,7 +110,7 @@ fn replace_all_replaces_every_match_and_undoes_in_one_step() {
     let mut app = E2e::launch(&[("calc.txt", CALC)]);
     app.click_tree("calc.txt");
     app.select_in_active_tab(4, 5);
-    app.menu(fg_i18n::t().menu.tools, fg_i18n::t().menu.replace);
+    app.menu(fg_i18n::t().menu.edit, fg_i18n::t().menu.replace);
     app.type_text("sum");
     app.click(&crate::style::icons::REPLACE_ALL.to_string());
     assert_eq!(

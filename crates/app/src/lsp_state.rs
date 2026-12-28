@@ -38,8 +38,8 @@ pub use project_problems::{FileProblem, ProjectProblems};
 use pull_diagnostics::PullDiagnostics;
 
 use document_sync::{SaveNotice, serves_path, sync_documents};
-pub(crate) use file_uri::uri_to_path;
-use file_uri::{changed_file_uri, file_uri};
+pub(crate) use file_uri::{file_uri, uri_to_path};
+use file_uri::changed_file_uri;
 pub(crate) use positions::utf16_range_to_bytes;
 use server_messages::{apply_server_messages, set_server_diagnostics};
 use memory_limit::MemoryWatch;
@@ -191,6 +191,10 @@ struct Debugged {
 /// changes, preventing an invalid executable from being spawned every frame.
 #[derive(Default)]
 pub struct LspState {
+    /// Whether no server is to start (`project_trust`), and whether one was
+    /// wanted.
+    pub is_held_back: bool,
+    pub was_held_back: bool,
     /// Keyed by the server's registered id (e.g. `"jdtls"`), those on a further
     /// root of its by `ServedRoot::key`.
     servers: HashMap<String, Slot>,
@@ -298,6 +302,7 @@ impl LspState {
         // Rebuild the language → server_id cache used by request methods.
         self.lang_to_server.clear();
         self.startable.clear();
+        self.was_held_back = false;
         self.virtual_documents.clear();
         for server in registry.language_servers() {
             if let Some(documents) = &server.virtual_documents {
@@ -356,9 +361,12 @@ impl LspState {
                     project_root: project_root.map(Path::to_path_buf),
                     server_root: root.map(|root| root.path.clone()).filter(|root| Some(root.as_path()) != project_root),
                 };
-                if can_start(server, settings, &ctx) {
+                let can_start = can_start(server, settings, &ctx);
+                self.was_held_back |= self.is_held_back && needed && can_start;
+                if can_start && !self.is_held_back {
                     self.startable.insert(server.id.clone());
                 }
+                let needed = needed && !self.is_held_back;
                 let config = desired_config(server, settings, root.map(|root| root.path.as_path()), needed, registry, ctx)
                     .map(|config| SessionConfig {
                         canonical_root: root.map_or_else(|| config.root.clone(), |root| root.canonical.clone()),

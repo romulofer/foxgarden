@@ -16,6 +16,7 @@ pub const PT_BR: Strings = Strings {
         close_tab: "Fechar Aba",
         reopen_closed_tab: "Reabrir Aba Fechada",
         exit: "Sair",
+        edit: "Editar",
 
         settings: "Configurações",
         theme: "Tema",
@@ -120,6 +121,8 @@ pub const PT_BR: Strings = Strings {
     dialogs: Dialogs {
         font_heading: "Fonte",
         font_size: "Tamanho",
+        font_of_editor: "Editor",
+        font_of_bottom_panel: "Painel inferior",
         accessibility_heading: "Acessibilidade",
         ui_scale: "Tamanho da interface",
         ui_scale_hint: "Aumenta tudo junto — menus, árvore do projeto, abas, barra de status e o código — \
@@ -135,6 +138,9 @@ pub const PT_BR: Strings = Strings {
         live_templates_yours: "Seus Modelos",
         live_templates_trigger_hint: "gatilho",
         live_templates_expansion_hint: "expansão — ${cursor} marca onde o cursor para",
+        trust_question: "Confia neste projeto? As ferramentas e os scripts de build dele executam código. Até você confirmar, nenhum servidor de linguagem inicia e as bibliotecas do projeto não são lidas.",
+        trust_project: "Confiar no projeto",
+        not_now: "Agora não",
     },
     about: About {
         author: "Por Rômulo Fernandes Evangelista",
@@ -144,7 +150,7 @@ pub const PT_BR: Strings = Strings {
             "Clique do meio numa aba — fechá-la",
             "Menu Ferramentas — gerar só getters/setters, ou Iniciais Maiúsculas",
             "Digite um gatilho de snippet (ex.: \"sout\") e Tab para expandi-lo",
-            "Ajuda > Modelos Dinâmicos… — lista completa de gatilhos",
+            "Configurações > Modelos Dinâmicos… — lista completa de gatilhos",
             "Home — ir ao primeiro caractere não-branco, depois à coluna 0",
             "Esc — fechar o diálogo atual",
         ],
@@ -153,6 +159,9 @@ pub const PT_BR: Strings = Strings {
         open_folder_hint: "Abrir Pasta",
         new_file_hint: "Novo Arquivo",
         open_terminal_hint: "Abrir Terminal",
+        new_folder: "Nova Pasta",
+        open_in_terminal: "Abrir no Terminal",
+        show_in_file_manager: "Mostrar no Gerenciador de Arquivos",
         select_opened_file_hint: "Selecionar Arquivo Aberto na Árvore",
         create: "Criar",
         no_folder_open: "Nenhuma pasta aberta",
@@ -222,6 +231,8 @@ pub const PT_BR: Strings = Strings {
     lsp: Lsp {
         heading: "Servidores de Linguagem",
         up_to_date: "Atualizado",
+        use_servers: "Usar servidores de linguagem",
+        intro: "Diagnósticos semânticos, autocompletar e documentação vêm de servidores de linguagem externos. Instale um abaixo ou aponte um campo para um servidor que você já tem. Nada inicia até que esta opção esteja ligada e um arquivo da linguagem esteja aberto.",
         binary: "Binário",
         binary_hint: "caminho do executável, ou use Instalar",
         uninstall_body: "A cópia que o FoxGarden instalou é apagada. Ela pode ser instalada de novo aqui.",
@@ -241,6 +252,7 @@ pub const PT_BR: Strings = Strings {
     },
     external_tools: ExternalTools {
         heading: "Ferramentas Externas",
+        intro: "Instalar baixa uma versão específica, verificada, para uma pasta do FoxGarden: não é necessariamente a mais nova do GitHub (passe o mouse sobre ela para saber por quê). A ferramenta ainda pode precisar do próprio runtime no PATH. Ou aponte os campos para um binário que você já instalou.",
     },
     run_configs: RunConfigs {
         heading: "Configurações de Execução",
@@ -297,8 +309,8 @@ pub const PT_BR: Strings = Strings {
         run_source_set_tests: "Executar testes deste source set",
         no_source_set_tests: "Este arquivo não está em um source set com testes",
         no_counterpart: "Nenhum expect/actual correspondente nesta linha",
-        go_to_file: "Ir para arquivo",
-        go_to_recent_file: "Ir para arquivo recente",
+        go_to_file: "Ir para Arquivo",
+        go_to_recent_file: "Ir para Arquivo Recente",
         http_routes: "Rotas HTTP",
         component_map: "Mapa de Componentes",
         no_components: "Nenhum componente encontrado neste projeto.",
@@ -382,6 +394,8 @@ pub const PT_BR: Strings = Strings {
         diagnostics_hint: "Erros e avisos neste arquivo. Clique para listar os do projeto",
         source_set_hint: "Conjunto de fontes. O servidor de linguagem analisa todos como um só módulo: a análise é parcial, e os falsos erros de expect/actual são filtrados.",
         ready: "Pronto",
+        run_failed: "A última execução falhou",
+        run_failed_hint: "Clique para ver a saída",
         detecting_runtime: "Procurando um runtime…",
         scanning_classpath: "Lendo o classpath do projeto…",
         running_git: "Consultando o git…",
@@ -408,6 +422,10 @@ pub const PT_BR: Strings = Strings {
         no_compiled_classes: "Nenhuma classe compilada encontrada. Execute Executar > Compilar primeiro.",
         rename_empty_name: "falha ao renomear: nome vazio",
         rename_no_parent: "falha ao renomear: sem diretório pai",
+        rename_nothing: "nada para renomear aqui",
+        rename_text_changed: "o texto mudou enquanto o servidor respondia; tente de novo",
+        rename_no_server: "nenhum servidor de linguagem pronto para este arquivo",
+        edit_moves_files: "a mudança também cria, renomeia ou exclui arquivos, o que não é suportado; nada foi alterado",
     },
     common: Common {
         dismiss_all: "Dispensar tudo",
@@ -516,6 +534,8 @@ pub const PT_BR: Strings = Strings {
         problems_errors: "Erros",
         problems_warnings: "Avisos",
         problems_none: "Nenhum problema encontrado.",
+        build_empty: "Nada foi executado ainda. O menu Executar e o ▶ ao lado do código iniciam algo, e a saída aparece aqui.",
+        coverage_failed: "A execução com cobertura não terminou: veja a saída acima.",
         hide: "Ocultar painel",
     },
     extensions: Extensions {

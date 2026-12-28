@@ -426,7 +426,7 @@ enum Replace {
 
 /// The find bar for `doc`'s editor in `pane`. Ctrl+F (with the editor or
 /// the bar focused) opens it, Ctrl+H with its replace row, and so does
-/// `request` (Tools > Find… / Replace…, the command palette), prefilled
+/// `request` (Edit > Find… / Replace…, the command palette), prefilled
 /// with a single-line selection; it draws nothing while closed. Call it
 /// before `editor::show` for the same pane, so Ctrl+F, Ctrl+H and F3 never
 /// reach the text area.

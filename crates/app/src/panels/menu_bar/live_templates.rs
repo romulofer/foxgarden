@@ -8,7 +8,7 @@ use crate::style::theme;
 use crate::widgets::editor::{UserTemplate, UserTemplates};
 use crate::widgets::modal::show_modal;
 
-/// Help > Live Templates… — a lookup reference for the built-in snippet
+/// Settings > Live Templates… — a lookup reference for the built-in snippet
 /// triggers `templates::expand` recognizes (type the trigger word, press Tab
 /// with no selection, get the expansion in its place), plus an editor for a
 /// user's own custom triggers (`custom_templates`, threaded all the way

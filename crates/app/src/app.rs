@@ -44,8 +44,10 @@ use crate::panels::config_properties::ConfigPropertiesState;
 use crate::panels::http_routes::HttpRoutesState;
 use crate::panels::static_analysis::{ExternalToolPaths, StaticAnalysisState};
 use crate::panels::tabs;
+use crate::draft_writer::DraftWriter;
+use crate::project_trust::ProjectTrust;
 use crate::rename::RenameState;
-use crate::style::fonts::EditorFont;
+use crate::style::fonts::{DEFAULT_FONT_SIZE, EditorFont};
 use crate::style::indent::IndentSettings;
 use crate::style::theme;
 use crate::style::view::ViewSettings;
@@ -59,7 +61,7 @@ use files::resolve_pending_navigation;
 use running::LastLaunch;
 use session::{persist_session, restore_session};
 use settings::{
-    DEFAULT_DARK_MODE, DEFAULT_FONT_SIZE, DEFAULT_SIDE_PANEL_WIDTH, persist_settings, restore_settings, stored_language,
+    DEFAULT_DARK_MODE, DEFAULT_SIDE_PANEL_WIDTH, persist_settings, restore_settings, stored_language,
 };
 use storage_keys::RECENT_PROJECTS_KEY;
 
@@ -96,15 +98,16 @@ pub struct FoxGardenApp {
     /// Drafts found at startup, waiting for the user to say whether to
     /// restore them (`show_draft_restore_prompt`).
     pending_drafts: Vec<fg_core::Draft>,
-    /// The files with a draft, each after its project's root: a draft goes as
-    /// soon as its file is saved or its tab closed (`discard_settled_drafts`).
-    drafted: Vec<(PathBuf, PathBuf)>,
+    /// The files with a draft: one goes as soon as its file is saved or its tab
+    /// closed (`discard_settled_drafts`).
+    drafts: DraftWriter,
     /// The project root the last frame saw: another one now means a project
     /// was just opened.
     last_seen_project: Option<PathBuf>,
     /// Project roots opened before, most recent first — offered on the
     /// welcome screen and persisted across restarts.
     recent_projects: Vec<PathBuf>,
+    trust: ProjectTrust,
     /// Open while the active tab's file has more than one class with
     /// eligible fields and "Generate Getters/Setters" was just requested —
     /// lets the user pick which class, then which fields, before
@@ -297,7 +300,7 @@ pub struct FoxGardenApp {
     /// overlay painting — display-only, unlike `indent_settings`, which
     /// governs editing behavior.
     view_settings: ViewSettings,
-    /// User-added live templates (Help > Live Templates…), alongside the
+    /// User-added live templates (Settings > Live Templates…), alongside the
     /// built-in `widgets::editor::JAVA_TEMPLATES`/`KOTLIN_TEMPLATES` — a
     /// personal editor preference like `editor_font`/`indent_settings`, not
     /// project-specific data like `RunConfig` (see that type's own doc
@@ -517,6 +520,7 @@ impl FoxGardenApp {
         let mut auto_save_settings = AutoSaveSettings::default();
         let mut save_options = fg_core::SaveOptions::default();
         let mut recent_projects: Vec<PathBuf> = Vec::new();
+        let mut trust = ProjectTrust::default();
         let mut lsp_settings = LspSettings::default();
         let mut runtimes = RuntimeInventories::default();
 
@@ -542,6 +546,7 @@ impl FoxGardenApp {
                 recent_projects = stored.lines().map(PathBuf::from).filter(|path| path.is_dir()).collect();
             }
             restore_session(storage, &mut state, &mut parsers, &mut last_error);
+            trust = ProjectTrust::restore(storage, &recent_projects);
             restore_settings(
                 storage,
                 &mut editor_font,
@@ -596,9 +601,10 @@ impl FoxGardenApp {
             palette_run_configs: Vec::new(),
             drafts_written_at: 0.0,
             pending_drafts: Vec::new(),
-            drafted: Vec::new(),
+            drafts: DraftWriter::default(),
             last_seen_project: None,
             recent_projects,
+            trust,
             generate_dialog: None,
             generate_method_dialog: None,
             override_method_dialog: None,
@@ -811,7 +817,9 @@ impl eframe::App for FoxGardenApp {
         }
         let is_focus_asked = jump_target.is_some() || self.pending_focus.is_some();
         if let Some(path) = self.pending_focus.take() {
-            crate::widgets::editor::focus(ui.ctx(), &path);
+            let focused = self.state.focused_pane();
+            let is_there = self.state.pane_active(focused).is_some_and(|active| self.state.open_tabs[active].path == path);
+            crate::widgets::editor::focus(ui.ctx(), &path, if is_there { focused } else { 0 });
         }
         if is_focus_asked && self.state.is_window_used() && !ui.ctx().embed_viewports() {
             // The keyboard is with that window, which focuses its own editor.
@@ -883,6 +891,7 @@ impl eframe::App for FoxGardenApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         persist_session(storage, &self.state, &self.recent_projects);
+        self.trust.persist(storage);
         persist_settings(
             storage,
             self.editor_font,
@@ -920,6 +929,7 @@ impl eframe::App for FoxGardenApp {
         self.write_drafts();
         self.build_state.shutdown();
         self.debug_state.stop();
+        self.drafts.finish();
     }
 }
 

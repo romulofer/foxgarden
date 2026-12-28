@@ -64,11 +64,11 @@ pub fn select_range(ctx: &egui::Context, path: &std::path::Path, start: usize, e
     text_area::set_caret(ctx, widget_id, Caret { primary: end, anchor: start });
 }
 
-/// Gives `path`'s editor (pane 0) the keyboard focus and leaves its caret
+/// Gives `path`'s editor in `pane` the keyboard focus and leaves its caret
 /// where it was: `jump_to` without the caret move, for a document that is
 /// already open.
-pub fn focus(ctx: &egui::Context, path: &std::path::Path) {
-    let widget_id = egui::Id::new(editor_id_salt(path, 0));
+pub fn focus(ctx: &egui::Context, path: &std::path::Path, pane: usize) {
+    let widget_id = editor_id(path, pane);
     ctx.memory_mut(|m| m.request_focus(widget_id));
 }
 

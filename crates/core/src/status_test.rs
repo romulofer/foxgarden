@@ -153,10 +153,10 @@ fn git_status_in_a_subdirectory_project_reports_paths_the_project_can_stage() {
 }
 
 #[test]
-fn git_status_on_a_path_outside_any_repo_is_empty_not_an_error() {
+fn git_status_on_a_path_outside_any_repo_says_so() {
     let dir = tempfile::tempdir().unwrap();
-    let entries = git_status(dir.path()).expect("git still launches fine");
-    assert_eq!(entries, vec![]);
+    let err = git_status(dir.path()).unwrap_err();
+    assert!(matches!(&err, GitStatusError::Failed(said) if !said.is_empty()), "{err}");
 }
 
 #[test]

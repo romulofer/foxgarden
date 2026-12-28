@@ -118,6 +118,8 @@ pub(super) fn press_in_popup(
     old_text: &mut String,
     manual_caret: &mut Option<Caret>,
     opens_parameter_info: &mut bool,
+    project: Option<&Project>,
+    config_properties: &mut crate::panels::config_properties::ConfigPropertiesState,
     custom_templates: &UserTemplates,
 ) {
     // Completion popup lifecycle: while open, Enter/Tab/
@@ -300,6 +302,12 @@ pub(super) fn press_in_popup(
                                         .flatten()
                                     },
                                 );
+                            } else if item.kind == CompletionKind::Package {
+                                let cursor_byte = char_to_byte(old_text, new_cursor_char);
+                                reopened = members_on_request(ui, doc, parser, project, lsp, config_properties, old_text, cursor_byte);
+                                if let Some(state) = &mut reopened {
+                                    state.ask_server(doc, lsp, cursor_byte, CompletionTrigger::Character("."));
+                                }
                             } else if asks_again {
                                 // An attribute or a property just inserted:
                                 // go on to its values.

@@ -1,4 +1,5 @@
 mod display_settings;
+mod edit_menu;
 mod live_templates;
 mod run_menu;
 mod settings_menu;
@@ -23,9 +24,10 @@ use crate::widgets::editor::{AccessorKind, CaseConversion, FindMode, GenerateMet
 use crate::widgets::modal::show_modal;
 
 use display_settings::{show_accessibility_settings, show_font_settings};
+use edit_menu::show_edit_menu;
 use live_templates::show_live_templates;
 
-use run_menu::{Running, show_run_menu};
+use run_menu::{Running, show_run_buttons, show_run_menu};
 use settings_menu::show_settings_menu;
 use tools_menu::show_tools_menu;
 use view_menu::show_view_menu;
@@ -41,7 +43,7 @@ pub struct MenuBarState {
     font_settings_open: bool,
     /// Settings > Accessibility… — see `show_accessibility_settings`.
     accessibility_open: bool,
-    /// Help > Live Templates… — see `show_live_templates`.
+    /// Settings > Live Templates… — see `show_live_templates`.
     live_templates_open: bool,
     /// A new custom template being typed per language id — `(trigger,
     /// body)`, not yet added to `UserTemplates` — see
@@ -53,11 +55,16 @@ pub struct MenuBarState {
     new_global_body: String,
 }
 
-/// What the Tools menu wants the editor to do this frame — at most one of
-/// these is ever `Some` in a given frame, since each is set by a distinct
-/// button click.
+/// What the menus want done this frame — at most one of these is ever `Some`
+/// in a given frame, since each is set by a distinct button click.
 #[derive(Default)]
 pub struct MenuBarOutcome {
+    /// What the palette can do as well, done as if it was picked there.
+    pub commands: Vec<Command>,
+    /// Keys and clipboard events for the editor in use, which gets the keyboard
+    /// back with them.
+    pub editor_input: Vec<egui::Event>,
+    pub open_command_palette_request: bool,
     pub generate_request: Option<AccessorKind>,
     pub generate_method_request: Option<GenerateMethodKind>,
     pub override_method_request: bool,
@@ -65,7 +72,7 @@ pub struct MenuBarOutcome {
     /// declaration at the caret.
     pub generate_doc_comment_request: bool,
     pub case_conversion_request: Option<CaseConversion>,
-    /// Tools > Find… / Replace….
+    /// Edit > Find… / Replace….
     pub find_request: Option<FindMode>,
     /// Edit > Find in Files… (Ctrl+Shift+F).
     pub find_in_files_request: bool,
@@ -122,13 +129,10 @@ pub struct MenuBarOutcome {
     pub docker_build_run_request: bool,
     /// Run > "Docker Compose: Up" (`PLAN.md` Track 14 Phase 1).
     pub docker_compose_up_request: bool,
-    /// Run > Debug Project, which becomes Run > Stop once `debug_running`
-    /// (this same button relabels/re-targets itself, rather than the menu
-    /// carrying two separate booleans for "start" and "stop") — the
-    /// caller's own `debug_state::DebugState::is_running()` is what decides
-    /// which of `start`/`stop` this outcome means (`PLAN.md` Track 23
-    /// Phase 1).
+    /// Run > Debug Project.
     pub debug_request: bool,
+    /// Run > Stop, and the button beside the menus: whatever runs.
+    pub stop_request: bool,
     /// Run > Profile Running Process — attach async-profiler to the launched
     /// `java` run and capture a CPU profile (`PLAN.md` Track 26 Phase 1).
     pub profile_request: bool,
@@ -202,7 +206,7 @@ pub fn show(
     let mut outcome = MenuBarOutcome::default();
 
     egui::MenuBar::new().ui(ui, |ui| {
-        let mut bar_buttons = Vec::with_capacity(7);
+        let mut bar_buttons = Vec::with_capacity(8);
         bar_buttons.push(ui.menu_button(t().menu.file, |ui| {
             show_file_menu(
                 ui,
@@ -215,6 +219,31 @@ pub fn show(
                 last_error,
                 &mut outcome,
             );
+        }).response);
+
+        bar_buttons.push(ui.menu_button(t().menu.edit, |ui| {
+            show_edit_menu(ui, state, &mut outcome);
+        }).response);
+
+        bar_buttons.push(ui.menu_button(t().menu.view, |ui| {
+            show_view_menu(
+                ui,
+                state,
+                view_settings,
+                zen_mode,
+                side_panel_visible,
+                bottom_dock,
+                source_control_visible,
+                &mut outcome,
+            );
+        }).response);
+
+        bar_buttons.push(ui.menu_button(t().menu.run, |ui| {
+            show_run_menu(ui, state, running, &mut outcome);
+        }).response);
+
+        bar_buttons.push(ui.menu_button(t().menu.tools, |ui| {
+            show_tools_menu(ui, state, analyzers, &mut outcome);
         }).response);
 
         bar_buttons.push(ui.menu_button(t().menu.settings, |ui| {
@@ -233,27 +262,6 @@ pub fn show(
             );
         }).response);
 
-        bar_buttons.push(ui.menu_button(t().menu.tools, |ui| {
-            show_tools_menu(ui, state, analyzers, &mut outcome);
-        }).response);
-
-        bar_buttons.push(ui.menu_button(t().menu.run, |ui| {
-            show_run_menu(ui, state, running, &mut outcome);
-        }).response);
-
-        bar_buttons.push(ui.menu_button(t().menu.view, |ui| {
-            show_view_menu(
-                ui,
-                state,
-                view_settings,
-                zen_mode,
-                side_panel_visible,
-                bottom_dock,
-                source_control_visible,
-                &mut outcome,
-            );
-        }).response);
-
         bar_buttons.push(ui.menu_button(t().menu.extensions, |ui| {
             if ui.button(t().menu.manage_extensions).clicked() {
                 outcome.open_extensions_request = true;
@@ -262,10 +270,6 @@ pub fn show(
         }).response);
 
         bar_buttons.push(ui.menu_button(t().menu.help, |ui| {
-            if ui.button(t().menu.live_templates).clicked() {
-                menu.live_templates_open = true;
-                ui.close();
-            }
             if ui.button(t().menu.about).clicked() {
                 menu.about_open = true;
                 ui.close();
@@ -287,6 +291,8 @@ pub fn show(
             if ui.button(icon).on_hover_text(keymap::hint(hover, Command::ToggleSidePanel)).clicked() {
                 *side_panel_visible = !*side_panel_visible;
             }
+            ui.separator();
+            show_run_buttons(ui, state, running, &mut outcome);
         });
     });
 
@@ -300,7 +306,7 @@ pub fn show(
     }
 
     show_about(ui, menu);
-    show_font_settings(ui, menu, editor_font, font_size);
+    show_font_settings(ui, menu, editor_font, font_size, bottom_dock);
     show_accessibility_settings(ui, menu, ui_scale);
     show_live_templates(ui, menu, *dark_mode, custom_templates, &state.languages);
 
@@ -338,6 +344,13 @@ fn show_file_menu(
     if ui.add(keymap::menu_button(t().menu.new_project, Command::NewProject)).clicked() {
         outcome.open_new_project_wizard_request = true;
         ui.close();
+    }
+    ui.separator();
+    for (command, is_enabled) in [(Command::GoToFile, state.project.is_some()), (Command::RecentFiles, true)] {
+        if ui.add_enabled(is_enabled, keymap::menu_button(command.label(), command)).clicked() {
+            outcome.commands.push(command);
+            ui.close();
+        }
     }
     ui.separator();
     if ui

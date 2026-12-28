@@ -46,7 +46,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use fg_core::{BuildProblem, BuildToolHandle, ProblemSeverity, RunConfig};
 use fg_extension::{CommandSpec, LocalizedText, ProjectFix, ProjectTaskHandle};
-use fg_i18n::t;
+use fg_i18n::{msg, t};
 
 use super::command_palette::Command;
 use crate::keymap::{self, Action};
@@ -203,6 +203,8 @@ pub struct BuildState {
     child: Arc<Mutex<Option<TiedChild>>>,
     stage: Option<Stage>,
     last_success: Option<bool>,
+    /// The user ended it: no success, and no failure to tell of either.
+    was_stopped: bool,
     /// Set once by `poll`'s own `Coverage` `Finished` handling, drained by
     /// `take_coverage_result` — a getter separate from `show`'s own return
     /// value (which only carries a click target) since growing that
@@ -257,6 +259,11 @@ impl BuildState {
 
     pub fn running(&self) -> bool {
         self.rx.is_some()
+    }
+
+    /// Whether what ran last failed by itself.
+    pub fn has_failed(&self) -> bool {
+        !self.running() && !self.was_stopped && self.last_success == Some(false)
     }
 
     /// Distinguishes which of the two menu actions is currently in flight
@@ -324,6 +331,7 @@ impl BuildState {
     /// dropping our own handle to it (which would leave it running,
     /// detached). A no-op if nothing is running.
     pub fn stop(&mut self) {
+        self.was_stopped |= self.running();
         // No process to kill yet, only a launch that must not happen.
         if matches!(self.stage, Some(Stage::RunResolving)) {
             self.rx = None;
@@ -401,6 +409,7 @@ impl BuildState {
         self.stage = None;
         self.debugged = false;
         self.last_success = None;
+        self.was_stopped = false;
         self.coverage_result = None;
         self.output_tool = None;
         self.output_root = None;
@@ -445,9 +454,9 @@ impl BuildState {
                                 self.stage = Some(Stage::RunLaunched);
                                 None
                             }
-                            Err(err) => Some(format!("Failed to launch: {err}")),
+                            Err(err) => Some(msg::program_not_launched(&err.to_string())),
                         },
-                        Err(err) => Some(format!("Failed to resolve run classpath: {err}")),
+                        Err(err) => Some(msg::classpath_not_resolved(&err.to_string())),
                     };
                     if let Some(text) = failure {
                         self.push_row(BuildRow::new(text, None));
@@ -497,7 +506,7 @@ impl BuildState {
                             if success {
                                 self.finish_coverage(&project_root, &tool);
                             } else {
-                                self.push_row(BuildRow::new("Coverage run failed to complete — see log above.".into(), None));
+                                self.push_row(BuildRow::new(t().dock.coverage_failed.into(), None));
                             }
                         }
                         Some(Stage::DockerBuild { project_root }) if success => {
@@ -511,7 +520,7 @@ impl BuildState {
                                     self.docker_teardown = Some(DockerTeardown::Container(name));
                                 }
                                 Err(err) => {
-                                    self.push_row(BuildRow::new(format!("Failed to run container: {err}"), None));
+                                    self.push_row(BuildRow::new(msg::container_not_run(&err.to_string()), None));
                                     self.last_success = Some(false);
                                 }
                             }
@@ -586,6 +595,9 @@ pub fn show(ui: &mut egui::Ui, state: &mut BuildState, can_run_again: bool) -> O
     }
     if clicked.is_some() {
         state.fixes.clear();
+    }
+    if state.rows.is_empty() && !state.running() {
+        ui.weak(t().dock.build_empty);
     }
     clicked.or(output::show(ui, &state.rows, state.dropped, &mut state.layout))
 }

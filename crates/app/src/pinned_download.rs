@@ -7,8 +7,8 @@
 //! this host served me some bytes". What is downloaded becomes code the
 //! editor runs, so a download that does not hash to the pin is refused.
 
-use std::io::Read;
 use std::path::Path;
+use std::time::Duration;
 
 /// Lowercase hex SHA-256 of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -20,15 +20,22 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// The whole body `url` serves.
 pub fn download(url: &str) -> Result<Vec<u8>, String> {
-    let mut response = ureq::get(url).call().map_err(|e| format!("download failed: {e}"))?;
-    let mut bytes = Vec::new();
-    response
-        .body_mut()
-        .as_reader()
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("download failed: {e}"))?;
-    Ok(bytes)
+    let request = ureq::get(url)
+        .config()
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_global(Some(DOWNLOAD_TIME))
+        .build();
+    let mut response = request.call().map_err(|e| format!("download failed: {e}"))?;
+    let body = response.body_mut().with_config().limit(MAX_DOWNLOAD);
+    body.read_to_vec().map_err(|e| format!("download failed: {e}"))
 }
+
+/// Enough for the largest of them over a slow line.
+const DOWNLOAD_TIME: Duration = Duration::from_secs(30 * 60);
+
+/// More than any of them has, and still not all of the memory.
+const MAX_DOWNLOAD: u64 = 1024 * 1024 * 1024;
 
 /// The most a page read by [`fetch_text`] may hold.
 const MAX_TEXT: u64 = 16 * 1024 * 1024;
@@ -41,9 +48,19 @@ pub fn fetch_text(url: &str) -> Result<String, String> {
     text_at(url)
 }
 
+/// The text at `url`, where a program's newest version is told. GitHub answers
+/// only who gives a name.
+pub fn fetch_version_page(url: &str) -> Result<String, String> {
+    read_text(ureq::get(url).header("User-Agent", "foxgarden")).map_err(|err| format!("update check failed: {err}"))
+}
+
 fn text_at(url: &str) -> Result<String, String> {
-    let timeout = Some(std::time::Duration::from_secs(45));
-    let mut response = ureq::get(url).config().timeout_global(timeout).build().call().map_err(|err| err.to_string())?;
+    read_text(ureq::get(url))
+}
+
+fn read_text(request: ureq::RequestBuilder<ureq::typestate::WithoutBody>) -> Result<String, String> {
+    let timeout = Some(Duration::from_secs(45));
+    let mut response = request.config().timeout_global(timeout).build().call().map_err(|err| err.to_string())?;
     response.body_mut().with_config().limit(MAX_TEXT).read_to_string().map_err(|err| err.to_string())
 }
 

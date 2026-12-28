@@ -16,7 +16,7 @@
 //! of the tree and the target rectangle, so it's unit-tested for correct
 //! proportional widths without a live `egui` context.
 
-use egui::{Color32, FontId, Rect, Sense, Stroke, pos2, vec2};
+use egui::{Color32, Rect, Sense, Stroke, pos2, vec2};
 
 use fg_core::FlameNode;
 
@@ -37,9 +37,9 @@ impl FlameGraphState {
     }
 }
 
-/// Height of one stack frame's row, in points — tall enough for a readable
-/// label, short enough to fit a deep stack without excessive scrolling.
-const ROW_HEIGHT: f32 = 18.0;
+/// How much higher a stack frame's row is than its label, in points: short
+/// enough to fit a deep stack without excessive scrolling.
+const ROW_PADDING: f32 = 4.0;
 
 /// Frames narrower than this (in points) are dropped rather than painted: at
 /// sub-pixel widths they'd be invisible anyway, and skipping them bounds the
@@ -62,7 +62,7 @@ struct LaidOutFrame {
 /// is the path from the real tree root to `node`, prepended to every emitted
 /// frame's own path so a click resolves against the whole tree, not just the
 /// zoomed subtree. Pure and context-free, so proportional widths are testable.
-fn layout_frames(node: &FlameNode, focus_path: &[usize], area: Rect) -> Vec<LaidOutFrame> {
+fn layout_frames(node: &FlameNode, focus_path: &[usize], area: Rect, row_height: f32) -> Vec<LaidOutFrame> {
     let mut frames = Vec::new();
     layout_into(
         node,
@@ -71,11 +71,13 @@ fn layout_frames(node: &FlameNode, focus_path: &[usize], area: Rect) -> Vec<Laid
         area.left(),
         area.width(),
         area.top(),
+        row_height,
         &mut frames,
     );
     frames
 }
 
+#[expect(clippy::too_many_arguments, reason = "the place of one frame, passed down a recursion")]
 fn layout_into(
     node: &FlameNode,
     path: Vec<usize>,
@@ -83,11 +85,12 @@ fn layout_into(
     x: f32,
     width: f32,
     top: f32,
+    row_height: f32,
     out: &mut Vec<LaidOutFrame>,
 ) {
-    let y = top + depth as f32 * ROW_HEIGHT;
+    let y = top + depth as f32 * row_height;
     out.push(LaidOutFrame {
-        rect: Rect::from_min_size(pos2(x, y), vec2(width, ROW_HEIGHT)),
+        rect: Rect::from_min_size(pos2(x, y), vec2(width, row_height)),
         path: path.clone(),
         name: node.name.clone(),
         total: node.total,
@@ -102,7 +105,7 @@ fn layout_into(
         if child_width >= MIN_FRAME_WIDTH {
             let mut child_path = path.clone();
             child_path.push(index);
-            layout_into(child, child_path, depth + 1, child_x, child_width, top, out);
+            layout_into(child, child_path, depth + 1, child_x, child_width, top, row_height, out);
         }
         child_x += child_width;
     }
@@ -187,10 +190,13 @@ pub fn show(ui: &mut egui::Ui, root: &FlameNode, state: &mut FlameGraphState) {
         // of `root` across the `state` mutation above).
         let (focus_node, _, _) = resolve_focus(root, &focus_path);
         let depth = max_depth(focus_node, width);
-        let height = (depth as f32 + 1.0) * ROW_HEIGHT;
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let row_height = ui.text_style_height(&egui::TextStyle::Monospace) + ROW_PADDING;
+        let char_width = ui.fonts_mut(|fonts| fonts.glyph_width(&font, ' '));
+        let height = (depth as f32 + 1.0) * row_height;
 
         let (area, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-        let frames = layout_frames(focus_node, &focus_path, area);
+        let frames = layout_frames(focus_node, &focus_path, area, row_height);
 
         let painter = ui.painter_at(area);
         let hover_pos = response.hover_pos();
@@ -216,12 +222,12 @@ pub fn show(ui: &mut egui::Ui, root: &FlameNode, state: &mut FlameGraphState) {
             // Only label frames wide enough to fit at least a few glyphs;
             // narrower ones are still hoverable for their full name.
             if frame.rect.width() > 24.0 {
-                let label = elide(&frame.name, frame.rect.width());
+                let label = elide(&frame.name, frame.rect.width(), char_width);
                 painter.text(
                     pos2(frame.rect.left() + 4.0, frame.rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     label,
-                    FontId::monospace(11.0),
+                    font.clone(),
                     Color32::from_rgb(30, 20, 10),
                 );
             }
@@ -257,12 +263,12 @@ pub fn show(ui: &mut egui::Ui, root: &FlameNode, state: &mut FlameGraphState) {
 }
 
 /// Truncates `name` with a leading ellipsis to roughly fit `width` points at
-/// the 11pt monospace label size (~6.6 px/char), keeping the most specific
+/// `char_width` points a character, keeping the most specific
 /// tail of a long `pkg/Class.method` readable — the class and method, which
 /// is what tells sibling frames apart; frames from one package all share
 /// the prefix.
-fn elide(name: &str, width: f32) -> String {
-    let max_chars = ((width - 8.0) / 6.6).floor().max(1.0) as usize;
+fn elide(name: &str, width: f32, char_width: f32) -> String {
+    let max_chars = ((width - 8.0) / char_width).floor().max(1.0) as usize;
     let len = name.chars().count();
     if len <= max_chars {
         return name.to_string();

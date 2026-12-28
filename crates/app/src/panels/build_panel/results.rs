@@ -6,6 +6,8 @@ use std::time::SystemTime;
 
 use fg_core::{BuildProblem, BuildToolHandle, EditorState, LineCoverage, ProblemSeverity};
 
+use fg_i18n::msg;
+
 use super::{BuildRow, BuildState, Stage, has_failed};
 
 /// One coverage run's own outcome: every source file JaCoCo reported data
@@ -75,14 +77,8 @@ impl BuildState {
     ) {
         let summary = fg_core::summarize(cases);
         self.push_row(BuildRow::new(String::new(), None));
-        let summary = format!(
-            "Tests: {} total, {} passed, {} failed, {} errored, {} skipped",
-            summary.total,
-            summary.passed(),
-            summary.failed,
-            summary.errored,
-            summary.skipped
-        );
+        let summary =
+            msg::tests_summary(summary.total, summary.passed(), summary.failed, summary.errored, summary.skipped);
         self.push_row(BuildRow::new(summary, None));
         for case in cases.iter().filter(|case| has_failed(case)) {
             let label = if case.classname.is_empty() { case.name.clone() } else { format!("{}.{}", case.classname, case.name) };
@@ -93,7 +89,7 @@ impl BuildState {
                 severity: ProblemSeverity::Error,
                 message: label.clone(),
             });
-            self.push_row(BuildRow::new(format!("FAILED  {label}"), problem));
+            self.push_row(BuildRow::new(msg::failed_test(&label), problem));
         }
     }
 
@@ -104,11 +100,11 @@ impl BuildState {
     pub(super) fn finish_coverage(&mut self, project_root: &Path, tool: &BuildToolHandle) {
         let result = tool
             .coverage_results(project_root)
-            .unwrap_or_else(|| Err(format!("{} reports no coverage data", tool.display_name)));
+            .unwrap_or_else(|| Err(msg::no_coverage_from(&tool.display_name.to_string())));
         self.push_row(BuildRow::new(String::new(), None));
         match &result {
-            Ok(files) => self.push_row(BuildRow::new(format!("Coverage: {} source file(s) with data", files.len()), None)),
-            Err(err) => self.push_row(BuildRow::new(format!("Coverage report couldn't be read: {err}"), None)),
+            Ok(files) => self.push_row(BuildRow::new(msg::coverage_summary(files.len()), None)),
+            Err(err) => self.push_row(BuildRow::new(msg::coverage_not_read(err), None)),
         }
         self.coverage_result = Some(result);
     }

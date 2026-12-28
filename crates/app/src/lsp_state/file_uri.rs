@@ -24,7 +24,7 @@ static FILE_URI_CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::Ha
 /// How many resolved URIs `FILE_URI_CACHE` keeps before it's cleared.
 const FILE_URI_CACHE_CAP: usize = 1024;
 
-pub(super) fn file_uri(path: &Path) -> Result<Uri, String> {
+pub(crate) fn file_uri(path: &Path) -> Result<Uri, String> {
     let cache = FILE_URI_CACHE.get_or_init(Default::default);
     if let Ok(cached) = cache.lock()
         && let Some(uri) = cached.get(path)

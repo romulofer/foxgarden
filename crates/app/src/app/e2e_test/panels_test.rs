@@ -7,6 +7,7 @@
 
 use super::common_test::{E2e, MAIN_JAVA};
 use crate::panels::bottom_dock::BottomTab;
+use crate::style::fonts::EditorFont;
 use fg_i18n::t;
 
 #[test]
@@ -198,4 +199,68 @@ fn the_minimap_is_painted_and_a_press_on_it_scrolls_there() {
     );
     app.settle();
     assert!(app.lines_on_minimap().is_some_and(|lines| lines.end >= 1_990), "{:?}", app.lines_on_minimap());
+}
+
+/// The bottom dock's place on the screen.
+fn dock_rect(app: &E2e) -> egui::Rect {
+    app.dock_rect().expect("the dock is open")
+}
+
+/// Whatever the tab holds: the build output is empty here, which once let go of
+/// the height as soon as the mouse was.
+#[test]
+fn the_bottom_dock_stays_as_high_as_it_is_dragged() {
+    for tab in [t().menu.build_output, t().menu.terminal_panel] {
+        let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+        app.menu(t().menu.view, tab);
+        for target in [300.0, 550.0] {
+            let edge = dock_rect(&app).center_top();
+            app.drag(edge, egui::pos2(edge.x, target));
+            assert!((dock_rect(&app).top() - target).abs() < 2.0, "{tab}: {:?}", dock_rect(&app));
+        }
+        let height = dock_rect(&app).height();
+        app.menu(t().menu.view, t().menu.terminal_panel);
+        app.menu(t().menu.view, t().menu.build_output);
+        assert_eq!(dock_rect(&app).height(), height, "all tabs share it");
+    }
+}
+
+#[test]
+fn the_bottom_dock_leaves_room_for_the_editor_and_keeps_some_for_itself() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.menu(t().menu.view, t().menu.build_output);
+
+    let edge = dock_rect(&app).center_top();
+    app.drag(edge, egui::pos2(edge.x, 0.0));
+    let top = dock_rect(&app).top();
+    assert!((100.0..200.0).contains(&top), "{top}");
+
+    app.drag(egui::pos2(edge.x, top), egui::pos2(edge.x, app.screen().bottom()));
+    assert!(dock_rect(&app).height() >= 99.0, "{:?}", dock_rect(&app));
+}
+
+#[test]
+fn ctrl_mouse_wheel_over_the_bottom_dock_changes_its_own_font_size() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.menu(t().menu.view, t().menu.build_output);
+    let (editor, dock) = (app.app().font_size, app.app().bottom_dock.font_size);
+
+    app.point_at(dock_rect(&app).center());
+    app.wheel(egui::Modifiers::COMMAND, 2.0);
+    assert_eq!((app.app().font_size, app.app().bottom_dock.font_size), (editor, dock + 2.0));
+
+    app.point_at(dock_rect(&app).center_top() - egui::vec2(0.0, 100.0));
+    app.wheel(egui::Modifiers::COMMAND, -1.0);
+    assert_eq!((app.app().font_size, app.app().bottom_dock.font_size), (editor - 1.0, dock + 2.0));
+}
+
+#[test]
+fn the_font_dialog_changes_the_bottom_docks_font_alone() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.menu(t().menu.settings, t().menu.font);
+    assert!(app.shows(t().dialogs.font_of_editor) && app.shows(t().dialogs.font_of_bottom_panel));
+
+    app.click_nth(EditorFont::Default.label(), 1);
+
+    assert_eq!((app.app().editor_font, app.app().bottom_dock.font), (EditorFont::JetBrainsMono, EditorFont::Default));
 }

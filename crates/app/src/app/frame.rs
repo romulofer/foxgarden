@@ -184,6 +184,12 @@ impl FoxGardenApp {
             if !is_picked {
                 *menu_outcome = of_menu;
             }
+            for command in std::mem::take(&mut menu_outcome.commands) {
+                self.run_command(ui.ctx(), command, menu_outcome);
+            }
+            if menu_outcome.open_command_palette_request {
+                self.command_palette.toggle();
+            }
 
             if (self.ui_scale - ui_scale_before_menu).abs() > f32::EPSILON {
                 ui.ctx().set_zoom_factor(self.ui_scale);
@@ -243,14 +249,18 @@ impl FoxGardenApp {
                 &self.git_stage,
                 &self.diff,
                 &self.debug_state,
+                &self.build_state,
             );
+            let has_failed = self.build_state.has_failed();
             let activities = status_bar::activities(&work);
             let document_status = self.document_status(ui.ctx());
-            let counts_clicked = egui::Panel::bottom("status_bar")
-                .show(ui, |ui| status_bar::show(ui, &activities, document_status.as_ref()))
+            let clicked = egui::Panel::bottom("status_bar")
+                .show(ui, |ui| status_bar::show(ui, &activities, has_failed, document_status.as_ref()))
                 .inner;
-            if counts_clicked {
-                self.bottom_dock.toggle(BottomTab::Problems);
+            match clicked {
+                Some(status_bar::StatusClick::Problems) => self.bottom_dock.toggle(BottomTab::Problems),
+                Some(status_bar::StatusClick::Build) => self.bottom_dock.open_tab(BottomTab::Build),
+                None => {}
             }
 
             if self.side_panel_visible {
@@ -278,17 +288,16 @@ impl FoxGardenApp {
             // content below it renders whatever tab this frame's own click
             // selected rather than lagging a frame behind.
             if self.bottom_dock.is_open() {
-                egui::Panel::bottom("bottom_dock")
-                    .resizable(true)
-                    .default_size(240.0)
-                    .show(ui, |ui| match bottom_dock::show_tabs(ui, &mut self.bottom_dock) {
+                bottom_dock::panel(ui).show(ui, |ui| {
+                    let tab = bottom_dock::show_tabs(ui, &mut self.bottom_dock);
+                    bottom_dock::show_content(ui, self.bottom_dock, |ui| match tab {
                         BottomTab::Terminal => {
                             terminal_outcome = terminal_panel::show(
                                 ui,
                                 &mut self.state,
                                 &mut self.terminal_sessions,
-                                self.editor_font,
-                                self.font_size,
+                                self.bottom_dock.font,
+                                self.bottom_dock.font_size,
                                 self.dark_mode,
                                 self.view_settings.cursor_blink,
                             );
@@ -307,6 +316,7 @@ impl FoxGardenApp {
                                 crate::panels::problems::show(ui, &mut self.problems_panel, &self.state, self.lsp.problems());
                         }
                     });
+                });
             }
 
             if self.source_control_visible
@@ -339,7 +349,7 @@ impl FoxGardenApp {
     pub(super) fn show_editors(
         &mut self,
         ui: &mut egui::Ui,
-        menu_outcome: menu_bar::MenuBarOutcome,
+        mut menu_outcome: menu_bar::MenuBarOutcome,
         jump_target: Option<(PathBuf, usize)>,
     ) {
         // A tab's "Reveal in Tree", raised inside `tabs::show` below and
@@ -364,6 +374,7 @@ impl FoxGardenApp {
             .cloned()
             .collect();
         egui::CentralPanel::default().show(ui, |ui| {
+            self.trust.show_question(ui);
             show_external_change_banner(
                 ui,
                 &mut self.state,
@@ -371,6 +382,7 @@ impl FoxGardenApp {
                 &mut self.external_conflicts,
                 &mut self.externally_deleted,
                 &mut self.diff,
+                &mut self.last_error,
             );
             tabs::show(
                 ui,
@@ -422,6 +434,12 @@ impl FoxGardenApp {
                 &recent_to_offer,
                 &mut self.editor_windows,
             );
+            // For the next frame, in which the editor has the keyboard again.
+            if !menu_outcome.editor_input.is_empty() {
+                self.pending_editor_input.append(&mut menu_outcome.editor_input);
+                self.pending_focus = self.state.active_tab.and_then(|active| self.state.open_tabs.get(active)).map(|doc| doc.path.clone());
+                ui.ctx().request_repaint();
+            }
             if welcome.open_folder {
                 self.side_panel
                     .open_folder_picker(self.state.project.as_ref().map(|p| p.root.clone()));
@@ -526,6 +544,12 @@ impl FoxGardenApp {
         self.lsp.note_uninstalled(uninstalled);
         runtimes_ui::show_settings(ui, &mut self.runtimes_ui, &self.state.languages.runtimes(), &mut self.runtimes);
         extensions_ui::show(ui, &mut self.extensions_ui);
+        let root_of = |state: &fg_core::EditorState| state.project.as_ref().map(|project| project.root.clone());
+        let before = root_of(&self.state);
         new_project::show(ui, &mut self.new_project_wizard, &mut self.state);
+        // Its files are ours.
+        if let Some(created) = root_of(&self.state).filter(|root| before.as_ref() != Some(root)) {
+            self.trust.trust(&created);
+        }
     }
 }

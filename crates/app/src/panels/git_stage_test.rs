@@ -15,28 +15,24 @@ fn poll_status_applies_a_successful_result_to_entries() {
         status_rx: Some(spawn(|| Ok(vec![entry("f.txt", '?', '?')]))),
         ..GitStageState::default()
     };
-    let result = loop {
-        if let Some(result) = state.poll_status() {
-            break result;
-        }
-    };
-    assert!(result.is_ok());
+    while state.status_running() {
+        state.poll_status();
+    }
+    assert_eq!(state.status_error, None);
     assert_eq!(&state.entries, &[entry("f.txt", '?', '?')]);
 }
 
 #[test]
-fn poll_status_returns_the_error_without_touching_entries() {
+fn poll_status_keeps_the_error_without_touching_entries() {
     let mut state = GitStageState {
         entries: vec![entry("stale.txt", '?', '?')],
         status_rx: Some(spawn(|| Err("boom".to_string()))),
         ..GitStageState::default()
     };
-    let result = loop {
-        if let Some(result) = state.poll_status() {
-            break result;
-        }
-    };
-    assert_eq!(result, Err("boom".to_string()));
+    while state.status_running() {
+        state.poll_status();
+    }
+    assert_eq!(state.status_error.as_deref(), Some("boom"));
     assert_eq!(&state.entries, &[entry("stale.txt", '?', '?')]);
 }
 

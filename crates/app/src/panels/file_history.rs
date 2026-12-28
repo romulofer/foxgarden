@@ -80,7 +80,7 @@ impl FileHistoryState {
             fg_core::list_snapshots(&project_root, &file_path)
                 .into_iter()
                 .filter_map(|snapshot| {
-                    let content = std::fs::read_to_string(&snapshot.path).ok()?;
+                    let content = fg_core::read_text(&snapshot.path).ok()?;
                     let (added, removed) = diff_view::diff_stat(&content, &live_content);
                     Some(SnapshotRow {
                         timestamp_nanos: snapshot.timestamp_nanos,

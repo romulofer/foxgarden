@@ -9,6 +9,14 @@ use super::tests::{CoverageReport, TestCase, TestFailureLocation};
 use super::{BuildTask, ProjectFix, RunTask};
 use crate::Extension;
 
+/// What is known of the classpath of a project.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FoundClasspath {
+    pub entries: Vec<PathBuf>,
+    /// Why some of it, or all, is missing.
+    pub problem: Option<String>,
+}
+
 /// A detected build tool, bundled with the extension that owns it.
 ///
 /// This is what the core passes around in place of the `BuildTool` enum it
@@ -120,10 +128,9 @@ impl BuildToolHandle {
     }
 
     /// A best-effort classpath for reading metadata out of the project's
-    /// dependencies — tolerant where [`Self::runtime_classpath`] is strict,
-    /// because a background scan nobody asked for must never surface an
-    /// error.
-    pub fn analysis_classpath(&self, project_root: &Path) -> Vec<PathBuf> {
+    /// dependencies: tolerant where [`Self::runtime_classpath`] is strict, one
+    /// module that fails does not take the others with it.
+    pub fn analysis_classpath(&self, project_root: &Path) -> FoundClasspath {
         self.extension.analysis_classpath(self.id, project_root)
     }
 

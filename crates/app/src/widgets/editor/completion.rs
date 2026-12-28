@@ -56,6 +56,9 @@ pub enum CompletionKind {
     /// A folder named in a path string, offered as `name/`. Accepting one
     /// lists what is inside it.
     Folder,
+    /// A package in the path of an `import`, or a type that is not the end of
+    /// it. Accepting one writes the `.` after it and lists what it has.
+    Package,
     /// An Emmet abbreviation, its label what was typed. Its markup is `written`.
     Abbreviation,
     /// A tag, an attribute, a value or an entity known without a server.

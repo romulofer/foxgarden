@@ -450,10 +450,10 @@ fn settings_lists_the_runtime_kind_an_extension_contributes_and_opens_its_dialog
 }
 
 #[test]
-fn help_live_templates_dialog_opens() {
+fn settings_live_templates_dialog_opens() {
     let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
 
-    app.menu(t().menu.help, t().menu.live_templates);
+    app.menu(t().menu.settings, t().menu.live_templates);
 
     assert!(
         app.shows_containing(t().dialogs.live_templates_trigger_hint),
@@ -483,25 +483,25 @@ fn tools_read_only_marks_the_tab_and_blocks_typing() {
 }
 
 #[test]
-fn tools_convert_to_uppercase_converts_the_selection() {
+fn edit_convert_to_uppercase_converts_the_selection() {
     let mut app = E2e::launch(&[("Main.java", "class Main {\n  int value;\n}\n")]);
     app.click_tree("Main.java");
 
     // The `value` identifier on line 2.
     let offset = "class Main {\n  int ".chars().count();
     app.select_in_active_tab(offset, "value".chars().count());
-    app.menu(t().menu.tools, t().menu.convert_to_uppercase);
+    app.menu(t().menu.edit, t().menu.convert_to_uppercase);
 
     assert_eq!(app.active_tab_text(), "class Main {\n  int VALUE;\n}\n");
 }
 
 #[test]
-fn tools_case_conversion_with_no_selection_reports_an_error() {
+fn edit_case_conversion_with_no_selection_reports_an_error() {
     let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
     app.click_tree("Main.java");
     app.type_into_active_tab(0, "");
 
-    app.menu(t().menu.tools, t().menu.convert_to_lowercase);
+    app.menu(t().menu.edit, t().menu.convert_to_lowercase);
 
     assert!(app.shows(t().errors.select_text_first));
     app.dismiss_toasts();
@@ -509,23 +509,23 @@ fn tools_case_conversion_with_no_selection_reports_an_error() {
 }
 
 #[test]
-fn tools_sort_lines_sorts_the_selected_lines() {
+fn edit_sort_lines_sorts_the_selected_lines() {
     let mut app = E2e::launch(&[("Notes.java", "// c\n// a\n// b\n")]);
     app.click_tree("Notes.java");
 
     app.select_in_active_tab(0, "// c\n// a\n// b".chars().count());
-    app.menu(t().menu.tools, t().menu.sort_lines);
+    app.menu(t().menu.edit, t().menu.sort_lines);
 
     assert_eq!(app.active_tab_text(), "// a\n// b\n// c\n");
 }
 
 #[test]
-fn tools_unique_lines_drops_the_duplicates() {
+fn edit_unique_lines_drops_the_duplicates() {
     let mut app = E2e::launch(&[("Notes.java", "// a\n// a\n// b\n")]);
     app.click_tree("Notes.java");
 
     app.select_in_active_tab(0, "// a\n// a\n// b".chars().count());
-    app.menu(t().menu.tools, t().menu.unique_lines);
+    app.menu(t().menu.edit, t().menu.unique_lines);
 
     assert_eq!(app.active_tab_text(), "// a\n// b\n");
 }
@@ -596,7 +596,7 @@ fn a_menu_command_for_one_cursor_still_ends_multi_cursor_mode() {
 
     app.select_in_active_tab(0, "// b\n// a".chars().count());
     app.click_at(app.caret_rect().center() + egui::vec2(0.0, app.caret_rect().height()), egui::Modifiers::ALT);
-    app.menu(t().menu.tools, t().menu.sort_lines);
+    app.menu(t().menu.edit, t().menu.sort_lines);
 
     assert_eq!(app.active_tab_text(), "// a\n// b\n// b\n");
 }
@@ -806,4 +806,69 @@ fn project_settings_of_a_project_no_build_tool_claims_are_empty() {
     let mut app = E2e::launch(&[("notes.txt", "hello")]);
     app.menu(t().menu.settings, t().menu.project_settings);
     assert!(app.shows(t().project_settings.none));
+}
+
+#[test]
+fn edit_undo_and_redo_give_the_editor_the_keyboard_back() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.click_tree("Main.java");
+    app.type_into_active_tab(0, "x");
+
+    app.menu(t().menu.edit, t().editor.undo);
+    app.settle();
+    assert_eq!(app.active_tab_text(), MAIN_JAVA);
+
+    app.menu(t().menu.edit, t().editor.redo);
+    app.settle();
+    assert_eq!(app.active_tab_text(), format!("x{MAIN_JAVA}"));
+
+    app.type_text("y");
+    assert_eq!(app.active_tab_text(), format!("xy{MAIN_JAVA}"));
+}
+
+#[test]
+fn edit_cut_takes_what_select_all_selected() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    app.click_tree("Main.java");
+
+    app.menu(t().menu.edit, t().editor.select_all);
+    app.settle();
+    app.menu(t().menu.edit, t().common.cut);
+    app.settle();
+
+    assert_eq!(app.active_tab_text(), "");
+}
+
+#[test]
+fn edit_toggle_line_comment_comments_the_carets_line() {
+    let mut app = E2e::launch(&[("Notes.java", "int a;\n")]);
+    app.click_tree("Notes.java");
+    app.select_in_active_tab(0, 0);
+
+    app.menu(t().menu.edit, t().editor.toggle_line_comment);
+    app.settle();
+
+    assert_eq!(app.active_tab_text(), "// int a;\n");
+}
+
+#[test]
+fn file_go_to_file_and_view_command_palette_open_their_lists() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA), ("Other.java", "class Other {}\n")]);
+
+    app.menu(t().menu.file, t().palettes.go_to_file);
+    app.type_text("Other");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert_eq!(app.open_tab_names(), ["Other.java"]);
+
+    app.menu(t().menu.view, t().keyboard.command_palette);
+    assert!(app.shows(t().palettes.run_a_command));
+}
+
+#[test]
+fn view_search_shows_the_search_tab() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+
+    app.menu(t().menu.view, t().dock.search);
+
+    assert!(app.app().bottom_dock.shows(BottomTab::Search));
 }

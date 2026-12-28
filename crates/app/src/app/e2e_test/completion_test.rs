@@ -501,7 +501,7 @@ fn a_dot_typed_before_the_library_was_open_offers_the_members_once_it_is() {
     app.type_into_active_tab(before.chars().count(), "name.con");
     assert!(app.shows_containing("conduct") && !app.shows_containing("concat"), "a word of the file");
 
-    opening.send(std::sync::Arc::new(Strings)).unwrap();
+    opening.send(crate::type_library::Opened::Library(std::sync::Arc::new(Strings))).unwrap();
     drop(opening);
     app.settle();
     assert!(app.shows_containing("concat"));
@@ -804,4 +804,74 @@ fn ctrl_space_behind_a_dot_lists_the_members_there() {
         let text = app.active_tab_text();
         assert!(text.contains("        Arrays.asList(") && text.matches("import java.util.Arrays;").count() == 1, "{text}");
     }
+}
+
+/// Types `typed` below the `package` of a file whose project has `shop.data`.
+fn in_an_import(file: &str, typed: &str) -> Option<E2e> {
+    let source = format!("package app{end}\n\n\n\nclass Main {{\n}}\n", end = if file.ends_with(".kt") { "" } else { ";" });
+    let mut app = E2e::launch(&[
+        (file, &source),
+        ("Order.java", "package shop.data;\n\npublic class Order {\n    public static int count() { return 1; }\n    public static class Line {\n    }\n}\n"),
+        ("Hidden.java", "package shop.data;\n\nclass Hidden {\n}\n"),
+    ]);
+    let library = test_support::languages().handles().iter().find_map(|extension| extension.type_library(&app.path(""), &[]))?;
+    app.set_type_library(library);
+    app.click_tree(file);
+    let language = if file.ends_with(".kt") { fg_core::Language::Kotlin } else { fg_core::Language::Java };
+    app.read_free_members(language);
+    app.type_into_active_tab(source.find("\n\n\n").unwrap() + 2, typed);
+    Some(app)
+}
+
+#[test]
+fn the_path_of_an_import_is_completed_one_name_after_another() {
+    for (file, ending) in [("Main.java", ";"), ("Main.kt", "")] {
+        let Some(mut app) = in_an_import(file, "import java.") else { return };
+        assert!(app.shows_containing("util") && app.shows_containing("time"), "{file} lists the packages");
+        app.type_text("ut");
+        app.press(egui::Modifiers::NONE, egui::Key::Enter);
+        assert!(app.active_tab_text().contains("\nimport java.util.\n"), "{}", app.active_tab_text());
+        assert!(app.shows_containing("jar") && app.shows_containing("zip"), "{file} goes on with what is in it");
+        app.type_text("Arr");
+        assert!(app.shows_containing("ArrayList"));
+        app.type_text("ayLis");
+        app.press(egui::Modifiers::NONE, egui::Key::Enter);
+        let text = app.active_tab_text();
+        assert!(text.contains(&format!("\nimport java.util.ArrayList{ending}\n")), "{text}");
+        assert!(!app.shows_containing("ArrayList"), "{file} is done");
+    }
+}
+
+#[test]
+fn an_import_lists_the_projects_packages_and_the_types_others_may_use() {
+    let Some(mut app) = in_an_import("Main.java", "import sho") else { return };
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("\nimport shop.data.\n"), "{}", app.active_tab_text());
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("\nimport shop.data.Order;\n"), "{}", app.active_tab_text());
+
+    let Some(mut app) = in_an_import("Main.java", "import shop.data.Hid") else { return };
+    app.press(egui::Modifiers::NONE, egui::Key::Tab);
+    assert!(!app.active_tab_text().contains("Hidden"), "seen in its own package alone");
+}
+
+#[test]
+fn a_static_import_goes_on_with_what_a_type_has() {
+    for (typed, written) in [("shop.data.Ord\tcou\t", "shop.data.Order.count;"), ("java.util.Collec\t", "java.util.Collection."), ("java.util.Collections.emptyLi\t", "java.util.Collections.emptyList;")] {
+        let Some(mut app) = in_an_import("Main.java", "import static ") else { return };
+        for part in typed.split_inclusive('\t') {
+            app.type_text(part.trim_end_matches('\t'));
+            app.press(egui::Modifiers::NONE, egui::Key::Tab);
+        }
+        let text = app.active_tab_text();
+        assert!(text.contains(&format!("\nimport static {written}\n")), "{text}");
+    }
+}
+
+#[test]
+fn the_word_static_is_still_offered_after_import() {
+    let Some(mut app) = in_an_import("Main.java", "import stat") else { return };
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    assert!(app.active_tab_text().contains("\nimport static\n"), "{}", app.active_tab_text());
 }

@@ -107,10 +107,10 @@ fn collect(dir: &Path, drafts_root: &Path, project_root: &Path, found: &mut Vec<
             None => project_root.join(file_name),
         };
 
-        let Ok(content) = std::fs::read_to_string(&path) else {
+        let Ok(content) = crate::read_text(&path) else {
             continue;
         };
-        let on_disk = std::fs::read_to_string(&file_path);
+        let on_disk = crate::read_text(&file_path);
         let worth_offering = match on_disk {
             Ok(saved) => saved != content,
             // The file is gone; there's nothing to restore into.

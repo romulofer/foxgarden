@@ -1,26 +1,44 @@
 use egui::Color32;
 use syntax::Scope;
 
-/// raylib's `RAYWHITE` (245, 245, 245, 255) — used as the light theme's
-/// background, per user request.
-pub const RAYWHITE: Color32 = Color32::from_rgb(245, 245, 245);
+/// The light theme is Solarized Light: these are its tones, from the background
+/// to the darkest text, and its accents. `LIGHT_ANSI` has them in a terminal's
+/// order.
+const BASE3: Color32 = Color32::from_rgb(253, 246, 227);
+const BASE2: Color32 = Color32::from_rgb(238, 232, 213);
+const BASE1: Color32 = Color32::from_rgb(147, 161, 161);
+const BASE0: Color32 = Color32::from_rgb(131, 148, 150);
+const BASE00: Color32 = Color32::from_rgb(101, 123, 131);
+const BASE01: Color32 = Color32::from_rgb(88, 110, 117);
+const BASE02: Color32 = Color32::from_rgb(7, 54, 66);
+const BASE03: Color32 = Color32::from_rgb(0, 43, 54);
+const YELLOW: Color32 = Color32::from_rgb(181, 137, 0);
+const ORANGE: Color32 = Color32::from_rgb(203, 75, 22);
+const RED: Color32 = Color32::from_rgb(220, 50, 47);
+const MAGENTA: Color32 = Color32::from_rgb(211, 54, 130);
+const VIOLET: Color32 = Color32::from_rgb(108, 113, 196);
+const BLUE: Color32 = Color32::from_rgb(38, 139, 210);
+const CYAN: Color32 = Color32::from_rgb(42, 161, 152);
+const GREEN: Color32 = Color32::from_rgb(133, 153, 0);
+
+/// `BASE2` a step darker each: a button under the pointer, one pressed, and the
+/// lines between panels.
+const BASE2_HOVERED: Color32 = Color32::from_rgb(227, 220, 199);
+const BASE2_PRESSED: Color32 = Color32::from_rgb(214, 206, 184);
+/// `BLUE` over the background, so that text on it stays readable.
+const LIGHT_SELECTION: Color32 = Color32::from_rgb(188, 214, 222);
+
+/// Between `BASE00` and `BASE01`: as light as text on `BASE3` may be to be read.
+const LIGHT_WEAK_TEXT: Color32 = Color32::from_rgb(95, 117, 124);
+
+const SMALL_TEXT: f32 = 11.0;
 
 /// Applies this app's light or dark visuals to `ctx`. Shared by startup
 /// restoration (`app::FoxGardenApp::new`, once persisted settings are
 /// loaded) and the Settings > Theme menu buttons, so both stay in sync
-/// with exactly one place that knows what "light" means for this app — not
-/// just `egui::Visuals::light()`, but that plus repainting the background
-/// to `RAYWHITE`.
+/// with exactly one place that knows what "light" means for this app.
 pub fn apply(ctx: &egui::Context, dark_mode: bool) {
-    if dark_mode {
-        ctx.set_visuals(egui::Visuals::dark());
-    } else {
-        let mut visuals = egui::Visuals::light();
-        visuals.panel_fill = RAYWHITE;
-        visuals.window_fill = RAYWHITE;
-        visuals.extreme_bg_color = RAYWHITE;
-        ctx.set_visuals(visuals);
-    }
+    ctx.set_visuals(if dark_mode { dark_visuals() } else { light_visuals() });
 
     // `set_visuals` only ever touches `Style::visuals`, never `Style::
     // spacing` — asserted explicitly, every time this runs, so a scroll bar
@@ -31,17 +49,62 @@ pub fn apply(ctx: &egui::Context, dark_mode: bool) {
     // `persist_egui_memory`, on by default) predating this behavior.
     ctx.all_styles_mut(|style| {
         style.spacing.scroll = egui::style::ScrollStyle::floating();
+        // The dialogs' explanations are written in it: egui's 9 points are too small.
+        style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(SMALL_TEXT));
     });
 }
 
+/// egui's dark visuals, whose weak text is hard to read. The rest of the text is
+/// a step brighter, so that one still tells them apart.
+fn dark_visuals() -> egui::Visuals {
+    let mut visuals = egui::Visuals::dark();
+    visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(175);
+    visuals.weak_text_color = Some(Color32::from_gray(135));
+    visuals
+}
+
+/// egui's light visuals in Solarized's colors.
+fn light_visuals() -> egui::Visuals {
+    let mut visuals = egui::Visuals::light();
+    visuals.panel_fill = BASE3;
+    visuals.window_fill = BASE3;
+    visuals.extreme_bg_color = BASE3;
+    visuals.faint_bg_color = BASE2;
+    // On the background's own color nobody sees that there is a field.
+    visuals.text_edit_bg_color = Some(BASE2);
+    visuals.weak_text_color = Some(LIGHT_WEAK_TEXT);
+    visuals.code_bg_color = BASE2;
+    visuals.window_stroke.color = BASE2_PRESSED;
+    visuals.hyperlink_color = BLUE;
+    visuals.warn_fg_color = YELLOW;
+    visuals.error_fg_color = RED;
+    visuals.selection.bg_fill = LIGHT_SELECTION;
+    visuals.selection.stroke.color = BASE02;
+    visuals.text_cursor.stroke.color = BASE01;
+    let widgets = &mut visuals.widgets;
+    for (widget, fill, border, text) in [
+        (&mut widgets.noninteractive, BASE3, BASE2_PRESSED, BASE01),
+        (&mut widgets.inactive, BASE2, BASE2, BASE01),
+        (&mut widgets.hovered, BASE2_HOVERED, BASE1, BASE02),
+        (&mut widgets.active, BASE2_PRESSED, BASE0, BASE03),
+        (&mut widgets.open, BASE2, BASE2_PRESSED, BASE02),
+    ] {
+        widget.bg_fill = fill;
+        widget.weak_bg_fill = fill;
+        widget.bg_stroke.color = border;
+        widget.fg_stroke.color = text;
+    }
+    visuals
+}
+
 const DARK_TEXT: Color32 = Color32::from_rgb(171, 178, 191);
-const LIGHT_TEXT: Color32 = Color32::from_rgb(56, 58, 66);
+const LIGHT_TEXT: Color32 = BASE01;
 
 const DARK_ERROR_SQUIGGLE: Color32 = Color32::from_rgb(224, 82, 82);
-const LIGHT_ERROR_SQUIGGLE: Color32 = Color32::from_rgb(202, 42, 42);
+const LIGHT_ERROR_SQUIGGLE: Color32 = RED;
 
 const DARK_LINE_NUMBER: Color32 = Color32::from_rgb(92, 99, 112);
-const LIGHT_LINE_NUMBER: Color32 = Color32::from_rgb(160, 160, 160);
+const LIGHT_LINE_NUMBER: Color32 = BASE1;
 
 /// Deliberately subtle — a passive, read-only "here's where else this word
 /// appears" cue, not a selection, so it must never compete visually with
@@ -63,11 +126,11 @@ const LIGHT_OCCURRENCE_HIGHLIGHT: Color32 = Color32::from_rgba_unmultiplied_cons
 /// background fill competing with the code's own text, so there's no
 /// legibility reason to mute it.
 const DARK_DIFF_ADDED: Color32 = Color32::from_rgb(87, 171, 90);
-const LIGHT_DIFF_ADDED: Color32 = Color32::from_rgb(59, 138, 62);
+const LIGHT_DIFF_ADDED: Color32 = GREEN;
 const DARK_DIFF_REMOVED: Color32 = Color32::from_rgb(224, 82, 82);
-const LIGHT_DIFF_REMOVED: Color32 = Color32::from_rgb(202, 42, 42);
+const LIGHT_DIFF_REMOVED: Color32 = RED;
 const DARK_DIFF_MODIFIED: Color32 = Color32::from_rgb(97, 175, 239);
-const LIGHT_DIFF_MODIFIED: Color32 = Color32::from_rgb(37, 106, 194);
+const LIGHT_DIFF_MODIFIED: Color32 = BLUE;
 
 /// Coverage gutter colors (`PLAN.md` Track 13 Phase 1) — deliberately
 /// different hues from the diff gutter's own green/red/blue above (teal/
@@ -83,7 +146,7 @@ const DARK_COVERAGE_PARTIAL: Color32 = Color32::from_rgb(255, 202, 58);
 const LIGHT_COVERAGE_PARTIAL: Color32 = Color32::from_rgb(179, 127, 0);
 
 const DARK_BREAKPOINT: Color32 = Color32::from_rgb(224, 82, 82);
-const LIGHT_BREAKPOINT: Color32 = Color32::from_rgb(202, 42, 42);
+const LIGHT_BREAKPOINT: Color32 = RED;
 
 /// The run gutter's ▶ (`widgets::editor::run_gutter`) — green, the
 /// universal "this starts something" color, and distinct from both the
@@ -107,7 +170,7 @@ const LIGHT_DEBUG_CURRENT_LINE: Color32 = Color32::from_rgba_unmultiplied_const(
 /// affordance, distinct from `error_squiggle`'s red/`DIFF_MODIFIED`'s blue
 /// so it never reads as a diagnostic severity of its own.
 const DARK_LIGHTBULB: Color32 = Color32::from_rgb(229, 192, 84);
-const LIGHT_LIGHTBULB: Color32 = Color32::from_rgb(181, 137, 0);
+const LIGHT_LIGHTBULB: Color32 = YELLOW;
 
 const DARK_FIND_MATCH: Color32 = Color32::from_rgba_unmultiplied_const(230, 170, 40, 60);
 const LIGHT_FIND_MATCH: Color32 = Color32::from_rgba_unmultiplied_const(240, 180, 0, 80);
@@ -137,7 +200,7 @@ const LIGHT_STRUCTURE: Color32 = Color32::from_rgba_unmultiplied_const(120, 120,
 /// background in each theme so the band still reads as pinned chrome rather
 /// than blending invisibly into the content.
 const DARK_STICKY_BACKGROUND: Color32 = Color32::from_rgb(45, 48, 56);
-const LIGHT_STICKY_BACKGROUND: Color32 = Color32::from_rgb(235, 235, 238);
+const LIGHT_STICKY_BACKGROUND: Color32 = BASE2;
 
 pub fn sticky_background(dark_mode: bool) -> Color32 {
     if dark_mode {
@@ -149,7 +212,7 @@ pub fn sticky_background(dark_mode: bool) -> Color32 {
 
 /// The editor's default (non-highlighted) text color, adapted for legibility
 /// against the current theme's background — `color_for_scope`'s dark-theme
-/// palette reads poorly against `RAYWHITE`, so both need the `dark_mode`
+/// palette reads poorly against the light one's background, so both need the `dark_mode`
 /// flag, not just the chrome that `egui::Visuals` already covers.
 pub fn default_text(dark_mode: bool) -> Color32 {
     if dark_mode { DARK_TEXT } else { LIGHT_TEXT }
@@ -310,22 +373,7 @@ const DARK_ANSI: [Color32; 16] = [
 ];
 
 const LIGHT_ANSI: [Color32; 16] = [
-    Color32::from_rgb(56, 58, 66),
-    Color32::from_rgb(202, 42, 42),
-    Color32::from_rgb(80, 138, 51),
-    Color32::from_rgb(152, 104, 1),
-    Color32::from_rgb(37, 106, 194),
-    Color32::from_rgb(166, 38, 164),
-    Color32::from_rgb(24, 141, 148),
-    Color32::from_rgb(160, 160, 160),
-    Color32::from_rgb(110, 110, 110),
-    Color32::from_rgb(230, 80, 80),
-    Color32::from_rgb(110, 170, 70),
-    Color32::from_rgb(190, 140, 20),
-    Color32::from_rgb(60, 130, 220),
-    Color32::from_rgb(190, 60, 190),
-    Color32::from_rgb(40, 165, 175),
-    Color32::from_rgb(30, 30, 30),
+    BASE02, RED, GREEN, YELLOW, BLUE, MAGENTA, CYAN, BASE2, BASE03, ORANGE, BASE01, BASE00, BASE0, VIOLET, BASE1, BASE3,
 ];
 
 /// The 6x6x6 color cube xterm-256 defines for indices 16-231 — the
@@ -334,7 +382,7 @@ const LIGHT_ANSI: [Color32; 16] = [
 const ANSI256_CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
 /// Resolves an indexed `vt100::Color::Idx` (0-255) to a concrete `Color32`:
-/// 0-15 through this theme's own `DARK_ANSI`/`LIGHT_ANSI` (bold promotes a
+/// 0-15 through this theme's own `DARK_ANSI`/`LIGHT_ANSI` (in the dark one bold promotes a
 /// normal color, 0-7, to its bright counterpart, 8-15 — the standard
 /// "bold-as-bright" fallback terminals use with no separate bold font
 /// loaded, and the only weight this app's bundled `JetBrainsMono-Regular.ttf`
@@ -343,7 +391,8 @@ const ANSI256_CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 fn indexed_color(idx: u8, bold: bool, dark_mode: bool) -> Color32 {
     if idx < 16 {
         let palette = if dark_mode { &DARK_ANSI } else { &LIGHT_ANSI };
-        let idx = if bold && idx < 8 { idx + 8 } else { idx };
+        // Solarized has greys where a terminal looks for the bright colors.
+        let idx = if bold && dark_mode && idx < 8 { idx + 8 } else { idx };
         palette[usize::from(idx)]
     } else if idx < 232 {
         let cube = idx - 16;
@@ -417,19 +466,19 @@ pub fn color_for_scope(scope: Scope, dark_mode: bool) -> Color32 {
         }
     } else {
         match scope {
-            Scope::Keyword => Color32::from_rgb(166, 38, 164),
-            Scope::String => Color32::from_rgb(80, 138, 51),
-            Scope::Comment => Color32::from_rgb(140, 140, 140),
-            Scope::Type => Color32::from_rgb(152, 104, 1),
-            Scope::Function => Color32::from_rgb(37, 106, 194),
-            Scope::Property => Color32::from_rgb(228, 86, 73),
-            Scope::Tag => Color32::from_rgb(24, 141, 148),
-            Scope::Constant => Color32::from_rgb(193, 132, 1),
+            Scope::Keyword => MAGENTA,
+            Scope::String => GREEN,
+            Scope::Comment => BASE0,
+            Scope::Type => YELLOW,
+            Scope::Function => BLUE,
+            Scope::Property => ORANGE,
+            Scope::Tag => CYAN,
+            Scope::Constant => VIOLET,
             Scope::Parameter => Color32::from_rgb(166, 92, 92),
-            Scope::Operator => Color32::from_rgb(95, 110, 125),
-            Scope::Label => Color32::from_rgb(150, 110, 20),
+            Scope::Operator => BASE00,
+            Scope::Label => YELLOW,
             Scope::DocComment => Color32::from_rgb(70, 115, 75),
-            Scope::Punctuation => Color32::from_rgb(115, 120, 130),
+            Scope::Punctuation => BASE00,
         }
     }
 }

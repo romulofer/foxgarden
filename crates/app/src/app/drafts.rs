@@ -17,17 +17,6 @@ use crate::widgets::modal::show_modal;
 /// writes — the drafts are a safety net, not a second save path.
 pub(super) const DRAFT_INTERVAL_SECONDS: f64 = 5.0;
 
-/// Opens `path` in a new tab (or focuses its existing tab, via
-/// `EditorState::open_tab`'s own dedup), surfacing any failure through
-/// `last_error`. Shared by the side panel's "open a file from the tree"
-/// outcome and the recent-files quick switcher (`Ctrl+E`) — both just want
-/// "open this path, tell the user if it didn't work," identically. Also
-/// kicks off a `git diff` for the newly-opened tab (`PLAN.md` Track 9 Phase
-/// 1's "on open" trigger) — a no-op when `diff_root` is `None` (no project
-/// open). Deliberately unconditional, even when `open_tab` just focused an
-/// *already*-open tab rather than truly opening a new one: cheap enough to
-/// re-run, and simpler than threading a "was this actually new" flag out of
-/// `EditorState::open_tab`'s own dedup just to skip it.
 /// Opens `path` in a tab and hands back its index — the piece of
 /// `open_path` a draft restore needs (it has to write into the buffer
 /// afterwards) without the diff/error plumbing that isn't relevant when the
@@ -46,23 +35,8 @@ fn open_path_for_draft(
 }
 
 impl FoxGardenApp {
-    /// What the status bar reports about the active tab: where the caret
-    /// is, what the file is, how it indents, and how many problems it has.
-    ///
-    /// The caret lives in the editor widget's own persisted state (it is
-    /// the widget, not the document, that owns a cursor), so this reads it
-    /// back through `text_area::peek_caret` rather than duplicating it on
-    /// `Document`. `None` when no tab is open — the bar then shows only
-    /// background activity, as it always did.
-    /// Performs a command picked from the palette.
-    ///
-    /// Anything the menus already raise as a request is routed through
-    /// `menu_outcome` rather than reimplemented here, so a palette command
-    /// and its menu item can't drift apart — they are literally the same
-    /// code path from this point on. Only the actions that are plain state
-    /// flips (panel toggles, theme) or direct calls are handled inline.
-    /// Copies every unsaved buffer into `.foxgarden/drafts/`, and clears
-    /// the draft of anything that now matches disk.
+    /// Has every unsaved buffer copied into `.foxgarden/drafts/`, and the
+    /// draft of anything that now matches disk deleted.
     ///
     /// Best-effort throughout: a read-only `.foxgarden/`, a full disk, a
     /// file outside the project — none of that is worth interrupting the
@@ -70,23 +44,15 @@ impl FoxGardenApp {
     /// worst case is the safety net not being there, which is where this
     /// app already was.
     pub(super) fn write_drafts(&mut self) {
-        self.drafted.clear();
-        for doc in &self.state.open_tabs {
-            let Some(root) = &doc.project_root else {
-                continue;
-            };
+        for doc in self.state.open_tabs.iter().filter(|doc| doc.is_dirty()) {
             // A draft still waiting on the restore prompt is the only copy
-            // of that work; its tab being clean is no reason to discard it.
-            if self.pending_drafts.iter().any(|draft| draft.file_path == doc.path()) {
-                continue;
-            }
-            if doc.is_dirty() {
-                let _ = fg_core::write_draft(root, doc.path(), &doc.buffer.to_string());
-                self.drafted.push((root.clone(), doc.path().to_path_buf()));
-            } else {
-                let _ = fg_core::discard_draft(root, doc.path());
+            // of that work.
+            let is_offered = self.pending_drafts.iter().any(|draft| draft.file_path == doc.path());
+            if let Some(root) = doc.project_root.as_ref().filter(|_| !is_offered) {
+                self.drafts.write(root, doc.path(), &doc.buffer);
             }
         }
+        self.discard_settled_drafts();
     }
 
     /// Deletes the draft of whatever is no longer unsaved in a tab. Left to
@@ -94,13 +60,7 @@ impl FoxGardenApp {
     /// saving, and be offered in place of the newer file.
     pub(super) fn discard_settled_drafts(&mut self) {
         let open_tabs = &self.state.open_tabs;
-        self.drafted.retain(|(root, path)| {
-            let is_unsaved = open_tabs.iter().any(|doc| doc.path() == path.as_path() && doc.is_dirty());
-            if !is_unsaved {
-                let _ = fg_core::discard_draft(root, path);
-            }
-            is_unsaved
-        });
+        self.drafts.keep_only(|path| open_tabs.iter().any(|doc| doc.path() == path && doc.is_dirty()));
     }
 
     /// Offers to restore whatever unsaved work the last session left
@@ -150,7 +110,9 @@ impl FoxGardenApp {
                         doc.lsp_version += 1;
                         doc.lsp_sync_pending = true;
                         self.parsers[index] = tabs::open_parser_for(doc);
-                        self.drafted.extend(root.map(|root| (root, draft.file_path)));
+                        if let Some(root) = root {
+                            self.drafts.restored(root, draft.file_path);
+                        }
                     }
                     None => continue,
                 }

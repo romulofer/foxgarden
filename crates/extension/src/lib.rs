@@ -66,7 +66,7 @@ pub use components::{
 };
 pub use capability::{Capability, required as required_capabilities};
 pub use code_model::{
-    CallTarget, CodeGeneration, FreeMember, GivenValue, LambdaParameter, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, StepKind, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember,
+    CallTarget, CodeGeneration, FreeMember, GivenValue, ImportSite, Importable, ImportableKind, LambdaParameter, MemberKind, MemberStep, MemberView, NameSite, ReceiverType, StepKind, TakenLambda, TypeDeclaration, TypeFields, TypeInUse, TypeMember,
     Visibility, split_name,
 };
 pub use debug_path::{DebugHeldField, DebugVariablePath, DebugVariableStart, DebugVariableStep};
@@ -91,7 +91,7 @@ pub use tree_walk::{Walk, walk_tree};
 pub use type_library::TypeLibrary;
 pub use tooling::{
     AnalyzerHandle, BuildProblem, BuildTask, BuildToolContribution, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty,
-    CoverageReport, Counterpart, ExtensionHandle, FetchText, FileDiagnostic, HttpRoute, LibrarySearch, ProjectFix, ProjectTask, ProjectTaskHandle, RunTask, TaskTestResult, ProjectRelease, LocalizedText, RunKind, RunTarget, ScaffoldContribution, ScaffoldSpec,
+    CoverageReport, Counterpart, ExtensionHandle, FetchText, FileDiagnostic, FoundClasspath, HttpRoute, LibrarySearch, ProjectFix, ProjectTask, ProjectTaskHandle, RunTask, TaskTestResult, ProjectRelease, LocalizedText, RunKind, RunTarget, ScaffoldContribution, ScaffoldSpec,
     CoverageStatus, LineCoverage, ProblemSeverity, RunSpec, TestCase, TestFailureLocation, TestOutcome, TestSummary,
     summarize,
 };

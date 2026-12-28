@@ -21,6 +21,17 @@ use crate::panels::tabs;
 /// repeatedly for what the user experiences as a single change.
 pub(super) const TREE_REFRESH_DEBOUNCE_SECONDS: f64 = 0.3;
 
+/// Opens `path` in a new tab (or focuses its existing tab, via
+/// `EditorState::open_tab`'s own dedup), surfacing any failure through
+/// `last_error`. Shared by the side panel's "open a file from the tree"
+/// outcome and the recent-files quick switcher (`Ctrl+E`) — both just want
+/// "open this path, tell the user if it didn't work," identically. Also
+/// kicks off a `git diff` for the newly-opened tab (`PLAN.md` Track 9 Phase
+/// 1's "on open" trigger) — a no-op when `diff_root` is `None` (no project
+/// open). Deliberately unconditional, even when `open_tab` just focused an
+/// *already*-open tab rather than truly opening a new one: cheap enough to
+/// re-run, and simpler than threading a "was this actually new" flag out of
+/// `EditorState::open_tab`'s own dedup just to skip it.
 pub(super) fn open_path(
     state: &mut EditorState,
     parsers: &mut Vec<Option<IncrementalParser>>,
@@ -228,6 +239,7 @@ pub(super) fn show_external_change_banner(
     external_conflicts: &mut HashSet<PathBuf>,
     externally_deleted: &mut HashSet<PathBuf>,
     diff: &mut DiffState,
+    last_error: &mut Option<String>,
 ) {
     let Some(active) = state.active_tab else {
         return;
@@ -250,16 +262,21 @@ pub(super) fn show_external_change_banner(
         ui.horizontal(|ui| {
             ui.label(msg::file_changed_on_disk(&name));
             if ui.button(t().common.reload).clicked() {
-                if let Ok(content) = std::fs::read_to_string(&path) {
+                match fg_core::FileText::read(&path) {
                     // No explicit `git diff` trigger here — discarding
                     // local edits to match disk is itself a dirty -> clean
                     // transition, which `DiffState::check_for_saves`
                     // (called once per frame from `FoxGardenApp::ui`)
                     // already catches generically. See `reload_tab_from_
                     // disk`'s own doc comment.
-                    reload_tab_from_disk(state, parsers, active, &content, diff, None);
+                    Ok(file) => {
+                        state.open_tabs[active].line_ending = file.line_ending;
+                        reload_tab_from_disk(state, parsers, active, &file.text, diff, None);
+                        external_conflicts.remove(&path);
+                    }
+                    // Still a conflict: auto-save is to keep off the file.
+                    Err(err) => crate::errors::report(last_error, format!("{}: {err}", path.display())),
                 }
-                external_conflicts.remove(&path);
             }
             if ui.button(t().common.keep_mine).clicked() {
                 external_conflicts.remove(&path);

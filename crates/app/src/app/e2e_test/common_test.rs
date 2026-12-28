@@ -160,7 +160,7 @@ impl E2e {
         self.harness.state_mut().config_properties.type_library.set_library(library);
     }
 
-    pub(super) fn set_loading_type_library(&mut self) -> std::sync::mpsc::Sender<std::sync::Arc<dyn fg_extension::TypeLibrary>> {
+    pub(super) fn set_loading_type_library(&mut self) -> std::sync::mpsc::Sender<crate::type_library::Opened> {
         self.harness.state_mut().config_properties.type_library.set_loading()
     }
 
@@ -644,6 +644,17 @@ impl E2e {
     /// The file the minimap at `place` is of (see `minimap::show`).
     pub(super) fn file_on_minimap(&self, place: usize) -> Option<PathBuf> {
         crate::widgets::editor::minimap::file_at(&self.harness.ctx, place)
+    }
+
+    /// Where the bottom dock is, if it was ever open.
+    pub(super) fn dock_rect(&self) -> Option<egui::Rect> {
+        let id = egui::Id::new("bottom_dock");
+        egui::containers::panel::PanelState::load(&self.harness.ctx, id).map(|state| state.outer_rect)
+    }
+
+    pub(super) fn point_at(&mut self, pos: egui::Pos2) {
+        self.harness.event(egui::Event::PointerMoved(pos));
+        self.settle();
     }
 
     pub(super) fn screen(&self) -> egui::Rect {

@@ -89,7 +89,7 @@ impl FreeMembers {
     /// The text of the file at `path`: that of its tab, else the one on disk.
     pub fn text_of(&self, path: &Path) -> Option<String> {
         let unsaved = self.unsaved.iter().find(|tab| tab.path == path);
-        unsaved.map(|tab| tab.text.to_string()).or_else(|| std::fs::read_to_string(path).ok())
+        unsaved.map(|tab| tab.text.to_string()).or_else(|| fg_core::read_text(path).ok())
     }
 
     #[cfg(test)]

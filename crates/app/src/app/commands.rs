@@ -179,6 +179,13 @@ impl FoxGardenApp {
         self.pending_navigation = Some((path, byte));
     }
 
+    /// Performs a command picked from the palette.
+    ///
+    /// Anything the menus already raise as a request is routed through
+    /// `menu_outcome` rather than reimplemented here, so a palette command
+    /// and its menu item can't drift apart — they are literally the same
+    /// code path from this point on. Only the actions that are plain state
+    /// flips (panel toggles, theme) or direct calls are handled inline.
     pub(super) fn run_command(
         &mut self,
         ctx: &egui::Context,
@@ -350,6 +357,14 @@ impl FoxGardenApp {
         self.static_analysis.run(analyzer, run);
     }
 
+    /// What the status bar reports about the active tab: where the caret
+    /// is, what the file is, how it indents, and how many problems it has.
+    ///
+    /// The caret lives in the editor widget's own persisted state (it is
+    /// the widget, not the document, that owns a cursor), so this reads it
+    /// back through `text_area::peek_caret` rather than duplicating it on
+    /// `Document`. `None` when no tab is open — the bar then shows only
+    /// background activity, as it always did.
     pub(super) fn document_status(&self, ctx: &egui::Context) -> Option<status_bar::DocumentStatus> {
         let doc = self.state.open_tabs.get(self.state.active_tab?)?;
         let caret = crate::widgets::editor::peek_caret(ctx, egui::Id::new(doc.path.to_string_lossy().into_owned()));

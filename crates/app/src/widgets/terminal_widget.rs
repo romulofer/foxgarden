@@ -130,11 +130,13 @@ pub fn show(
     // own doc comment), so this costs nothing on the common case where
     // nothing actually changed since last frame.
     let (desired_rows, desired_cols) = grid_size(ui.available_size(), row_height, col_width);
-    if session.screen().size() != (desired_rows, desired_cols) {
+    let size = session.screen().screen().size();
+    if size != (desired_rows, desired_cols) {
         session.resize(desired_rows, desired_cols);
     }
 
-    let screen = session.screen();
+    let parser = session.screen();
+    let screen = parser.screen();
     let (rows, cols) = screen.size();
 
     let desired_size = egui::vec2(col_width * f32::from(cols), row_height * f32::from(rows));

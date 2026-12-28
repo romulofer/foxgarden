@@ -81,3 +81,38 @@ fn undo_on_empty_history_is_none() {
     assert_eq!(h.undo(snap("x", 1)), None);
     assert_eq!(h.redo(snap("x", 1)), None);
 }
+
+/// Every state comes back both ways, whatever the edits between them were:
+/// only what differs from the next one is kept.
+#[test]
+fn every_state_comes_back_however_the_text_changed() {
+    let states = ["", "ação", "aço", "aço\naço", "x", "ação e ação", "ação ação", "", "fim"];
+    let mut history = History::default();
+    for state in &states[..states.len() - 1] {
+        history.checkpoint(snap(state, state.chars().count()), EditKind::Other);
+    }
+    let mut current = snap("fim", 3);
+    for state in states[..states.len() - 1].iter().rev() {
+        current = history.undo(current).unwrap();
+        assert_eq!(current, snap(state, state.chars().count()));
+    }
+    assert_eq!(history.undo(current.clone()), None);
+    for state in &states[1..] {
+        current = history.redo(current).unwrap();
+        assert_eq!(current.text, *state);
+    }
+    assert_eq!(history.redo(current), None);
+}
+
+#[test]
+fn a_step_in_a_long_file_keeps_only_what_it_changed() {
+    let mut history = History::default();
+    let mut text = "line of code\n".repeat(10_000);
+    for _ in 0..600 {
+        history.checkpoint(snap(&text, 0), EditKind::Other);
+        text.insert(5, 'x');
+    }
+    assert_eq!(history.past.len(), 500, "no more than the limit are kept");
+    let kept: usize = history.past.below.iter().map(|below| below.text.len()).sum();
+    assert!(kept < 1_000, "{kept} bytes kept besides the newest text");
+}

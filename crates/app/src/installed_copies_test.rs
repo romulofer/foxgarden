@@ -41,3 +41,20 @@ fn an_install_replaces_the_copy_there_and_leaves_no_staging_folder() {
     assert!(!dir.path().join("tool-1/old").exists());
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 }
+
+#[test]
+fn the_old_copy_stays_where_the_new_one_cannot_be_put_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("tool-1.0")).unwrap();
+    std::fs::write(dir.path().join("tool-1.0/tool"), "old").unwrap();
+    let staging = Staging::new(dir.path(), "tool").unwrap();
+    assert!(staging.place("missing", dir.path(), "tool-1.0").is_err());
+    assert_eq!(std::fs::read_to_string(dir.path().join("tool-1.0/tool")).unwrap(), "old");
+
+    std::fs::create_dir(staging.path.join("new")).unwrap();
+    std::fs::write(staging.path.join("new/tool"), "new").unwrap();
+    staging.place("new", dir.path(), "tool-1.0").unwrap();
+    drop(staging);
+    assert_eq!(std::fs::read_to_string(dir.path().join("tool-1.0/tool")).unwrap(), "new");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing of the old copy is left");
+}

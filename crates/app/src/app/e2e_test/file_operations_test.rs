@@ -290,3 +290,39 @@ fn new_file_and_rename_rows_keep_the_tree_panel_width() {
     app.click(t().common.rename);
     assert_eq!(app.app().side_panel_width, width, "so does the rename field");
 }
+
+#[test]
+fn what_the_trash_does_not_take_is_deleted_only_after_another_question() {
+    let mut app = E2e::launch(&[("untrashable.txt", "text")]);
+    let ask = |app: &mut E2e| {
+        app.click_tree_secondary("untrashable.txt");
+        app.click(t().common.delete);
+        app.click(t().common.delete);
+        assert!(app.shows_containing("no trash"), "it says why");
+        assert!(app.path("untrashable.txt").exists());
+    };
+
+    ask(&mut app);
+    app.click(t().common.cancel);
+    assert!(app.path("untrashable.txt").exists());
+
+    ask(&mut app);
+    app.click(t().common.delete);
+    assert!(!app.path("untrashable.txt").exists());
+    assert!(!app.shows(&E2e::row("untrashable.txt")));
+}
+
+#[test]
+fn a_new_folder_is_made_beside_a_file() {
+    let mut app = E2e::launch(&[("src/Main.java", MAIN_JAVA)]);
+    app.click_tree_secondary("Main.java");
+    app.click(t().side_panel.new_folder);
+    assert!(app.shows(&msg::new_folder_in("src")));
+
+    app.type_text("model/dto");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+
+    assert!(app.path("src/model/dto").is_dir());
+    assert!(app.shows_containing("model"));
+    assert!(app.open_tab_names().is_empty(), "a folder is not opened");
+}

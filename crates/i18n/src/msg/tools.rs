@@ -277,3 +277,47 @@ msg! {
         en: "{count} more",
     }
 }
+
+msg! {
+    /// In a terminal's tab, once its shell is gone.
+    shell_ended(code: u32) {
+        pt: "O shell terminou (código {code}). Feche esta aba ou abra outra.",
+        en: "The shell has ended (exit code {code}). Close this tab or open another.",
+    }
+}
+
+msg! {
+    /// Which release a project's build file asks for, and where it says so.
+    release_declared(release: &str, file: &str, setting: &str) {
+        pt: "{release}, de {file} ({setting})",
+        en: "{release}, from {file} ({setting})",
+    }
+}
+
+msg! {
+    installing_checks(name: &str) {
+        pt: "Verificando os pré-requisitos de {name}…",
+        en: "Checking what {name} needs…",
+    }
+}
+
+msg! {
+    downloading(what: &str) {
+        pt: "Baixando {what}…",
+        en: "Downloading {what}…",
+    }
+}
+
+msg! {
+    extracting(what: &str) {
+        pt: "Extraindo {what}…",
+        en: "Extracting {what}…",
+    }
+}
+
+msg! {
+    starting_install(name: &str) {
+        pt: "Iniciando a instalação de {name}…",
+        en: "Starting to install {name}…",
+    }
+}

@@ -169,11 +169,7 @@ fn install_sync(analyzer_id: String, display_name: String, install: AnalyzerInst
 /// only the one `tag_name` field is read, via `serde_json::Value` rather
 /// than a full typed response struct this code has no other use for.
 fn check_latest_sync(latest: LatestRelease) -> LatestVersionResult {
-    let mut response = ureq::get(&latest.api_url)
-        .header("User-Agent", "foxgarden")
-        .call()
-        .map_err(|e| format!("update check failed: {e}"))?;
-    let body = response.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    let body = crate::pinned_download::fetch_version_page(&latest.api_url)?;
     let json: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
     let tag = json
         .get("tag_name")

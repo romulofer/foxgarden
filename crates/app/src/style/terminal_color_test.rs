@@ -21,9 +21,10 @@ fn indexed_fg_resolves_through_this_themes_own_palette_not_raw_ansi() {
 }
 
 #[test]
-fn bold_promotes_normal_idx_to_its_bright_counterpart() {
-    assert_eq!(terminal_fg(vt100::Color::Idx(1), true, true), DARK_ANSI[9]);
-    assert_eq!(terminal_fg(vt100::Color::Idx(1), true, false), LIGHT_ANSI[9]);
+fn bold_promotes_normal_idx_to_its_bright_counterpart_where_that_is_a_color() {
+    assert_eq!(terminal_fg(vt100::Color::Idx(2), true, true), DARK_ANSI[10]);
+    // Solarized's is a grey.
+    assert_eq!(terminal_fg(vt100::Color::Idx(2), true, false), LIGHT_ANSI[2]);
 }
 
 #[test]

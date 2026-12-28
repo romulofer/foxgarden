@@ -1,6 +1,8 @@
 
 use super::*;
 
+const ROW_HEIGHT: f32 = 18.0;
+
 fn node(name: &str, total: u64, children: Vec<FlameNode>) -> FlameNode {
     FlameNode {
         name: name.to_string(),
@@ -16,7 +18,7 @@ fn area() -> Rect {
 #[test]
 fn layout_gives_the_focus_node_full_width_at_the_top() {
     let root = node("all", 10, vec![node("a", 6, vec![]), node("b", 4, vec![])]);
-    let frames = layout_frames(&root, &[], area());
+    let frames = layout_frames(&root, &[], area(), ROW_HEIGHT);
 
     let root_frame = &frames[0];
     assert_eq!(root_frame.name, "all");
@@ -27,7 +29,7 @@ fn layout_gives_the_focus_node_full_width_at_the_top() {
 #[test]
 fn children_widths_are_proportional_to_their_sample_counts() {
     let root = node("all", 10, vec![node("a", 6, vec![]), node("b", 4, vec![])]);
-    let frames = layout_frames(&root, &[], area());
+    let frames = layout_frames(&root, &[], area(), ROW_HEIGHT);
 
     let a = frames.iter().find(|f| f.name == "a").unwrap();
     let b = frames.iter().find(|f| f.name == "b").unwrap();
@@ -42,7 +44,7 @@ fn children_widths_are_proportional_to_their_sample_counts() {
 #[test]
 fn a_click_target_path_addresses_the_whole_tree() {
     let root = node("all", 10, vec![node("a", 10, vec![node("c", 10, vec![])])]);
-    let frames = layout_frames(&root, &[], area());
+    let frames = layout_frames(&root, &[], area(), ROW_HEIGHT);
     let c = frames.iter().find(|f| f.name == "c").unwrap();
     assert_eq!(c.path, vec![0, 0], "path is the child-index route from the root");
 }
@@ -52,7 +54,7 @@ fn layout_prepends_the_focus_path_to_every_frame() {
     // Zoomed into node `a` (index 0): its subtree's paths must still be
     // rooted at the real tree, so a further click resolves correctly.
     let a = node("a", 10, vec![node("c", 10, vec![])]);
-    let frames = layout_frames(&a, &[0], area());
+    let frames = layout_frames(&a, &[0], area(), ROW_HEIGHT);
     assert_eq!(frames[0].path, vec![0], "the focus node keeps its own path");
     let c = frames.iter().find(|f| f.name == "c").unwrap();
     assert_eq!(c.path, vec![0, 0]);
@@ -62,7 +64,7 @@ fn layout_prepends_the_focus_path_to_every_frame() {
 fn tiny_frames_are_culled() {
     // A child that's 1/1000 of the width falls below MIN_FRAME_WIDTH.
     let root = node("all", 1000, vec![node("big", 999, vec![]), node("tiny", 1, vec![])]);
-    let frames = layout_frames(&root, &[], area());
+    let frames = layout_frames(&root, &[], area(), ROW_HEIGHT);
     assert!(frames.iter().any(|f| f.name == "big"));
     assert!(!frames.iter().any(|f| f.name == "tiny"), "sub-pixel frame dropped");
 }
@@ -100,8 +102,8 @@ fn frame_color_is_deterministic_per_name() {
 
 #[test]
 fn elide_keeps_short_names_and_truncates_long_ones() {
-    assert_eq!(elide("main", 200.0), "main");
-    let long = elide("com.example.very.long.ClassName.method", 40.0);
+    assert_eq!(elide("main", 200.0, 6.6), "main");
+    let long = elide("com.example.very.long.ClassName.method", 40.0, 6.6);
     assert!(long.starts_with('…'));
     assert!(long.chars().count() < "com.example.very.long.ClassName.method".chars().count());
 }
@@ -110,5 +112,5 @@ fn elide_keeps_short_names_and_truncates_long_ones() {
 /// them apart.
 #[test]
 fn elide_keeps_the_class_and_method_not_the_package() {
-    assert_eq!(elide("com/example/service/OrderService.placeOrder", 120.0), "…vice.placeOrder");
+    assert_eq!(elide("com/example/service/OrderService.placeOrder", 120.0, 6.6), "…vice.placeOrder");
 }

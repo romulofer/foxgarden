@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use fg_i18n::{msg, t};
 
-use super::file_operations::{delete_path, has_unsafe_path_component, is_invalid_paste_target, paste_into};
+use super::file_operations::{delete_path, has_unsafe_path_component, is_invalid_paste_target, move_to_trash, paste_into};
 use super::{ClipboardOp, SidePanelOutcome, SidePanelState};
 use crate::lsp_state::ServerRootChange;
 use crate::widgets::modal::show_modal;
@@ -13,6 +13,10 @@ use crate::widgets::modal::show_modal;
 pub(super) struct TreeActions {
     pub(super) open: Option<PathBuf>,
     pub(super) start_new_file: Option<PathBuf>,
+    pub(super) start_new_folder: Option<PathBuf>,
+    /// A folder to open the system's terminal in, or its file manager.
+    pub(super) open_terminal: Option<PathBuf>,
+    pub(super) show_folder: Option<PathBuf>,
     pub(super) start_rename: Option<PathBuf>,
     pub(super) cancel_rename: bool,
     pub(super) confirm_rename: Option<String>,
@@ -105,6 +109,19 @@ pub(super) fn apply_tree_actions(panel: &mut SidePanelState, actions: TreeAction
 
     if let Some(dir) = actions.start_new_file {
         panel.begin_new_file(dir);
+    }
+    if let Some(dir) = actions.start_new_folder {
+        panel.begin_new_folder(dir);
+    }
+    if let Some(dir) = actions.open_terminal
+        && let Err(err) = crate::terminal::open(&dir)
+    {
+        outcome.error = Some(msg::failed_to_open_terminal(&err.to_string()));
+    }
+    if let Some(dir) = actions.show_folder
+        && let Err(err) = crate::open_folder::open(&dir)
+    {
+        outcome.error = Some(msg::failed_to_show_folder(&err.to_string()));
     }
 
     if let Some(path) = actions.start_rename {
@@ -231,15 +248,11 @@ pub(super) fn show_delete_confirm(ui: &mut egui::Ui, panel: &mut SidePanelState,
         ui.label(message);
         ui.horizontal(|ui| {
             if ui.button(t().common.delete).clicked() {
-                let mut failures = Vec::new();
                 for path in paths {
-                    match delete_path(path) {
+                    match move_to_trash(path) {
                         Ok(()) => outcome.deleted.push(path.clone()),
-                        Err(err) => failures.push(format!("{}: {err}", path.display())),
+                        Err(err) => panel.not_trashed.push((path.clone(), err.to_string())),
                     }
-                }
-                if !failures.is_empty() {
-                    outcome.error = Some(msg::failed_to_delete(&failures.join("\n")));
                 }
                 panel.pending_delete = None;
             }
@@ -251,5 +264,38 @@ pub(super) fn show_delete_confirm(ui: &mut egui::Ui, panel: &mut SidePanelState,
     // Escape cancels, same as the "Cancel" button — nothing gets deleted.
     if let Some((_, true)) = modal_outcome {
         panel.pending_delete = None;
+    }
+}
+
+/// Asks whether to delete for good what the trash did not take.
+pub(super) fn show_delete_for_good(ui: &mut egui::Ui, panel: &mut SidePanelState, outcome: &mut SidePanelOutcome) {
+    if panel.not_trashed.is_empty() {
+        return;
+    }
+    let lines = |failures: &[(PathBuf, String)]| {
+        let lines: Vec<String> = failures.iter().map(|(path, err)| format!("{}: {err}", path.display())).collect();
+        lines.join("\n")
+    };
+    let answer = show_modal(ui, "delete_for_good", Some(()), |ui, ()| {
+        ui.label(msg::confirm_delete_for_good(&lines(&panel.not_trashed)));
+        ui.horizontal(|ui| (ui.button(t().common.delete).clicked(), ui.button(t().common.cancel).clicked())).inner
+    });
+    let Some(((is_confirmed, is_cancelled), escape_pressed)) = answer else { return };
+    if !(is_confirmed || is_cancelled || escape_pressed) {
+        return;
+    }
+    let not_trashed = std::mem::take(&mut panel.not_trashed);
+    if !is_confirmed {
+        return;
+    }
+    let mut failures = Vec::new();
+    for (path, _) in not_trashed {
+        match delete_path(&path) {
+            Ok(()) => outcome.deleted.push(path),
+            Err(err) => failures.push((path, err.to_string())),
+        }
+    }
+    if !failures.is_empty() {
+        outcome.error = Some(msg::failed_to_delete(&lines(&failures)));
     }
 }

@@ -55,7 +55,7 @@ type ScanResult = (
 /// What the extensions find in `path`, read from disk (the saved state, which
 /// is what this runs against), as editor diagnostics.
 fn extension_diagnostics(path: &Path, root: &Path) -> Vec<Diagnostic> {
-    let Ok(source) = std::fs::read_to_string(path) else {
+    let Ok(source) = fg_core::read_text(path) else {
         return Vec::new();
     };
     syntax::file_diagnostics(root, path, &source)

@@ -80,6 +80,12 @@ fn completion_item_from_lsp(item: lsp_types::CompletionItem) -> (CompletionItem,
             | lsp_types::CompletionItemKind::ENUM_MEMBER,
         ) => CompletionKind::Field,
         Some(lsp_types::CompletionItemKind::KEYWORD) => CompletionKind::Keyword,
+        Some(
+            lsp_types::CompletionItemKind::CLASS
+            | lsp_types::CompletionItemKind::INTERFACE
+            | lsp_types::CompletionItemKind::ENUM
+            | lsp_types::CompletionItemKind::STRUCT,
+        ) => CompletionKind::Type,
         _ => CompletionKind::Word,
     };
     let insertion = (kind != CompletionKind::Method).then(|| ServerInsertion::from_item(&item)).flatten();

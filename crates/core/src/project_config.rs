@@ -177,9 +177,8 @@ fn project_config_path(project_root: &Path) -> PathBuf {
 /// `#[serde(default)]` means a missing field fills in from
 /// `ProjectConfig::default()` rather than failing the whole parse.
 /// Malformed JSON (or no file at all, via `load_project_config`) yields the
-/// default config rather than an error — same "missing/corrupt persisted
-/// state is never fatal" discipline every other file like this in this
-/// codebase already follows.
+/// default config rather than an error; `save_project_config` then leaves the
+/// file alone.
 pub fn parse_project_config(input: &str) -> ProjectConfig {
     serde_json::from_str(input).unwrap_or_default()
 }
@@ -199,9 +198,16 @@ pub fn load_project_config(project_root: &Path) -> ProjectConfig {
 
 /// Inverse of `load_project_config`: writes `config` to `.foxgarden/
 /// project.json` under `project_root`, creating the `.foxgarden` directory
-/// first if it doesn't exist yet.
+/// first if it doesn't exist yet. A file there that cannot be read as a config
+/// (a comma missing after an edit by hand) is an error, not written over: what
+/// it says was never loaded, so it would be lost.
 pub fn save_project_config(project_root: &Path, config: &ProjectConfig) -> std::io::Result<()> {
     let path = project_config_path(project_root);
+    if let Ok(text) = std::fs::read_to_string(&path)
+        && let Err(err) = serde_json::from_str::<ProjectConfig>(&text)
+    {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{}: {err}", path.display())));
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

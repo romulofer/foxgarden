@@ -40,6 +40,10 @@ pub struct ConfigPropertiesState {
     /// same reason as `extensions`. `None` inside means no tool claims that
     /// root, so there is no classpath to scan.
     build_tool: Option<(PathBuf, Option<BuildToolHandle>)>,
+    /// Whether the build tool is kept from running (`project_trust`), and
+    /// whether a scan wanted it.
+    is_held_back: bool,
+    was_held_back: bool,
     /// The other thing the project's libraries tell the editor.
     pub type_library: TypeLibraryState,
     /// What the project itself declares outside of any type.
@@ -89,7 +93,10 @@ impl ConfigPropertiesState {
         }
         match project_root {
             Some(root) if self.build_tool.as_ref().is_some_and(|(seen, _)| seen == root) => {}
-            Some(root) => self.build_tool = Some((root.to_path_buf(), languages.detect_build_tool(root))),
+            Some(root) => {
+                self.was_held_back = false;
+                self.build_tool = Some((root.to_path_buf(), languages.detect_build_tool(root)));
+            }
             None => self.build_tool = None,
         }
     }
@@ -112,6 +119,10 @@ impl ConfigPropertiesState {
         if self.scan_rx.is_some() {
             return;
         }
+        if self.is_held_back {
+            self.was_held_back = true;
+            return;
+        }
         self.properties.clear();
         let Some((_, build_tool)) = self.build_tool.as_ref().filter(|(seen, _)| seen == project_root) else {
             return;
@@ -127,6 +138,14 @@ impl ConfigPropertiesState {
             let _ = tx.send(scan_project(&extensions, &root, &build_tool));
         });
         self.scan_rx = Some(rx);
+    }
+
+    /// Keeps the build tool from running, or no longer. Says whether it was
+    /// wanted meanwhile.
+    pub fn hold_back(&mut self, is_held_back: bool) -> bool {
+        self.is_held_back = is_held_back;
+        self.was_held_back &= is_held_back;
+        self.type_library.hold_back(is_held_back) | self.was_held_back
     }
 
     /// Drains a completed scan's result, if any finished since the last

@@ -15,6 +15,13 @@ use super::widget::apply_edit;
 use crate::keymap::{self, Action};
 use crate::panels::command_palette::Command;
 
+/// What the system's clipboard holds, its lines ended the way a buffer's are.
+/// egui can only write to it.
+pub fn clipboard_text() -> Option<String> {
+    let text = arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_text()).ok()?;
+    (!text.is_empty()).then(|| fg_core::with_lf(text))
+}
+
 /// Attaches the context menu to `response` (the editor widget's own
 /// response) and handles every item's click. `text`/`manual_caret` are the
 /// same locals `widget::show` threads through every other edit path, so an
@@ -54,10 +61,7 @@ pub(super) fn show_context_menu(
     // `context_menu` checks internally to decide whether to open the popup
     // in the first place, so it's true on exactly that one frame.
     if response.secondary_clicked() {
-        *cached_clipboard_text = arboard::Clipboard::new()
-            .and_then(|mut cb| cb.get_text())
-            .ok()
-            .filter(|s| !s.is_empty());
+        *cached_clipboard_text = clipboard_text();
     }
 
     response.context_menu(|ui| {

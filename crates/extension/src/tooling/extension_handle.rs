@@ -305,6 +305,10 @@ impl ExtensionHandle {
         self.extension.name_site(language_id, tree, source, byte)
     }
 
+    pub fn import_site(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str, byte: usize) -> Option<crate::ImportSite> {
+        self.extension.import_site(language_id, tree, source, byte)
+    }
+
     pub fn described_function(&self, language_id: &str, described: &str) -> Option<TypeMember> {
         self.extension.described_function(language_id, described)
     }

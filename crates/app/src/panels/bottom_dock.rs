@@ -23,6 +23,8 @@
 
 use fg_i18n::t;
 
+use crate::style::fonts::{DEFAULT_FONT_SIZE, EditorFont, FONT_SIZE_RANGE};
+
 /// Which panel the dock is showing. `Terminal` is the default because it's
 /// the one with a keyboard shortcut of its own (`Ctrl+\``) and so the one a
 /// first-ever open is most likely to have meant.
@@ -81,16 +83,39 @@ impl BottomTab {
 /// kept separate — rather than a single `Option<BottomTab>` — so closing
 /// and reopening the dock lands back on the tab it was last showing instead
 /// of resetting to the default every time.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct BottomDock {
     open: bool,
     active: BottomTab,
+    /// What its tabs are written in, apart from the editor's own font
+    /// (Settings > Font…).
+    pub font: EditorFont,
+    pub font_size: f32,
+}
+
+impl Default for BottomDock {
+    fn default() -> Self {
+        Self::restored(false, BottomTab::default())
+    }
 }
 
 impl BottomDock {
     /// Rebuilds the dock from persisted settings (`app::restore_settings`).
     pub fn restored(open: bool, active: BottomTab) -> Self {
-        Self { open, active }
+        Self { open, active, font: EditorFont::default(), font_size: DEFAULT_FONT_SIZE }
+    }
+
+    /// The dock with the font a session kept, `size` brought within what may
+    /// be chosen.
+    pub fn with_font(self, font: EditorFont, size: f32) -> Self {
+        Self { font, font_size: size.clamp(*FONT_SIZE_RANGE.start(), *FONT_SIZE_RANGE.end()), ..self }
+    }
+
+    /// Whether the pointer is over the dock, and over nothing that lies on it.
+    pub fn is_pointed_at(self, ctx: &egui::Context) -> bool {
+        let Some(pointer) = ctx.pointer_hover_pos().filter(|_| self.open) else { return false };
+        egui::containers::panel::PanelState::load(ctx, id()).is_some_and(|state| state.outer_rect.contains(pointer))
+            && ctx.layer_id_at(pointer).is_none_or(|layer| layer.order == egui::Order::Background)
     }
 
     pub fn is_open(self) -> bool {
@@ -134,6 +159,42 @@ impl BottomDock {
     pub fn close(&mut self) {
         self.open = false;
     }
+}
+
+fn id() -> egui::Id {
+    egui::Id::new("bottom_dock")
+}
+
+/// The lowest the dock can be dragged: its strip and a few rows.
+const MIN_HEIGHT: f32 = 100.0;
+
+/// What stays of the editor above a dock dragged all the way up.
+const MIN_HEIGHT_ABOVE: f32 = 100.0;
+
+/// The dock's place along the bottom edge of `ui`, as high as it was dragged.
+pub fn panel(ui: &egui::Ui) -> egui::Panel {
+    let max_height = (ui.available_height() - MIN_HEIGHT_ABOVE).max(MIN_HEIGHT);
+    egui::Panel::bottom(id()).resizable(true).default_size(240.0).size_range(MIN_HEIGHT..=max_height)
+}
+
+/// Draws a tab's content below the strip, its monospace text in the dock's font:
+/// buttons and fields stay the interface's, as the strip is. It takes all of
+/// the room there and no more, whatever it holds: a panel is as high as its
+/// content, so a short log let go of the height the dock was dragged to.
+pub fn show_content<R>(ui: &mut egui::Ui, dock: BottomDock, add_content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let area = ui.available_rect_before_wrap();
+    let mut content = ui.new_child(egui::UiBuilder::new().max_rect(area));
+    let font = egui::FontId::new(dock.font_size, dock.font.family());
+    content.style_mut().text_styles.insert(egui::TextStyle::Monospace, font);
+    let answer = add_content(&mut content);
+    ui.advance_cursor_after_rect(area);
+    answer
+}
+
+/// How high each row of a list in the dock is: its text, or a small button of
+/// the interface's beside it.
+pub fn row_height(ui: &egui::Ui) -> f32 {
+    ui.text_style_height(&egui::TextStyle::Monospace).max(ui.text_style_height(&egui::TextStyle::Body))
 }
 
 /// Draws the strip itself at the top of the dock's panel and applies any

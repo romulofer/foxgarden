@@ -576,9 +576,9 @@ esac
         let project = Path::new("/p");
 
         assert_eq!(extension.runtime_classpath("make", project), Some(Err("no jar for lib".to_string())));
-        assert_eq!(extension.analysis_classpath("make", project), vec![PathBuf::from("/a.jar"), PathBuf::from("/b.jar")]);
+        assert_eq!(extension.analysis_classpath("make", project).entries, vec![PathBuf::from("/a.jar"), PathBuf::from("/b.jar")]);
         assert_eq!(extension.runtime_classpath("maven", project), None);
-        assert!(extension.analysis_classpath("maven", project).is_empty());
+        assert!(extension.analysis_classpath("maven", project).entries.is_empty());
     }
 
     #[test]

@@ -28,6 +28,8 @@ pub use persistent::PersistentProcess;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -35,6 +37,13 @@ use serde::de::DeserializeOwned;
 /// The version of the request envelope above. A reply the host cannot read
 /// is an error, never a guess.
 pub const PROTOCOL_VERSION: u32 = 1;
+
+/// How long a program may take to answer what the interface waits for: past
+/// that it hangs, and would freeze the editor.
+pub const QUICK: Duration = Duration::from_secs(5);
+
+/// The same for what is asked on a thread, such as an analyzer's run.
+pub const LONG: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessCommand {
@@ -86,34 +95,38 @@ impl ProcessCommand {
         }
     }
 
-    /// Asks `method`. Blocks until the program exits, so call it from a
-    /// background thread (every caller of an analyzer already is on one).
-    pub fn call<P: Serialize, R: DeserializeOwned>(&self, method: &str, params: &P) -> Result<R, String> {
+    /// Asks `method`. Blocks until the program exits, or is ended for not having
+    /// done so within `limit` ([`QUICK`], [`LONG`]).
+    pub fn call<P: Serialize, R: DeserializeOwned>(&self, method: &str, params: &P, limit: Duration) -> Result<R, String> {
+        let deadline = Instant::now() + limit;
         let request = request_line(method, params)?;
         let mut child = self.spawn(Stdio::piped)?;
 
         let mut stdin = child.stdin.take().expect("stdin was piped");
-        // Writing from a thread: a program that fills its stdout pipe before
-        // reading all of a large request would otherwise deadlock with us.
-        let writer = std::thread::spawn(move || {
+        // Each from a thread: a program that fills its stdout pipe before
+        // reading all of a large request would otherwise deadlock with us. None
+        // is waited for past the deadline: what the program started may hold
+        // its pipes open after it.
+        std::thread::spawn(move || {
             let _ = stdin.write_all(request.as_bytes());
         });
-        let mut stderr = child.stderr.take().expect("stderr was piped");
-        let stderr_reader = std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = stderr.read_to_string(&mut text);
-            text
-        });
-        let mut output = String::new();
-        child
-            .stdout
-            .take()
-            .expect("stdout was piped")
-            .read_to_string(&mut output)
-            .map_err(|e| format!("could not read the reply to {method}: {e}"))?;
-        let status = child.wait().map_err(|e| e.to_string())?;
-        let _ = writer.join();
-        let stderr = stderr_reader.join().unwrap_or_default();
+        let stderr = read_all(child.stderr.take().expect("stderr was piped"));
+        let stdout = read_all(child.stdout.take().expect("stdout was piped"));
+        let left = || deadline.saturating_duration_since(Instant::now());
+        let output = stdout.recv_timeout(left());
+        let status = loop {
+            match child.try_wait().map_err(|e| e.to_string())? {
+                Some(status) => break status,
+                None if left().is_zero() => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("{} did not answer {method} in time", self.program.display()));
+                }
+                None => std::thread::sleep(Duration::from_millis(2)),
+            }
+        };
+        let stderr = stderr.recv_timeout(left().min(Duration::from_secs(1))).unwrap_or_default();
+        let stderr = String::from_utf8_lossy(&stderr);
 
         if !status.success() {
             let detail = stderr.trim();
@@ -123,8 +136,20 @@ impl ProcessCommand {
                 format!("{} exited with {status}: {detail}", self.program.display())
             });
         }
-        read_reply(method, &output)
+        let output = output.map_err(|_| format!("{} did not answer {method} in time", self.program.display()))?;
+        read_reply(method, &String::from_utf8_lossy(&output))
     }
+}
+
+/// All that `pipe` gives, read on a thread.
+fn read_all(mut pipe: impl Read + Send + 'static) -> Receiver<Vec<u8>> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        let _ = tx.send(bytes);
+    });
+    rx
 }
 
 fn request_line<P: Serialize>(method: &str, params: &P) -> Result<String, String> {

@@ -24,6 +24,7 @@ use crate::style::indent::IndentSettings;
 
 use crate::debug_state::{DebugState, DebugStatus};
 use crate::lsp_state::LspState;
+use crate::panels::build_panel::BuildState;
 use crate::panels::git_diff::DiffState;
 use crate::panels::git_stage::GitStageState;
 use crate::panels::lsp_servers::LspServersState;
@@ -76,6 +77,11 @@ pub struct BackgroundWork {
     /// signal that this ambient line would just be redundant noise once the
     /// handshake itself is done.
     pub debug_starting: bool,
+    /// The build, the tests or the program started last, in the words of the
+    /// Run menu. A program may run for hours, and the bar must not ask for a
+    /// frame all that time.
+    pub running_task: Option<&'static str>,
+    pub running_program: bool,
 }
 
 impl BackgroundWork {
@@ -96,8 +102,9 @@ impl BackgroundWork {
         git_stage: &GitStageState,
         diff: &DiffState,
         debug: &DebugState,
+        build: &BuildState,
     ) -> Self {
-                let tools = &static_analysis.tool_manager;
+        let tools = &static_analysis.tool_manager;
         Self {
             starting_servers: lsp.starting_servers(),
             indexing_servers: lsp.indexing_servers(),
@@ -116,8 +123,22 @@ impl BackgroundWork {
                 || git_stage.expanded_running()
                 || git_stage.full_diff_running(),
             debug_starting: matches!(debug.status(), DebugStatus::Starting(_)),
+            running_task: running_task(build),
+            running_program: build.is_run_running() || build.is_docker_compose_running(),
         }
     }
+}
+
+fn running_task(build: &BuildState) -> Option<&'static str> {
+    let common = &t().common;
+    [
+        (build.is_build_running(), common.running_build),
+        (build.is_test_running(), common.running_tests),
+        (build.is_coverage_running(), common.running_coverage),
+        (build.is_docker_build_run_running(), common.running_docker_build),
+    ]
+    .into_iter()
+    .find_map(|(is_running, label)| is_running.then_some(label))
 }
 
 fn installing_servers(servers: &LspServersState) -> impl Iterator<Item = (String, Option<String>)> {
@@ -170,11 +191,14 @@ pub struct Activity {
     /// the job itself (`lsp_manager`'s install reports `"Cloning…"`,
     /// `"Building…"`), so unlike `label` it isn't translated.
     pub detail: Option<String>,
+    /// Whether it only ends when the user wants it to: a program. No spinner
+    /// turns for that one, each turn of which is a frame.
+    pub is_lasting: bool,
 }
 
 impl Activity {
     fn new(label: String) -> Self {
-        Self { label, detail: None }
+        Self { label, detail: None, is_lasting: false }
     }
 
     /// The single string the bar paints for this job — label plus whatever
@@ -195,6 +219,9 @@ impl Activity {
 /// second and change nothing the user is waiting on.
 pub fn activities(work: &BackgroundWork) -> Vec<Activity> {
     let mut activities = Vec::new();
+    if let Some(task) = work.running_task {
+        activities.push(Activity::new(task.to_string()));
+    }
     for name in &work.starting_servers {
         activities.push(Activity::new(msg::starting_language_server(name)));
     }
@@ -202,12 +229,14 @@ pub fn activities(work: &BackgroundWork) -> Vec<Activity> {
         activities.push(Activity {
             label: msg::indexing_language_server(name),
             detail: Some(message.clone()),
+            is_lasting: false,
         });
     }
     for (name, detail) in &work.installing {
         activities.push(Activity {
             label: msg::installing_named(name),
             detail: detail.clone(),
+            is_lasting: false,
         });
     }
     for name in &work.running_analyzers {
@@ -228,6 +257,9 @@ pub fn activities(work: &BackgroundWork) -> Vec<Activity> {
     if work.debug_starting {
         activities.push(Activity::new(t().common.running_debug.to_string()));
     }
+    if work.running_program {
+        activities.push(Activity { is_lasting: true, ..Activity::new(t().common.running_run.to_string()) });
+    }
     activities
 }
 
@@ -241,9 +273,10 @@ pub fn activities(work: &BackgroundWork) -> Vec<Activity> {
 /// what keeps `FoxGardenApp::ui`'s once-per-frame polling of these very
 /// jobs running while one is in flight: no user input arrives during a
 /// multi-minute install, and none is needed.
-/// Returns whether the file's error and warning counts were clicked.
-pub fn show(ui: &mut egui::Ui, activities: &[Activity], document: Option<&DocumentStatus>) -> bool {
-    let mut counts_clicked = false;
+/// `has_failed`: whether what was built or run last did, which is said while
+/// nothing else is.
+pub fn show(ui: &mut egui::Ui, activities: &[Activity], has_failed: bool, document: Option<&DocumentStatus>) -> Option<StatusClick> {
+    let mut clicked = None;
     ui.horizontal(|ui| match document {
         // The document's own facts sit on the right, where every editor
         // puts them, and are laid out first so the (variable-length)
@@ -255,30 +288,49 @@ pub fn show(ui: &mut egui::Ui, activities: &[Activity], document: Option<&Docume
         // and were clipped away whenever a file was open.
         Some(document) => {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                counts_clicked = show_document_status(ui, document);
+                if show_document_status(ui, document) {
+                    clicked = Some(StatusClick::Problems);
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    show_activities(ui, activities);
+                    clicked = show_activities(ui, activities, has_failed).or(clicked);
                 });
             });
         }
-        None => show_activities(ui, activities),
+        None => clicked = show_activities(ui, activities, has_failed),
     });
-    counts_clicked
+    clicked
 }
 
-fn show_activities(ui: &mut egui::Ui, activities: &[Activity]) {
+/// What was clicked in the bar, by what there is to see of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusClick {
+    Problems,
+    Build,
+}
+
+fn show_activities(ui: &mut egui::Ui, activities: &[Activity], has_failed: bool) -> Option<StatusClick> {
     let Some((first, rest)) = activities.split_first() else {
-        ui.weak(t().status_bar.ready);
-        return;
+        if !has_failed {
+            ui.weak(t().status_bar.ready);
+            return None;
+        }
+        let text = egui::RichText::new(format!("{} {}", icons::ERROR, t().status_bar.run_failed)).color(ui.visuals().error_fg_color);
+        let label = ui.add(egui::Label::new(text).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+        return label.on_hover_text(t().status_bar.run_failed_hint).clicked().then_some(StatusClick::Build);
     };
-    ui.add(egui::Spinner::new().size(SPINNER_SIZE));
+    if first.is_lasting {
+        ui.label(icons::RUN.to_string());
+    } else {
+        ui.add(egui::Spinner::new().size(SPINNER_SIZE));
+    }
     let response = ui.label(first.text());
     if rest.is_empty() {
-        return;
+        return None;
     }
     let response = response | ui.weak(format!("+{}", rest.len()));
     let all: Vec<String> = activities.iter().map(Activity::text).collect();
     response.on_hover_text(all.join("\n"));
+    None
 }
 
 /// What the bar reports about the file currently being edited. Everything

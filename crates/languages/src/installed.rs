@@ -28,14 +28,14 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use fg_extension::{
+use fg_extension::{FoundClasspath, 
     AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerRun, BuildProblem, BuildTask, BuildToolContribution, Capability, CommandSpec, CommentTokens, CompletionQuestion, OfferedCompletion, OfferedKind, ProblemSeverity,
     Contributions, Extension, ExtensionManifest, FileIcon, FilenamePattern, GrammarContribution, GrammarSource,
     InjectionContribution, LanguageContribution, LanguageServerContribution, NodeKinds, RunSpec, ScriptInterpreters, Snippet, TestCase, TestOutcome,
 };
 use serde::Deserialize;
 
-use crate::process::{PersistentProcess, ProcessCommand, inside};
+use crate::process::{LONG, QUICK, PersistentProcess, ProcessCommand, inside};
 
 /// The manifest file name inside an extension directory.
 pub const MANIFEST_FILE: &str = "extension.toml";
@@ -616,7 +616,7 @@ impl Extension for InstalledExtension {
             "project_root": run.project_root,
             "classes_dir": run.classes_dir,
         });
-        let findings: Vec<FindingReply> = process.call("run_analyzer", &params)?;
+        let findings: Vec<FindingReply> = process.call("run_analyzer", &params, LONG)?;
         Ok(findings.into_iter().map(FindingReply::into_finding).collect())
     }
 
@@ -656,21 +656,21 @@ impl Extension for InstalledExtension {
             BuildTask::Coverage => "coverage",
         };
         let params = serde_json::json!({ "tool": tool_id, "project_root": project_root, "task": task });
-        let reply: Option<CommandReply> = process.call("build_command", &params).ok().flatten();
+        let reply: Option<CommandReply> = process.call("build_command", &params, QUICK).ok().flatten();
         reply.map(|command| command.into_spec(project_root))
     }
 
     fn test_command(&self, tool_id: &str, project_root: &Path, filter: &str) -> Option<CommandSpec> {
         let process = self.process_for_tool(tool_id)?;
         let params = serde_json::json!({ "tool": tool_id, "project_root": project_root, "filter": filter });
-        let reply: Option<CommandReply> = process.call("test_command", &params).ok().flatten();
+        let reply: Option<CommandReply> = process.call("test_command", &params, QUICK).ok().flatten();
         reply.map(|command| command.into_spec(project_root))
     }
 
     fn task_command(&self, tool_id: &str, project_root: &Path, arguments: &[String]) -> Option<CommandSpec> {
         let process = self.process_for_tool(tool_id)?;
         let params = serde_json::json!({ "tool": tool_id, "project_root": project_root, "arguments": arguments });
-        let reply: Option<CommandReply> = process.call("task_command", &params).ok().flatten();
+        let reply: Option<CommandReply> = process.call("task_command", &params, QUICK).ok().flatten();
         reply.map(|command| command.into_spec(project_root))
     }
 
@@ -681,7 +681,7 @@ impl Extension for InstalledExtension {
             return Vec::new();
         };
         let params = serde_json::json!({ "tool": tool_id, "project_root": project_root });
-        let reply: Vec<TestCaseReply> = process.call("test_results", &params).ok().flatten().unwrap_or_default();
+        let reply: Vec<TestCaseReply> = process.call("test_results", &params, QUICK).ok().flatten().unwrap_or_default();
         reply.into_iter().filter_map(TestCaseReply::into_case).collect()
     }
 
@@ -691,7 +691,7 @@ impl Extension for InstalledExtension {
         };
         let since_ms = since.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
         let params = serde_json::json!({ "tool": tool_id, "dir": dir, "since_ms": since_ms });
-        let reply: Vec<TestCaseReply> = process.call("task_tests", &params).ok().flatten().unwrap_or_default();
+        let reply: Vec<TestCaseReply> = process.call("task_tests", &params, QUICK).ok().flatten().unwrap_or_default();
         reply.into_iter().filter_map(TestCaseReply::into_case).collect()
     }
 
@@ -699,21 +699,22 @@ impl Extension for InstalledExtension {
     fn runtime_classpath(&self, tool_id: &str, project_root: &Path) -> Option<Result<Vec<PathBuf>, String>> {
         let process = self.process_for_tool(tool_id)?;
         let params = serde_json::json!({ "tool": tool_id, "project_root": project_root });
-        match process.call::<_, Option<Vec<PathBuf>>>("runtime_classpath", &params) {
+        match process.call::<_, Option<Vec<PathBuf>>>("runtime_classpath", &params, LONG) {
             Ok(Some(paths)) => Some(Ok(paths)),
             Ok(None) => None,
             Err(message) => Some(Err(message)),
         }
     }
 
-    /// Tolerant, like a background scan: a failure is silence, never an error
-    /// that could fail a user-initiated run.
-    fn analysis_classpath(&self, tool_id: &str, project_root: &Path) -> Vec<PathBuf> {
+    fn analysis_classpath(&self, tool_id: &str, project_root: &Path) -> FoundClasspath {
         let Some(process) = self.process_for_tool(tool_id) else {
-            return Vec::new();
+            return FoundClasspath::default();
         };
         let params = serde_json::json!({ "tool": tool_id, "project_root": project_root });
-        process.call::<_, Option<Vec<PathBuf>>>("analysis_classpath", &params).ok().flatten().unwrap_or_default()
+        match process.call::<_, Option<Vec<PathBuf>>>("analysis_classpath", &params, LONG) {
+            Ok(entries) => FoundClasspath { entries: entries.unwrap_or_default(), problem: None },
+            Err(problem) => FoundClasspath { entries: Vec::new(), problem: Some(problem) },
+        }
     }
 
     /// Relative paths are taken from the project root; one that leaves it is
@@ -721,7 +722,7 @@ impl Extension for InstalledExtension {
     fn classes_dir(&self, tool_id: &str, project_root: &Path) -> Option<PathBuf> {
         let process = self.process_for_tool(tool_id)?;
         let params = serde_json::json!({ "tool": tool_id, "project_root": project_root });
-        let dir: PathBuf = process.call::<_, Option<PathBuf>>("classes_dir", &params).ok().flatten()?;
+        let dir: PathBuf = process.call::<_, Option<PathBuf>>("classes_dir", &params, QUICK).ok().flatten()?;
         let dir = if dir.is_absolute() { dir } else { project_root.join(dir) };
         dir.starts_with(project_root).then_some(dir).filter(|d| !d.components().any(|c| c == std::path::Component::ParentDir))
     }
@@ -741,7 +742,7 @@ impl Extension for InstalledExtension {
                 "working_dir": run.working_dir,
             },
         });
-        match process.call::<_, Option<CommandReply>>("run_command", &params) {
+        match process.call::<_, Option<CommandReply>>("run_command", &params, QUICK) {
             Ok(Some(command)) => Some(Ok(command.into_spec(project_root))),
             Ok(None) => None,
             Err(message) => Some(Err(message)),
@@ -763,7 +764,7 @@ impl Extension for InstalledExtension {
         });
         // A template is a convenience: an extension that fails or answers
         // nothing leaves the file empty, as no extension at all would.
-        process.call::<_, Option<String>>("new_file_template", &params).ok().flatten()
+        process.call::<_, Option<String>>("new_file_template", &params, QUICK).ok().flatten()
     }
 
     fn snippets(&self, language_id: &str) -> Vec<Snippet> {

@@ -46,6 +46,7 @@ mod text_area;
 mod text_offset;
 mod widget;
 
+pub use context_menu::clipboard_text;
 pub use auto_edit::CaseConversion;
 pub use breakpoint_dialog::show as breakpoint_dialog;
 pub(crate) use breakpoint_gutter::move_breakpoints;

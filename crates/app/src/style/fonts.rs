@@ -115,6 +115,10 @@ impl EditorFont {
     }
 }
 
+/// The code font's point size, and the bottom dock's, before any Settings >
+/// Font… adjustment.
+pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+
 /// Clamp range for the code font size, from Settings > Font… or Ctrl+mouse
 /// wheel: small enough to stay legible, large enough to stay useful on a
 /// hi-DPI display.

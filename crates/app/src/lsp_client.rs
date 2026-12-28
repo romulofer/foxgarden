@@ -172,8 +172,23 @@ pub(crate) fn read_message<R: BufRead>(reader: &mut R) -> std::io::Result<Option
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "missing Content-Length header"))?;
     let mut body = vec![0u8; content_length];
     reader.read_exact(&mut body)?;
-    let value = serde_json::from_slice(&body).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let mut value =
+        serde_json::from_slice(&body).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    if memchr::memmem::find(&body, br"\r\n").is_some() {
+        with_plain_line_breaks(&mut value);
+    }
     Ok(Some(value))
+}
+
+/// Has every text in `value` end its lines as the editor's do (`fg_core::LineEnding`):
+/// a server writes new code with the line breaks of the system or the project.
+fn with_plain_line_breaks(value: &mut Value) {
+    match value {
+        Value::String(text) => *text = fg_core::with_lf(std::mem::take(text)),
+        Value::Array(values) => values.iter_mut().for_each(with_plain_line_breaks),
+        Value::Object(fields) => fields.values_mut().for_each(with_plain_line_breaks),
+        _ => {}
+    }
 }
 
 /// Writes one `Content-Length`-framed JSON-RPC message — the write half of

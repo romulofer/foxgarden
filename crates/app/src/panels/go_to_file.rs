@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 use fg_core::{EditorState, FileKind, FileNode};
 
+use crate::widgets::pick_list::{self, Pick, Row};
+
 /// How many fuzzy-matched entries the popup offers — a project can easily
 /// have thousands of files, so this caps the *rendered* list to the
 /// best-scoring matches rather than showing every match found (unlike
@@ -130,54 +132,17 @@ pub fn show(ui: &egui::Ui, state: &EditorState, switcher: &mut GoToFileState) ->
     };
 
     let candidates = switcher.matches_for(&project.tree, &project.root).to_vec();
-    if !candidates.is_empty() {
-        switcher.selected = switcher.selected.min(candidates.len() - 1);
+    let row = |path: &PathBuf| {
+        let label = path.strip_prefix(&project.root).unwrap_or(path).to_string_lossy().into_owned();
+        Row { label, detail: String::new(), keys: String::new() }
+    };
+    let rows: Vec<Row> = candidates.iter().map(row).collect();
+    let pick = pick_list::show(ui, "go_to_file", t().palettes.go_to_file, &mut switcher.query, &mut switcher.selected, &rows)?;
+    switcher.open = false;
+    match pick {
+        Pick::Row(index) => candidates.into_iter().nth(index),
+        Pick::Closed => None,
     }
-
-    let ctx = ui.ctx().clone();
-    let mut chosen = None;
-    let mut escaped = false;
-
-    egui::Modal::new(egui::Id::new("go_to_file")).show(&ctx, |ui| {
-        ui.set_min_width(480.0);
-        ui.label(t().palettes.go_to_file);
-
-        let response = ui.text_edit_singleline(&mut switcher.query);
-        response.request_focus();
-
-        escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) && !candidates.is_empty() {
-            switcher.selected = (switcher.selected + 1).min(candidates.len() - 1);
-        }
-        if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
-            switcher.selected = switcher.selected.saturating_sub(1);
-        }
-        let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
-
-        ui.separator();
-        if candidates.is_empty() {
-            ui.weak(t().common.no_matches);
-        }
-        egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-            for (index, path) in candidates.iter().enumerate() {
-                let label = path
-                    .strip_prefix(&project.root)
-                    .unwrap_or(path)
-                    .to_string_lossy()
-                    .into_owned();
-                let is_selected = index == switcher.selected;
-                let response = ui.selectable_label(is_selected, label);
-                if response.clicked() || (is_selected && enter_pressed) {
-                    chosen = Some(path.clone());
-                }
-            }
-        });
-    });
-
-    if chosen.is_some() || escaped {
-        switcher.open = false;
-    }
-    chosen
 }
 
 #[cfg(test)]

@@ -4,11 +4,6 @@ use std::path::{Component, Path, PathBuf};
 
 use super::ClipboardOp;
 
-/// Creates `path` with `content`, creating any missing parent directories
-/// first. Lets "New File" accept a nested relative name like
-/// "controllers/UserController.java" and have it just work, rather than
-/// failing because "controllers/" doesn't exist yet — `fs::write` alone
-/// only ever creates the final file, never its parent directories.
 /// True if `input`, parsed as a path, contains a component that could walk
 /// the joined result outside its intended base directory — `..`, a root
 /// (`/foo`), or (Windows) a drive prefix (`C:\foo`). A bare `Component::
@@ -21,11 +16,29 @@ pub(super) fn has_unsafe_path_component(input: &str) -> bool {
         .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir))
 }
 
+/// Creates `path` with `content`, creating any missing parent directories
+/// first. Lets "New File" accept a nested relative name like
+/// "controllers/UserController.java" and have it just work, rather than
+/// failing because "controllers/" doesn't exist yet — `fs::write` alone
+/// only ever creates the final file, never its parent directories.
 pub(super) fn create_file_with_parents(path: &Path, content: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(path, content)
+}
+
+/// In tests nothing goes to the trash of whoever runs them: what is there is
+/// deleted, and a name with `untrashable` in it stands for what the trash does
+/// not take.
+pub(super) fn move_to_trash(path: &Path) -> std::io::Result<()> {
+    if !cfg!(test) {
+        return crate::trash::move_to_trash(path);
+    }
+    match path.to_string_lossy().contains("untrashable") {
+        true => Err(std::io::Error::other("no trash")),
+        false => delete_path(path),
+    }
 }
 
 /// Deletes `path` — a whole subtree via `remove_dir_all` if it's a
@@ -104,7 +117,8 @@ pub(super) fn paste_into(source: &Path, target_dir: &Path, op: ClipboardOp) -> s
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "source has no file name"))?;
     let dest = target_dir.join(name);
 
-    if dest.exists() {
+    // Not `exists`, which says no to a link that leads nowhere.
+    if dest.symlink_metadata().is_ok() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
             format!("{} already exists", dest.display()),

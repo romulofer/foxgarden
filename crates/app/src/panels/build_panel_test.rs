@@ -141,8 +141,8 @@ fn a_test_task_ends_with_the_summary_of_the_reports_it_left() {
     }
 
     let texts: Vec<&str> = state.rows.iter().map(|r| r.text.as_str()).collect();
-    assert!(texts.contains(&"Tests: 2 total, 1 passed, 1 failed, 0 errored, 0 skipped"), "{texts:?}");
-    let failed = state.rows.iter().find(|r| r.text == "FAILED  app.GreeterTest.bad").expect("the failing test is listed");
+    assert!(texts.contains(&fg_i18n::msg::tests_summary(2, 1, 1, 0, 0).as_str()), "{texts:?}");
+    let failed = state.rows.iter().find(|r| r.text == fg_i18n::msg::failed_test("app.GreeterTest.bad")).expect("the failing test is listed");
     let problem = failed.problem.as_ref().expect("and can be jumped to");
     assert_eq!((problem.path.as_path(), problem.line), (source.as_path(), 7));
     assert_eq!(state.last_success, Some(false));
@@ -444,8 +444,8 @@ fn a_python_test_runs_pytest_on_its_node_id_and_ends_with_the_summary_of_its_rep
 
     let texts: Vec<&str> = state.rows.iter().map(|r| r.text.as_str()).collect();
     assert!(texts.iter().any(|t| t.starts_with("interpreter ran -m pytest /p/test_calc.py::TestCalc::test_adds --junitxml=")), "{texts:?}");
-    assert!(texts.contains(&"Tests: 2 total, 1 passed, 1 failed, 0 errored, 0 skipped"), "{texts:?}");
-    let failed = state.rows.iter().find(|r| r.text == "FAILED  test_calc.TestCalc.test_bad").expect("the failing test is listed");
+    assert!(texts.contains(&fg_i18n::msg::tests_summary(2, 1, 1, 0, 0).as_str()), "{texts:?}");
+    let failed = state.rows.iter().find(|r| r.text == fg_i18n::msg::failed_test("test_calc.TestCalc.test_bad")).expect("the failing test is listed");
     let problem = failed.problem.as_ref().expect("and can be jumped to");
     assert_eq!((problem.path.as_path(), problem.line), (source.as_path(), 7));
     assert_eq!(state.last_success, Some(true));
@@ -487,8 +487,8 @@ fn a_javascript_test_ends_with_the_summary_of_the_report_its_runner_wrote() {
 
     let texts: Vec<&str> = state.rows.iter().map(|r| r.text.as_str()).collect();
     assert!(texts.iter().any(|t| t.starts_with("runner ran run /p/calc.test.js -t Calc adds --reporter=default --reporter=junit --outputFile.junit=")), "{texts:?}");
-    assert!(texts.contains(&"Tests: 2 total, 1 passed, 1 failed, 0 errored, 0 skipped"), "{texts:?}");
-    let failed = state.rows.iter().find(|r| r.text == "FAILED  calc.test.js.Calc > bad").expect("the failing test is listed");
+    assert!(texts.contains(&fg_i18n::msg::tests_summary(2, 1, 1, 0, 0).as_str()), "{texts:?}");
+    let failed = state.rows.iter().find(|r| r.text == fg_i18n::msg::failed_test("calc.test.js.Calc > bad")).expect("the failing test is listed");
     let problem = failed.problem.as_ref().expect("and can be jumped to");
     assert_eq!((problem.path.as_path(), problem.line), (source.as_path(), 7));
 }
@@ -627,7 +627,7 @@ exit 1
     let state = &mut harness.state_mut().0;
     state.start_config(&root, &tool, RunConfig::of_tests("", "a.CalcTest#adds"), None).unwrap();
     finish(state);
-    assert!(state.output().contains("Tests: 1 total, 0 passed, 1 failed"), "{}", state.output());
+    assert!(state.output().contains(&fg_i18n::msg::tests_summary(1, 0, 1, 0, 0)), "{}", state.output());
 
     std::fs::write(root.join("broken"), "").unwrap();
     state.start_config(&root, &tool, RunConfig::of_tests("", ""), None).unwrap();
@@ -663,7 +663,7 @@ exit 1
         state.poll();
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(state.output().contains("FAILED  adds"), "{}", state.output());
+    assert!(state.output().contains(&fg_i18n::msg::failed_test("adds")), "{}", state.output());
     let (filter, count) = state.failed_tests.clone().unwrap();
     assert_eq!(count, 1);
     assert!(filter.starts_with(&format!("{}\n", test.display())), "{filter}");
@@ -759,8 +759,8 @@ exit 1
     };
 
     let state = run("verify");
-    assert!(state.output().contains("Tests: 3 total, 2 passed, 1 failed"), "{}", state.output());
-    let failed = state.rows.iter().find(|row| row.text == "FAILED  a.CalcIT.adds").and_then(|row| row.problem.as_ref());
+    assert!(state.output().contains(&fg_i18n::msg::tests_summary(3, 2, 1, 0, 0)), "{}", state.output());
+    let failed = state.rows.iter().find(|row| row.text == fg_i18n::msg::failed_test("a.CalcIT.adds")).and_then(|row| row.problem.as_ref());
     assert_eq!(failed.map(|problem| (problem.path.as_path(), problem.line)), Some((source.as_path(), 7)));
     assert_eq!(state.failed_tests, None, "a test run has no integration tests to run again");
 
@@ -829,4 +829,45 @@ fn a_run_asks_for_a_frame_when_something_happens() {
     wait_for(2);
     state.poll();
     assert!(!state.running());
+}
+
+/// A console that is not UTF-8 (`Opção` in Latin-1) still shows, and what comes
+/// after it too.
+#[cfg(unix)]
+#[test]
+fn output_that_is_not_utf_8_is_shown() {
+    let mut state = BuildState::default();
+    state.spawn_process(sh(r"printf 'Op\347\343o\r\nnext\n'")).unwrap();
+    run_to_the_end(&mut state);
+    let texts: Vec<&str> = state.rows.iter().map(|row| row.text.as_str()).collect();
+    assert_eq!(texts, ["Opção", "next"]);
+}
+
+/// What the status bar says of the last run: not of one the user ended.
+#[cfg(unix)]
+#[test]
+fn a_run_that_was_stopped_has_not_failed() {
+    let mut state = BuildState::default();
+    assert!(!state.has_failed());
+
+    state.spawn_process(sh("exit 3")).unwrap();
+    run_to_the_end(&mut state);
+    assert!(state.has_failed());
+
+    state.reset();
+    assert!(!state.has_failed(), "something else is started");
+    state.spawn_process(sh("exec sleep 60")).unwrap();
+    state.stop();
+    run_to_the_end(&mut state);
+    assert!(!state.has_failed());
+}
+
+#[cfg(unix)]
+fn run_to_the_end(state: &mut BuildState) {
+    let started = std::time::Instant::now();
+    while state.running() {
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "it never ends");
+        state.poll();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }

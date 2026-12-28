@@ -301,3 +301,59 @@ msg! {
         en: "Rerun Failed Tests ({count})",
     }
 }
+
+msg! {
+    tests_summary(total: usize, passed: usize, failed: usize, errored: usize, skipped: usize) {
+        pt: "Testes: {total} no total, {passed} com sucesso, {failed} com falha, {errored} com erro, {skipped} ignorados",
+        en: "Tests: {total} total, {passed} passed, {failed} failed, {errored} errored, {skipped} skipped",
+    }
+}
+
+msg! {
+    failed_test(name: &str) {
+        pt: "FALHOU  {name}",
+        en: "FAILED  {name}",
+    }
+}
+
+msg! {
+    coverage_summary(files: usize) {
+        pt: "Cobertura: {files} arquivo(s) com dados",
+        en: "Coverage: {files} source file(s) with data",
+    }
+}
+
+msg! {
+    coverage_not_read(err: &str) {
+        pt: "O relatório de cobertura não pôde ser lido: {err}",
+        en: "The coverage report could not be read: {err}",
+    }
+}
+
+msg! {
+    no_coverage_from(tool: &str) {
+        pt: "{tool} não informa cobertura",
+        en: "{tool} reports no coverage data",
+    }
+}
+
+msg! {
+    container_not_run(err: &str) {
+        pt: "Falha ao executar o contêiner: {err}",
+        en: "Failed to run the container: {err}",
+    }
+}
+
+msg! {
+    program_not_launched(err: &str) {
+        pt: "Falha ao iniciar: {err}",
+        en: "Failed to launch: {err}",
+    }
+}
+
+msg! {
+    classpath_not_resolved(err: &str) {
+        pt: "Falha ao resolver o classpath: {err}",
+        en: "Failed to resolve the run classpath: {err}",
+    }
+}

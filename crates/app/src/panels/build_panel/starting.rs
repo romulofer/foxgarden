@@ -348,15 +348,26 @@ where
     R: Read + Send + 'static,
 {
     std::thread::spawn(move || {
-        for line in BufReader::new(reader).lines() {
-            match line {
-                Ok(text) => {
-                    if tx.send(BuildEvent::Line(text)).is_err() {
-                        break;
-                    }
-                }
-                Err(_) => break,
+        let mut reader = BufReader::new(reader);
+        let mut line = Vec::new();
+        // By bytes: a program may write in another encoding (`javac` in that of
+        // Windows), and one such letter is not to end its output.
+        while reader.read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+            if tx.send(BuildEvent::Line(text_of_line(&line))).is_err() {
+                break;
             }
+            line.clear();
         }
     })
+}
+
+/// `line` without its line break. What is not UTF-8 is read as Latin-1, the
+/// likeliest of the others.
+fn text_of_line(line: &[u8]) -> String {
+    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
+    match std::str::from_utf8(line) {
+        Ok(text) => text.to_string(),
+        Err(_) => line.iter().map(|byte| char::from(*byte)).collect(),
+    }
 }

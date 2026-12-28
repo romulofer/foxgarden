@@ -369,7 +369,7 @@ fn by_reading_files(state: &EditorState) -> Vec<EntryPoint> {
                 continue;
             };
             read += 1;
-            let Ok(source) = std::fs::read_to_string(&path) else {
+            let Ok(source) = fg_core::read_text(&path) else {
                 continue;
             };
             if !source.contains("main") {

@@ -35,7 +35,7 @@ fn format_document_is_one_undo_step_and_keeps_the_caret_on_its_code() {
     app.click_tree("app.js");
     let at = |text: &str| text.find("1;").unwrap();
     app.select_in_active_tab(at(SOURCE), 0);
-    app.menu(t().menu.tools, t().menu.format_document);
+    app.menu(t().menu.edit, t().menu.format_document);
     wait_for_text(&mut app, FORMATTED);
     assert_eq!(app.active_selection(), at(FORMATTED)..at(FORMATTED));
     assert_eq!(app.on_disk("app.js"), SOURCE, "left for the user to save");
@@ -65,7 +65,7 @@ fn format_selection_leaves_the_other_lines_alone() {
 
     // The caret's line where nothing is selected.
     app.select_in_active_tab(second, 0);
-    app.menu(t().menu.tools, t().menu.format_selection);
+    app.menu(t().menu.edit, t().menu.format_selection);
     wait_for_text(&mut app, &expected);
 }
 
@@ -88,6 +88,6 @@ fn format_on_save_formats_what_ctrl_s_saved() {
 fn a_file_nothing_formats_says_so() {
     let mut app = E2e::launch(&[("notes.txt", "a")]);
     app.click_tree("notes.txt");
-    app.menu(t().menu.tools, t().menu.format_document);
+    app.menu(t().menu.edit, t().menu.format_document);
     assert!(app.wait_for_containing(&fg_i18n::msg::no_formatter("notes.txt")));
 }

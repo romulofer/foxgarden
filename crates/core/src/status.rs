@@ -39,17 +39,18 @@ impl StatusEntry {
 
 #[derive(Debug)]
 pub enum GitStatusError {
-    /// `git` itself couldn't be launched. Anything else (not a git
-    /// repository, no changes) degrades to an empty `Vec` the same way
-    /// `git_diff_hunks`/`git_blame` already do — this panel simply has
-    /// nothing to show, not an error to surface, in either case.
+    /// `git` itself couldn't be launched.
     Spawn(std::io::Error),
+    /// What it says is wrong: not a repository, a broken index. Nothing
+    /// changed is not what the panel is to tell then.
+    Failed(String),
 }
 
 impl std::fmt::Display for GitStatusError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             GitStatusError::Spawn(e) => write!(f, "failed to run git: {e}"),
+            GitStatusError::Failed(stderr) => write!(f, "{stderr}"),
         }
     }
 }
@@ -79,6 +80,9 @@ pub fn git_status(root: &Path) -> Result<Vec<StatusEntry>, GitStatusError> {
         .current_dir(root)
         .output()
         .map_err(GitStatusError::Spawn)?;
+    if !output.status.success() {
+        return Err(GitStatusError::Failed(String::from_utf8_lossy(&output.stderr).trim().to_string()));
+    }
     let mut entries = parse_porcelain_status(&String::from_utf8_lossy(&output.stdout));
     if !prefix.is_empty() {
         for entry in &mut entries {
@@ -293,6 +297,9 @@ pub fn git_apply_cached(root: &Path, patch: &str, reverse: bool) -> Result<(), G
 pub fn git_push(root: &Path) -> Result<(), GitCommandError> {
     let output = Command::new("git")
         .arg("push")
+        // Where the editor was started from a terminal, git would ask that one
+        // for a password, and nobody would see it wait.
+        .env("GIT_TERMINAL_PROMPT", "0")
         .current_dir(root)
         .output()
         .map_err(GitCommandError::Spawn)?;

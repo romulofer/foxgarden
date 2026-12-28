@@ -58,7 +58,7 @@ impl StandIns {
         found.folder = Some(folder.clone());
         let mut read = Vec::new();
         for (path, language) in files {
-            let Ok(source) = std::fs::read_to_string(&path) else { continue };
+            let Ok(source) = fg_core::read_text(&path) else { continue };
             let names = syntax::debug_source_names(&path, &source, language);
             read.push((path, language, source, names));
         }
@@ -119,7 +119,7 @@ impl StandIns {
     /// in: `path` itself when it is not one of the files.
     pub fn to_send(&self, path: &Path) -> PathBuf {
         let Some(source) = self.sources.get(path) else { return path.to_path_buf() };
-        let text = std::fs::read_to_string(path).ok();
+        let text = fg_core::read_text(path).ok();
         let text = text.and_then(|text| syntax::debug_stand_in(path, &text, source.language));
         if let Err(error) = std::fs::write(&source.stand_in, text.unwrap_or_default()) {
             eprintln!("no breakpoints in {}: {error}", path.display());

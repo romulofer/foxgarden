@@ -69,14 +69,85 @@ fn edits_by_file_prefers_document_changes_over_changes() {
     assert_eq!(result[0].1.len(), 1);
 }
 
+fn document_edit(path: &Path, edits: Vec<lsp_types::TextEdit>) -> lsp_types::TextDocumentEdit {
+    let uri = crate::lsp_state::file_uri(path).unwrap();
+    lsp_types::TextDocumentEdit {
+        text_document: lsp_types::OptionalVersionedTextDocumentIdentifier { uri, version: None },
+        edits: edits.into_iter().map(lsp_types::OneOf::Left).collect(),
+    }
+}
+
+fn changes(document_changes: lsp_types::DocumentChanges) -> lsp_types::WorkspaceEdit {
+    lsp_types::WorkspaceEdit { document_changes: Some(document_changes), ..Default::default() }
+}
+
+fn apply_to_closed_files(edit: lsp_types::WorkspaceEdit) -> Result<usize, String> {
+    apply(&egui::Context::default(), edit, &mut test_support::editor_state(), &mut [])
+}
+
 #[test]
-fn edits_by_file_skips_a_document_change_operation() {
-    let workspace_edit = lsp_types::WorkspaceEdit {
-        changes: None,
-        document_changes: Some(lsp_types::DocumentChanges::Operations(Vec::new())),
-        change_annotations: None,
-    };
-    assert!(edits_by_file(&workspace_edit).is_empty());
+fn text_edits_among_operations_are_applied_and_file_operations_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.txt");
+    std::fs::write(&path, "old").unwrap();
+    let text = lsp_types::DocumentChangeOperation::Edit(document_edit(&path, vec![edit(0, 0, 0, 3, "new")]));
+    let delete = lsp_types::DocumentChangeOperation::Op(lsp_types::ResourceOp::Delete(lsp_types::DeleteFile {
+        uri: crate::lsp_state::file_uri(&path).unwrap(),
+        options: None,
+    }));
+
+    let with_delete = changes(lsp_types::DocumentChanges::Operations(vec![text.clone(), delete]));
+    assert_eq!(apply_to_closed_files(with_delete), Err(t().errors.edit_moves_files.to_string()));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+
+    assert_eq!(apply_to_closed_files(changes(lsp_types::DocumentChanges::Operations(vec![text]))), Ok(1));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+}
+
+#[test]
+fn an_edit_that_does_not_fit_one_file_changes_none_and_names_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first, second) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+    std::fs::write(&first, "old").unwrap();
+    std::fs::write(&second, "old").unwrap();
+    let edits = vec![
+        document_edit(&first, vec![edit(0, 0, 0, 3, "new")]),
+        document_edit(&second, vec![edit(9, 0, 9, 3, "new")]),
+    ];
+    let err = apply_to_closed_files(changes(lsp_types::DocumentChanges::Edits(edits))).unwrap_err();
+    assert!(err.contains("b.txt"), "{err}");
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "old");
+}
+
+/// The folder of the second file takes no new file, which an atomic write needs.
+#[cfg(unix)]
+#[test]
+fn a_file_that_cannot_be_written_leaves_the_others_as_they_were() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let locked = dir.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    let (first, second) = (dir.path().join("a.txt"), locked.join("b.txt"));
+    std::fs::write(&first, "old").unwrap();
+    std::fs::write(&second, "old").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let edits = [&first, &second].map(|path| document_edit(path, vec![edit(0, 0, 0, 3, "new")]));
+    let result = apply_to_closed_files(changes(lsp_types::DocumentChanges::Edits(edits.to_vec())));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(result.unwrap_err().contains("b.txt"));
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), "old");
+}
+
+#[test]
+fn a_closed_file_keeps_its_line_endings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (windows, mixed) = (dir.path().join("a.txt"), dir.path().join("b.txt"));
+    std::fs::write(&windows, "one\r\ntwo\r\n").unwrap();
+    std::fs::write(&mixed, "one\r\ntwo\n").unwrap();
+    let edits = [&windows, &mixed].map(|path| document_edit(path, vec![edit(1, 0, 1, 0, "x\n")]));
+    assert_eq!(apply_to_closed_files(changes(lsp_types::DocumentChanges::Edits(edits.to_vec()))), Ok(2));
+    assert_eq!(std::fs::read_to_string(&windows).unwrap(), "one\r\nx\r\ntwo\r\n");
+    assert_eq!(std::fs::read_to_string(&mixed).unwrap(), "one\r\nx\ntwo\n");
 }
 
 /// Two inserts at one position appear in the order the server listed them.

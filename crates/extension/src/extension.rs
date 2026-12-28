@@ -8,11 +8,11 @@ use super::debugging::{DebugAttach, DebugTarget, ExceptionChoice, ServerCommand}
 use super::language_servers::{InstalledRuntime, ResolvedServerStart, ServerStartContext};
 use super::{Contributions, ExtensionManifest, LanguageId};
 use crate::emmet::Abbreviation;
-use crate::{AttributeQuotes, FileComponents, MarkupNames};
+use crate::{FoundClasspath, AttributeQuotes, FileComponents, MarkupNames};
 use crate::analyzers::{AnalyzerFinding, AnalyzerRun};
 use crate::capability::Capability;
 use crate::code_model::{
-    CallTarget, CodeGeneration, FreeMember, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda,
+    CallTarget, CodeGeneration, FreeMember, ImportSite, MemberStep, MemberView, NameSite, ReceiverType, TakenLambda,
     TypeDeclaration, TypeFields, TypeInUse, TypeMember,
 };
 use crate::debug_path::{DebugHeldField, DebugVariablePath};
@@ -278,12 +278,10 @@ pub trait Extension: Send + Sync {
 
     /// A tolerant classpath for metadata scanning — see
     /// [`BuildToolHandle::analysis_classpath`]. Defaults to nothing found
-    /// rather than to `runtime_classpath`, since "strict resolution, errors
-    /// surfaced" and "best effort, silence on failure" are genuinely
-    /// different jobs and quietly conflating them would make a background
-    /// scan able to fail a user-initiated Run.
-    fn analysis_classpath(&self, _tool_id: &str, _project_root: &Path) -> Vec<PathBuf> {
-        Vec::new()
+    /// rather than to `runtime_classpath`: a run needs all of it, a scan is
+    /// served by what there is.
+    fn analysis_classpath(&self, _tool_id: &str, _project_root: &Path) -> FoundClasspath {
+        FoundClasspath::default()
     }
 
     /// The diagnostic `line` of `tool_id`'s own build output names, if any.
@@ -769,6 +767,12 @@ pub trait Extension: Send + Sync {
     /// declare. `None` where it names nothing of theirs: in a comment or a
     /// string, after a `.`, or where it is the name of a new declaration.
     fn name_site(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Option<NameSite> {
+        None
+    }
+
+    /// The path of the `import` that `byte` is in, up to there. `None` anywhere
+    /// else. Asked on a keystroke.
+    fn import_site(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str, _byte: usize) -> Option<ImportSite> {
         None
     }
 

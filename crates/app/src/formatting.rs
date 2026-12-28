@@ -244,7 +244,7 @@ fn run(command: &CommandSpec, text: String, request: FormatRequest, time_limit: 
     if !text.trim().is_empty() && formatted.trim().is_empty() {
         return Err(first_problem(&stderr).unwrap_or_else(|| format!("{program}: {status}")));
     }
-    Ok(formatted)
+    Ok(fg_core::with_lf(formatted))
 }
 
 /// The first line of `errors` that says what is wrong, without the marks each

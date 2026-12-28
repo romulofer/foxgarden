@@ -74,6 +74,7 @@ pub(super) fn show_settings_menu(
         menu.accessibility_open = true;
         ui.close();
     }
+    ui.separator();
     ui.menu_button(t().menu.indentation, |ui| {
         if ui.radio(!indent_settings.use_tabs, t().menu.indent_spaces).clicked() {
             indent_settings.use_tabs = false;
@@ -175,6 +176,11 @@ pub(super) fn show_settings_menu(
             ui.close();
         }
     }
+    if ui.button(t().menu.live_templates).clicked() {
+        menu.live_templates_open = true;
+        ui.close();
+    }
+    ui.separator();
     if ui.button(t().menu.language_servers).clicked() {
         outcome.open_lsp_servers_settings_request = true;
         ui.close();

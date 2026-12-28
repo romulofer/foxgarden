@@ -15,6 +15,7 @@
 use fg_i18n::t;
 
 use crate::keymap;
+use crate::widgets::pick_list::{self, Pick, Row};
 
 /// One thing the palette can do. Executed by `FoxGardenApp`, which owns the
 /// state each action touches — the palette itself only chooses.
@@ -271,57 +272,16 @@ pub fn show(
         .into_iter()
         .filter(|(_, label, _)| matches(label, &state.query))
         .collect();
-    if !candidates.is_empty() {
-        state.selected = state.selected.min(candidates.len() - 1);
+    let rows: Vec<Row> = candidates
+        .iter()
+        .map(|(_, label, keys)| Row { label: label.clone(), detail: String::new(), keys: keys.clone() })
+        .collect();
+    let pick = pick_list::show(ui, "command_palette", t().palettes.run_a_command, &mut state.query, &mut state.selected, &rows)?;
+    state.open = false;
+    match pick {
+        Pick::Row(index) => Some(candidates[index].0),
+        Pick::Closed => None,
     }
-
-    let ctx = ui.ctx().clone();
-    let mut chosen = None;
-    let mut escaped = false;
-
-    egui::Modal::new(egui::Id::new("command_palette")).show(&ctx, |ui| {
-        ui.set_min_width(460.0);
-        ui.label(t().palettes.run_a_command);
-
-        let response = ui.text_edit_singleline(&mut state.query);
-        response.request_focus();
-
-        escaped = ui.input(|i| i.key_pressed(egui::Key::Escape));
-        if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) && !candidates.is_empty() {
-            state.selected = (state.selected + 1).min(candidates.len() - 1);
-        }
-        if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
-            state.selected = state.selected.saturating_sub(1);
-        }
-        let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
-
-        ui.separator();
-        if candidates.is_empty() {
-            ui.weak(t().common.no_matches);
-        }
-        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-            for (index, (picked, label, shortcut)) in candidates.iter().enumerate() {
-                let is_selected = index == state.selected;
-                let response = ui
-                    .horizontal(|ui| {
-                        let clicked = ui.selectable_label(is_selected, label).clicked();
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.weak(shortcut);
-                        });
-                        clicked
-                    })
-                    .inner;
-                if response || (is_selected && enter_pressed) {
-                    chosen = Some(*picked);
-                }
-            }
-        });
-    });
-
-    if chosen.is_some() || escaped {
-        state.open = false;
-    }
-    chosen
 }
 
 #[cfg(test)]

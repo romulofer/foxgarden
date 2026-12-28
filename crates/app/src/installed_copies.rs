@@ -62,10 +62,20 @@ impl Staging {
     /// of what is.
     pub fn place(&self, name: &str, dir: &Path, new_name: &str) -> Result<PathBuf, String> {
         let destination = dir.join(new_name);
-        if destination.exists() {
-            delete_all(std::slice::from_ref(&destination))?;
+        let failed = |e: std::io::Error| format!("{}: {e}", destination.display());
+        // Aside, not away: it goes back where the new one does not get in. It is
+        // deleted with this folder.
+        let old = self.path.join(".replaced");
+        let has_old = destination.exists();
+        if has_old {
+            std::fs::rename(&destination, &old).map_err(failed)?;
         }
-        std::fs::rename(self.path.join(name), &destination).map_err(|e| format!("{}: {e}", destination.display()))?;
+        if let Err(error) = std::fs::rename(self.path.join(name), &destination) {
+            if has_old {
+                let _ = std::fs::rename(&old, &destination);
+            }
+            return Err(failed(error));
+        }
         Ok(destination)
     }
 }

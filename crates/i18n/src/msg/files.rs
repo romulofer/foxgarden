@@ -132,15 +132,15 @@ msg! {
 
 msg! {
     confirm_delete_directory(name: &str) {
-        pt: "Excluir o diretório {name} e tudo que há dentro dele? Isso não pode ser desfeito.",
-        en: "Delete directory {name} and everything inside it? This cannot be undone.",
+        pt: "Mover o diretório {name} e tudo que há dentro dele para a lixeira?",
+        en: "Move directory {name} and everything inside it to the trash?",
     }
 }
 
 msg! {
     confirm_delete_file(name: &str) {
-        pt: "Excluir {name}? Isso não pode ser desfeito.",
-        en: "Delete {name}? This cannot be undone.",
+        pt: "Mover {name} para a lixeira?",
+        en: "Move {name} to the trash?",
     }
 }
 
@@ -148,8 +148,8 @@ msg! {
     /// Deliberately not pluralised: this branch is only reached with two or
     /// more selected items, so "1 item" can never occur.
     confirm_delete_many(count: usize) {
-        pt: "Excluir {count} itens? Isso não pode ser desfeito.",
-        en: "Delete {count} items? This cannot be undone.",
+        pt: "Mover {count} itens para a lixeira?",
+        en: "Move {count} items to the trash?",
     }
 }
 
@@ -164,5 +164,49 @@ msg! {
     unsaved_work_found(count: usize) {
         pt: "{count} arquivo(s) com alterações não salvas da sessão anterior. Restaurar?",
         en: "{count} file(s) had unsaved changes from the previous session. Restore them?",
+    }
+}
+
+msg! {
+    staged_changes(count: usize) {
+        pt: "Alterações no stage ({count})",
+        en: "Staged Changes ({count})",
+    }
+}
+
+msg! {
+    unstaged_changes(count: usize) {
+        pt: "Alterações ({count})",
+        en: "Changes ({count})",
+    }
+}
+
+msg! {
+    /// Asked once the trash did not take them; `failures` has a line for each.
+    confirm_delete_for_good(failures: &str) {
+        pt: "Isto não pôde ser movido para a lixeira:\n{failures}\n\nExcluir definitivamente? Isso não pode ser desfeito.",
+        en: "This could not be moved to the trash:\n{failures}\n\nDelete it for good? This cannot be undone.",
+    }
+}
+
+msg! {
+    /// The New Folder row's prompt, naming the directory it is made in.
+    new_folder_in(dir: &str) {
+        pt: "Nova pasta em {dir}:",
+        en: "New folder in {dir}:",
+    }
+}
+
+msg! {
+    failed_to_create_folder(err: &str) {
+        pt: "Falha ao criar a pasta: {err}",
+        en: "Failed to create the folder: {err}",
+    }
+}
+
+msg! {
+    failed_to_show_folder(err: &str) {
+        pt: "Falha ao abrir o gerenciador de arquivos: {err}",
+        en: "Failed to open the file manager: {err}",
     }
 }

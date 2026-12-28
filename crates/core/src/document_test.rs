@@ -137,14 +137,19 @@ fn save_leaves_trailing_whitespace_alone_when_trimming_is_off() {
 }
 
 #[test]
-fn save_preserves_crlf_line_endings_while_trimming() {
-    let (_dir, path) = test_support::temp_file("Hello.java", "class Hello {}");
-    let mut doc = Document::open(path, test_support::languages()).unwrap();
+fn a_file_with_crlf_is_edited_without_it_and_saved_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Hello.java");
+    std::fs::write(&path, "class Hello {\r\n}\r\n").unwrap();
+    let mut doc = Document::open(path.clone(), &Registry::new()).unwrap();
+    assert_eq!(doc.buffer.to_string(), "class Hello {\n}\n");
+    assert!(!doc.is_dirty());
 
-    doc.buffer.replace(Rope::from_str("class Hello {}  \r\n  int x;\r\n"));
-    doc.save(&TRIM_ONLY).unwrap();
-
-    assert_eq!(doc.buffer.to_string(), "class Hello {}\r\n  int x;\r\n");
+    doc.buffer.replace(Rope::from_str("class Hello {\n  int x;  \n}"));
+    doc.save(&SaveOptions::default()).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "class Hello {\r\n  int x;\r\n}\r\n");
+    assert_eq!(doc.buffer.to_string(), "class Hello {\n  int x;\n}\n");
+    assert!(!doc.is_dirty());
 }
 
 #[test]
@@ -158,17 +163,6 @@ fn save_adds_a_missing_final_newline() {
     assert_eq!(doc.buffer.to_string(), "class Hello {}\n");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "class Hello {}\n");
     assert!(!doc.is_dirty());
-}
-
-#[test]
-fn save_adds_a_crlf_final_newline_to_a_crlf_file() {
-    let (_dir, path) = test_support::temp_file("Hello.java", "class Hello {}");
-    let mut doc = Document::open(path, test_support::languages()).unwrap();
-
-    doc.buffer.replace(Rope::from_str("class Hello {\r\n}"));
-    doc.save(&SaveOptions::default()).unwrap();
-
-    assert_eq!(doc.buffer.to_string(), "class Hello {\r\n}\r\n");
 }
 
 #[test]

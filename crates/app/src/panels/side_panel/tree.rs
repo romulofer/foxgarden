@@ -205,6 +205,7 @@ pub(super) fn render_node(
                     actions.start_new_file = Some(terminal.path.clone());
                     ui.close();
                 }
+                show_new_folder(ui, &terminal.path, single_target, actions);
                 if ui
                     .add_enabled(single_target, egui::Button::new(t().common.rename))
                     .clicked()
@@ -236,6 +237,8 @@ pub(super) fn render_node(
                     actions.paste_request = Some(terminal.path.clone());
                     ui.close();
                 }
+                ui.separator();
+                show_place_items(ui, &terminal.path, &terminal.path, single_target, actions);
                 ui.separator();
                 if is_server_root && ui.button(t().side_panel.reset_server_root).clicked() {
                     actions.server_root = Some(ServerRootChange::Reset(terminal.path.clone()));
@@ -326,6 +329,9 @@ pub(super) fn render_node(
                     actions.start_new_file = Some(dir);
                     ui.close();
                 }
+                if let Some(dir) = node.path.parent() {
+                    show_new_folder(ui, dir, single_target, actions);
+                }
                 if ui
                     .add_enabled(single_target, egui::Button::new(t().common.rename))
                     .clicked()
@@ -346,7 +352,34 @@ pub(super) fn render_node(
                     actions.cut_request = Some(node.path.clone());
                     ui.close();
                 }
+                if let Some(dir) = node.path.parent() {
+                    ui.separator();
+                    show_place_items(ui, &node.path, dir, single_target, actions);
+                }
             });
         }
+    }
+}
+
+fn show_new_folder(ui: &mut egui::Ui, dir: &Path, single_target: bool, actions: &mut TreeActions) {
+    if ui.add_enabled(single_target, egui::Button::new(t().side_panel.new_folder)).clicked() {
+        actions.start_new_folder = Some(dir.to_path_buf());
+        ui.close();
+    }
+}
+
+/// What has to do with where `path` is; `dir` is the folder it is in, or itself.
+fn show_place_items(ui: &mut egui::Ui, path: &Path, dir: &Path, single_target: bool, actions: &mut TreeActions) {
+    if ui.add_enabled(single_target, egui::Button::new(t().tabs.copy_path)).clicked() {
+        ui.ctx().copy_text(path.display().to_string());
+        ui.close();
+    }
+    if ui.add_enabled(single_target, egui::Button::new(t().side_panel.open_in_terminal)).clicked() {
+        actions.open_terminal = Some(dir.to_path_buf());
+        ui.close();
+    }
+    if ui.add_enabled(single_target, egui::Button::new(t().side_panel.show_in_file_manager)).clicked() {
+        actions.show_folder = Some(dir.to_path_buf());
+        ui.close();
     }
 }

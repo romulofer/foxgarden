@@ -273,3 +273,53 @@ fn a_file_edited_while_it_was_being_read_is_a_conflict() {
     assert!(conflicts.contains(&path));
     assert!(state.open_tabs[index].buffer.to_string().starts_with("// mine\n"));
 }
+
+#[test]
+fn process_file_events_sees_a_rename_as_a_change_of_the_tree() {
+    use notify::event::{ModifyKind, RenameMode};
+    let dir = tempfile::tempdir().unwrap();
+    let new = test_support::placeholder_java_file(dir.path(), "New.java");
+    let old = dir.path().join("Old.java");
+    let (tx, rx) = std::sync::mpsc::channel();
+    let kind = notify::EventKind::Modify(ModifyKind::Name(RenameMode::Both));
+    tx.send(Ok(notify::Event::new(kind).add_path(old.clone()).add_path(new.clone()))).unwrap();
+    let events =
+        process_file_events(&rx, &mut test_support::editor_state(), &mut [], &mut HashSet::new(), &mut HashSet::new());
+    assert!(events.tree_changed);
+    assert_eq!(events.changed.get(&new), Some(&true), "the new name is a file that came to be");
+    assert_eq!(events.changed.get(&old), Some(&false));
+}
+
+/// Neither is the file gone, nor may auto-save write over it.
+#[test]
+fn process_file_events_leaves_a_file_that_is_no_text_any_more_to_the_user() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = test_support::placeholder_java_file(dir.path(), "Foo.java");
+    let mut state = test_support::editor_state();
+    let index = state.open_tab(path.clone()).unwrap();
+    let mut parsers = vec![tabs::open_parser_for(&mut state.open_tabs[index])];
+    std::fs::write(&path, b"\xe7\xe3o").unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(modify_event(path.clone())).unwrap();
+    let (mut conflicts, mut deleted) = (HashSet::new(), HashSet::new());
+    process_file_events(&rx, &mut state, &mut parsers, &mut conflicts, &mut deleted);
+    assert!(conflicts.contains(&path));
+    assert!(deleted.is_empty());
+}
+
+#[test]
+fn process_file_events_follows_the_line_endings_of_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.txt");
+    std::fs::write(&path, "one\ntwo\n").unwrap();
+    let mut state = test_support::editor_state();
+    let index = state.open_tab(path.clone()).unwrap();
+    std::fs::write(&path, "one\r\ntwo\r\n").unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    tx.send(modify_event(path.clone())).unwrap();
+    process_file_events(&rx, &mut state, &mut [None], &mut HashSet::new(), &mut HashSet::new());
+    let doc = &mut state.open_tabs[index];
+    assert_eq!(doc.buffer.to_string(), "one\ntwo\n");
+    doc.save(&fg_core::SaveOptions::default()).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\r\ntwo\r\n");
+}

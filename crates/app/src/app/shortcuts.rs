@@ -33,11 +33,13 @@ impl FoxGardenApp {
                 ui.ctx().set_zoom_factor(self.ui_scale);
             }
         }
-        // Ctrl+mouse wheel anywhere in the window sizes the code font (the
-        // editor and the terminal), not egui's interface zoom: that one
+        // Ctrl+mouse wheel anywhere in the window sizes the code font, or the
+        // bottom dock's own over the dock, not egui's interface zoom: that one
         // stays on Ctrl+=/Ctrl+- and Settings > Accessibility….
         let zoom_delta = ui.input(|i| i.zoom_delta());
-        self.font_size = self.wheel_font_zoom.apply(zoom_delta, self.font_size);
+        let is_over_dock = zoom_delta != 1.0 && !self.zen_mode && self.bottom_dock.is_pointed_at(ui.ctx());
+        let font_size = if is_over_dock { &mut self.bottom_dock.font_size } else { &mut self.font_size };
+        *font_size = self.wheel_font_zoom.apply(zoom_delta, *font_size);
         // While a program is debugged, the key of its steps is theirs.
         let steps = self.debug_state.is_running() && ui.input(|i| keymap::pressed(i, Action::StepInto));
         if !steps && ui.input(|i| keymap::pressed(i, Command::ZenMode.into())) {

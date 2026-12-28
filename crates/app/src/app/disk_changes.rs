@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use fg_core::EditorState;
+use fg_core::{EditorState, FileText};
 use ropey::Rope;
 use syntax::IncrementalParser;
 
@@ -22,8 +22,25 @@ pub(super) struct FileEvents {
     pub(super) changed: file_watch::ChangedFiles,
 }
 
-/// What a file held; `None` for one that is gone or cannot be read.
-type Read = (PathBuf, Option<String>);
+/// What a file held.
+enum OnDisk {
+    Text(FileText),
+    Gone,
+    /// It is there, but cannot be read, or is no text any more.
+    Unreadable,
+}
+
+impl OnDisk {
+    fn read(path: &Path) -> Self {
+        match FileText::read(path) {
+            Ok(file) => Self::Text(file),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Self::Gone,
+            Err(_) => Self::Unreadable,
+        }
+    }
+}
+
+type Read = (PathBuf, OnDisk);
 
 /// The changed files that matter here: those open in a tab, and those whose
 /// breakpoints are kept while they are closed. One thread at a time reads them,
@@ -54,12 +71,17 @@ impl DiskChanges {
             // A create or delete changes the *shape* of the tree, so the side
             // panel needs rebuilding — including for paths with no open tab,
             // which is the common case (a file appearing in a folder nobody
-            // has opened yet). A plain content modification never does.
-            if matches!(event.kind, notify::EventKind::Create(_) | notify::EventKind::Remove(_)) {
+            // has opened yet), and so does a rename, which is told as a
+            // modification of the name. One of the content never does.
+            let is_rename = matches!(event.kind, notify::EventKind::Modify(notify::event::ModifyKind::Name(_)));
+            if is_rename || matches!(event.kind, notify::EventKind::Create(_) | notify::EventKind::Remove(_)) {
                 events.tree_changed = true;
             }
-            let created = matches!(event.kind, notify::EventKind::Create(_));
+            // A rename says which end of it a path is only on some systems:
+            // where the path is still there, a file came to be.
+            let created = matches!(event.kind, notify::EventKind::Create(_)) || is_rename;
             for path in event.paths {
+                let created = created && (!is_rename || path.exists());
                 *events.changed.entry(path).or_default() |= created;
             }
         }
@@ -95,28 +117,40 @@ impl DiskChanges {
         };
         self.reading = None;
         let saved = std::mem::take(&mut self.saved);
-        for (path, disk_content) in read {
+        for (path, on_disk) in read {
             let Some(index) = state.find_tab(&path) else {
-                if let Some(text) = disk_content {
-                    state.follow_closed_file(&path, &text);
+                if let OnDisk::Text(file) = on_disk {
+                    state.follow_closed_file(&path, &file.text);
                 }
                 continue;
             };
-            let doc = &state.open_tabs[index];
+            let doc = &mut state.open_tabs[index];
             // Opened, saved or reloaded while the file was being read: what was
             // read may be older than that, and what comes of a save has an
             // event of its own.
             if !saved.get(&path).is_some_and(|before| before.is_instance(&doc.saved_buffer)) {
                 continue;
             }
-            match file_watch::reconcile(doc.is_dirty(), &doc.buffer.to_string(), disk_content.as_deref()) {
+            let disk_content = match &on_disk {
+                OnDisk::Text(file) => {
+                    doc.line_ending = file.line_ending;
+                    Some(file.text.as_str())
+                }
+                OnDisk::Gone => None,
+                // Something else is there now: the user's to decide about.
+                OnDisk::Unreadable => {
+                    external_conflicts.insert(path);
+                    continue;
+                }
+            };
+            match file_watch::reconcile(doc.is_dirty(), &doc.buffer.to_string(), disk_content) {
                 ReconcileOutcome::Unchanged => {
                     external_conflicts.remove(&path);
                     externally_deleted.remove(&path);
                 }
                 ReconcileOutcome::ReloadTransparently => {
                     let text = disk_content.expect("Some per ReloadTransparently");
-                    reload_tab_from_disk(state, parsers, index, &text, diff, diff_root.map(Path::to_path_buf));
+                    reload_tab_from_disk(state, parsers, index, text, diff, diff_root.map(Path::to_path_buf));
                     external_conflicts.remove(&path);
                     externally_deleted.remove(&path);
                 }
@@ -142,8 +176,8 @@ impl DiskChanges {
         self.reading = Some(rx);
         std::thread::spawn(move || {
             let read = paths.into_iter().map(|path| {
-                let text = std::fs::read_to_string(&path).ok();
-                (path, text)
+                let on_disk = OnDisk::read(&path);
+                (path, on_disk)
             });
             let _ = tx.send(read.collect());
             wake();

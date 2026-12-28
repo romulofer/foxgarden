@@ -3,15 +3,22 @@
 use fg_i18n::t;
 
 use super::{MenuBarState, UI_SCALE_RANGE};
-use crate::style::fonts::EditorFont;
+use crate::panels::bottom_dock::BottomDock;
+use crate::style::fonts::{EditorFont, FONT_SIZE_RANGE};
 use crate::widgets::modal::show_modal;
 
 /// Settings > Font… — family and size together in one dialog, rather than a
 /// "Font" submenu (family radios) plus a separately-placed "Font Size" row
 /// sitting right underneath it in the Settings menu, which read as two
 /// unrelated settings instead of the one "what does code look like" choice
-/// they actually are.
-pub(super) fn show_font_settings(ui: &egui::Ui, menu: &mut MenuBarState, editor_font: &mut EditorFont, font_size: &mut f32) {
+/// they actually are. The bottom dock has a font of its own, chosen below.
+pub(super) fn show_font_settings(
+    ui: &egui::Ui,
+    menu: &mut MenuBarState,
+    editor_font: &mut EditorFont,
+    font_size: &mut f32,
+    bottom_dock: &mut BottomDock,
+) {
     let outcome = show_modal(
         ui,
         "font_settings_dialog",
@@ -19,21 +26,9 @@ pub(super) fn show_font_settings(ui: &egui::Ui, menu: &mut MenuBarState, editor_
         |ui, ()| {
             ui.heading(t().dialogs.font_heading);
             ui.separator();
-            for font in EditorFont::ALL {
-                if ui.radio(*editor_font == font, font.label()).clicked() {
-                    *editor_font = font;
-                }
-            }
+            show_font_choice(ui, t().dialogs.font_of_editor, editor_font, font_size);
             ui.separator();
-            ui.horizontal(|ui| {
-                ui.label(t().dialogs.font_size);
-                // A plain numeric input (spinner) rather than the family
-                // radios' click-to-pick shape — `DragValue` doubles as both
-                // a drag-to-adjust slider and, on click, an editable number
-                // box, so typing an exact size still works alongside the
-                // drag.
-                ui.add(egui::DragValue::new(font_size).range(crate::style::fonts::FONT_SIZE_RANGE).speed(0.25));
-            });
+            show_font_choice(ui, t().dialogs.font_of_bottom_panel, &mut bottom_dock.font, &mut bottom_dock.font_size);
             ui.separator();
             ui.button(t().common.close).clicked()
         },
@@ -43,6 +38,23 @@ pub(super) fn show_font_settings(ui: &egui::Ui, menu: &mut MenuBarState, editor_
     {
         menu.font_settings_open = false;
     }
+}
+
+/// The family and the size of what `title` names.
+fn show_font_choice(ui: &mut egui::Ui, title: &str, font: &mut EditorFont, size: &mut f32) {
+    ui.strong(title);
+    for choice in EditorFont::ALL {
+        ui.radio_value(font, choice, choice.label());
+    }
+    ui.horizontal(|ui| {
+        let label = ui.label(t().dialogs.font_size);
+        // A plain numeric input (spinner) rather than the family
+        // radios' click-to-pick shape — `DragValue` doubles as both
+        // a drag-to-adjust slider and, on click, an editable number
+        // box, so typing an exact size still works alongside the
+        // drag.
+        ui.add(egui::DragValue::new(size).range(FONT_SIZE_RANGE).speed(0.25)).labelled_by(label.id);
+    });
 }
 
 /// Settings > Accessibility… — the whole-interface zoom, for a user who

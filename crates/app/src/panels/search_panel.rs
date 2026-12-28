@@ -20,6 +20,7 @@ use fg_i18n::{msg, t};
 
 use crate::lsp_client::Waker;
 use crate::glob::PathFilter;
+use crate::panels::bottom_dock;
 use crate::project_search::{self, FileMatches, Matcher, Scope, SearchEvent, SearchHandle, SearchQuery};
 use crate::style::icons;
 use crate::widgets::modal::show_modal;
@@ -383,10 +384,11 @@ pub fn show(ui: &mut egui::Ui, panel: &mut SearchPanelState, state: &EditorState
     // and column for one match.
     let mut replace_one: Option<(usize, Option<(usize, usize)>)> = None;
     let row_buttons = panel.replace_open && panel.can_replace();
-    let row_height = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+    let row_height = bottom_dock::row_height(ui);
     egui::ScrollArea::vertical().id_salt("search_results")
         .auto_shrink([false, false])
         .show_rows(ui, row_height, panel.rows.len(), |ui, range| {
+            ui.spacing_mut().interact_size.y = row_height;
             for row in &panel.rows[range] {
                 match *row {
                     Row::File(index) => {
@@ -409,7 +411,7 @@ pub fn show(ui: &mut egui::Ui, panel: &mut SearchPanelState, state: &EditorState
                                 {
                                     replace_one = Some((index, None));
                                 }
-                                ui.add(egui::Label::new(egui::RichText::new(label).strong()).sense(egui::Sense::click()))
+                                ui.add(egui::Label::new(egui::RichText::new(label).monospace().strong()).sense(egui::Sense::click()))
                             })
                             .inner;
                         if response.clicked()

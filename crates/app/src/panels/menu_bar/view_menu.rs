@@ -20,13 +20,18 @@ pub(super) fn show_view_menu(
     source_control_visible: &mut bool,
     outcome: &mut MenuBarOutcome,
 ) {
+    if ui.add(keymap::menu_button(t().keyboard.command_palette, Action::CommandPalette)).clicked() {
+        outcome.open_command_palette_request = true;
+        ui.close();
+    }
+    ui.separator();
     if checkbox_with_shortcut(ui, zen_mode, t().menu.zen_mode, &keymap::shown(Command::ZenMode)).changed() {
         ui.close();
     }
     if checkbox_with_shortcut(ui, side_panel_visible, t().menu.side_panel, &keymap::shown(Command::ToggleSidePanel)).changed() {
         ui.close();
     }
-    // The three bottom panels share one dock now (`panels::
+    // The bottom panels share one dock now (`panels::
     // bottom_dock`), so each checkbox reads "is this the tab on
     // screen" rather than owning a flag of its own: ticking one
     // with another already showing switches tabs instead of
@@ -37,6 +42,7 @@ pub(super) fn show_view_menu(
         (BottomTab::Terminal, t().menu.terminal_panel, Some(Command::ToggleTerminal)),
         (BottomTab::Build, t().menu.build_output, Some(Command::ToggleBuildPanel)),
         (BottomTab::Problems, t().dock.problems, Some(Command::ToggleProblems)),
+        (BottomTab::Search, t().dock.search, Some(Command::FindInFiles)),
         (BottomTab::Profiler, t().menu.profiler_panel, None),
     ] {
         let mut showing = bottom_dock.shows(tab);

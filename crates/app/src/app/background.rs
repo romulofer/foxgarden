@@ -117,6 +117,13 @@ impl FoxGardenApp {
             let ctx = ui.ctx().clone();
             std::sync::Arc::new(move || ctx.request_repaint())
         });
+        let root = self.state.project.as_ref().map(|project| project.root.as_path());
+        self.trust.observe(root);
+        let is_held_back = !self.trust.is_trusted(root);
+        self.lsp.is_held_back = is_held_back;
+        if self.config_properties.hold_back(is_held_back) || self.lsp.was_held_back {
+            self.trust.want();
+        }
         let lsp_errors = self.lsp.sync(
             &self.lsp_settings,
             self.state.project.as_ref().map(|project| project.root.as_path()),
@@ -207,6 +214,9 @@ impl FoxGardenApp {
             .observe(&self.state.languages, self.state.project.as_ref().map(|p| p.root.as_path()));
         self.config_properties.free_members.observe_tabs(&self.state.open_tabs, self.state.active_tab);
         self.config_properties.poll();
+        if let Some(problem) = self.config_properties.type_library.take_problem() {
+            self.toasts.push(msg::libraries_not_read(&problem));
+        }
         self.build_state.poll();
         self.debug_state.reach_server(&mut self.lsp);
         if let Some(adapter) = self.debug_state.adapter() {
@@ -308,11 +318,7 @@ impl FoxGardenApp {
         }
         self.diff.poll(&mut self.state);
 
-        if let Some(result) = self.git_stage.poll_status()
-            && let Err(err) = result
-        {
-            crate::errors::report(&mut self.last_error, msg::git_status_failed(&err.to_string()));
-        }
+        self.git_stage.poll_status();
         if let Some(result) = self.git_stage.poll_op() {
             match result {
                 // A stage/unstage/commit/push/hunk-(un)stage only ever

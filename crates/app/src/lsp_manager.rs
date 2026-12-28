@@ -22,6 +22,7 @@ use directories::ProjectDirs;
 use fg_extension::{
     ArchiveKind, CommandSpec, CompanionFile, HostRuntime, InstallFile, InstallMethod, LatestVersionSource, ServerInstallHandle,
 };
+use fg_i18n::msg;
 
 use crate::piped_program;
 use crate::pinned_download::{extract_tar_gz, extract_zip, fetch_verified, write_program};
@@ -161,7 +162,7 @@ fn install_archive(
     report: &dyn Fn(String),
 ) -> Result<(), String> {
     let archive = fetch_verified(server.display_name(), download_url, sha256)?;
-    report(format!("Extracting {}…", server.display_name()));
+    report(msg::extracting(server.display_name()));
     match kind {
         ArchiveKind::TarGz => extract_tar_gz(&archive, dir)?,
         ArchiveKind::Zip => extract_zip(&archive, dir)?,
@@ -169,7 +170,7 @@ fn install_archive(
     }
 
     for companion in companions {
-        report(format!("Downloading {}…", companion.file_name));
+        report(msg::downloading(&companion.file_name));
         let downloaded = fetch_verified(&companion.file_name, &companion.download_url, &companion.sha256)?;
         let path = dir.join(&companion.file_name);
         std::fs::write(&path, companion_bytes(companion, downloaded)?)
@@ -180,10 +181,10 @@ fn install_archive(
 
 /// Installs the server into `dir` the way its extension says.
 fn install_pinned(server: &ServerInstallHandle, dir: &Path, report: &dyn Fn(String)) -> Result<(), String> {
-    report("Checking prerequisites…".to_string());
+    report(msg::installing_checks(server.display_name()));
     server.check_prerequisites()?;
 
-    report(format!("Downloading {} {}…", server.display_name(), server.install.version));
+    report(msg::downloading(&format!("{} {}", server.display_name(), server.install.version)));
     match &server.install.method {
         InstallMethod::Archive { download_url, sha256, kind, companions } => {
             install_archive(server, (download_url, sha256, *kind), companions, dir, report)
@@ -275,11 +276,7 @@ fn latest_version_api_url(server: &ServerInstallHandle) -> String {
 /// returned string is a bare version, directly comparable against
 /// `ServerInstall::version` and an `Installed::version`.
 fn check_latest_sync(server: &ServerInstallHandle) -> LatestVersionResult {
-    let mut response = ureq::get(latest_version_api_url(server))
-        .header("User-Agent", "foxgarden")
-        .call()
-        .map_err(|e| format!("update check failed: {e}"))?;
-    let body = response.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    let body = crate::pinned_download::fetch_version_page(&latest_version_api_url(server))?;
     let json: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
     let tag = latest_tag_from_response(&json).ok_or_else(|| "the response had no usable version".to_string())?;
     Ok(tag)
@@ -426,7 +423,7 @@ impl LspManagerState {
             return;
         }
         let (tx, rx) = channel();
-        let status = format!("Starting {} install…", server.display_name());
+        let status = msg::starting_install(server.display_name());
         let id = server.id().to_string();
         let companion_ids = companions.iter().map(|server| server.id().to_string()).collect();
         std::thread::spawn(move || {
