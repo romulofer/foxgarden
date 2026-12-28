@@ -18,7 +18,7 @@ use fg_core::{EditorState, LineEnding};
 use fg_i18n::t;
 use ropey::Rope;
 
-use crate::lsp_state::{uri_to_path, utf16_range_to_bytes};
+use crate::lsp_state::{file_uri, uri_to_path, utf16_range_to_bytes};
 use crate::panels::tabs;
 use syntax::IncrementalParser;
 
@@ -41,6 +41,7 @@ pub(crate) fn apply(
     }
     let mut planned: BTreeMap<PathBuf, Planned> = BTreeMap::new();
     for (path, edits) in edits_by_file(&edit) {
+        let path = as_opened(path, state);
         let of_file = |err: String| format!("{}: {err}", path.display());
         let plan = match planned.entry(path.clone()) {
             Entry::Occupied(known) => known.into_mut(),
@@ -146,9 +147,22 @@ fn edits_by_file(edit: &lsp_types::WorkspaceEdit) -> Vec<(PathBuf, Vec<lsp_types
         .collect()
 }
 
-/// The files whose text `edit` changes.
-pub(crate) fn files_of(edit: &lsp_types::WorkspaceEdit) -> HashSet<PathBuf> {
-    edits_by_file(edit).into_iter().map(|(path, _)| path).collect()
+/// The files whose text `edit` changes, those with a tab by the tab's path.
+pub(crate) fn files_of(edit: &lsp_types::WorkspaceEdit, state: &EditorState) -> HashSet<PathBuf> {
+    edits_by_file(edit).into_iter().map(|(path, _)| as_opened(path, state)).collect()
+}
+
+/// The path of the tab that shows the file at `path`, else `path`. A server
+/// names the real path, and the project may be open through a link or, on
+/// Windows, a short name (`RUNNER~1`): changed under its tab, the file would
+/// not be what the tab shows.
+fn as_opened(path: PathBuf, state: &EditorState) -> PathBuf {
+    if state.find_tab(&path).is_some() {
+        return path;
+    }
+    let is_it = |tab: &Path| file_uri(tab).ok().and_then(|uri| uri_to_path(&uri)).as_ref() == Some(&path);
+    let tab = state.open_tabs.iter().find(|doc| is_it(&doc.path)).map(|doc| doc.path.clone());
+    tab.unwrap_or(path)
 }
 
 /// Every text `edit` would write, whichever file it goes to.

@@ -13,12 +13,17 @@ struct Renaming {
 }
 
 fn renaming() -> Renaming {
+    renaming_opened_as(|dir| dir.to_path_buf())
+}
+
+/// `opened_as` tells the path the project's folder was opened by.
+fn renaming_opened_as(opened_as: impl FnOnce(&Path) -> PathBuf) -> Renaming {
     test_support::install_grammars();
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("Order.java"), "class Order {}\n").unwrap();
     std::fs::write(dir.path().join("Shop.java"), "class Shop { Order order; }\n").unwrap();
     let mut state = test_support::editor_state();
-    let index = state.open_tab(dir.path().join("Order.java")).unwrap();
+    let index = state.open_tab(opened_as(dir.path()).join("Order.java")).unwrap();
     let parsers = vec![crate::panels::tabs::open_parser_for(&mut state.open_tabs[index])];
     let versions = state.open_tabs.iter().map(|doc| (doc.path.clone(), doc.lsp_version)).collect();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -69,6 +74,21 @@ fn a_reply_about_text_edited_since_changes_nothing_and_says_so() {
     assert_eq!(renaming.poll(), Some(Err(t().errors.rename_text_changed.to_string())));
     assert_eq!(renaming.state.open_tabs[0].buffer.to_string(), "// typed meanwhile\nclass Order {}\n");
     assert_eq!(renaming.closed_file(), "class Shop { Order order; }\n");
+}
+
+/// A server names files by their real paths.
+#[cfg(unix)]
+#[test]
+fn a_tab_opened_through_a_link_is_changed_as_a_tab() {
+    let mut renaming = renaming_opened_as(|dir| {
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(dir, &link).unwrap();
+        link
+    });
+    renaming.tx.send(Ok(reply(renaming.dir.path()))).unwrap();
+    assert_eq!(renaming.poll(), Some(Ok(2)));
+    assert_eq!(renaming.state.open_tabs[0].buffer.to_string(), "class Sale {}\n");
+    assert!(renaming.state.open_tabs[0].is_dirty(), "the tab was changed, not the file under it");
 }
 
 #[test]

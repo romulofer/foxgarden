@@ -85,7 +85,7 @@ fn apply_reply(
         // Opened since: the server went by the file on disk.
         None => !doc.is_dirty(),
     };
-    let files = crate::workspace_edit::files_of(&edit);
+    let files = crate::workspace_edit::files_of(&edit, state);
     if !state.open_tabs.iter().filter(|doc| files.contains(&doc.path)).all(is_as_asked) {
         return Err(t().errors.rename_text_changed.to_string());
     }
