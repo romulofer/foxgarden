@@ -2,13 +2,11 @@
 //! it appears exactly on the lines that declare an entry point, and that
 //! clicking it reaches the real Run path.
 //!
-//! The click is deliberately exercised against a project with *no build
-//! tool* (a bare temp directory of `.java` files, which is what `E2e::
-//! launch` makes): the whole wiring — marker, click, request, project
-//! lookup, run — runs for real up to the point where a real `mvn`/`gradle`
-//! would be spawned, and stops there with the same error a user gets. A
-//! test that actually launched a build would depend on a Maven install and
-//! a network.
+//! The click is deliberately exercised where nothing can be started: the
+//! whole wiring — marker, click, request, project lookup, run — runs for real
+//! up to the point where a compiler would be spawned, and stops there with the
+//! same error a user gets. A test that actually launched a build would depend
+//! on a JDK or a Maven install and a network.
 
 use super::common_test::{E2e, MAIN_JAVA};
 use super::run_configs_test::tool_run;
@@ -41,15 +39,38 @@ fn a_class_without_a_main_gets_no_marker() {
 
 #[test]
 fn clicking_the_marker_reaches_the_real_run_path() {
-    let mut app = E2e::launch(&[("App.java", WITH_MAIN)]);
-    app.click_tree("App.java");
+    let mut app = E2e::launch(&[("api/App.java", WITH_MAIN), ("api/pom.xml", "<project/>")]);
+    app.press(egui::Modifiers::COMMAND, egui::Key::P);
+    app.type_text("App.java");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
 
     app.click(&msg::run_main_class("App"));
 
     assert!(
-        app.shows(&crate::errors::no_build_tool(test_support::languages())),
+        app.shows_containing("App belongs to the build in"),
         "the click must reach the same Run machinery the menu uses, which is what reports this"
     );
+    assert!(!app.app().build_state.running());
+}
+
+/// Under the debugger, which has no server here, so that nothing is compiled.
+#[test]
+fn a_java_file_runs_in_a_folder_that_no_build_tool_claims() {
+    let other = WITH_MAIN.replace("App", "Other");
+    let mut app = E2e::launch(&[("App.java", WITH_MAIN), ("Other.java", &other)]);
+    app.click_tree("Other.java");
+
+    app.press(egui::Modifiers::NONE, egui::Key::F5);
+    assert_eq!(tool_run(&app), Some("java"), "the one on screen, of two with a main");
+    let last = app.app().last_launch.as_ref().unwrap();
+    let crate::app::running::Launch::Config(config) = &last.what else { panic!("a program") };
+    assert_eq!((config.main_class.as_str(), config.file.as_deref()), ("Other", Some(std::path::Path::new("Other.java"))));
+
+    app.click_tree("App.java");
+    app.click_secondary(&msg::run_main_class("App"));
+    app.click(&msg::debug_main_class("App"));
+    assert_eq!(tool_run(&app), Some("java"));
+    assert!(!app.shows(&crate::errors::no_build_tool(test_support::languages())));
 }
 
 const WITH_TESTS: &str = "class CalcTest {\n    @Test\n    void adds() {}\n\n    void helper() {}\n}\n";

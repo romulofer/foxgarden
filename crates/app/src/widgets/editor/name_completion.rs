@@ -94,6 +94,19 @@ impl Names<'_> {
         called.map(|free| free.qualified_name).collect()
     }
 
+    /// The types called `name` that a file may import to use it at `byte` of
+    /// `text`, each in full. Nothing when it has one already.
+    pub(super) fn types_called(&self, name: &str, tree: &Tree, text: &str, language: Language, byte: usize) -> Vec<String> {
+        let site = syntax::name_site(tree, text, language, byte).filter(|site| !site.is_parameter);
+        let Some(site) = site else { return Vec::new() };
+        let is_it = |free: &FreeMember| free.member.name == name && free.member.kind == MemberKind::Type && free.holder.is_none();
+        let types: Vec<FreeMember> = self.found(name, language, &site, self.library).into_iter().filter(is_it).collect();
+        if types.iter().any(|free| site.knows(&free.qualified_name)) {
+            return Vec::new();
+        }
+        types.into_iter().map(|free| free.qualified_name).collect()
+    }
+
     /// Whether a file whose names are those of `site` may import a type called
     /// `name`, and has none, then whether there is a function called that.
     pub(super) fn types_to_import(&self, name: &str, language: Language, site: &NameSite) -> (bool, bool) {

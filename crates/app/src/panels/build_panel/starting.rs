@@ -99,7 +99,9 @@ impl BuildState {
     /// "reusing `RunConfig`" on top of the same Build this phase already
     /// established).
     ///
-    /// A tool with nothing to compile (an interpreter's) launches at once.
+    /// A tool that builds no project may compile the program alone
+    /// (`Extension::compile_program`), and one with nothing to compile (an
+    /// interpreter's) launches at once.
     /// Relative paths in a launched program's output are read against its
     /// working directory.
     fn start_program(
@@ -111,15 +113,26 @@ impl BuildState {
     ) -> std::io::Result<()> {
         self.reset();
         self.debugged = debug_port.is_some();
-        if tool.command(project_root, fg_core::BuildTask::Compile).is_none() {
+        let compile = match tool.command(project_root, fg_core::BuildTask::Compile) {
+            Some(spec) => Some((spec, project_root.to_path_buf())),
+            None => {
+                let alone = tool.compile_program(project_root, &config.to_run_spec(project_root)).transpose();
+                alone.map_err(std::io::Error::other)?.map(|spec| {
+                    let paths_from = spec.cwd.clone();
+                    (spec, paths_from)
+                })
+            }
+        };
+        self.output_tool = Some(tool.clone());
+        let Some((compile, paths_from)) = compile else {
             let spec = program_command(tool, project_root, &config, debug_port).map_err(std::io::Error::other)?;
-            self.output_tool = Some(tool.clone());
             self.output_root = Some(spec.cwd.clone());
             self.spawn_process(spec.to_command())?;
             self.stage = Some(Stage::RunLaunched);
             return Ok(());
-        }
-        self.spawn_task(project_root, tool, fg_core::BuildTask::Compile)?;
+        };
+        self.output_root = Some(paths_from);
+        self.spawn_process(compile.to_command())?;
         self.stage = Some(Stage::RunCompiling {
             project_root: project_root.to_path_buf(),
             tool: tool.clone(),

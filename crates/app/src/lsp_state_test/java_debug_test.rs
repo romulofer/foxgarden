@@ -353,6 +353,24 @@ fn java_debug_of_a_program_against_a_real_server_compiles_it_and_shows_its_outpu
     assert!(output.contains("fixture running") && output.contains("fixture done"), "{output}");
 }
 
+/// In a folder that no build tool claims, compiled by itself.
+#[test]
+#[ignore = "needs a real jdtls install and a JDK 21; run with --ignored"]
+fn java_debug_of_a_standalone_file_against_a_real_server_pauses_in_it() {
+    let main = MAIN.replace("package com.example;", "// By itself.");
+    let mut session = Session::open("java", &[("two-sum/Main.java", &main), ("other/Broken.java", "class Broken {")], "two-sum/Main.java", 3);
+    let port = session.debug_port();
+    let config = fg_core::RunConfig { main_class: "Main".to_string(), file: Some("two-sum/Main.java".into()), ..Default::default() };
+    session.build.start_config(session.dir.path(), &session.tool, config, Some(port)).unwrap();
+
+    session.wait_for_pause_at(3);
+    session.wait_for_variable("args");
+    session.debug.step_over();
+    session.wait_for_pause_at(4);
+    session.continue_to_the_end();
+    assert!(session.build.output().contains("fixture done"), "{}", session.build.output());
+}
+
 #[test]
 #[ignore = "needs a real jdtls install, a JDK 21, and mvn on PATH; run with --ignored"]
 fn java_debug_of_one_maven_test_against_a_real_server_pauses_in_it() {

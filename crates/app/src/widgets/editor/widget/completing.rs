@@ -9,13 +9,13 @@ use crate::keymap::{self, Action};
 use crate::lsp_state::CompletionTrigger;
 use crate::style::indent::IndentSettings;
 use crate::widgets::editor::completion::{CompletionItem, CompletionKind, CompletionState, insert_completion};
-use crate::widgets::editor::templates::{UserTemplates, expand, find_expansion, word_before_cursor};
+use crate::widgets::editor::templates::{UserTemplates, expand, find_expansion};
 use crate::widgets::editor::text_area::Caret;
 use crate::widgets::editor::text_offset::{byte_to_char, char_to_byte};
 use crate::widgets::editor::widget::buffer_edits::apply_edit;
 use crate::widgets::editor::widget::completion_sources::{
-    completion_site_at, completion_word_start, dot_completion_candidates, ends_a_receiver, follow_names,
-    language_template_tables, markup_popup, open_word_popup, with_a_member_named,
+    completion_site_at, completion_word_start, ends_a_receiver, follow_names, language_template_tables, markup_popup,
+    members_behind_the_dot, open_word_popup,
 };
 use crate::widgets::editor::widget::events::take_event;
 use crate::widgets::editor::widget::type_lookup::{KnownTypes, address_of};
@@ -65,6 +65,10 @@ pub(super) fn open_completion_on_request(
             .filter(|site| site.server_only)
             .and_then(|site| markup_popup(doc, lsp, parser, old_text, site.word_start, cursor_byte))
             .or_else(|| {
+                if let Some(mut state) = members_on_request(ui, doc, parser, project, lsp, config_properties, old_text, cursor_byte) {
+                    state.ask_server(doc, lsp, cursor_byte, CompletionTrigger::Typing);
+                    return Some(state);
+                }
                 let anchor_byte = completion_word_start(site, old_text, cursor_char);
                 let mut state = open_word_popup(
                     ui.ctx(), doc, parser, project, lsp, config_properties, old_text, site, anchor_byte, cursor_byte, custom_templates,
@@ -73,6 +77,33 @@ pub(super) fn open_completion_on_request(
                 Some(state)
             });
     }
+}
+
+/// The members of what the name at `cursor_byte` is behind the `.` of, where
+/// there is one. Looked up again once the libraries are open, if they are not.
+#[expect(clippy::too_many_arguments, reason = "the state `show` threads through, as `show` itself takes it")]
+fn members_on_request(
+    ui: &egui::Ui,
+    doc: &Document,
+    parser: &mut Option<IncrementalParser>,
+    project: Option<&Project>,
+    lsp: &crate::lsp_state::LspState,
+    config_properties: &mut crate::panels::config_properties::ConfigPropertiesState,
+    text: &str,
+    cursor_byte: usize,
+) -> Option<CompletionState> {
+    let anchor_byte = behind_the_dot(text, cursor_byte).filter(|anchor| ends_a_receiver(&text[..anchor - 1]))?;
+    let language = doc.language?;
+    let has_no_server = lsp.completion_server(doc) == crate::lsp_state::CompletionServer::Absent;
+    config_properties.type_library.refresh(language, has_no_server);
+    let (library, free_members) = (config_properties.type_library.library(), config_properties.free_members.found());
+    let known = KnownTypes { project, library: library.as_deref(), free_members: &free_members, path: &doc.path };
+    let members = members_behind_the_dot(language, parser.as_mut()?, text, anchor_byte, known);
+    if members.is_none() && config_properties.type_library.loading() {
+        let awaited = AwaitedMembers { anchor_byte, library: library.as_ref().map(address_of) };
+        ui.data_mut(|data| data.insert_temp(awaited_id(&doc.path), awaited));
+    }
+    Some(CompletionState::open(anchor_byte, members?))
 }
 
 /// The keys of the open completion popup.
@@ -721,7 +752,7 @@ pub(super) fn open_for_members(
     // already reparsed to include the just-typed `.` by this point,
     // `apply_edit` having run synchronously earlier this frame). Resolving
     // the receiver's type and failing to find an in-project source file
-    // for it (`dot_completion_candidates` returning `None`) no longer ends
+    // for it (`members_behind_the_dot` returning `None`) no longer ends
     // the story on its own (`PLAN.md` Track 20 Phase 5): a real language
     // server has no such limitation (a JDK/stdlib-typed receiver like
     // `array.`/`list.` resolves for it fine), so the popup still opens as
@@ -751,15 +782,12 @@ pub(super) fn open_for_members(
     {
         let receiver_end = anchor_byte.saturating_sub(1);
         if ends_a_receiver(&old_text[..receiver_end]) {
-            let word_range = word_before_cursor(old_text, byte_to_char(old_text, receiver_end));
-            let receiver = old_text[char_to_byte(old_text, word_range.start)..receiver_end].to_string();
-            let (tree, completed) = with_a_member_named(parser, old_text, anchor_byte);
             let has_no_server = lsp.completion_server(doc) == crate::lsp_state::CompletionServer::Absent;
             config_properties.type_library.refresh(language, has_no_server);
             let library = config_properties.type_library.library();
             let free_members = config_properties.free_members.found();
             let known = KnownTypes { project, library: library.as_deref(), free_members: &free_members, path: &doc.path };
-            let local_candidates = dot_completion_candidates(language, &tree, &completed, receiver_end, &receiver, known);
+            let local_candidates = members_behind_the_dot(language, parser, old_text, anchor_byte, known);
             let has_local_candidates = local_candidates.is_some();
             let awaited_id = awaited_id(&doc.path);
             if has_local_candidates {

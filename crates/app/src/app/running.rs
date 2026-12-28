@@ -167,7 +167,10 @@ impl FoxGardenApp {
         if self.state.languages.detect_build_tool(root).is_some() {
             return None;
         }
-        run_configs::program_of_file(&self.state, &self.parsers, self.state.active_tab?).map(Into::into)
+        let index = self.state.active_tab?;
+        let program = run_configs::program_of_file(&self.state, &self.parsers, index)?;
+        let file = self.state.open_tabs.get(index)?.path().strip_prefix(root).ok().map(Path::to_path_buf);
+        Some(run_configs::EntryPoint { file, ..program.into() })
     }
 
     /// Runs the active file as a program, whatever the project's run

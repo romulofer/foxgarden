@@ -77,6 +77,12 @@ impl BuildToolHandle {
         self.extension.run_tasks(self.id, project_root)
     }
 
+    /// The process that compiles only what `run` launches: see
+    /// [`Extension::compile_program`].
+    pub fn compile_program(&self, project_root: &Path, run: &RunSpec) -> Option<Result<CommandSpec, String>> {
+        self.extension.compile_program(self.id, project_root, run)
+    }
+
     /// The process that launches the project's own program. `None` when the
     /// tool does not know how to run anything; `Err` when it does but
     /// something (classpath resolution, a missing root module) failed.

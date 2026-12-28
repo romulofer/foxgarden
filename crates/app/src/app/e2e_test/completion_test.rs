@@ -734,3 +734,74 @@ fn one_import_after_another_is_offered() {
     assert!(text.starts_with("package shop;\n\nimport shop.data.Buyer;\nimport shop.data.Order;\n\nclass"), "{text}");
     assert!(text.ends_with("{\n    Buyer buyer;\n    Order order;\n}\n"), "{text}");
 }
+
+/// A class with `imports` above it and `line` in its `main`, where the caret
+/// goes after `line`, in a folder with no build. The library is this machine's
+/// JDK; `None` without one.
+fn standalone(imports: &str, line: &str) -> Option<(E2e, usize)> {
+    let source = format!("{imports}public class TwoSum {{\n    public static void main(String[] args) {{\n        {line}\n    }}\n}}\n");
+    let mut app = E2e::launch(&[("TwoSum.java", &source), ("Shelf.java", "package shop;\npublic class Shelf {\n    public static int size() { return 1; }\n}\n")]);
+    let library = test_support::languages().handles().iter().find_map(|extension| extension.type_library(&app.path(""), &[]))?;
+    app.set_type_library(library);
+    app.click_tree("TwoSum.java");
+    Some((app, source.find(line).unwrap() + line.len()))
+}
+
+/// `Arrays`, and any other type: of the JDK's packages or of the project's.
+#[test]
+fn a_dot_after_a_type_without_its_import_lists_its_members_and_imports_it() {
+    for (typed, member, import) in [
+        ("Arrays.asL", "asList", "java.util.Arrays"),
+        ("Collectors.toL", "toList", "java.util.stream.Collectors"),
+        ("LocalDate.no", "now", "java.time.LocalDate"),
+        ("Files.readS", "readString", "java.nio.file.Files"),
+        ("List.o", "of", "java.util.List"),
+        ("Map.entr", "entry", "java.util.Map"),
+        ("Optional.emp", "empty", "java.util.Optional"),
+        ("Shelf.si", "size", "shop.Shelf"),
+    ] {
+        let Some((mut app, caret)) = standalone("", "var found =") else { return };
+        app.type_into_active_tab(caret, &format!(" {typed}"));
+        assert!(app.shows_containing(member), "{typed} lists {member}");
+        app.press(egui::Modifiers::NONE, egui::Key::Enter);
+        let text = app.active_tab_text();
+        let (receiver, _) = typed.split_once('.').unwrap();
+        assert!(text.contains(&format!("var found = {receiver}.{member}(")), "{text}");
+        assert_eq!(text.matches("import ").count(), 1, "{text}");
+        assert!(text.starts_with(&format!("import {import};")), "{text}");
+    }
+}
+
+/// Neither one imported by its package nor one of `java.lang` is imported.
+#[test]
+fn a_dot_after_a_type_the_file_has_imports_nothing() {
+    for (imports, typed, written) in [("import java.util.*;\n\n", "List.o", "List.of("), ("", "Integer.parseI", "Integer.parseInt(")] {
+        let Some((mut app, caret)) = standalone(imports, "var found =") else { return };
+        app.type_into_active_tab(caret, &format!(" {typed}"));
+        app.press(egui::Modifiers::NONE, egui::Key::Enter);
+        let text = app.active_tab_text();
+        assert!(text.contains(written) && text.starts_with(&format!("{imports}public class")), "{text}");
+    }
+}
+
+#[test]
+fn the_name_of_a_type_without_its_import_is_offered_with_it() {
+    let Some((mut app, caret)) = standalone("", "var found =") else { return };
+    app.type_into_active_tab(caret, " Arrays");
+    app.press(egui::Modifiers::NONE, egui::Key::Enter);
+    let text = app.active_tab_text();
+    assert!(text.starts_with("import java.util.Arrays;") && text.contains("var found = Arrays\n"), "{text}");
+}
+
+#[test]
+fn ctrl_space_behind_a_dot_lists_the_members_there() {
+    for imports in ["", "import java.util.Arrays;\n\n"] {
+        let Some((mut app, caret)) = standalone(imports, "Arrays.asL") else { return };
+        app.type_into_active_tab(caret, "");
+        app.press(egui::Modifiers::COMMAND, egui::Key::Space);
+        assert!(app.shows_containing("asList"));
+        app.press(egui::Modifiers::NONE, egui::Key::Enter);
+        let text = app.active_tab_text();
+        assert!(text.contains("        Arrays.asList(") && text.matches("import java.util.Arrays;").count() == 1, "{text}");
+    }
+}

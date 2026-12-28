@@ -676,11 +676,11 @@ impl Registry {
 
     /// The tool that runs the tests `filter` names: the project's own, which may
     /// run them in a way of its own, else the one an extension names for them, in
-    /// a folder that no tool claims.
+    /// a folder that no tool claims. One that only runs programs is not it.
     pub fn tool_to_test(&self, project_root: &Path, filter: &str, extension_id: Option<&str>) -> Option<BuildToolHandle> {
         self.projects_tool(project_root, extension_id).or_else(|| {
             let (_, tool_id) = self.named_tool(project_root, filter, extension_id)?;
-            self.build_tool(&tool_id)
+            self.build_tool(&tool_id).filter(|tool| tool.test_command(project_root, filter).is_some())
         })
     }
 

@@ -1,6 +1,6 @@
 //! Which run configuration a plain Run takes, and the keys that run and set
-//! breakpoints. No program is started here: a project without a build file, or
-//! without a `main` to pick, answers with a toast.
+//! breakpoints. No program is started here: a project without a `main` to pick
+//! answers with a toast, and so does the debugger, which has no server.
 
 use super::common_test::E2e;
 use crate::app::running::Launch;
@@ -58,7 +58,8 @@ fn the_palette_lists_the_configurations_to_run_and_to_debug() {
     app.click(&msg::debug_configuration("prod"));
 
     assert_eq!(chosen(&app), Some("prod"), "running one chooses it");
-    assert!(app.shows_containing("pom.xml"), "no build tool to run it with");
+    let last = app.app().last_launch.as_ref().unwrap();
+    assert!(matches!(&last.what, Launch::Config(config) if config.name == "prod"));
 }
 
 #[test]
@@ -146,11 +147,11 @@ fn a_key_that_runs_does_nothing_while_a_dialog_is_open() {
 
     app.menu(t().menu.run, t().menu.edit_configurations);
     app.press(Modifiers::NONE, Key::F5);
-    assert!(!app.shows_containing("pom.xml"));
+    assert_eq!(tool_run(&app), None);
 
     app.click(t().common.close);
     app.press(Modifiers::NONE, Key::F5);
-    assert!(app.shows_containing("pom.xml"));
+    assert_eq!(tool_run(&app), Some("java"));
 }
 
 #[test]

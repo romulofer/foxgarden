@@ -15,7 +15,7 @@ use crate::widgets::editor::completion::{CompletionItem, CompletionKind, Complet
 use crate::widgets::editor::name_completion::Names;
 use crate::widgets::editor::templates;
 use crate::widgets::editor::templates::{UserTemplates, word_before_cursor};
-use crate::widgets::editor::text_offset::char_to_byte;
+use crate::widgets::editor::text_offset::{byte_to_char, char_to_byte};
 
 /// The active language's live templates (from its extension) and any
 /// user-defined overrides for it (`custom_templates.for_language`) — the
@@ -310,6 +310,65 @@ pub(super) fn dot_completion_candidates(
     });
     let types = TypeLookup::new(language, known, edited.clone()).seen_from(cursor_byte);
     Some(types.offered(found, &edited)?).filter(|items| !items.is_empty())
+}
+
+/// How many types of one name have their members listed together.
+const MAX_TYPES_TO_IMPORT: usize = 3;
+
+/// What [`dot_completion_candidates`] would give behind the `.` at
+/// `receiver_end` of `text` if the file imported the type that `receiver`, the
+/// word before it, names. Each item brings that import. Where several types have
+/// the name, the package of its own is said with each. `named` is `text` with a
+/// member named there, and its tree.
+fn candidates_by_import(
+    language: Language,
+    parser: &mut IncrementalParser,
+    text: &str,
+    (tree, completed): (&Tree, &str),
+    receiver_end: usize,
+    receiver: &str,
+    known: KnownTypes,
+) -> Option<Vec<CompletionItem>> {
+    let start = receiver_end.checked_sub(receiver.len()).filter(|_| !receiver.is_empty() && completed[..receiver_end].ends_with(receiver))?;
+    let names = Names { free_members: known.free_members, library: known.library, path: known.path };
+    let mut types = names.types_called(receiver, tree, completed, language, start);
+    types.truncate(MAX_TYPES_TO_IMPORT);
+    let mut offered = Vec::new();
+    for qualified_name in &types {
+        let Some(edit) = syntax::import_edit(tree, completed, language, qualified_name).filter(|edit| edit.byte <= start) else { continue };
+        let mut imported = completed.to_string();
+        imported.insert_str(edit.byte, &edit.text);
+        let tree = parser.parse_aside(&imported, syntax::diff_edit(text, &imported));
+        let end = receiver_end + edit.text.len();
+        for mut item in dot_completion_candidates(language, &tree, &imported, end, receiver, known).unwrap_or_default() {
+            item.import = Some(qualified_name.clone());
+            if types.len() > 1 {
+                let package = syntax::split_name(qualified_name).0;
+                item.detail = Some(item.detail.map_or_else(|| package.to_string(), |detail| format!("{detail} · {package}")));
+            }
+            offered.push(item);
+        }
+    }
+    Some(offered).filter(|items| !items.is_empty())
+}
+
+/// The members of what ends at the `.` before `anchor_byte` of `text`, which is
+/// what `parser` last parsed: with the import that a type named there lacks,
+/// else by what the file knows. The import goes first, as an extension may tell
+/// of `List` without one. `None` where nothing is found.
+pub(super) fn members_behind_the_dot(
+    language: Language,
+    parser: &mut IncrementalParser,
+    text: &str,
+    anchor_byte: usize,
+    known: KnownTypes,
+) -> Option<Vec<CompletionItem>> {
+    let receiver_end = anchor_byte.checked_sub(1)?;
+    let word = word_before_cursor(text, byte_to_char(text, receiver_end));
+    let receiver = &text[char_to_byte(text, word.start)..receiver_end];
+    let (tree, completed) = with_a_member_named(parser, text, anchor_byte);
+    candidates_by_import(language, parser, text, (&tree, &completed), receiver_end, receiver, known)
+        .or_else(|| dot_completion_candidates(language, &tree, &completed, receiver_end, receiver, known))
 }
 
 /// What the word that starts at `byte` may name without a receiver: the members

@@ -214,6 +214,70 @@ fn a_launched_programs_relative_error_paths_resolve_against_its_working_director
     assert_eq!(problem.path, root.join("game/boom.lua"));
 }
 
+/// A tool that builds no project compiles the program alone, and what that says
+/// is read against where it ran; the program is not started if it failed.
+#[cfg(unix)]
+#[test]
+fn a_program_compiled_alone_is_launched_only_if_that_succeeds() {
+    use fg_extension::{BuildProblem, BuildToolContribution, CommandSpec, Contributions, Extension, ExtensionManifest, RunSpec};
+
+    struct Alone;
+    impl Extension for Alone {
+        fn manifest(&self) -> ExtensionManifest {
+            ExtensionManifest {
+                id: "alone".to_string(),
+                name: "Alone".to_string(),
+                version: "0".to_string(),
+                schema_version: fg_extension::CURRENT_SCHEMA_VERSION,
+            }
+        }
+        fn capabilities(&self) -> Vec<fg_extension::Capability> {
+            vec![fg_extension::Capability::ProcessExec]
+        }
+        fn contributions(&self) -> Contributions {
+            Contributions {
+                build_tools: vec![BuildToolContribution { id: "alone".to_string(), display_name: "Alone".to_string(), marker_files: Vec::new() }],
+                ..Contributions::default()
+            }
+        }
+        fn compile_program(&self, _: &str, root: &Path, run: &RunSpec) -> Option<Result<CommandSpec, String>> {
+            let script = match run.entry_point.as_str() {
+                "Lost" => return Some(Err("no source".to_string())),
+                "Bad" => "echo Bad.x; exit 1",
+                _ => "echo compiling",
+            };
+            Some(Ok(CommandSpec::new("sh", root.join("src")).args(["-c", script])))
+        }
+        fn run_command(&self, _: &str, root: &Path, run: &RunSpec) -> Option<Result<CommandSpec, String>> {
+            Some(Ok(CommandSpec::new("sh", root).args(["-c".to_string(), format!("echo {} runs", run.entry_point)])))
+        }
+        fn parse_build_output_line(&self, _: &str, line: &str) -> Option<BuildProblem> {
+            let severity = fg_extension::ProblemSeverity::Error;
+            line.ends_with(".x").then(|| BuildProblem { path: PathBuf::from(line), line: 1, column: 1, severity, message: line.to_string() })
+        }
+    }
+
+    let dir = test_support::tempdir();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    let mut registry = fg_extension::Registry::new();
+    registry.register(Box::new(Alone)).unwrap();
+    let tool = registry.build_tool("alone").unwrap();
+    let mut state = BuildState::default();
+    let mut run = |class: &str| {
+        state.start_config(dir.path(), &tool, RunConfig { main_class: class.to_string(), ..RunConfig::default() }, None)?;
+        while state.running() {
+            state.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let problem = state.rows.iter().find_map(|row| row.problem.as_ref()).map(|problem| problem.path.clone());
+        std::io::Result::Ok((state.output(), problem))
+    };
+
+    assert_eq!(run("Good").unwrap(), ("compiling\nGood runs\n".to_string(), None));
+    assert_eq!(run("Bad").unwrap(), ("Bad.x\n".to_string(), Some(dir.path().join("src/Bad.x"))));
+    assert_eq!(run("Lost").unwrap_err().to_string(), "no source");
+}
+
 /// Only of a build that failed: not of one that went through, nor of a program
 /// that ran and ended badly.
 #[cfg(unix)]

@@ -209,6 +209,14 @@ pub trait Extension: Send + Sync {
         Vec::new()
     }
 
+    /// The process that compiles only what `run` launches, for a tool without a
+    /// [`BuildTask::Compile`] of the whole project: it comes before
+    /// [`Extension::run_command`], which goes on only if it succeeds. `None`, the
+    /// default, where the program runs as it is. The command is run at once.
+    fn compile_program(&self, _tool_id: &str, _project_root: &Path, _run: &RunSpec) -> Option<Result<CommandSpec, String>> {
+        None
+    }
+
     /// The process that launches the project's own program for `run`.
     /// `Some(Err(..))` when the tool owns this but could not assemble the
     /// launch (classpath resolution failed, no runnable module).

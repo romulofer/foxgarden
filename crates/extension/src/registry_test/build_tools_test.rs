@@ -407,6 +407,9 @@ impl Extension for FakeRunes {
     fn run_tool(&self, _project_root: &Path, entry_point: &str) -> Option<String> {
         entry_point.ends_with(".rune").then(|| "read".to_string())
     }
+    fn test_command(&self, _tool_id: &str, project_root: &Path, filter: &str) -> Option<CommandSpec> {
+        (filter != "untested.rune").then(|| CommandSpec::new("read", project_root))
+    }
 }
 
 #[test]
@@ -435,6 +438,7 @@ fn tests_are_the_projects_own_tools_before_the_one_their_extension_names() {
     let tool = |filter: &str, extension: Option<&str>| registry.tool_to_test(dir.path(), filter, extension).map(|tool| tool.id);
 
     assert_eq!(tool("door.rune", Some("runes")), Some("read"), "with no tool in the folder at all");
+    assert_eq!(tool("untested.rune", Some("runes")), None, "a tool that cannot run them");
     assert_eq!(tool("Moria", None), None);
     std::fs::write(dir.path().join("delve.toml"), "").unwrap();
     assert_eq!(tool("door.rune", None), Some("delve"));
