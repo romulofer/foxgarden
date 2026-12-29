@@ -43,6 +43,7 @@ mod toasts;
 mod trash;
 mod tool_manager;
 mod type_library;
+mod type_rename;
 mod widgets;
 mod workspace_edit;
 

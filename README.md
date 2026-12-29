@@ -93,6 +93,7 @@ real language servers, and more can be added from disk. 🚀
 - LSP (jdt.ls / kotlin-language-server), Maven/Gradle awareness, DAP debugger
 - Build / run / test, run a single test or test class from the gutter, code-coverage overlay, Docker run, JDK registry, per-project JDK, Java language level and annotation processing (Settings ▸ Project Settings…); a build that failed because Lombok did not run offers to put the build file right and rebuild. A library that an import needs is added to the `pom.xml`, the Gradle file or its version catalog, any other one after a search of Maven Central, which runs only when you pick it
 - New-project scaffolding (Maven or Gradle, **Java or Kotlin**)
+- Rename a class (`F2`, or right-click > Rename Symbol) in every Java and Kotlin file at once, with its own file, the configuration that names it, and the fields, parameters and variables named after it (`someClass`). What changes is shown first, and works without a language server
 - Code generation: getters/setters, constructor, `toString`, `equals`/`hashCode`, `@Override`, **Javadoc / KDoc skeletons**
 
 **Look & feel**

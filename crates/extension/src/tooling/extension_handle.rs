@@ -299,6 +299,10 @@ impl ExtensionHandle {
         self.extension.written_imports(language_id, tree, source)
     }
 
+    pub fn rename_type(&self, request: crate::TypeRenameRequest) -> Option<Result<crate::TypeRename, crate::TypeRenameError>> {
+        self.extension.rename_type(request)
+    }
+
     pub fn uses_in_static_code(&self, language_id: &str, tree: &tree_sitter::Tree, source: &str) -> Vec<crate::StaticUse> {
         self.extension.uses_in_static_code(language_id, tree, source)
     }

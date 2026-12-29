@@ -20,8 +20,10 @@ mod punctuation;
 mod save_actions;
 mod selection;
 mod sticky;
+mod type_rename;
 
 pub use brackets::bracket_match;
+pub use type_rename::rename_type;
 pub use calls::{argument_name, CallArguments, call_arguments, call_targets, extension_targets, parameter_texts};
 pub use code_model::{
     is_made_by_the_build,

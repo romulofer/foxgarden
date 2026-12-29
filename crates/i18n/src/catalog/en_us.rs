@@ -2,7 +2,7 @@
 
 use super::{Closing,
     About, Codegen, Common, Debug, Dialogs, Dock, Editor, Errors, Extensions, ExternalTools, FileHistory, Git, Install, Keyboard,
-    Lsp, Menu, NewProject, Palettes, ProjectSettings, RunConfigs, Runtimes, SidePanel, StatusBar, Strings, Tabs,
+    Lsp, Menu, NewProject, Palettes, ProjectSettings, Renaming, RunConfigs, Runtimes, SidePanel, StatusBar, Strings, Tabs,
     Welcome,
 };
 
@@ -305,6 +305,11 @@ pub const EN_US: Strings = Strings {
         standard_template: "Standard",
         no_scaffold_for_target: "no extension scaffolds that kind of project",
         create: "Create",
+    },
+    renaming: Renaming {
+        variables: "Also rename the variables",
+        kept: "These keep their name",
+        kept_because: "Other code, or something outside of it such as JSON or a table, may go by it, or the new name is taken there.",
     },
     palettes: Palettes {
         run_a_command: "Run a command",

@@ -65,7 +65,7 @@ pub use missing_imports::MissingImports;
 pub use parameter_info::ParameterInfoState;
 pub use peek::PeekState;
 pub use references::FindReferencesState;
-pub use rename::RenameBox;
+pub use rename::{RenameBox, identifier_at};
 pub use run_gutter::RunRequest;
 pub use route_scan::{RouteCache, route_files, scan_project_routes_cached};
 pub use templates::{
@@ -76,5 +76,5 @@ pub use templates::{
 /// which reports a position the widget (not the document) owns.
 pub use text_area::peek_caret;
 pub use save_follow::follow_save;
-pub(crate) use save_follow::follow_rewrite;
+pub(crate) use save_follow::{follow_move, follow_rewrite};
 pub use widget::{EditorRequests, focus, focused_pane, jump_to, place_caret, record_undo_step, select_range, show};

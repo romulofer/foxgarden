@@ -6,6 +6,7 @@ mod disk_changes;
 mod drafts;
 mod files;
 mod frame;
+mod renaming;
 mod running;
 mod session;
 mod settings;
@@ -168,6 +169,9 @@ pub struct FoxGardenApp {
     /// definition`/`peek`/`find_references` above already use, for the
     /// same reason.
     rename_box: RenameBox,
+    /// The type that is renamed in the whole project, while its files are read.
+    type_rename: crate::type_rename::TypeRenameState,
+    type_rename_dialog: crate::panels::type_rename::TypeRenameDialog,
     /// The async `textDocument/rename` request/reply and `WorkspaceEdit`
     /// application for whichever tab is currently focused —
     /// `rename::RenameState` (`PLAN.md` Track 20 Phase 7). Unlike `rename_
@@ -619,6 +623,8 @@ impl FoxGardenApp {
             peek: PeekState::default(),
             find_references: FindReferencesState::default(),
             rename_box: RenameBox::default(),
+            type_rename: Default::default(),
+            type_rename_dialog: Default::default(),
             rename: RenameState::default(),
             formatting: Default::default(),
             linting: Default::default(),

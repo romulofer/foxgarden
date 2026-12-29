@@ -128,6 +128,16 @@ pub fn map_caret(ctx: &egui::Context, id: Id, map: impl Fn(usize) -> usize) {
     });
 }
 
+/// Gives widget `to` the caret and the undo steps of widget `from`, which is
+/// shown no more.
+pub fn move_state(ctx: &egui::Context, from: Id, to: Id) {
+    ctx.data_mut(|data| {
+        if let Some(state) = data.remove_temp::<ShellState>(from) {
+            data.insert_temp(to, ShellState { scroll_to_caret: true, ..state });
+        }
+    });
+}
+
 /// Records `before` (the whole buffer as it stood just ahead of an edit) as an
 /// undo step for widget `id`, with the caret where it stands now. For edits
 /// made outside this module's own input handling (`widget.rs`'s comment

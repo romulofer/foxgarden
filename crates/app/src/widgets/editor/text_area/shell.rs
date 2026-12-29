@@ -30,7 +30,7 @@ use super::{FoldMap, prefix_rows};
 use events::{is_page_key, process_events};
 use paint::{paint_block_selection, paint_caret, paint_selection};
 use state::{load, store};
-pub use state::{has_block_selection, map_caret, peek_caret, record_edit, set_caret};
+pub use state::{has_block_selection, map_caret, move_state, peek_caret, record_edit, set_caret};
 
 /// What an interactive frame produces: the underlying render geometry (for
 /// any overlay that still wants it) plus the editing outcome — `new_text`,

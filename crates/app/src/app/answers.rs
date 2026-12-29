@@ -483,14 +483,10 @@ impl FoxGardenApp {
         // actual request here, against the focused tab's own `Document`
         // — the widget itself has no way to reach that other than
         // through this exact `(char_offset, new_name)` handoff.
-        if let Some((char_offset, new_name)) = self.rename_box.take_confirmed()
-            && let Some(index) = self.state.active_tab
-        {
-            self.rename.request(&mut self.state, index, char_offset, &new_name, &mut self.lsp);
+        if let Some((char_offset, new_name)) = self.rename_box.take_confirmed() {
+            self.request_rename(ui.ctx(), char_offset, new_name);
         }
-        if let Some(Err(err)) = self.rename.poll(ui.ctx(), &mut self.state, &mut self.parsers) {
-            crate::errors::report(&mut self.last_error, msg::failed_to_rename(&err));
-        }
+        self.poll_renames(ui.ctx());
 
         let is_trusted = self.trust.is_trusted(self.state.project.as_ref().map(|project| project.root.as_path()));
         if !is_trusted {

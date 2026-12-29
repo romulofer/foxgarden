@@ -481,6 +481,9 @@ impl FoxGardenApp {
         if let Some(left) = self.go_to_line.show(ui) {
             self.answer_go_to_line(ui.ctx(), left);
         }
+        if let Some(left) = self.type_rename_dialog.show(ui) {
+            self.answer_type_rename(ui.ctx(), left);
+        }
         if let Some(path) = quick_switcher::show(ui, &self.state, &mut self.quick_switcher) {
             open_path(
                 &mut self.state,

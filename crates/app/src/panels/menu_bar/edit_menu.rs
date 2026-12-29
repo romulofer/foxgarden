@@ -47,6 +47,9 @@ pub(super) fn show_edit_menu(ui: &mut egui::Ui, state: &EditorState, outcome: &m
     if item(ui, is_writable, keymap::menu_button(t().editor.toggle_line_comment, Action::ToggleLineComment)) {
         outcome.editor_input.push(keymap::press_of(Action::ToggleLineComment));
     }
+    if item(ui, is_writable, keymap::menu_button(t().keyboard.rename_symbol, Action::Rename)) {
+        outcome.editor_input.push(keymap::press_of(Action::Rename));
+    }
     let conversions = [
         (keymap::menu_button(t().menu.convert_to_uppercase, Action::ToUppercase), CaseConversion::Upper),
         (keymap::menu_button(t().menu.convert_to_lowercase, Action::ToLowercase), CaseConversion::Lower),

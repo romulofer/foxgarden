@@ -12,10 +12,16 @@
 //! FindReferencesState::take_navigation` already uses to hand a row
 //! click back to `app.rs`.
 
+use egui::text::{CCursor, CCursorRange};
 use fg_core::Document;
 
 use super::hover::identifier_span;
 use super::text_area::TextAreaOutput;
+
+/// The name in `buffer` that is at `char_offset`.
+pub fn identifier_at(buffer: &ropey::Rope, char_offset: usize) -> String {
+    buffer.slice(identifier_span(buffer, char_offset)).to_string()
+}
 
 struct Open {
     /// Where the box is anchored — the identifier's own first char,
@@ -83,7 +89,8 @@ impl RenameBox {
     /// `find_references` already do. A no-op while nothing is open.
     /// Escape or a click outside the popup's own rect cancels; Enter
     /// with a real, actually-different, non-empty name confirms — either
-    /// way the box closes.
+    /// way the box closes. Tells whether it did by a key, which is for the
+    /// text again then.
     pub(super) fn paint(
         &mut self,
         ui: &egui::Ui,
@@ -91,15 +98,15 @@ impl RenameBox {
         out: &TextAreaOutput,
         buffer: &ropey::Rope,
         pane_rect: egui::Rect,
-    ) {
-        let Some(open) = &mut self.open else { return };
+    ) -> bool {
+        let Some(open) = &mut self.open else { return false };
         if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
             self.open = None;
-            return;
+            return true;
         }
         let Some(char_rect) = out.char_rect(buffer, open.anchor_char) else {
             self.open = None;
-            return;
+            return false;
         };
         let popup_size = ui
             .ctx()
@@ -115,9 +122,14 @@ impl RenameBox {
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_min_width(200.0);
-                    let response = ui.text_edit_singleline(&mut open.input);
+                    let mut output = egui::TextEdit::singleline(&mut open.input).show(ui);
+                    let response = &output.response.response;
                     if !response.has_focus() && !response.lost_focus() {
                         response.request_focus();
+                        // What is typed goes in place of the name.
+                        let all = CCursorRange::two(CCursor::new(0), CCursor::new(open.input.chars().count()));
+                        output.state.cursor.set_char_range(Some(all));
+                        output.state.store(ui.ctx(), response.id);
                     }
                     if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         confirm_requested = true;
@@ -141,6 +153,7 @@ impl RenameBox {
         if close_requested || clicked_outside {
             self.open = None;
         }
+        close_requested
     }
 }
 

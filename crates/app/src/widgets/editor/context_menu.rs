@@ -177,6 +177,14 @@ pub(super) fn show_context_menu(
             ui.close();
         }
         if ui
+            .add_enabled(!doc.read_only, keymap::menu_button(t().keyboard.rename_symbol, Action::Rename))
+            .clicked()
+        {
+            pending_input.push(keymap::press_of(Action::Rename));
+            ui.memory_mut(|mem| mem.request_focus(widget_id));
+            ui.close();
+        }
+        if ui
             .add_enabled(!doc.read_only, keymap::menu_button(t().menu.format_document, Command::FormatDocument))
             .clicked()
         {

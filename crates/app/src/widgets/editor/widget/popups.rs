@@ -333,7 +333,7 @@ pub(super) fn show_places(
 
     // Rename symbol (`PLAN.md` Track 20 Phase 7): F2 opens an inline "new
     // name" box pre-filled with the identifier under the caret —
-    // `rename_box.paint` below renders it and hands a confirmed Enter
+    // `rename_box.paint`, at the end of `show`, renders it and hands a confirmed Enter
     // back through `take_confirmed`, which `app.rs` polls once a frame to
     // actually fire `textDocument/rename` (`crate::rename::RenameState`,
     // an app.rs-level concern since applying the reply's `WorkspaceEdit`
@@ -343,11 +343,4 @@ pub(super) fn show_places(
     {
         rename_box.start(doc, caret.primary);
     }
-    rename_box.paint(
-        ui,
-        egui::Id::new(("rename_box", widget_id)),
-        &shell_out.base,
-        &doc.buffer,
-        pane_rect,
-    );
 }

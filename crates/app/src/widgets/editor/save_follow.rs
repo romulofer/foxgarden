@@ -35,6 +35,13 @@ pub(crate) fn follow_rewrite(ctx: &egui::Context, doc: &mut Document, before: &s
     }
 }
 
+/// Keeps the caret and the undo steps of a tab whose file now is at `to`.
+pub(crate) fn follow_move(ctx: &egui::Context, from: &std::path::Path, to: &std::path::Path) {
+    for pane in 0..2 {
+        text_area::move_state(ctx, editor_id(from, pane), editor_id(to, pane));
+    }
+}
+
 /// Where a char offset of `before` lands in `after`: moved along behind all
 /// that changed, as by an import added above, and between two changes with the
 /// line it is on, which formatting may have moved or broken up.

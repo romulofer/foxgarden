@@ -47,6 +47,16 @@ pub struct Strings {
     pub extensions: Extensions,
     pub keyboard: Keyboard,
     pub closing: Closing,
+    pub renaming: Renaming,
+}
+
+/// What renaming a type changes (`panels::type_rename`).
+pub struct Renaming {
+    /// Over the names of the variables that follow.
+    pub variables: &'static str,
+    /// Over those of the ones that do not, and why.
+    pub kept: &'static str,
+    pub kept_because: &'static str,
 }
 
 /// Extensions > Manage Extensions… (`panels::extensions`).

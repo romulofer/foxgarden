@@ -99,6 +99,58 @@ msg! {
 }
 
 msg! {
+    /// The title of what asks before a type is renamed.
+    rename_type_to(old: &str, new: &str) {
+        pt: "Renomear {old} para {new}",
+        en: "Rename {old} to {new}",
+    }
+}
+
+msg! {
+    /// A file, or the variables of a name, in the list of what is renamed.
+    old_to_new(old: &str, new: &str) {
+        pt: "{old} para {new}",
+        en: "{old} to {new}",
+    }
+}
+
+msg! {
+    renamed_in_files(count: usize) {
+        pt: "Arquivos que mudam: {count}",
+        en: "Files that change: {count}",
+    }
+}
+
+msg! {
+    more_kept_names(count: usize) {
+        pt: "e mais {count}",
+        en: "and {count} more",
+    }
+}
+
+msg! {
+    type_renamed(old: &str, new: &str, count: usize) {
+        pt: "{old} agora é {new}. Arquivos alterados: {count}",
+        en: "{old} is now {new}. Files changed: {count}",
+    }
+}
+
+msg! {
+    type_exists(name: &str) {
+        pt: "o pacote já tem um tipo chamado {name}",
+        en: "the package already has a type called {name}",
+    }
+}
+
+msg! {
+    /// Another type of the new name is used where the renamed one would be.
+    type_name_taken(name: &str, path: &str) {
+        pt: "{path} já usa outro tipo chamado {name}",
+        en: "{path} already uses another type called {name}",
+    }
+}
+
+msg! {
     /// A quick fix changed `file`, one of the project's own.
     file_updated(file: &str) {
         pt: "{file} atualizado",

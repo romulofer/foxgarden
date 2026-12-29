@@ -49,6 +49,44 @@ pub(crate) fn apply(
         };
         plan.new = apply_text_edits(&plan.new, &edits).map_err(of_file)?;
     }
+    write_planned(ctx, planned, state, parsers)
+}
+
+/// A file's text as it was read, and what is to become of it.
+#[derive(Debug, Clone)]
+pub(crate) struct Change {
+    pub path: PathBuf,
+    pub old: String,
+    pub new: String,
+}
+
+/// Whether each file still has the text that its change was made from.
+pub(crate) fn check_unchanged(changes: &[Change], state: &EditorState) -> Result<(), String> {
+    for change in changes {
+        let now = Planned::read(&change.path, state).map_err(|err| format!("{}: {err}", change.path.display()))?;
+        if now.old != change.old {
+            return Err(t().errors.rename_text_changed.to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Writes all `changes`, or none.
+pub(crate) fn write_all(ctx: &egui::Context, changes: &[Change], state: &mut EditorState, parsers: &mut [Option<IncrementalParser>]) -> Result<usize, String> {
+    let mut planned = BTreeMap::new();
+    for change in changes {
+        let plan = Planned::read(&change.path, state).map_err(|err| format!("{}: {err}", change.path.display()))?;
+        planned.insert(change.path.clone(), Planned { new: change.new.clone(), ..plan });
+    }
+    write_planned(ctx, planned, state, parsers)
+}
+
+fn write_planned(
+    ctx: &egui::Context,
+    planned: BTreeMap<PathBuf, Planned>,
+    state: &mut EditorState,
+    parsers: &mut [Option<IncrementalParser>],
+) -> Result<usize, String> {
     // The files on disk first: writing one may fail, a tab cannot.
     let (in_tabs, on_disk): (Vec<_>, Vec<_>) = planned.iter().partition(|(path, _)| state.find_tab(path).is_some());
     for (done, (path, plan)) in on_disk.iter().enumerate() {
@@ -90,7 +128,7 @@ impl Planned {
 
 /// The text of a file without a tab, and what its lines end with where they
 /// all end alike.
-fn read_closed(path: &Path) -> Result<(String, Option<LineEnding>), String> {
+pub(crate) fn read_closed(path: &Path) -> Result<(String, Option<LineEnding>), String> {
     let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
     Ok(match LineEnding::of_all(&text) {
         Some(line_ending) => (fg_core::with_lf(text), Some(line_ending)),

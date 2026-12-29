@@ -30,6 +30,7 @@ use crate::tooling::{
     TestFailureLocation,
 };
 use crate::type_library::TypeLibrary;
+use crate::type_rename::{TypeRename, TypeRenameError, TypeRenameRequest};
 
 /// One extension.
 ///
@@ -800,6 +801,14 @@ pub trait Extension: Send + Sync {
     /// out, for the ones that name nothing to be marked.
     fn written_imports(&self, _language_id: &str, _tree: &tree_sitter::Tree, _source: &str) -> Vec<WrittenImport> {
         Vec::new()
+    }
+
+    /// What changes in the project when the type named at a place of one of its
+    /// files gets another name. `None` where no type is named that the files
+    /// given declare outside of others. Asked once the user gave the name, and not
+    /// on the UI thread.
+    fn rename_type(&self, _request: TypeRenameRequest) -> Option<Result<TypeRename, TypeRenameError>> {
+        None
     }
 
     /// The names in `source` that can be no member of a value of some type around

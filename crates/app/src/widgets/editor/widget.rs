@@ -179,7 +179,7 @@ pub fn show(
     // without that, Tab typed into the terminal indented the open file,
     // Alt+Up there swapped its lines, and a read-only editor's stripping
     // below swallowed the keystrokes before the terminal ever saw them.
-    let _keyboard_stash = KeyboardStash::unless_focused(ui, egui::Id::new(editor_id_salt(&doc.path, pane)));
+    let keyboard_stash = KeyboardStash::unless_focused(ui, egui::Id::new(editor_id_salt(&doc.path, pane)));
 
     if !pending_input.is_empty() {
         let events = std::mem::take(pending_input);
@@ -861,6 +861,13 @@ pub fn show(
     }
     if let Some(caret) = manual_caret {
         text_area::set_caret(ui.ctx(), widget_id, caret);
+    }
+
+    // The box has the keyboard while it is open, so what was held back from the
+    // text area has to be there again.
+    drop(keyboard_stash);
+    if rename_box.paint(ui, egui::Id::new(("rename_box", widget_id)), &shell_out.base, &doc.buffer, pane_rect) {
+        ui.memory_mut(|mem| mem.request_focus(widget_id));
     }
 }
 

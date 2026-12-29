@@ -81,3 +81,4 @@ mod project_tree_test;
 mod run_configs_test;
 mod run_gutter_test;
 mod tabs_test;
+mod type_rename_test;

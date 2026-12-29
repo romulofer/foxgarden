@@ -55,6 +55,7 @@ mod servers;
 mod tooling;
 mod tree_walk;
 mod type_library;
+mod type_rename;
 
 pub use analyzers::{
     AnalyzerContribution, AnalyzerFinding, AnalyzerInput, AnalyzerInstall, AnalyzerPackaging, AnalyzerRun, LatestRelease,
@@ -89,6 +90,7 @@ pub use scripts::{ScriptInterpreters, interpreter_of_file, script_interpreter};
 pub use servers::{ArchiveKind, CompanionFile, InstallFile, InstallMethod, LatestVersionSource, ServerInstall, ServerInstallHandle};
 pub use tree_walk::{Walk, walk_tree};
 pub use type_library::TypeLibrary;
+pub use type_rename::{FileEdits, KeptVariable, ProjectSource, RenamedVariables, TypeRename, TypeRenameError, TypeRenameRequest};
 pub use tooling::{
     AnalyzerHandle, BuildProblem, BuildTask, BuildToolContribution, BuildToolHandle, BuildToolId, CommandSpec, ConfigProperty,
     CoverageReport, Counterpart, ExtensionHandle, FetchText, FileDiagnostic, FoundClasspath, HttpRoute, LibrarySearch, ProjectFix, ProjectTask, ProjectTaskHandle, RunTask, TaskTestResult, ProjectRelease, LocalizedText, RunKind, RunTarget, ScaffoldContribution, ScaffoldSpec,
