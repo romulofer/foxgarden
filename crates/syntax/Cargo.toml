@@ -1,6 +1,6 @@
 [package]
 name = "syntax"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 
 # No grammar crate is a dependency any more (`PLAN.md` Track 24 Phase 3):
