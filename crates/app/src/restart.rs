@@ -19,6 +19,11 @@ pub fn request(ctx: &egui::Context) {
     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
 }
 
+/// The window stays open after all: closed later, it does not start again.
+pub fn forget() {
+    REQUESTED.store(false, Ordering::SeqCst);
+}
+
 /// Called by `main` after the event loop ends. A failure is printed: the
 /// window is already gone, so there is nowhere else to say it.
 pub fn relaunch_if_requested() {

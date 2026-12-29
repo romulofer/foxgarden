@@ -1,6 +1,6 @@
 //! The catalogue in English.
 
-use super::{
+use super::{Closing,
     About, Codegen, Common, Debug, Dialogs, Dock, Editor, Errors, Extensions, ExternalTools, FileHistory, Git, Install, Keyboard,
     Lsp, Menu, NewProject, Palettes, ProjectSettings, RunConfigs, Runtimes, SidePanel, StatusBar, Strings, Tabs,
     Welcome,
@@ -87,6 +87,7 @@ pub const EN_US: Strings = Strings {
         view: "View",
         zen_mode: "Zen Mode",
         side_panel: "Side Panel",
+        bottom_panel: "Bottom Panel",
         terminal_panel: "Terminal Panel",
         source_control: "Source Control",
         build_output: "Build Output",
@@ -326,6 +327,11 @@ pub const EN_US: Strings = Strings {
         new_terminal: "New Terminal",
         scanning_project: "Scanning project…",
         no_terminal_session: "No terminal session",
+    },
+    closing: Closing {
+        title: "Close FoxGarden?",
+        still_running: "Still running. Closing the window stops:",
+        stop_and_close: "Stop and Close",
     },
     keyboard: Keyboard {
         heading: "Keyboard Shortcuts",

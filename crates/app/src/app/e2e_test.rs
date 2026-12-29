@@ -54,6 +54,7 @@
 //!   `super::app_test` uses its own `FakeStorage` instead.
 
 mod accessibility_test;
+mod closing_test;
 mod common_keys_test;
 mod common_test;
 

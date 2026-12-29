@@ -86,6 +86,8 @@ real language servers, and more can be added from disk. 🚀
 - Minimap (View, off by default), and brackets, commas and semicolons in a color of their own (View > Color Punctuation, off by default)
 - Session persistence, transparent external-change reload with conflict banner
 - Integrated terminal, file history (local snapshots)
+- The bottom panel (terminal, build output, problems, search, profiler) is hidden and shown again with `Ctrl+Shift+J` or the button at the right of the status bar
+- Closing the window asks first while a program, a build or a terminal's command still runs
 
 **JVM tooling**
 - LSP (jdt.ls / kotlin-language-server), Maven/Gradle awareness, DAP debugger
@@ -327,6 +329,8 @@ com realce e language servers de verdade, e outras podem ser carregadas do disco
 - Minimapa (Exibir, desligado por padrão), e parênteses, vírgulas e ponto e vírgulas com cor própria (Exibir > Colorir Pontuação, desligado por padrão)
 - Persistência de sessão, recarga transparente de alteração externa com banner de conflito
 - Terminal integrado, histórico de arquivo (snapshots locais)
+- O painel inferior (terminal, saída da compilação, problemas, pesquisa, profiler) é ocultado e mostrado de novo com `Ctrl+Shift+J` ou pelo botão à direita na barra de status
+- Fechar a janela pergunta antes enquanto um programa, uma compilação ou um comando do terminal ainda executa
 
 **Ferramental JVM**
 - LSP (jdt.ls / kotlin-language-server), consciência Maven/Gradle, depurador DAP

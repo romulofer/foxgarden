@@ -87,6 +87,16 @@ mod with_a_shell {
     }
 
     #[test]
+    fn a_shell_tells_whether_it_runs_something() {
+        let session = PtySession::spawn(None, egui::Context::default()).unwrap();
+        session.write(b"echo re''ady; read line; sleep 30\r");
+        wait_until(|| session.screen().screen().contents().contains("ready"));
+        assert!(!session.is_running_a_program());
+        session.write(b"\r");
+        wait_until(|| session.is_running_a_program());
+    }
+
+    #[test]
     fn a_shell_that_ended_says_how() {
         let mut session = PtySession::spawn(None, egui::Context::default()).unwrap();
         session.write(b"exit 3\r");

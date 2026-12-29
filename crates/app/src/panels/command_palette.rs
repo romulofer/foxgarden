@@ -38,6 +38,7 @@ pub enum Command {
     GoToCounterpart,
     ShowComponents,
     ToggleSidePanel,
+    ToggleBottomPanel,
     ToggleTerminal,
     ToggleSourceControl,
     ToggleBuildPanel,
@@ -68,7 +69,7 @@ impl Command {
     /// Every command, in the order the palette lists them with an empty
     /// query: the file/editing ones first, then panels, then the
     /// build/analysis actions.
-    pub const ALL: [Command; 41] = [
+    pub const ALL: [Command; 42] = [
         Command::Save,
         Command::SaveAll,
         Command::CloseTab,
@@ -89,6 +90,7 @@ impl Command {
         Command::NewProject,
         Command::OpenSettings,
         Command::ToggleSidePanel,
+        Command::ToggleBottomPanel,
         Command::ToggleTerminal,
         Command::ToggleSourceControl,
         Command::ToggleBuildPanel,
@@ -135,6 +137,7 @@ impl Command {
             Command::GoToCounterpart => strings.palettes.go_to_counterpart,
             Command::ShowComponents => strings.palettes.component_map,
             Command::ToggleSidePanel => strings.menu.side_panel,
+            Command::ToggleBottomPanel => strings.menu.bottom_panel,
             Command::ToggleTerminal => strings.menu.terminal_panel,
             Command::ToggleSourceControl => strings.menu.source_control,
             Command::ToggleBuildPanel => strings.menu.build_output,

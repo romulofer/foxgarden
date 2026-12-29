@@ -31,6 +31,12 @@ pub(super) fn show_view_menu(
     if checkbox_with_shortcut(ui, side_panel_visible, t().menu.side_panel, &keymap::shown(Command::ToggleSidePanel)).changed() {
         ui.close();
     }
+    let mut is_panel_open = bottom_dock.is_open();
+    let keys = keymap::shown(Command::ToggleBottomPanel);
+    if checkbox_with_shortcut(ui, &mut is_panel_open, t().menu.bottom_panel, &keys).changed() {
+        bottom_dock.toggle_open();
+        ui.close();
+    }
     // The bottom panels share one dock now (`panels::
     // bottom_dock`), so each checkbox reads "is this the tab on
     // screen" rather than owning a flag of its own: ticking one

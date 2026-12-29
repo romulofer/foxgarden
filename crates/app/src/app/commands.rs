@@ -240,6 +240,7 @@ impl FoxGardenApp {
             Command::GoToCounterpart => self.go_to_counterpart(ctx),
             Command::RunSourceSetTests => self.run_source_set_tests(ctx),
             Command::ToggleSidePanel => self.side_panel_visible = !self.side_panel_visible,
+            Command::ToggleBottomPanel => self.bottom_dock.toggle_open(),
             Command::ToggleTerminal => self.bottom_dock.toggle(BottomTab::Terminal),
             Command::ToggleSourceControl => self.source_control_visible = !self.source_control_visible,
             Command::ToggleBuildPanel => self.bottom_dock.toggle(BottomTab::Build),

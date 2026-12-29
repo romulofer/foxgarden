@@ -310,6 +310,7 @@ fn palette_id_and_keys(command: Command) -> (&'static str, &'static [&'static st
         Command::GoToCounterpart => ("go.counterpart", &["Ctrl+Alt+B"]),
         Command::ShowComponents => ("go.components", &[]),
         Command::ToggleSidePanel => ("view.side_panel", &["Ctrl+B"]),
+        Command::ToggleBottomPanel => ("view.bottom_panel", &["Ctrl+Shift+J"]),
         Command::ToggleTerminal => ("view.terminal", &["Ctrl+`"]),
         Command::ToggleSourceControl => ("view.source_control", &[]),
         Command::ToggleBuildPanel => ("view.build", &[]),

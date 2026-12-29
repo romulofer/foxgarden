@@ -1,6 +1,6 @@
 //! The catalogue in Brazilian Portuguese.
 
-use super::{
+use super::{Closing,
     About, Codegen, Common, Debug, Dialogs, Dock, Editor, Errors, Extensions, ExternalTools, FileHistory, Git, Install, Keyboard,
     Lsp, Menu, NewProject, Palettes, ProjectSettings, RunConfigs, Runtimes, SidePanel, StatusBar, Strings, Tabs,
     Welcome,
@@ -87,6 +87,7 @@ pub const PT_BR: Strings = Strings {
         view: "Exibir",
         zen_mode: "Modo Zen",
         side_panel: "Painel Lateral",
+        bottom_panel: "Painel Inferior",
         terminal_panel: "Painel do Terminal",
         source_control: "Controle de Versão",
         build_output: "Saída da Compilação",
@@ -326,6 +327,11 @@ pub const PT_BR: Strings = Strings {
         new_terminal: "Novo Terminal",
         scanning_project: "Analisando o projeto…",
         no_terminal_session: "Nenhuma sessão de terminal",
+    },
+    closing: Closing {
+        title: "Fechar o FoxGarden?",
+        still_running: "Ainda em execução. Fechar a janela encerra:",
+        stop_and_close: "Encerrar e Fechar",
     },
     keyboard: Keyboard {
         heading: "Atalhos de Teclado",

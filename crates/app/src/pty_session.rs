@@ -237,6 +237,18 @@ impl PtySession {
         self.write(&pasted(text, is_marked));
     }
 
+    /// Whether the shell waits for something it started: that has the terminal
+    /// then. Not known on Windows, whose consoles do not tell.
+    pub fn is_running_a_program(&self) -> bool {
+        #[cfg(unix)]
+        {
+            let shell = self.child.process_id().and_then(|id| i32::try_from(id).ok());
+            self.master.process_group_leader().zip(shell).is_some_and(|(in_front, shell)| in_front != shell)
+        }
+        #[cfg(not(unix))]
+        false
+    }
+
     /// How the shell ended, once it has.
     pub fn ended(&mut self) -> Option<portable_pty::ExitStatus> {
         self.child.try_wait().ok().flatten()

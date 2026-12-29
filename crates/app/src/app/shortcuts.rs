@@ -125,6 +125,9 @@ impl FoxGardenApp {
         if ui.input(|i| keymap::pressed(i, Command::ToggleTerminal.into())) {
             self.bottom_dock.toggle(BottomTab::Terminal);
         }
+        if ui.input(|i| keymap::pressed(i, Command::ToggleBottomPanel.into())) {
+            self.bottom_dock.toggle_open();
+        }
     }
 
     /// The keys of a pane, or of a tab by its place.

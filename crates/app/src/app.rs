@@ -1,5 +1,6 @@
 mod answers;
 mod background;
+mod closing;
 mod commands;
 mod disk_changes;
 mod drafts;
@@ -263,6 +264,7 @@ pub struct FoxGardenApp {
     /// `Ctrl+E`'s recent-files popup.
     quick_switcher: QuickSwitcherState,
     go_to_line: GoToLineDialog,
+    closing: closing::Closing,
     /// `Ctrl+P`'s fuzzy-file-open popup.
     go_to_file: GoToFileState,
     search_panel: crate::panels::search_panel::SearchPanelState,
@@ -645,6 +647,7 @@ impl FoxGardenApp {
             menu_bar: MenuBarState::default(),
             quick_switcher: QuickSwitcherState::default(),
             go_to_line: GoToLineDialog::default(),
+            closing: closing::Closing::default(),
             go_to_file: GoToFileState::default(),
             search_panel: Default::default(),
             problems_panel: Default::default(),
@@ -748,11 +751,12 @@ fn drain_errors_into_toasts(last_error: &mut Option<String>, toasts: &mut crate:
 }
 
 impl eframe::App for FoxGardenApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if self.quit_signal.requested() {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+    /// Runs for a minimized window too, for which `ui` does not.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.hold_closing(ctx);
+    }
 
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let is_back = self.editor_windows.follow_focus(ui.ctx(), &mut self.state);
         if is_back && ui.memory(|memory| memory.focused().is_none()) {
             // Its own keys took the focus while another window was used.
@@ -877,6 +881,7 @@ impl eframe::App for FoxGardenApp {
         self.diff.check_for_saves(&self.state, diff_root.as_deref());
 
         self.show_dialogs(ui, &diff_root);
+        self.show_closing_question(ui);
 
         // A project opened during this frame is acted on by the next one.
         if self.state.project.as_ref().map(|project| &project.root) != self.last_seen_project.as_ref() {

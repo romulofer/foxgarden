@@ -23,6 +23,7 @@
 
 use fg_i18n::t;
 
+use crate::panels::command_palette::Command;
 use crate::style::fonts::{DEFAULT_FONT_SIZE, EditorFont, FONT_SIZE_RANGE};
 
 /// Which panel the dock is showing. `Terminal` is the default because it's
@@ -156,6 +157,11 @@ impl BottomDock {
         }
     }
 
+    /// Hides the dock, or shows it again on the tab it was closed on.
+    pub fn toggle_open(&mut self) {
+        self.open = !self.open;
+    }
+
     pub fn close(&mut self) {
         self.open = false;
     }
@@ -228,7 +234,7 @@ pub fn show_tabs(ui: &mut egui::Ui, dock: &mut BottomDock) -> BottomTab {
                 let close = egui::RichText::new(crate::style::icons::CLOSE.to_string())
                     .small()
                     .weak();
-                if ui.button(close).on_hover_text(t().dock.hide).clicked() {
+                if ui.button(close).on_hover_text(crate::keymap::hint(t().dock.hide, Command::ToggleBottomPanel)).clicked() {
                     dock.close();
                 }
             },

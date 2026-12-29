@@ -68,6 +68,10 @@ pub const ANNOTATION: char = '\u{eb26}';
 pub const VARIABLE: char = '\u{ea88}';
 pub const WORD: char = '\u{ea93}';
 
+/// Status bar: the button for the bottom panel, while it is shown and hidden.
+pub const BOTTOM_PANEL: char = '\u{ebf2}';
+pub const BOTTOM_PANEL_HIDDEN: char = '\u{ec01}';
+
 /// Status-bar diagnostics counters.
 pub const ERROR: char = '\u{f057}';
 pub const INFO: char = '\u{f05a}';

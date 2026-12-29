@@ -19,6 +19,8 @@
 
 use fg_i18n::{msg, t};
 
+use crate::keymap;
+use crate::panels::command_palette::Command;
 use crate::style::icons;
 use crate::style::indent::IndentSettings;
 
@@ -129,7 +131,7 @@ impl BackgroundWork {
     }
 }
 
-fn running_task(build: &BuildState) -> Option<&'static str> {
+pub fn running_task(build: &BuildState) -> Option<&'static str> {
     let common = &t().common;
     [
         (build.is_build_running(), common.running_build),
@@ -194,11 +196,13 @@ pub struct Activity {
     /// Whether it only ends when the user wants it to: a program. No spinner
     /// turns for that one, each turn of which is a frame.
     pub is_lasting: bool,
+    /// Whether the Build tab shows its output, which a click then opens.
+    pub has_output: bool,
 }
 
 impl Activity {
     fn new(label: String) -> Self {
-        Self { label, detail: None, is_lasting: false }
+        Self { label, detail: None, is_lasting: false, has_output: false }
     }
 
     /// The single string the bar paints for this job — label plus whatever
@@ -220,23 +224,21 @@ impl Activity {
 pub fn activities(work: &BackgroundWork) -> Vec<Activity> {
     let mut activities = Vec::new();
     if let Some(task) = work.running_task {
-        activities.push(Activity::new(task.to_string()));
+        activities.push(Activity { has_output: true, ..Activity::new(task.to_string()) });
     }
     for name in &work.starting_servers {
         activities.push(Activity::new(msg::starting_language_server(name)));
     }
     for (name, message) in &work.indexing_servers {
         activities.push(Activity {
-            label: msg::indexing_language_server(name),
             detail: Some(message.clone()),
-            is_lasting: false,
+            ..Activity::new(msg::indexing_language_server(name))
         });
     }
     for (name, detail) in &work.installing {
         activities.push(Activity {
-            label: msg::installing_named(name),
             detail: detail.clone(),
-            is_lasting: false,
+            ..Activity::new(msg::installing_named(name))
         });
     }
     for name in &work.running_analyzers {
@@ -258,7 +260,7 @@ pub fn activities(work: &BackgroundWork) -> Vec<Activity> {
         activities.push(Activity::new(t().common.running_debug.to_string()));
     }
     if work.running_program {
-        activities.push(Activity { is_lasting: true, ..Activity::new(t().common.running_run.to_string()) });
+        activities.push(Activity { is_lasting: true, has_output: true, ..Activity::new(t().common.running_run.to_string()) });
     }
     activities
 }
@@ -275,35 +277,50 @@ pub fn activities(work: &BackgroundWork) -> Vec<Activity> {
 /// multi-minute install, and none is needed.
 /// `has_failed`: whether what was built or run last did, which is said while
 /// nothing else is.
-pub fn show(ui: &mut egui::Ui, activities: &[Activity], has_failed: bool, document: Option<&DocumentStatus>) -> Option<StatusClick> {
+pub fn show(
+    ui: &mut egui::Ui,
+    activities: &[Activity],
+    has_failed: bool,
+    document: Option<&DocumentStatus>,
+    is_panel_open: bool,
+) -> Option<StatusClick> {
     let mut clicked = None;
-    ui.horizontal(|ui| match document {
-        // The document's own facts sit on the right, where every editor
-        // puts them, and are laid out first so the (variable-length)
-        // activity text on the left can't push them off screen. The
-        // activities go in a left-to-right layout nested *inside* the
-        // right-to-left one, which hands them whatever width is left on the
-        // left. Laid out after the right-to-left block instead, as siblings,
-        // they started at the right edge that block had moved the cursor to,
-        // and were clipped away whenever a file was open.
-        Some(document) => {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if show_document_status(ui, document) {
-                    clicked = Some(StatusClick::Problems);
-                }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    clicked = show_activities(ui, activities, has_failed).or(clicked);
-                });
+    // The document's own facts sit on the right, where every editor puts
+    // them, and are laid out first so the (variable-length) activity text on
+    // the left can't push them off screen. The activities go in a
+    // left-to-right layout nested *inside* the right-to-left one, which hands
+    // them whatever width is left on the left. Laid out after the
+    // right-to-left block instead, as siblings, they started at the right edge
+    // that block had moved the cursor to, and were clipped away whenever a
+    // file was open.
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if show_panel_button(ui, is_panel_open) {
+                clicked = Some(StatusClick::BottomPanel);
+            }
+            if document.is_some_and(|document| show_document_status(ui, document)) {
+                clicked = Some(StatusClick::Problems);
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                clicked = show_activities(ui, activities, has_failed).or(clicked);
             });
-        }
-        None => clicked = show_activities(ui, activities, has_failed),
+        });
     });
     clicked
+}
+
+/// Hides the bottom panel and brings it back, always in the same place.
+fn show_panel_button(ui: &mut egui::Ui, is_panel_open: bool) -> bool {
+    let icon = if is_panel_open { icons::BOTTOM_PANEL } else { icons::BOTTOM_PANEL_HIDDEN };
+    let button = ui.add(egui::Button::new(icon.to_string()).small().frame_when_inactive(false));
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, t().menu.bottom_panel));
+    button.on_hover_text(keymap::hint(t().menu.bottom_panel, Command::ToggleBottomPanel)).clicked()
 }
 
 /// What was clicked in the bar, by what there is to see of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusClick {
+    BottomPanel,
     Problems,
     Build,
 }
@@ -323,14 +340,21 @@ fn show_activities(ui: &mut egui::Ui, activities: &[Activity], has_failed: bool)
     } else {
         ui.add(egui::Spinner::new().size(SPINNER_SIZE));
     }
-    let response = ui.label(first.text());
+    let mut clicked = None;
+    let response = if first.has_output {
+        let label = ui.add(egui::Label::new(first.text()).sense(egui::Sense::click()));
+        clicked = label.clicked().then_some(StatusClick::Build);
+        label.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(t().status_bar.run_failed_hint)
+    } else {
+        ui.label(first.text())
+    };
     if rest.is_empty() {
-        return None;
+        return clicked;
     }
     let response = response | ui.weak(format!("+{}", rest.len()));
     let all: Vec<String> = activities.iter().map(Activity::text).collect();
     response.on_hover_text(all.join("\n"));
-    None
+    clicked
 }
 
 /// What the bar reports about the file currently being edited. Everything

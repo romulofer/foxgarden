@@ -46,6 +46,7 @@ pub struct Strings {
     pub dock: Dock,
     pub extensions: Extensions,
     pub keyboard: Keyboard,
+    pub closing: Closing,
 }
 
 /// Extensions > Manage Extensions… (`panels::extensions`).
@@ -86,6 +87,13 @@ pub struct Extensions {
     pub update: &'static str,
     pub install: &'static str,
     pub trust_index: &'static str,
+}
+
+/// The question before a window is closed that something still runs in.
+pub struct Closing {
+    pub title: &'static str,
+    pub still_running: &'static str,
+    pub stop_and_close: &'static str,
 }
 
 /// The bottom dock's own tab strip (`panels::bottom_dock`). Deliberately
@@ -223,6 +231,7 @@ pub struct Menu {
     pub view: &'static str,
     pub zen_mode: &'static str,
     pub side_panel: &'static str,
+    pub bottom_panel: &'static str,
     pub terminal_panel: &'static str,
     pub source_control: &'static str,
     pub build_output: &'static str,

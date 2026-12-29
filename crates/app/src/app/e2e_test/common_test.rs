@@ -367,6 +367,18 @@ impl E2e {
         self.harness.state_mut().drafts.finish();
     }
 
+    /// Clicks the button that closes the window. Whether it closes: the app may
+    /// hold it back to ask something first.
+    pub(super) fn close_window(&mut self) -> bool {
+        let root = egui::ViewportId::ROOT;
+        self.harness.input_mut().viewports.entry(root).or_default().events.push(egui::ViewportEvent::Close);
+        self.harness.step();
+        let is_held = self.harness.output().viewport_output[&root].commands.contains(&egui::ViewportCommand::CancelClose);
+        self.harness.input_mut().viewports.entry(root).or_default().events.clear();
+        self.settle();
+        !is_held
+    }
+
     /// What closing the window does last.
     pub(super) fn exit(&mut self) {
         eframe::App::on_exit(self.harness.state_mut());

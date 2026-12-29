@@ -161,7 +161,7 @@ fn activity_text_stays_inside_the_bar_while_a_file_is_open() {
     let harness = egui_kittest::Harness::builder()
         .with_size(egui::vec2(width, 40.0))
         .build_ui(|ui| {
-            show(ui, &[], false, Some(&document));
+            show(ui, &[], false, Some(&document), false);
         });
 
     let ready = harness.get_by_label(t().status_bar.ready).rect();

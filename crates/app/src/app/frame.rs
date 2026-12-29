@@ -260,9 +260,10 @@ impl FoxGardenApp {
             let activities = status_bar::activities(&work);
             let document_status = self.document_status(ui.ctx());
             let clicked = egui::Panel::bottom("status_bar")
-                .show(ui, |ui| status_bar::show(ui, &activities, has_failed, document_status.as_ref()))
+                .show(ui, |ui| status_bar::show(ui, &activities, has_failed, document_status.as_ref(), self.bottom_dock.is_open()))
                 .inner;
             match clicked {
+                Some(status_bar::StatusClick::BottomPanel) => self.bottom_dock.toggle_open(),
                 Some(status_bar::StatusClick::Problems) => self.bottom_dock.toggle(BottomTab::Problems),
                 Some(status_bar::StatusClick::Build) => self.bottom_dock.open_tab(BottomTab::Build),
                 None => {}
