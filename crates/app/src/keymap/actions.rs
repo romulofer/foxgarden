@@ -174,7 +174,10 @@ impl Action {
             Self::SelectNextOccurrenceMatchingCase => {
                 ("edit.select_next_occurrence_matching_case", &["Ctrl+Shift+D"])
             }
+            // On macOS those with Alt select by word.
+            Self::ExpandSelection if cfg!(target_os = "macos") => ("edit.expand_selection", &["Ctrl+W"]),
             Self::ExpandSelection => ("edit.expand_selection", &["Ctrl+W", "Alt+Shift+Right"]),
+            Self::ShrinkSelection if cfg!(target_os = "macos") => ("edit.shrink_selection", &["Ctrl+Shift+W"]),
             Self::ShrinkSelection => ("edit.shrink_selection", &["Ctrl+Shift+W", "Alt+Shift+Left"]),
             Self::Complete => ("edit.complete", &["Ctrl+Space"]),
             Self::ParameterInfo => ("edit.parameter_info", &["Ctrl+Shift+Space"]),

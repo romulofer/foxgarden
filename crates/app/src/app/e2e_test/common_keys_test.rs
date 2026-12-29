@@ -9,6 +9,9 @@ use super::common_test::E2e;
 const CTRL: Modifiers = Modifiers::COMMAND;
 const CTRL_SHIFT: Modifiers = Modifiers { shift: true, ..Modifiers::COMMAND };
 
+/// What goes by word is held with Option on macOS.
+const BY_WORD: Modifiers = if cfg!(target_os = "macos") { Modifiers::ALT } else { CTRL };
+
 /// `text` open with the caret at the `|` in it.
 fn editing(text: &str) -> E2e {
     let caret = text.chars().position(|c| c == '|').expect("a caret");
@@ -29,11 +32,11 @@ fn after(text: &str, held: Modifiers, key: Key) -> String {
 #[test]
 fn ctrl_moves_and_deletes_by_word() {
     let text = "one two| three";
-    assert_eq!(after(text, CTRL, Key::ArrowLeft), "one |two three");
-    assert_eq!(after(text, CTRL, Key::ArrowRight), "one two three|");
-    assert_eq!(after(text, CTRL_SHIFT, Key::ArrowLeft), "one | three", "typed over the selected word");
-    assert_eq!(after(text, CTRL, Key::Backspace), "one | three");
-    assert_eq!(after(text, CTRL, Key::Delete), "one two|");
+    assert_eq!(after(text, BY_WORD, Key::ArrowLeft), "one |two three");
+    assert_eq!(after(text, BY_WORD, Key::ArrowRight), "one two three|");
+    assert_eq!(after(text, BY_WORD | Modifiers::SHIFT, Key::ArrowLeft), "one | three", "typed over the selected word");
+    assert_eq!(after(text, BY_WORD, Key::Backspace), "one | three");
+    assert_eq!(after(text, BY_WORD, Key::Delete), "one two|");
 }
 
 #[test]
@@ -42,9 +45,9 @@ fn a_word_is_deleted_at_every_caret() {
     app.press(CTRL, Key::D);
     app.press(CTRL, Key::D);
     app.type_text("x y");
-    app.press(CTRL, Key::Backspace);
+    app.press(BY_WORD, Key::Backspace);
     assert_eq!(app.active_tab_text(), "x  a\nx  b\n");
-    app.press(CTRL, Key::Delete);
+    app.press(BY_WORD, Key::Delete);
     assert_eq!(app.active_tab_text(), "x \nx \n");
 }
 
