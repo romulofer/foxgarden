@@ -8,8 +8,9 @@ use crate::widgets::editor::text_area::history::{EditKind, Snapshot};
 use crate::widgets::editor::text_area::input::{
     Caret, LineIndex, backspace, block_backspace, block_delete_forward, block_paste, block_selection_text, column_of,
     delete_forward, move_document_end, move_document_start, move_down, move_end, move_home, move_left, move_right,
-    move_up, replace_block_selection, replace_selection,
+    move_page, move_up, move_word_left, move_word_right, replace_block_selection, replace_selection, select_word,
 };
+use crate::shortcut::is_by_word;
 
 /// Runs every event in this frame's queue against `text`/`state.caret` in
 /// order (a fast typist can deliver more than one `Event::Text` in a single
@@ -20,12 +21,16 @@ use crate::widgets::editor::text_area::input::{
 /// every branch below that reassigns `current` also rebuilds `*index` in the
 /// same statement, so it's left reflecting `current`'s final value on return
 /// — the caller reuses it as-is afterward rather than rebuilding again.
+/// `page_lines` is how many lines Page Up and Page Down move by, past those in
+/// `hidden`.
 pub(super) fn process_events(
     ui: &egui::Ui,
     text: &str,
     index: &mut LineIndex,
     state: &mut ShellState,
     read_only: bool,
+    hidden: &[std::ops::Range<usize>],
+    page_lines: usize,
 ) -> Option<String> {
     let mut current = text.to_string();
     let mut changed = false;
@@ -42,7 +47,11 @@ pub(super) fn process_events(
                 modifiers,
                 ..
             } => {
-                state.caret = move_left(state.caret, modifiers.shift);
+                state.caret = if is_by_word(*modifiers) {
+                    move_word_left(&current, index, state.caret, modifiers.shift)
+                } else {
+                    move_left(state.caret, modifiers.shift)
+                };
                 state.preferred_col = Some(column_of(index, state.caret.primary));
                 state.history.break_run();
             }
@@ -52,7 +61,11 @@ pub(super) fn process_events(
                 modifiers,
                 ..
             } => {
-                state.caret = move_right(index, state.caret, modifiers.shift);
+                state.caret = if is_by_word(*modifiers) {
+                    move_word_right(&current, index, state.caret, modifiers.shift)
+                } else {
+                    move_right(index, state.caret, modifiers.shift)
+                };
                 state.preferred_col = Some(column_of(index, state.caret.primary));
                 state.history.break_run();
             }
@@ -77,6 +90,18 @@ pub(super) fn process_events(
                 let col = state.preferred_col.unwrap_or_else(|| column_of(index, state.caret.primary));
                 let (caret, col) = move_down(index, state.caret, modifiers.shift, col);
                 state.caret = caret;
+                state.preferred_col = Some(col);
+                state.history.break_run();
+            }
+            Event::Key {
+                key: key @ (Key::PageUp | Key::PageDown),
+                pressed: true,
+                modifiers,
+                ..
+            } => {
+                let col = state.preferred_col.unwrap_or_else(|| column_of(index, state.caret.primary));
+                let down = *key == Key::PageDown;
+                state.caret = move_page(index, state.caret, modifiers.shift, col, hidden, page_lines, down);
                 state.preferred_col = Some(col);
                 state.history.break_run();
             }
@@ -288,13 +313,19 @@ pub(super) fn process_events(
             Event::Key {
                 key: Key::Backspace,
                 pressed: true,
+                modifiers,
                 ..
             } => {
                 // Checkpointed only when something is deleted: a no-op
                 // Backspace/Delete (start/end of text) would otherwise push
                 // a snapshot identical to the current text, and the next
                 // Ctrl+Z would appear to do nothing.
-                if let Some((out, caret)) = backspace(&current, index, state.caret) {
+                let deleted = if is_by_word(*modifiers) {
+                    select_word(&current, index, state.caret, true)
+                } else {
+                    state.caret
+                };
+                if let Some((out, caret)) = backspace(&current, index, deleted) {
                     state.history.checkpoint(
                         Snapshot {
                             text: current.clone(),
@@ -312,10 +343,16 @@ pub(super) fn process_events(
             Event::Key {
                 key: Key::Delete,
                 pressed: true,
+                modifiers,
                 ..
             } => {
                 // Same no-op rule as Backspace above.
-                if let Some((out, caret)) = delete_forward(&current, index, state.caret) {
+                let deleted = if is_by_word(*modifiers) {
+                    select_word(&current, index, state.caret, false)
+                } else {
+                    state.caret
+                };
+                if let Some((out, caret)) = delete_forward(&current, index, deleted) {
                     state.history.checkpoint(
                         Snapshot {
                             text: current.clone(),
@@ -354,7 +391,7 @@ pub(super) fn process_events(
                 pressed: true,
                 modifiers,
                 ..
-            } if !modifiers.shift => {
+            } if !modifiers.shift && !modifiers.command && !modifiers.alt => {
                 state.history.checkpoint(
                     Snapshot {
                         text: current.clone(),
@@ -430,6 +467,12 @@ pub(super) fn process_events(
     }
 
     changed.then_some(current)
+}
+
+/// Whether `event` is Page Up or Page Down for the text, and no command's.
+pub(super) fn is_page_key(event: &Event) -> bool {
+    matches!(event, Event::Key { key: Key::PageUp | Key::PageDown, pressed: true, .. })
+        && keymap::action_of(event).is_none()
 }
 
 /// Applies one IME composition event (PLAN 2f): `Preedit` replaces whatever

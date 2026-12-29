@@ -42,6 +42,14 @@ impl FolderPicker {
         self.rx = Some(rx);
     }
 
+    /// One whose dialog was answered with `folder`.
+    #[cfg(test)]
+    pub fn answered(folder: PathBuf) -> Self {
+        let (tx, rx) = channel();
+        let _ = tx.send(Some(folder));
+        Self { rx: Some(rx) }
+    }
+
     /// Whether a dialog is currently open — for disabling the button that
     /// opens it, and for showing that something is in progress.
     pub fn is_open(&self) -> bool {

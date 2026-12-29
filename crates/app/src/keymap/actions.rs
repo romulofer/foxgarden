@@ -7,6 +7,22 @@ use fg_i18n::t;
 use super::Chord;
 use crate::panels::command_palette::Command;
 
+/// How many tabs have keys of their own.
+pub const NUMBERED_TABS: u8 = 9;
+
+/// The ids and keys of `Action::GoToTab`, in order.
+const TAB_IDS_AND_KEYS: [(&str, &[&str]); NUMBERED_TABS as usize] = [
+    ("go.tab_1", &["Alt+1"]),
+    ("go.tab_2", &["Alt+2"]),
+    ("go.tab_3", &["Alt+3"]),
+    ("go.tab_4", &["Alt+4"]),
+    ("go.tab_5", &["Alt+5"]),
+    ("go.tab_6", &["Alt+6"]),
+    ("go.tab_7", &["Alt+7"]),
+    ("go.tab_8", &["Alt+8"]),
+    ("go.tab_9", &["Alt+9"]),
+];
+
 /// A command of the palette, or one that only keys (and sometimes a menu) reach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -14,6 +30,10 @@ pub enum Action {
     CommandPalette,
     HttpRoutes,
     SplitEditor,
+    /// The left pane or the right one, `0` or `1`.
+    FocusPane(u8),
+    /// The tab at this place in the tab bar, from `0`.
+    GoToTab(u8),
     Stop,
     StepOver,
     StepInto,
@@ -27,9 +47,15 @@ pub enum Action {
     DuplicateLineUp,
     DuplicateLineDown,
     JoinLines,
+    DeleteLines,
+    InsertLineBelow,
+    InsertLineAbove,
+    IndentLines,
+    OutdentLines,
     ToUppercase,
     ToLowercase,
     GenerateAccessors,
+    SelectLine,
     SelectNextOccurrence,
     SelectNextOccurrenceMatchingCase,
     ExpandSelection,
@@ -55,10 +81,12 @@ impl From<Command> for Action {
 
 impl Action {
     /// Those the palette does not list.
-    const OTHERS: [Self; 34] = [
+    const OTHERS: [Self; 42] = [
         Self::CommandPalette,
         Self::HttpRoutes,
         Self::SplitEditor,
+        Self::FocusPane(0),
+        Self::FocusPane(1),
         Self::Stop,
         Self::StepOver,
         Self::StepInto,
@@ -72,9 +100,15 @@ impl Action {
         Self::DuplicateLineUp,
         Self::DuplicateLineDown,
         Self::JoinLines,
+        Self::DeleteLines,
+        Self::InsertLineBelow,
+        Self::InsertLineAbove,
+        Self::IndentLines,
+        Self::OutdentLines,
         Self::ToUppercase,
         Self::ToLowercase,
         Self::GenerateAccessors,
+        Self::SelectLine,
         Self::SelectNextOccurrence,
         Self::SelectNextOccurrenceMatchingCase,
         Self::ExpandSelection,
@@ -93,7 +127,7 @@ impl Action {
     ];
 
     pub fn all() -> impl Iterator<Item = Self> {
-        Command::ALL.into_iter().map(Self::Palette).chain(Self::OTHERS)
+        Command::ALL.into_iter().map(Self::Palette).chain(Self::OTHERS).chain((0..NUMBERED_TABS).map(Self::GoToTab))
     }
 
     /// What it is stored under. Never changed, or the user's keys are lost.
@@ -111,6 +145,9 @@ impl Action {
             Self::CommandPalette => ("palette", &["Ctrl+Shift+P", "F1"]),
             Self::HttpRoutes => ("go.http_routes", &["Ctrl+Shift+E"]),
             Self::SplitEditor => ("view.split_editor", &["Ctrl+\\"]),
+            Self::FocusPane(0) => ("view.focus_left_pane", &["Ctrl+1"]),
+            Self::FocusPane(_) => ("view.focus_right_pane", &["Ctrl+2"]),
+            Self::GoToTab(place) => TAB_IDS_AND_KEYS[usize::from(place)],
             Self::Stop => ("run.stop", &["Shift+F5"]),
             Self::StepOver => ("debug.step_over", &["F10"]),
             Self::StepInto => ("debug.step_into", &["F11"]),
@@ -124,9 +161,15 @@ impl Action {
             Self::DuplicateLineUp => ("edit.duplicate_line_up", &["Alt+Shift+Up"]),
             Self::DuplicateLineDown => ("edit.duplicate_line_down", &["Alt+Shift+Down"]),
             Self::JoinLines => ("edit.join_lines", &["Ctrl+J"]),
+            Self::DeleteLines => ("edit.delete_lines", &["Ctrl+Shift+K"]),
+            Self::InsertLineBelow => ("edit.insert_line_below", &["Ctrl+Enter"]),
+            Self::InsertLineAbove => ("edit.insert_line_above", &["Ctrl+Shift+Enter"]),
+            Self::IndentLines => ("edit.indent_lines", &["Ctrl+]"]),
+            Self::OutdentLines => ("edit.outdent_lines", &["Ctrl+["]),
             Self::ToUppercase => ("edit.to_uppercase", &["Ctrl+Shift+U"]),
             Self::ToLowercase => ("edit.to_lowercase", &["Ctrl+Shift+L"]),
             Self::GenerateAccessors => ("edit.generate_accessors", &["Ctrl+Shift+G"]),
+            Self::SelectLine => ("edit.select_line", &["Ctrl+L"]),
             Self::SelectNextOccurrence => ("edit.select_next_occurrence", &["Ctrl+D"]),
             Self::SelectNextOccurrenceMatchingCase => {
                 ("edit.select_next_occurrence_matching_case", &["Ctrl+Shift+D"])
@@ -154,6 +197,9 @@ impl Action {
             Self::CommandPalette => strings.keyboard.command_palette,
             Self::HttpRoutes => strings.palettes.http_routes,
             Self::SplitEditor => strings.tabs.split_editor,
+            Self::FocusPane(0) => strings.keyboard.focus_left_pane,
+            Self::FocusPane(_) => strings.keyboard.focus_right_pane,
+            Self::GoToTab(place) => strings.keyboard.go_to_tab[usize::from(place)],
             Self::Stop => strings.common.stop,
             Self::StepOver => strings.common.debug_step_over,
             Self::StepInto => strings.common.debug_step_into,
@@ -167,9 +213,15 @@ impl Action {
             Self::DuplicateLineUp => strings.keyboard.duplicate_line_up,
             Self::DuplicateLineDown => strings.keyboard.duplicate_line_down,
             Self::JoinLines => strings.keyboard.join_lines,
+            Self::DeleteLines => strings.keyboard.delete_lines,
+            Self::InsertLineBelow => strings.keyboard.insert_line_below,
+            Self::InsertLineAbove => strings.keyboard.insert_line_above,
+            Self::IndentLines => strings.keyboard.indent_lines,
+            Self::OutdentLines => strings.keyboard.outdent_lines,
             Self::ToUppercase => strings.menu.convert_to_uppercase,
             Self::ToLowercase => strings.menu.convert_to_lowercase,
             Self::GenerateAccessors => strings.keyboard.generate_accessors,
+            Self::SelectLine => strings.keyboard.select_line,
             Self::SelectNextOccurrence => strings.keyboard.select_next_occurrence,
             Self::SelectNextOccurrenceMatchingCase => strings.keyboard.select_next_occurrence_matching_case,
             Self::ExpandSelection => strings.keyboard.expand_selection,
@@ -201,6 +253,11 @@ impl Action {
                 | Self::DuplicateLineUp
                 | Self::DuplicateLineDown
                 | Self::JoinLines
+                | Self::DeleteLines
+                | Self::InsertLineBelow
+                | Self::InsertLineAbove
+                | Self::IndentLines
+                | Self::OutdentLines
                 | Self::ToUppercase
                 | Self::ToLowercase
                 | Self::GenerateAccessors
@@ -221,6 +278,7 @@ impl Action {
                 matches!(command, Command::NextDiagnostic | Command::Find | Command::Replace)
             }
             Self::CommandPalette | Self::HttpRoutes | Self::SplitEditor | Self::Stop => false,
+            Self::FocusPane(_) | Self::GoToTab(_) => false,
             Self::StepOver | Self::StepInto | Self::StepOut => false,
             _ => true,
         }
@@ -239,9 +297,13 @@ fn palette_id_and_keys(command: Command) -> (&'static str, &'static [&'static st
         Command::SaveAll => ("file.save_all", &["Ctrl+Shift+S"]),
         Command::CloseTab => ("file.close_tab", &["Ctrl+F4"]),
         Command::ReopenClosedTab => ("file.reopen_closed_tab", &["Ctrl+Shift+T"]),
-        Command::OpenFolder => ("file.open_folder", &[]),
+        Command::OpenFolder => ("file.open_folder", &["Ctrl+O"]),
         Command::NewFile => ("file.new", &["Ctrl+N"]),
         Command::NewProject => ("file.new_project", &[]),
+        Command::NextTab => ("go.next_tab", &["Ctrl+Tab", "Ctrl+PageDown"]),
+        Command::PreviousTab => ("go.previous_tab", &["Ctrl+Shift+Tab", "Ctrl+PageUp"]),
+        Command::GoToLine => ("go.line", &["Ctrl+G"]),
+        Command::OpenSettings => ("file.settings", &["Ctrl+,"]),
         Command::GoToFile => ("go.file", &["Ctrl+P"]),
         Command::RecentFiles => ("go.recent_file", &["Ctrl+E"]),
         Command::NextDiagnostic => ("go.next_diagnostic", &["F8"]),

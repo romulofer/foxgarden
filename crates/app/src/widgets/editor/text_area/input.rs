@@ -10,6 +10,7 @@
 //! interception/codegen code already speaks), converted to bytes only at the
 //! moment a `&str` is sliced.
 
+use super::FoldMap;
 use crate::widgets::editor::multi_cursor::{MultiEditOp, apply_multi_edit};
 use crate::widgets::editor::text_offset::char_count;
 
@@ -437,6 +438,101 @@ pub fn move_right(index: &LineIndex, caret: Caret, extend: bool) -> Caret {
         return Caret::collapsed_at(caret.range().end);
     }
     caret.moved_to((caret.primary + 1).min(index.char_len()), extend)
+}
+
+/// The sorts of characters a word is told by.
+#[derive(PartialEq, Eq)]
+enum CharKind {
+    Space,
+    Word,
+    Sign,
+}
+
+impl CharKind {
+    fn of(c: char) -> Self {
+        match c {
+            c if c.is_whitespace() => Self::Space,
+            c if c.is_alphanumeric() || c == '_' => Self::Word,
+            _ => Self::Sign,
+        }
+    }
+}
+
+/// How many of `chars`, read away from the caret, are up to the far end of the
+/// next word or run of signs. A line's end stops it, unless the caret is there
+/// already: then it goes on in the next line.
+fn chars_of_a_word(chars: impl Iterator<Item = char>) -> usize {
+    let mut chars = chars.peekable();
+    let mut count = usize::from(chars.next_if_eq(&'\n').is_some());
+    while chars.next_if(|c| *c != '\n' && c.is_whitespace()).is_some() {
+        count += 1;
+    }
+    let Some(kind) = chars.next_if(|c| *c != '\n').map(CharKind::of) else { return count };
+    count += 1;
+    while chars.next_if(|c| CharKind::of(*c) == kind).is_some() {
+        count += 1;
+    }
+    count
+}
+
+/// What Ctrl+Backspace deletes before `caret_byte`, in chars: at the start of a
+/// line only the line's end before it.
+pub fn word_length_before(text: &str, caret_byte: usize) -> usize {
+    let before = &text[..caret_byte];
+    if before.ends_with('\n') { 1 } else { chars_of_a_word(before.chars().rev()) }
+}
+
+/// What Ctrl+Delete deletes behind `caret_byte`, in chars: at the end of a line
+/// only that end.
+pub fn word_length_after(text: &str, caret_byte: usize) -> usize {
+    let after = &text[caret_byte..];
+    if after.starts_with('\n') { 1 } else { chars_of_a_word(after.chars()) }
+}
+
+/// Ctrl+Left: to the start of the word before the caret.
+pub fn move_word_left(text: &str, index: &LineIndex, caret: Caret, extend: bool) -> Caret {
+    let byte = index.char_to_byte(text, caret.primary);
+    caret.moved_to(caret.primary - chars_of_a_word(text[..byte].chars().rev()), extend)
+}
+
+/// Ctrl+Right: to the end of the word behind the caret.
+pub fn move_word_right(text: &str, index: &LineIndex, caret: Caret, extend: bool) -> Caret {
+    let byte = index.char_to_byte(text, caret.primary);
+    caret.moved_to(caret.primary + chars_of_a_word(text[byte..].chars()), extend)
+}
+
+/// The caret with what `word_length_before` or `word_length_after` names
+/// selected, unless something is selected already.
+pub fn select_word(text: &str, index: &LineIndex, caret: Caret, before: bool) -> Caret {
+    if !caret.is_collapsed() {
+        return caret;
+    }
+    let byte = index.char_to_byte(text, caret.primary);
+    let anchor = if before {
+        caret.primary - word_length_before(text, byte)
+    } else {
+        caret.primary + word_length_after(text, byte)
+    };
+    Caret { anchor, ..caret }
+}
+
+/// Page Up and Page Down: `lines` lines up or down, those in `hidden` not
+/// counted, preserving `preferred_col` as `move_up` does.
+pub fn move_page(
+    index: &LineIndex,
+    caret: Caret,
+    extend: bool,
+    preferred_col: usize,
+    hidden: &[std::ops::Range<usize>],
+    lines: usize,
+    down: bool,
+) -> Caret {
+    let folds = FoldMap::new(hidden);
+    let (line, _) = index.line_col(caret.primary);
+    let row = folds.to_visual(line).unwrap_or(line);
+    let last_row = folds.visual_count(index.last_line() + 1).saturating_sub(1);
+    let row = if down { (row + lines).min(last_row) } else { row.saturating_sub(lines) };
+    caret.moved_to(index.line_col_to_char(folds.to_logical(row), preferred_col), extend)
 }
 
 /// Up arrow, preserving `preferred_col` (the column the caret is "trying" to

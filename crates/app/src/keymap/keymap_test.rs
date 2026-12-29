@@ -40,6 +40,13 @@ fn no_two_commands_start_with_the_same_keys() {
 }
 
 #[test]
+fn ctrl_o_opens_a_folder() {
+    let keymap = Keymap::default();
+    assert!(keymap.is_press(&press("Ctrl+O"), Command::OpenFolder.into()));
+    assert!(!Command::OpenFolder.has_own_key_handler(), "the app answers it as a pick in the palette");
+}
+
+#[test]
 fn a_chosen_key_takes_the_place_of_the_one_before() {
     let mut keymap = Keymap::default();
     let save = Action::from(Command::Save);
@@ -106,7 +113,8 @@ fn keys_that_type_or_belong_to_the_system_are_refused() {
     assert_eq!(refusal("K"), Some(Refusal::NeedsCtrlOrAlt));
     assert_eq!(refusal("Shift+K"), Some(Refusal::NeedsCtrlOrAlt));
     assert_eq!(refusal("Shift+Home"), Some(Refusal::NeedsCtrlOrAlt));
-    assert_eq!(refusal("Ctrl+Tab"), Some(Refusal::Taken));
+    assert_eq!(refusal("Shift+Tab"), Some(Refusal::Taken));
+    assert_eq!(refusal("Ctrl+Tab"), None);
     assert_eq!(refusal("Ctrl+="), Some(Refusal::Taken));
     assert_eq!(refusal("F7"), None);
     assert_eq!(refusal("Ctrl+K"), None);

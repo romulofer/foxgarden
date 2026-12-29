@@ -9,6 +9,7 @@ use super::FoxGardenApp;
 use super::files::open_path;
 use crate::keymap;
 use crate::panels::bottom_dock::BottomTab;
+use crate::panels::go_to_line::Left;
 use crate::panels::{menu_bar, status_bar, tabs};
 use crate::pty_session::PtySession;
 use crate::style::theme;
@@ -226,6 +227,13 @@ impl FoxGardenApp {
             Command::NewProject => menu_outcome.open_new_project_wizard_request = true,
             Command::GoToFile => self.go_to_file.toggle(),
             Command::RecentFiles => self.quick_switcher.toggle(),
+            Command::GoToLine => self.go_to_line.open(&self.state),
+            Command::NextTab => self.show_neighbor_tab(ctx, 1),
+            Command::PreviousTab => self.show_neighbor_tab(ctx, -1),
+            Command::OpenSettings => {
+                self.zen_mode = false;
+                self.menu_bar.open_settings();
+            }
             // The editor owns diagnostic navigation (it needs the caret),
             // so this arrives as a press of its key does.
             Command::NextDiagnostic => self.pending_editor_input.push(keymap::press_of(command.into())),
@@ -264,6 +272,50 @@ impl FoxGardenApp {
             Command::SortLines => menu_outcome.sort_lines_request = true,
             Command::UniqueLines => menu_outcome.unique_lines_request = true,
         }
+    }
+
+    /// Puts the caret where Go to Line was left for, and gives the keyboard back
+    /// to the file either way.
+    pub(super) fn answer_go_to_line(&mut self, ctx: &egui::Context, left: Left) {
+        let pane = if self.state.is_window_used() { 0 } else { self.state.focused_pane() };
+        let Some(doc) = self.state.active_tab.and_then(|active| self.state.open_tabs.get_mut(active)) else { return };
+        if let Left::For(place) = left {
+            doc.extra_selections.clear();
+            crate::widgets::editor::place_caret(ctx, &doc.path, pane, place.offset_in(doc));
+        }
+        self.pending_focus = Some(doc.path.clone());
+        ctx.request_repaint();
+    }
+
+    /// Shows the tab `step` places further in the tab bar, around its ends.
+    fn show_neighbor_tab(&mut self, ctx: &egui::Context, step: isize) {
+        let tabs = self.state.main_tabs();
+        let shown = self.state.pane_active(self.state.focused_pane());
+        let place = tabs.iter().position(|tab| Some(*tab) == shown);
+        if let Some(place) = place {
+            let next = (place as isize + step).rem_euclid(tabs.len() as isize);
+            self.show_tab(ctx, tabs[next as usize]);
+        }
+    }
+
+    /// Shows the tab at `index` with the keyboard in it, as a click on it does.
+    pub(super) fn show_tab(&mut self, ctx: &egui::Context, index: usize) {
+        self.state.focus_tab(index);
+        self.go_on_in_shown_tab(ctx);
+    }
+
+    /// Gives the keyboard to the tab in use, once another one was.
+    pub(super) fn go_on_in_shown_tab(&mut self, ctx: &egui::Context) {
+        // Each belongs to a place in the file shown before.
+        self.completion = None;
+        self.hover.clear();
+        self.parameter_info.clear();
+        self.peek.clear();
+        self.find_references.clear();
+        self.rename_box.clear();
+        self.code_action_gutter.clear();
+        self.pending_focus = self.state.active_tab.map(|tab| self.state.open_tabs[tab].path.clone());
+        ctx.request_repaint();
     }
 
     /// Has the focused file formatted; `formatting` starts it further down the

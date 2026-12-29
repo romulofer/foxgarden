@@ -12,7 +12,7 @@ use crate::widgets::editor::auto_edit::{
     smart_home_target, wrap_selection,
 };
 use crate::widgets::editor::templates::{UserTemplates, expand, find_expansion, word_before_cursor};
-use crate::widgets::editor::text_area::Caret;
+use crate::widgets::editor::text_area::{Caret, word_length_after, word_length_before};
 use crate::widgets::editor::text_offset::{byte_to_char, char_to_byte};
 use crate::widgets::editor::widget::buffer_edits::{apply_edit, write_edit};
 use crate::widgets::editor::widget::completing::abbreviation_at;
@@ -21,6 +21,11 @@ use crate::widgets::editor::widget::events::{
     is_multi_edit_event, is_restoring_or_pasting_event, is_undo_or_redo, multi_edit_op_from_events, single_pairable_char, take_event,
 };
 use crate::widgets::editor::{multi_cursor, templates, text_area};
+
+/// Whether `event` is Tab or Shift+Tab. With Ctrl or Alt it writes nothing.
+fn is_typed_tab(event: &Event) -> bool {
+    matches!(event, Event::Key { key: Key::Tab, pressed: true, modifiers, .. } if !modifiers.command && !modifiers.alt)
+}
 
 /// What is typed goes in at every caret.
 pub(super) fn edit_at_every_caret(
@@ -60,6 +65,10 @@ pub(super) fn edit_at_every_caret(
             let mut selections = Vec::with_capacity(1 + doc.extra_selections.len());
             selections.push(primary_range.start..primary_range.end);
             selections.extend(doc.extra_selections.iter().cloned());
+            if intercepted_events.iter().any(is_word_deletion) {
+                let is_before = matches!(op, multi_cursor::MultiEditOp::Backspace);
+                select_words(old_text, &mut selections, is_before);
+            }
 
             let (new_text, new_cursors) = multi_cursor::apply_multi_edit(old_text, &selections, &op);
 
@@ -72,6 +81,24 @@ pub(super) fn edit_at_every_caret(
             extras.dedup();
             doc.extra_selections = extras.into_iter().map(|c| c..c).collect();
             *old_text = new_text;
+        }
+    }
+}
+
+/// Whether `event` deletes a word, not a letter.
+fn is_word_deletion(event: &Event) -> bool {
+    matches!(event, Event::Key { key: Key::Backspace | Key::Delete, modifiers, .. } if shortcut::is_by_word(*modifiers))
+}
+
+/// Has each caret of `selections` without a selection of its own select the
+/// word before it, or behind it.
+fn select_words(text: &str, selections: &mut [std::ops::Range<usize>], is_before: bool) {
+    for selection in selections.iter_mut().filter(|selection| selection.start == selection.end) {
+        let byte = char_to_byte(text, selection.start);
+        if is_before {
+            selection.start -= word_length_before(text, byte);
+        } else {
+            selection.end += word_length_after(text, byte);
         }
     }
 }
@@ -165,18 +192,7 @@ pub(super) fn press_tab(
     // `indent_selected_lines`'s existing collapsed-range support — this
     // used to be left to "egui's own no-selection handling," but egui has
     // none, so it was silently a no-op until fixed here.
-    let tab_pressed = ui.input(|i| {
-        i.events.iter().any(|e| {
-            matches!(
-                e,
-                Event::Key {
-                    key: Key::Tab,
-                    pressed: true,
-                    ..
-                }
-            )
-        })
-    });
+    let tab_pressed = ui.input(|i| i.events.iter().any(is_typed_tab));
 
     if tab_pressed {
         let prior_selection = text_area::peek_caret(ui.ctx(), widget_id).map(|c| c.range());
@@ -184,16 +200,7 @@ pub(super) fn press_tab(
 
         if let Some(range) = prior_selection {
             if !range.is_empty() {
-                let removed = take_event(ui, |e| {
-                    matches!(
-                        e,
-                        Event::Key {
-                            key: Key::Tab,
-                            pressed: true,
-                            ..
-                        }
-                    )
-                });
+                let removed = take_event(ui, is_typed_tab);
 
                 if removed.is_some() {
                     let (indented, sel_start, sel_end) =
@@ -206,16 +213,7 @@ pub(super) fn press_tab(
                     *old_text = indented;
                 }
             } else if dedent {
-                let removed = take_event(ui, |e| {
-                    matches!(
-                        e,
-                        Event::Key {
-                            key: Key::Tab,
-                            pressed: true,
-                            ..
-                        }
-                    )
-                });
+                let removed = take_event(ui, is_typed_tab);
 
                 if removed.is_some() {
                     let (dedented, _, new_cursor) =
@@ -250,16 +248,7 @@ pub(super) fn press_tab(
                 };
                 let into_lambda = if template_body.is_none() { out_of_arguments(old_text, range.start) } else { None };
                 if into_lambda.is_some() || template_body.is_some() || abbreviation.is_some() || !indent_settings.use_tabs {
-                    let removed = take_event(ui, |e| {
-                        matches!(
-                            e,
-                            Event::Key {
-                                key: Key::Tab,
-                                pressed: true,
-                                ..
-                            }
-                        )
-                    });
+                    let removed = take_event(ui, is_typed_tab);
 
                     if removed.is_some() {
                         let (new_full_text, new_cursor) = if let Some(body) = template_body {

@@ -44,7 +44,8 @@ impl Chord {
 
     pub fn refusal(self) -> Option<Refusal> {
         let zooms = matches!(self.key, Key::Plus | Key::Equals | Key::Minus | Key::Num0) && self.command && !self.alt;
-        if matches!(self.key, Key::Escape | Key::Tab) || zooms {
+        let moves_focus = self.key == Key::Tab && !self.command && !self.alt;
+        if self.key == Key::Escape || moves_focus || zooms {
             return Some(Refusal::Taken);
         }
         (!self.command && !self.alt && !is_function_key(self.key)).then_some(Refusal::NeedsCtrlOrAlt)

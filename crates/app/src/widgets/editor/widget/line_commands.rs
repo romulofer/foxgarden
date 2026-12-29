@@ -1,19 +1,23 @@
 //! Commands on whole lines, and on what is selected of them.
 
+use egui::Event;
 use fg_core::Document;
 use fg_i18n::t;
 use syntax::IncrementalParser;
 
 use crate::keymap::{self, Action};
+use crate::style::indent::IndentSettings;
 use crate::widgets::editor::auto_edit::{
-    CaseConversion, convert_selection_case, duplicate_line, join_lines, move_lines_down, move_lines_up, sort_lines,
-    toggle_line_comments, unique_lines,
+    CaseConversion, convert_selection_case, delete_lines, duplicate_line, indent_selected_lines, insert_line_above,
+    insert_line_below, insert_lines_above, join_lines, move_lines_down, move_lines_up, select_whole_lines, sort_lines,
+    toggle_line_comments, unique_lines, whole_line,
 };
 use crate::widgets::editor::codegen::insert_doc_stubs;
 use crate::widgets::editor::text_area;
 use crate::widgets::editor::text_area::Caret;
 use crate::widgets::editor::text_offset::char_to_byte;
 use crate::widgets::editor::widget::buffer_edits::apply_edit;
+use crate::widgets::editor::widget::events::take_event;
 
 /// Alt+Up and Alt+Down, with Shift for a copy.
 pub(super) fn move_or_duplicate_lines(
@@ -51,6 +55,105 @@ pub(super) fn move_or_duplicate_lines(
         *manual_caret = Some(Caret { primary, anchor });
         *old_text = new_full_text;
     }
+}
+
+/// The keys that delete lines, start new ones, indent them or select them.
+/// Whether the text was changed. As in `move_or_duplicate_lines`, before the
+/// text area sees the keys.
+pub(super) fn edit_whole_lines(
+    ui: &egui::Ui,
+    widget_id: egui::Id,
+    doc: &mut Document,
+    parser: &mut Option<IncrementalParser>,
+    old_text: &mut String,
+    manual_caret: &mut Option<Caret>,
+    indent_settings: IndentSettings,
+) -> bool {
+    let Some(caret) = text_area::peek_caret(ui.ctx(), widget_id) else { return false };
+    let selected = caret.range();
+    if keymap::take(ui, Action::SelectLine) {
+        let (anchor, primary) = select_whole_lines(old_text, selected.start, selected.end);
+        *manual_caret = Some(Caret { primary, anchor });
+        return false;
+    }
+    let actions = [
+        Action::DeleteLines,
+        Action::InsertLineBelow,
+        Action::InsertLineAbove,
+        Action::IndentLines,
+        Action::OutdentLines,
+    ];
+    let Some(action) = actions.into_iter().find(|action| keymap::take(ui, *action)) else { return false };
+    let at = |(text, caret): (String, usize)| (text, Caret::at(caret));
+    let outcome = match action {
+        Action::DeleteLines => delete_lines(old_text, caret.anchor, caret.primary).map(at),
+        Action::InsertLineBelow => Some(at(insert_line_below(old_text, caret.primary, indent_settings))),
+        Action::InsertLineAbove => Some(at(insert_line_above(old_text, caret.primary))),
+        _ => {
+            let dedent = action == Action::OutdentLines;
+            let (text, anchor, primary) =
+                indent_selected_lines(old_text, selected.start, selected.end, dedent, indent_settings);
+            Some((text, Caret { primary, anchor }))
+        }
+    };
+    // Nothing to delete, or no indentation to take away.
+    let Some((text, caret)) = outcome.filter(|(text, _)| text != old_text) else { return false };
+    apply_edit(ui.ctx(), widget_id, doc, parser, old_text, &text);
+    *manual_caret = Some(caret);
+    *old_text = text;
+    true
+}
+
+/// The line copied or cut last with nothing selected. Pasted again, it goes
+/// above the caret's line, not into it.
+#[derive(Clone)]
+struct CopiedLine(String);
+
+/// Copy and Cut with nothing selected take the caret's line, and Paste gives it
+/// back as a line. Whether the text was changed.
+pub(super) fn copy_whole_line(
+    ui: &egui::Ui,
+    widget_id: egui::Id,
+    doc: &mut Document,
+    parser: &mut Option<IncrementalParser>,
+    old_text: &mut String,
+    manual_caret: &mut Option<Caret>,
+) -> bool {
+    let is_clipboard = |event: &Event| matches!(event, Event::Copy | Event::Cut | Event::Paste(_));
+    if !ui.input(|input| input.events.iter().any(is_clipboard)) {
+        return false;
+    }
+    let copied = egui::Id::new("copied_line");
+    let Some(caret) = text_area::peek_caret(ui.ctx(), widget_id) else { return false };
+    let is_line = caret.is_collapsed() && !text_area::has_block_selection(ui.ctx(), widget_id);
+    if is_line
+        && let Some(CopiedLine(line)) = ui.data(|data| data.get_temp(copied))
+        && take_event(ui, |event| matches!(event, Event::Paste(pasted) if *pasted == line)).is_some()
+    {
+        let (text, primary) = insert_lines_above(old_text, caret.primary, &line);
+        apply_edit(ui.ctx(), widget_id, doc, parser, old_text, &text);
+        *manual_caret = Some(Caret::at(primary));
+        *old_text = text;
+        return true;
+    }
+    if !is_line || old_text.is_empty() {
+        if ui.input(|input| input.events.iter().any(|event| matches!(event, Event::Copy | Event::Cut))) {
+            ui.data_mut(|data| data.remove::<CopiedLine>(copied));
+        }
+        return false;
+    }
+    let Some(event) = take_event(ui, |event| matches!(event, Event::Copy | Event::Cut)) else { return false };
+    let line = whole_line(old_text, caret.primary);
+    ui.ctx().copy_text(line.clone());
+    ui.data_mut(|data| data.insert_temp(copied, CopiedLine(line)));
+    if event == Event::Copy {
+        return false;
+    }
+    let Some((text, primary)) = delete_lines(old_text, caret.primary, caret.primary) else { return false };
+    apply_edit(ui.ctx(), widget_id, doc, parser, old_text, &text);
+    *manual_caret = Some(Caret::at(primary));
+    *old_text = text;
+    true
 }
 
 /// Ctrl+/.

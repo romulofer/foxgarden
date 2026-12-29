@@ -156,6 +156,13 @@ impl E2e {
         });
     }
 
+    /// Has `folder` be what was picked in Open Folder's dialog, the system's.
+    pub(super) fn answer_folder_picker(&mut self, folder: &std::path::Path) {
+        self.harness.state_mut().side_panel.answer_folder_picker(folder.to_path_buf());
+        self.harness.step();
+        self.settle();
+    }
+
     pub(super) fn set_server_binary(&mut self, server_id: &str, binary: &str) {
         *self.harness.state_mut().lsp_settings.fields_for(server_id).0 = binary.to_string();
     }
@@ -522,6 +529,13 @@ impl E2e {
 
     pub(super) fn press(&mut self, modifiers: egui::Modifiers, key: egui::Key) {
         self.harness.key_press_modifiers(modifiers, key);
+        self.settle();
+    }
+
+    /// Hands `event` to whatever has the keyboard: a clipboard's, which no key
+    /// stands for here.
+    pub(super) fn send(&mut self, event: egui::Event) {
+        self.harness.event(event);
         self.settle();
     }
 

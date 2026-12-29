@@ -1,5 +1,7 @@
 //! Whole lines: joined, duplicated, moved, sorted, made unique.
 
+use super::indentation::apply_auto_indent;
+use crate::style::indent::IndentSettings;
 use crate::widgets::editor::text_offset::char_to_byte;
 
 /// Merges the line below `cursor_char` onto the current line — `Ctrl+J`'s
@@ -135,6 +137,70 @@ pub(in crate::widgets::editor) fn move_lines_down(text: &str, anchor: usize, pri
     // newline, hence the clamp.
     let moved = |pos: usize| (pos + (next_end - next_start) + 1).min(chars.len());
     Some((result.into_iter().collect(), moved(anchor), moved(primary)))
+}
+
+/// Deletes the lines the selection `anchor..primary` touches, or the caret's.
+/// Returns `None` where there is nothing to delete, else the new text and the
+/// caret, in its column of the line that is there now.
+pub(in crate::widgets::editor) fn delete_lines(text: &str, anchor: usize, primary: usize) -> Option<(String, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    let column = primary.min(chars.len()) - current_line_range(&chars, primary).0;
+    let (start, end) = selected_lines_range(&chars, anchor, primary);
+    // The last line takes the line end before it along.
+    let deleted = if end < chars.len() { start..end + 1 } else { start.saturating_sub(1)..end };
+    if deleted.is_empty() {
+        return None;
+    }
+    let left: Vec<char> = chars[..deleted.start].iter().chain(&chars[deleted.end..]).copied().collect();
+    let (line_start, line_end) = current_line_range(&left, start);
+    Some((left.into_iter().collect(), (line_start + column).min(line_end)))
+}
+
+/// The caret's line with a line end, as copied where nothing is selected.
+pub(in crate::widgets::editor) fn whole_line(text: &str, cursor_char: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let (start, end) = current_line_range(&chars, cursor_char);
+    chars[start..end].iter().chain(&['\n']).collect()
+}
+
+/// Puts `lines`, which end with a line end, above the caret's line. Returns the
+/// new text and the caret, which stays on its code.
+pub(in crate::widgets::editor) fn insert_lines_above(text: &str, cursor_char: usize, lines: &str) -> (String, usize) {
+    let line_start = text[..char_to_byte(text, cursor_char)].rfind('\n').map_or(0, |i| i + 1);
+    let inserted = format!("{}{lines}{}", &text[..line_start], &text[line_start..]);
+    (inserted, cursor_char + lines.chars().count())
+}
+
+/// Starts a line below the caret's, indented as Enter at its end would.
+pub(in crate::widgets::editor) fn insert_line_below(
+    text: &str,
+    cursor_char: usize,
+    indent_settings: IndentSettings,
+) -> (String, usize) {
+    let byte = char_to_byte(text, cursor_char);
+    let line_end = text[byte..].find('\n').map_or(text.len(), |i| byte + i);
+    let inserted = format!("{}\n{}", &text[..line_end], &text[line_end..]);
+    let caret = cursor_char + text[byte..line_end].chars().count() + 1;
+    let (indented, moved) = apply_auto_indent(text, &inserted, Some(caret), indent_settings);
+    (indented.into_owned(), moved.unwrap_or(caret))
+}
+
+/// Starts a line above the caret's, indented as that one is.
+pub(in crate::widgets::editor) fn insert_line_above(text: &str, cursor_char: usize) -> (String, usize) {
+    let byte = char_to_byte(text, cursor_char);
+    let line_start = text[..byte].rfind('\n').map_or(0, |i| i + 1);
+    let line = &text[line_start..];
+    let indent = &line[..line.find(|c| c != ' ' && c != '\t').unwrap_or(line.len())];
+    let inserted = format!("{}{indent}\n{line}", &text[..line_start]);
+    (inserted, text[..line_start].chars().count() + indent.chars().count())
+}
+
+/// The lines the selection `start..end` touches as a whole, with the end of the
+/// last one: once more, and the next line is in it too.
+pub(in crate::widgets::editor) fn select_whole_lines(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    let start = current_line_range(&chars, start).0;
+    (start, (current_line_range(&chars, end).1 + 1).min(chars.len()))
 }
 
 /// The whole-line block `start_char..end_char` touches — from the start of

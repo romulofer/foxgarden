@@ -116,11 +116,34 @@ impl FoxGardenApp {
                 self.state.split_editor();
             }
         }
+        if !terminal_focused && ui.memory(|m| m.top_modal_layer().is_none()) {
+            self.handle_place_keys(ui.ctx());
+        }
         // The session this may need is spawned by the one shared
         // `terminal_tab_was_showing` transition check further down, which
         // covers every other way of reaching the tab too.
         if ui.input(|i| keymap::pressed(i, Command::ToggleTerminal.into())) {
             self.bottom_dock.toggle(BottomTab::Terminal);
+        }
+    }
+
+    /// The keys of a pane, or of a tab by its place.
+    fn handle_place_keys(&mut self, ctx: &egui::Context) {
+        let is_pressed = |action| ctx.input(|i| keymap::pressed(i, action));
+        if let Some(pane) = (0..2).find(|pane| is_pressed(Action::FocusPane(*pane))) {
+            if self.state.is_split() {
+                self.state.focus_pane(pane.into());
+            } else if pane == 0 {
+                self.state.focus_main_window();
+            } else {
+                return;
+            }
+            self.go_on_in_shown_tab(ctx);
+        }
+        if let Some(place) = (0..keymap::NUMBERED_TABS).find(|place| is_pressed(Action::GoToTab(*place)))
+            && let Some(tab) = self.state.main_tabs().get(usize::from(place))
+        {
+            self.show_tab(ctx, *tab);
         }
     }
 

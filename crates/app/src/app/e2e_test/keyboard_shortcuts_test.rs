@@ -100,3 +100,20 @@ fn a_key_of_the_caret_given_to_a_command_no_longer_moves_it() {
 
     assert_eq!(app.on_disk("Main.java"), format!("{MAIN_JAVA}// kept\n"));
 }
+
+/// The dialog is the system's, so its answer is given here.
+#[test]
+fn a_folder_picked_while_the_side_panel_is_hidden_is_opened() {
+    let mut app = E2e::launch(&[("Main.java", MAIN_JAVA)]);
+    let other = test_support::tempdir();
+    for (modifiers, key) in [(Modifiers::COMMAND, Key::B), (Modifiers::NONE, Key::F11)] {
+        app.press(modifiers, key);
+        let folder = other.path().join(key.name());
+        std::fs::create_dir(&folder).expect("a folder to open");
+
+        app.answer_folder_picker(&folder);
+
+        let root = app.app().state.project.as_ref().map(|project| project.root.clone());
+        assert_eq!(root, Some(folder), "{key:?}");
+    }
+}

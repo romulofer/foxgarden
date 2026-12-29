@@ -769,3 +769,38 @@ fn tab_goes_from_a_calls_arguments_into_the_empty_block_after_them() {
         assert_eq!(after(text), None, "{text}");
     }
 }
+
+#[test]
+fn deleting_lines_keeps_the_column_in_the_line_that_follows() {
+    assert_eq!(delete_lines("one\ntwo\nx\n", 5, 5), Some(("one\nx\n".to_string(), 5)));
+    assert_eq!(delete_lines("one\ntwo\nthree", 1, 6), Some(("three".to_string(), 2)));
+    assert_eq!(delete_lines("one\ntwo", 6, 6), Some(("one".to_string(), 2)), "the last line, with the end before it");
+    assert_eq!(delete_lines("one", 1, 1), Some((String::new(), 0)));
+    assert_eq!(delete_lines("", 0, 0), None);
+}
+
+#[test]
+fn a_new_line_below_or_above_leaves_the_carets_line_whole() {
+    let spaces = IndentSettings::default();
+    let text = "if (a) {\n    café();\n}";
+    let below = |caret| insert_line_below(text, caret, spaces);
+    assert_eq!(below(2), ("if (a) {\n    \n    café();\n}".to_string(), 13));
+    assert_eq!(below(15), ("if (a) {\n    café();\n    \n}".to_string(), 25));
+    assert_eq!(below(text.chars().count()), (format!("{text}\n"), text.chars().count() + 1));
+    assert_eq!(insert_line_above(text, 15), ("if (a) {\n    \n    café();\n}".to_string(), 13));
+    assert_eq!(insert_line_above(text, 0), (format!("\n{text}"), 0));
+}
+
+#[test]
+fn whole_lines_are_selected_one_more_at_a_time() {
+    let text = "one\ntwo\nthree";
+    assert_eq!(select_whole_lines(text, 5, 5), (4, 8));
+    assert_eq!(select_whole_lines(text, 4, 8), (4, 13));
+    assert_eq!(select_whole_lines(text, 0, 13), (0, 13));
+}
+
+#[test]
+fn a_copied_line_goes_above_the_carets() {
+    assert_eq!(whole_line("one\ntwo", 5), "two\n");
+    assert_eq!(insert_lines_above("one\ntwo", 5, "x\n"), ("one\nx\ntwo".to_string(), 7));
+}

@@ -55,7 +55,7 @@ use highlighting::{HighlightSpansKey, highlight_spans_for, highlight_window};
 use line_caches::foldable_ranges_for;
 pub(in crate::widgets::editor) use navigation::editor_id;
 use navigation::editor_id_salt;
-pub use navigation::{focus, focused_pane, jump_to, select_range};
+pub use navigation::{focus, focused_pane, jump_to, place_caret, select_range};
 pub(in crate::widgets::editor) use signatures::types_inherited;
 pub(in crate::widgets::editor) use type_lookup::{ParsedFile, StaticMember, TypesByName, read_and_parse};
 
@@ -68,7 +68,8 @@ use decorations::{paint_blame, paint_over_text, pin_headers, show_diagnostics};
 use generating::{add_accessors, add_method, add_overrides};
 use gutters::Gutters;
 use line_commands::{
-    add_doc_comments, convert_case, join_with_next_line, move_or_duplicate_lines, sort_or_unique_lines, toggle_comments,
+    add_doc_comments, convert_case, copy_whole_line, edit_whole_lines, join_with_next_line, move_or_duplicate_lines,
+    sort_or_unique_lines, toggle_comments,
 };
 use popups::{offer_quick_fixes, paint_completion, show_hover, show_parameter_info, show_places};
 use selecting::{
@@ -360,6 +361,12 @@ pub fn show(
             indent_settings,
         );
         move_or_duplicate_lines(ui, widget_id, doc, parser, &mut old_text, &mut manual_caret);
+        let has_edited = edit_whole_lines(ui, widget_id, doc, parser, &mut old_text, &mut manual_caret, indent_settings)
+            || copy_whole_line(ui, widget_id, doc, parser, &mut old_text, &mut manual_caret);
+        if has_edited {
+            // It counts from a place in the text before.
+            *completion = None;
+        }
         if !ui.input(|i| shortcut::pressed(i, Key::Home, |held| held.command)) {
             press_home(ui, widget_id, &old_text, &mut manual_caret);
         }

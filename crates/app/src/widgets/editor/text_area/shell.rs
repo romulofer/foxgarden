@@ -27,10 +27,10 @@ use super::render::{
 };
 use super::{FoldMap, prefix_rows};
 
-use events::process_events;
+use events::{is_page_key, process_events};
 use paint::{paint_block_selection, paint_caret, paint_selection};
 use state::{load, store};
-pub use state::{map_caret, peek_caret, record_edit, set_caret};
+pub use state::{has_block_selection, map_caret, peek_caret, record_edit, set_caret};
 
 /// What an interactive frame produces: the underlying render geometry (for
 /// any overlay that still wants it) plus the editing outcome — `new_text`,
@@ -105,6 +105,16 @@ pub fn char_offset_for_pos(out: &TextAreaOutput, buffer: &Rope, pos: egui::Pos2)
     let local = egui::vec2(pos.x - out.content_origin.x, local_y);
     let ccursor = galley.cursor_from_pos(local);
     (buffer.line_to_char(*logical) + ccursor.index.0).min(buffer.len_chars())
+}
+
+/// How many lines are in `view` as a whole.
+fn lines_in_view(out: &TextAreaOutput, view: egui::Rect) -> usize {
+    let is_in_view = |(offset, (_, galley)): &(&usize, &(usize, std::sync::Arc<egui::Galley>))| {
+        let top = out.content_origin.y + **offset as f32 * out.row_height;
+        let height = galley.rows.len().max(1) as f32 * out.row_height;
+        top >= view.top() && top + height <= view.bottom()
+    };
+    out.row_offsets.iter().zip(&out.row_galleys).filter(is_in_view).count()
 }
 
 /// Interactive `show`: renders `buffer` and, when focused, edits it in
@@ -285,7 +295,8 @@ pub fn show(
 
     let mut new_text = None;
     if has_focus {
-        new_text = process_events(ui, text, &mut index, &mut state, read_only);
+        let page_lines = lines_in_view(&pre, ui.clip_rect()).saturating_sub(1).max(1);
+        new_text = process_events(ui, text, &mut index, &mut state, read_only, hidden, page_lines);
     }
 
     // Whichever buffer is actually going on screen this frame — the edited
@@ -396,8 +407,8 @@ pub fn show(
     // (`editor::find`) selects a match while its own field keeps the
     // keyboard.
     if (has_focus && caret_moved) || externally_moved {
-        let line = final_buffer.char_to_line(state.caret.primary.min(final_buffer.len_chars()));
-        let visual_row = if word_wrap {
+        let line_of = |offset: usize| final_buffer.char_to_line(offset.min(final_buffer.len_chars()));
+        let row_of: Box<dyn Fn(usize) -> Option<usize>> = if word_wrap {
             let total_lines = final_buffer.len_lines().max(1);
             // An edit this frame produced `final_buffer` from `buffer`, so
             // it is *not* the text `content` names — see `ContentKey::
@@ -407,18 +418,29 @@ pub fn show(
                 None => content,
             };
             let counts = cached_row_counts(ui, id, final_content, &font_id, wrap_width, hidden, total_lines);
-            prefix_rows(&counts).get(line).copied()
+            let rows = prefix_rows(&counts);
+            Box::new(move |line| rows.get(line).copied())
         } else {
-            FoldMap::new(hidden).to_visual(line)
+            Box::new(|line| FoldMap::new(hidden).to_visual(line))
         };
-        if let Some(visual_row) = visual_row {
-            let rect = egui::Rect::from_min_size(
-                egui::pos2(
-                    final_out.content_origin.x,
-                    final_out.content_origin.y + visual_row as f32 * final_out.row_height,
-                ),
-                egui::vec2(1.0, final_out.row_height),
-            );
+        let rect_of = |offset: usize| {
+            let row = row_of(line_of(offset))?;
+            let top = final_out.content_origin.y + row as f32 * final_out.row_height;
+            let size = egui::vec2(1.0, final_out.row_height);
+            Some(egui::Rect::from_min_size(egui::pos2(final_out.content_origin.x, top), size))
+        };
+        // Page Up and Page Down move the text under the caret, which stays where
+        // it is on the screen.
+        let paged_from = ui
+            .input(|input| input.events.iter().any(is_page_key))
+            .then(|| rect_of(caret_at_frame_start.primary))
+            .flatten()
+            .filter(|before| new_text.is_none() && ui.clip_rect().contains_rect(*before));
+        let rect = rect_of(state.caret.primary);
+        if let Some((before, rect)) = paged_from.zip(rect) {
+            let moved = egui::vec2(0.0, before.top() - rect.top());
+            ui.scroll_with_delta_animation(moved, egui::style::ScrollAnimation::none());
+        } else if let Some(rect) = rect {
             // A jump from elsewhere (find in files, a build error, go to
             // definition) to a line out of view centers it, as other
             // editors do: scrolled only into view it lands on the edge,

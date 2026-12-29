@@ -135,6 +135,11 @@ impl FoxGardenApp {
         // has to be pushed into egui) apart from "egui's own Ctrl+= moved
         // it" (already applied, and adopted at the top of this function).
         let ui_scale_before_menu = self.ui_scale;
+        if let Some(folder) = self.side_panel.picked_folder()
+            && let Err(err) = self.state.open_project(folder)
+        {
+            crate::errors::report(&mut self.last_error, msg::failed_to_open_project(&err.to_string()));
+        }
         if !self.zen_mode {
             let of_menu = egui::Panel::top("menu_bar")
                 .show(ui, |ui| {
@@ -472,6 +477,9 @@ impl FoxGardenApp {
     /// The dialogs and pickers over everything else.
     pub(super) fn show_dialogs(&mut self, ui: &mut egui::Ui, diff_root: &Option<PathBuf>) {
         self.keyboard_shortcuts.show(ui);
+        if let Some(left) = self.go_to_line.show(ui) {
+            self.answer_go_to_line(ui.ctx(), left);
+        }
         if let Some(path) = quick_switcher::show(ui, &self.state, &mut self.quick_switcher) {
             open_path(
                 &mut self.state,

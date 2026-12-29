@@ -371,6 +371,11 @@ impl EditorState {
         }
     }
 
+    /// The tabs in the main window's tab bar, in its order.
+    pub fn main_tabs(&self) -> Vec<usize> {
+        (0..self.open_tabs.len()).filter(|tab| !self.has_own_window(*tab)).collect()
+    }
+
     pub fn focus_tab(&mut self, index: usize) {
         if index < self.open_tabs.len() {
             self.set_focused_active(Some(index));

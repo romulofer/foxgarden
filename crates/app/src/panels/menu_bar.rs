@@ -39,6 +39,8 @@ pub struct MenuBarState {
     /// `crate::folder_picker` for why it isn't opened inline.
     folder_picker: crate::folder_picker::FolderPicker,
     about_open: bool,
+    /// The Settings menu is to open, asked for by its key.
+    opens_settings: bool,
     /// Settings > Font… — see `show_font_settings`.
     font_settings_open: bool,
     /// Settings > Accessibility… — see `show_accessibility_settings`.
@@ -53,6 +55,13 @@ pub struct MenuBarState {
     /// (`UserTemplates::global`).
     new_global_trigger: String,
     new_global_body: String,
+}
+
+impl MenuBarState {
+    /// Opens the Settings menu in the next frame it is drawn.
+    pub fn open_settings(&mut self) {
+        self.opens_settings = true;
+    }
 }
 
 /// What the menus want done this frame — at most one of these is ever `Some`
@@ -246,7 +255,7 @@ pub fn show(
             show_tools_menu(ui, state, analyzers, &mut outcome);
         }).response);
 
-        bar_buttons.push(ui.menu_button(t().menu.settings, |ui| {
+        let settings_button = ui.menu_button(t().menu.settings, |ui| {
             show_settings_menu(
                 ui,
                 state,
@@ -260,7 +269,12 @@ pub fn show(
                 save_actions,
                 &mut outcome,
             );
-        }).response);
+        }).response;
+        if std::mem::take(&mut menu.opens_settings) {
+            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&settings_button));
+            ui.ctx().request_repaint();
+        }
+        bar_buttons.push(settings_button);
 
         bar_buttons.push(ui.menu_button(t().menu.extensions, |ui| {
             if ui.button(t().menu.manage_extensions).clicked() {
@@ -346,7 +360,12 @@ fn show_file_menu(
         ui.close();
     }
     ui.separator();
-    for (command, is_enabled) in [(Command::GoToFile, state.project.is_some()), (Command::RecentFiles, true)] {
+    let go_to = [
+        (Command::GoToFile, state.project.is_some()),
+        (Command::RecentFiles, true),
+        (Command::GoToLine, state.active_tab.is_some()),
+    ];
+    for (command, is_enabled) in go_to {
         if ui.add_enabled(is_enabled, keymap::menu_button(command.label(), command)).clicked() {
             outcome.commands.push(command);
             ui.close();

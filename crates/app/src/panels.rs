@@ -16,6 +16,7 @@ pub mod file_history;
 pub mod git_diff;
 pub mod git_stage;
 pub mod go_to_file;
+pub mod go_to_line;
 pub mod http_routes;
 pub mod keyboard_shortcuts;
 pub mod lsp_servers;

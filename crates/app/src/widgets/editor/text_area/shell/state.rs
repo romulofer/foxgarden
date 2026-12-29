@@ -78,6 +78,11 @@ pub fn peek_caret(ctx: &egui::Context, id: Id) -> Option<Caret> {
     ctx.data(|d| d.get_temp::<ShellState>(id)).map(|s| s.caret)
 }
 
+/// Whether a rectangle of text is selected in widget `id`.
+pub fn has_block_selection(ctx: &egui::Context, id: Id) -> bool {
+    ctx.data(|d| d.get_temp::<ShellState>(id)).is_some_and(|state| state.block_selection.is_some())
+}
+
 /// Overrides the persisted caret/selection for widget `id` ahead of the next
 /// `show` call — the analogue of stashing a `manual_cursor_range` for
 /// `egui::text_edit::TextEditState::store` to apply. Also breaks the undo

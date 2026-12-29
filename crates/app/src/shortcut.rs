@@ -12,6 +12,12 @@ pub(crate) fn pressed(input: &InputState, key: Key, holds: impl Fn(Modifiers) ->
     })
 }
 
+/// Whether an arrow, Backspace or Delete pressed with `held` goes by whole
+/// words: with Ctrl, or Option on macOS.
+pub(crate) fn is_by_word(held: Modifiers) -> bool {
+    if cfg!(target_os = "macos") { held.alt } else { held.command }
+}
+
 #[cfg(test)]
 #[path = "shortcut_test.rs"]
 mod shortcut_test;

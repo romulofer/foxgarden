@@ -15,7 +15,7 @@ use std::cell::RefCell;
 
 use egui::{Event, InputState, Key};
 
-pub use actions::Action;
+pub use actions::{Action, NUMBERED_TABS};
 pub use chord::{Chord, Refusal, is_modifier};
 
 /// The command's name before the `=`, its keys after it, one command a line.

@@ -77,4 +77,4 @@ pub use templates::{
 pub use text_area::peek_caret;
 pub use save_follow::follow_save;
 pub(crate) use save_follow::follow_rewrite;
-pub use widget::{EditorRequests, focus, focused_pane, jump_to, record_undo_step, select_range, show};
+pub use widget::{EditorRequests, focus, focused_pane, jump_to, place_caret, record_undo_step, select_range, show};

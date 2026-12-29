@@ -34,6 +34,7 @@ use crate::panels::go_to_file::GoToFileState;
 use crate::panels::extensions::{self as extensions_ui, ExtensionsState};
 use crate::panels::runtimes::RuntimesState;
 use crate::panels::lsp_servers::LspServersState;
+use crate::panels::go_to_line::GoToLineDialog;
 use crate::panels::menu_bar::{self, MenuBarState};
 use crate::panels::new_project::NewProjectWizardState;
 use crate::panels::quick_switcher::QuickSwitcherState;
@@ -261,6 +262,7 @@ pub struct FoxGardenApp {
     menu_bar: MenuBarState,
     /// `Ctrl+E`'s recent-files popup.
     quick_switcher: QuickSwitcherState,
+    go_to_line: GoToLineDialog,
     /// `Ctrl+P`'s fuzzy-file-open popup.
     go_to_file: GoToFileState,
     search_panel: crate::panels::search_panel::SearchPanelState,
@@ -642,6 +644,7 @@ impl FoxGardenApp {
             terminal_sessions: Vec::new(),
             menu_bar: MenuBarState::default(),
             quick_switcher: QuickSwitcherState::default(),
+            go_to_line: GoToLineDialog::default(),
             go_to_file: GoToFileState::default(),
             search_panel: Default::default(),
             problems_panel: Default::default(),
@@ -815,8 +818,13 @@ impl eframe::App for FoxGardenApp {
                 None => jump_to(ui.ctx(), path, *char_offset),
             }
         }
-        let is_focus_asked = jump_target.is_some() || self.pending_focus.is_some();
-        if let Some(path) = self.pending_focus.take() {
+        // What is under a dialog cannot have the keyboard, nor in the frame after
+        // the dialog was closed: until then it is waited for. egui paints two
+        // frames for each one asked for.
+        let is_free = ui.memory(|memory| memory.top_modal_layer().is_none());
+        let pending_focus = if is_free { self.pending_focus.take() } else { None };
+        let is_focus_asked = jump_target.is_some() || pending_focus.is_some();
+        if let Some(path) = pending_focus {
             let focused = self.state.focused_pane();
             let is_there = self.state.pane_active(focused).is_some_and(|active| self.state.open_tabs[active].path == path);
             crate::widgets::editor::focus(ui.ctx(), &path, if is_there { focused } else { 0 });

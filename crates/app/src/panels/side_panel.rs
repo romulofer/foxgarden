@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 
 use fg_core::{EditorState, FileKind, FileNode};
 
+use crate::keymap;
 use crate::lsp_state::{ProjectProblems, ServerRootChange, ServerRoots};
+use crate::panels::command_palette::Command;
 use crate::style::icons;
 use crate::terminal;
 
@@ -183,7 +185,7 @@ pub fn show(
                 !panel.folder_picker.is_open(),
                 egui::Button::new(icons::OPEN_FOLDER.to_string()),
             )
-            .on_hover_text(t().side_panel.open_folder_hint)
+            .on_hover_text(keymap::hint(t().side_panel.open_folder_hint, Command::OpenFolder))
             .clicked()
         {
             // Default to the already-open project's folder, if there is
@@ -192,11 +194,6 @@ pub fn show(
             // wherever the OS's own default (home, Desktop, ...) happens
             // to be every single time.
             panel.folder_picker.open(state.project.as_ref().map(|p| p.root.clone()));
-        }
-        if let Some(folder) = panel.folder_picker.poll()
-            && let Err(err) = state.open_project(folder)
-        {
-            outcome.error = Some(msg::failed_to_open_project(&err.to_string()));
         }
         if let Some(root) = state.project.as_ref().map(|p| p.root.clone()) {
             if ui
@@ -377,6 +374,17 @@ impl SidePanelState {
     /// does — for the welcome screen, which offers the same action.
     pub fn open_folder_picker(&mut self, start_dir: Option<PathBuf>) {
         self.folder_picker.open(start_dir);
+    }
+
+    /// The folder picked in that dialog, once. Asked for by the app and not by
+    /// `show`: the dialog also opens by its key, with the panel hidden.
+    pub fn picked_folder(&mut self) -> Option<PathBuf> {
+        self.folder_picker.poll()
+    }
+
+    #[cfg(test)]
+    pub fn answer_folder_picker(&mut self, folder: PathBuf) {
+        self.folder_picker = crate::folder_picker::FolderPicker::answered(folder);
     }
 
     /// Asks the tree to reveal `path` on its next frame — see `reveal`.

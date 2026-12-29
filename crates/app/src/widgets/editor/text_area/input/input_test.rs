@@ -565,3 +565,62 @@ fn block_paste_round_trips_through_block_selection_text() {
     let (out, _) = block_paste(blank, &blank_index, block, &copied);
     assert_eq!(out, text);
 }
+
+// ---- words and pages ----
+
+#[test]
+fn a_word_motion_goes_past_the_space_and_one_word_or_run_of_signs() {
+    let text = "let x_1 = café(a);";
+    let stops = |mut at: usize, step: fn(&str, &LineIndex, Caret, bool) -> Caret| {
+        let mut stops = Vec::new();
+        loop {
+            let next = step(text, &idx(text), Caret::at(at), false).primary;
+            if next == at {
+                return stops;
+            }
+            stops.push(next);
+            at = next;
+        }
+    };
+    assert_eq!(stops(0, move_word_right), [3, 7, 9, 14, 15, 16, 18]);
+    assert_eq!(stops(18, move_word_left), [16, 15, 14, 10, 8, 4, 0]);
+}
+
+#[test]
+fn a_word_motion_stops_at_a_lines_end_and_then_goes_on_in_the_next_line() {
+    let text = "one  \n\n  two";
+    let right = |at| move_word_right(text, &idx(text), Caret::at(at), false).primary;
+    let left = |at| move_word_left(text, &idx(text), Caret::at(at), false).primary;
+    assert_eq!([right(3), right(5), right(6)], [5, 6, 12]);
+    assert_eq!([left(9), left(7), left(6)], [7, 6, 0]);
+}
+
+#[test]
+fn a_word_motion_with_shift_keeps_the_anchor() {
+    let text = "one two";
+    assert_eq!(move_word_right(text, &idx(text), Caret::at(3), true), Caret { primary: 7, anchor: 3 });
+    assert_eq!(move_word_left(text, &idx(text), Caret { primary: 7, anchor: 5 }, true), Caret { primary: 4, anchor: 5 });
+}
+
+#[test]
+fn a_word_is_deleted_up_to_its_line_only() {
+    assert_eq!(word_length_before("foo.bar", 7), 3);
+    assert_eq!(word_length_before("one\ntwo", 4), 1);
+    assert_eq!(word_length_after("one\ntwo", 3), 1);
+    assert_eq!(word_length_after("a  bc d", 1), 4);
+    assert_eq!((word_length_before("a", 0), word_length_after("a", 1)), (0, 0));
+    let selected = Caret { primary: 1, anchor: 2 };
+    assert_eq!(select_word("abc", &idx("abc"), selected, true), selected, "a selection is deleted as it is");
+}
+
+#[test]
+fn a_page_is_counted_in_the_lines_that_are_shown() {
+    let text = "0a\n1a\n2a\n3a\n4a\n5a";
+    let line = |from: usize, hidden: &[std::ops::Range<usize>], down| {
+        let caret = move_page(&idx(text), Caret::at(from * 3 + 1), false, 1, hidden, 2, down);
+        assert_eq!(caret.primary % 3, 1, "the column stays");
+        caret.primary / 3
+    };
+    assert_eq!([line(0, &[], true), line(4, &[], true), line(5, &[], false), line(1, &[], false)], [2, 5, 3, 0]);
+    assert_eq!([line(0, &[1..3], true), line(4, &[1..3], false)], [4, 0]);
+}

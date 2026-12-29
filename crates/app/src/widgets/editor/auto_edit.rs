@@ -11,7 +11,8 @@ pub(in crate::widgets::editor) use case::convert_selection_case;
 pub(in crate::widgets::editor) use comments::toggle_line_comments;
 pub(in crate::widgets::editor) use indentation::{apply_auto_indent, indent_selected_lines};
 pub(in crate::widgets::editor) use lines::{
-    current_line_range, duplicate_line, join_lines, move_lines_down, move_lines_up, sort_lines, unique_lines,
+    current_line_range, delete_lines, duplicate_line, insert_line_above, insert_line_below, insert_lines_above,
+    join_lines, move_lines_down, move_lines_up, select_whole_lines, sort_lines, unique_lines, whole_line,
 };
 pub(in crate::widgets::editor) use pairs::{apply_auto_pair, apply_auto_pair_delete, is_pairable, wrap_selection};
 

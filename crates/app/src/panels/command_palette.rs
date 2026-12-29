@@ -30,6 +30,10 @@ pub enum Command {
     NewProject,
     GoToFile,
     RecentFiles,
+    GoToLine,
+    NextTab,
+    PreviousTab,
+    OpenSettings,
     NextDiagnostic,
     GoToCounterpart,
     ShowComponents,
@@ -64,13 +68,16 @@ impl Command {
     /// Every command, in the order the palette lists them with an empty
     /// query: the file/editing ones first, then panels, then the
     /// build/analysis actions.
-    pub const ALL: [Command; 37] = [
+    pub const ALL: [Command; 41] = [
         Command::Save,
         Command::SaveAll,
         Command::CloseTab,
         Command::ReopenClosedTab,
         Command::GoToFile,
         Command::RecentFiles,
+        Command::GoToLine,
+        Command::NextTab,
+        Command::PreviousTab,
         Command::NextDiagnostic,
         Command::GoToCounterpart,
         Command::ShowComponents,
@@ -80,6 +87,7 @@ impl Command {
         Command::NewFile,
         Command::OpenFolder,
         Command::NewProject,
+        Command::OpenSettings,
         Command::ToggleSidePanel,
         Command::ToggleTerminal,
         Command::ToggleSourceControl,
@@ -119,6 +127,10 @@ impl Command {
             Command::NewProject => strings.menu.new_project,
             Command::GoToFile => strings.palettes.go_to_file,
             Command::RecentFiles => strings.palettes.go_to_recent_file,
+            Command::GoToLine => strings.palettes.go_to_line,
+            Command::NextTab => strings.palettes.next_tab,
+            Command::PreviousTab => strings.palettes.previous_tab,
+            Command::OpenSettings => strings.menu.settings,
             Command::NextDiagnostic => strings.palettes.next_diagnostic,
             Command::GoToCounterpart => strings.palettes.go_to_counterpart,
             Command::ShowComponents => strings.palettes.component_map,
@@ -160,6 +172,10 @@ impl Command {
                 | Command::ShowComponents
                 | Command::OpenFolder
                 | Command::NewProject
+                | Command::GoToLine
+                | Command::NextTab
+                | Command::PreviousTab
+                | Command::OpenSettings
                 | Command::ToggleSourceControl
                 | Command::ToggleBuildPanel
                 | Command::ToggleTheme

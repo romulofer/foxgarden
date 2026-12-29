@@ -56,6 +56,12 @@ pub fn jump_to(ctx: &egui::Context, path: &std::path::Path, char_offset: usize) 
     ctx.memory_mut(|m| m.request_focus(widget_id));
 }
 
+/// Moves the caret of `path`'s editor in `pane`, which scrolls to it. The
+/// keyboard stays where it is.
+pub fn place_caret(ctx: &egui::Context, path: &std::path::Path, pane: usize, char_offset: usize) {
+    text_area::set_caret(ctx, editor_id(path, pane), Caret::at(char_offset));
+}
+
 /// `jump_to`, with `start..end` (chars) selected and the caret at `end`: a
 /// find-in-files result arrives with its match selected.
 pub fn select_range(ctx: &egui::Context, path: &std::path::Path, start: usize, end: usize) {
